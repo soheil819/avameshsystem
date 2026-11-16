@@ -13,7 +13,7 @@ if [ ! -f "$ROOT/tunnelmgr/tunnelctl.py" ] || [ ! -f "$ROOT/scripts/install-prev
     echo 'No complete source checkout found; starting the verified GitHub release installer...' >&2
     BOOTSTRAP=$(mktemp)
     trap 'rm -f "$BOOTSTRAP"' EXIT HUP INT TERM
-    curl -fsSL https://raw.githubusercontent.com/soheil819/avaTUN/main/scripts/install-from-github.sh -o "$BOOTSTRAP"
+    curl -fsSL https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/install-from-github.sh -o "$BOOTSTRAP"
     exec /bin/bash "$BOOTSTRAP"
 fi
 

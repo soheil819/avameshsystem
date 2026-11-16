@@ -10,7 +10,19 @@ jobs:
   archive:
     if: >-
       !contains(github.event.release.tag_name, '-') &&
-      (startsWith(github.event.release.tag_name, '0.2.') || startsWith(github.event.release.tag_name, '1.') || startsWith(github.event.release.tag_name, '2.'))
+      (startsWith(github.event.release.tag_name, '0.2.') || startsWith(github.event.release.tag_name, '1.') || startsWith(github.event.release.tag_name, '2.') ||
+      startsWith(github.event.release.tag_name, 'alpha.') || startsWith(github.event.release.tag_name, 'beta.') ||
+      startsWith(github.event.release.tag_name, 'gamma.') || startsWith(github.event.release.tag_name, 'delta.') ||
+      startsWith(github.event.release.tag_name, 'epsilon.') || startsWith(github.event.release.tag_name, 'zeta.') ||
+      startsWith(github.event.release.tag_name, 'eta.') || startsWith(github.event.release.tag_name, 'theta.') ||
+      startsWith(github.event.release.tag_name, 'iota.') || startsWith(github.event.release.tag_name, 'kappa.') ||
+      startsWith(github.event.release.tag_name, 'lambda.') || startsWith(github.event.release.tag_name, 'mu.') ||
+      startsWith(github.event.release.tag_name, 'nu.') || startsWith(github.event.release.tag_name, 'xi.') ||
+      startsWith(github.event.release.tag_name, 'omicron.') || startsWith(github.event.release.tag_name, 'pi.') ||
+      startsWith(github.event.release.tag_name, 'rho.') || startsWith(github.event.release.tag_name, 'sigma.') ||
+      startsWith(github.event.release.tag_name, 'tau.') || startsWith(github.event.release.tag_name, 'upsilon.') ||
+      startsWith(github.event.release.tag_name, 'phi.') || startsWith(github.event.release.tag_name, 'chi.') ||
+      startsWith(github.event.release.tag_name, 'psi.') || startsWith(github.event.release.tag_name, 'omega.'))
     runs-on: ubuntu-latest
     permissions:
       contents: write

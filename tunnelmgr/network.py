@@ -254,16 +254,16 @@ def apply(profile, up, profile_name=None):
         if not up:
             subprocess.run(['/usr/sbin/ip','link','del',name],capture_output=True)
             return
-        private=pathlib.Path('/etc/wireguard')/('tunnelmgr-'+name+'.key')
+        private_key_path=pathlib.Path('/etc/wireguard')/('tunnelmgr-'+name+'.key')
         psk=pathlib.Path('/etc/wireguard')/('tunnelmgr-'+name+'.psk')
-        private.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+        private_key_path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
         def write_secret(path,value):
             fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
             with os.fdopen(fd,'w') as f:f.write(value+'\n')
-        write_secret(private,profile['private_key'])
+        write_secret(private_key_path,profile['private_key'])
         try:
             run('link','add','dev',name,'type','wireguard')
-            cmd=[wg,'set',name,'private-key',str(private),'listen-port',str(int(profile['listen_port']))]
+            cmd=[wg,'set',name,'private-key',str(private_key_path),'listen-port',str(int(profile['listen_port']))]
             peer=['peer',profile['peer_public_key']]
             if profile.get('preshared_key'):
                 write_secret(psk,profile['preshared_key']);peer+=['preshared-key',str(psk)]
@@ -271,7 +271,9 @@ def apply(profile, up, profile_name=None):
             if ':' in endpoint and not endpoint.startswith('['):endpoint='['+endpoint+']'
             peer_address=ip.ip_interface(profile['inner_peer']).ip
             peer_prefix='/32' if peer_address.version==4 else '/128'
-            peer+=['endpoint',endpoint+':'+str(int(profile['endpoint_port'])),'allowed-ips',str(peer_address)+peer_prefix]
+            allowed_ips=[str(peer_address)+peer_prefix]
+            allowed_ips.extend(str(ip.ip_network(value,strict=True)) for value in profile.get('allowed_ips',[]))
+            peer+=['endpoint',endpoint+':'+str(int(profile['endpoint_port'])),'allowed-ips',','.join(allowed_ips)]
             if int(profile.get('keepalive',25)):peer+=['persistent-keepalive',str(int(profile.get('keepalive',25)))]
             subprocess.run(cmd+peer,check=True,timeout=15)
             run('address','add',str(profile['inner_local']),'dev',name)
@@ -280,7 +282,7 @@ def apply(profile, up, profile_name=None):
             subprocess.run(['/usr/sbin/ip','link','del',name],capture_output=True)
             raise
         finally:
-            private.unlink(missing_ok=True);psk.unlink(missing_ok=True)
+            private_key_path.unlink(missing_ok=True);psk.unlink(missing_ok=True)
     elif kind=='openvpn':
         name=iface(profile['interface']);ident=profile_name or name
         base=pathlib.Path('/etc/tunnelmgr/openvpn');base.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -464,17 +466,71 @@ def apply(profile, up, profile_name=None):
         else:
             knob.write_text(state.read_text().strip());state.unlink()
     elif kind=='routes':
+        mesh_address=ip.IPv4Address(profile['mesh_ip'])
+        mesh_pool=ip.IPv4Network(profile['mesh_pool'],strict=True)
+        if mesh_address not in mesh_pool:raise ValueError('mesh IP is outside the configured mesh pool')
         routes=[]
         for row in profile['routes']:
             net=ip.IPv4Network(row['prefix']);private(net)
-            gw=ip.IPv4Address(row['via']);private(ip.IPv4Network(f'{gw}/32'))
-            routes.append((str(net),'via',str(gw),'dev',iface(row['interface']),'proto','186'))
-        done=[]
+            hops=[]
+            for hop in row['nexthops']:
+                gw=ip.IPv4Address(hop['via']);private(ip.IPv4Network(f'{gw}/32'))
+                hops.extend(['nexthop','via',str(gw),'dev',iface(hop['interface'])])
+            routes.append((str(net),hops))
+        forward_state=pathlib.Path('/run/tunnelmgr-netstate/mesh-ip-forward')
+        forward_knob=pathlib.Path('/proc/sys/net/ipv4/ip_forward')
+        rpf_dir=pathlib.Path('/run/tunnelmgr-netstate/mesh-rp-filter')
+        rpf_states=[]
+        previous_forward=None
+        if up:
+            forward_state.parent.mkdir(mode=0o700,exist_ok=True)
+            if not forward_state.exists():
+                previous_forward=forward_knob.read_text().strip()
+                forward_state.write_text(previous_forward)
+            forward_knob.write_text('1')
         try:
-            for route in routes:
-                run('route','add' if up else 'del',*route);done.append(route)
+            for dependency in profile.get('requires',[]):
+                saved_profile=json.loads(pathlib.Path('/etc/tunnelmgr/network',dependency+'.json').read_text())
+                name=iface(saved_profile['interface'])
+                knob=pathlib.Path('/proc/sys/net/ipv4/conf',name,'rp_filter')
+                state=rpf_dir/(name+'.state')
+                if up:
+                    rpf_dir.mkdir(mode=0o700,parents=True,exist_ok=True)
+                    if not state.exists():
+                        state.write_text(knob.read_text().strip())
+                        rpf_states.append((knob,state))
+                    knob.write_text('2')
+                elif state.exists():
+                    rpf_states.append((knob,state))
+                    knob.write_text(state.read_text().strip())
+                    state.unlink()
+            if up:run('address','replace',str(mesh_address)+'/32','dev','lo')
+            for prefix,hops in routes:
+                if up:
+                    run('route','replace',prefix,'proto','186','src',str(mesh_address),*hops)
+                else:
+                    result=subprocess.run(['/usr/sbin/ip','route','del',prefix,'proto','186'],capture_output=True,text=True)
+                    if result.returncode and not any(token in result.stderr.lower() for token in ('no such process','not found')):
+                        raise RuntimeError(result.stderr.strip() or 'could not remove managed mesh route')
+            if not up:
+                result=subprocess.run(['/usr/sbin/ip','address','del',str(mesh_address)+'/32','dev','lo'],capture_output=True,text=True)
+                if result.returncode and not any(token in result.stderr.lower() for token in ('cannot assign requested address','does not exist','not found')):
+                    raise RuntimeError(result.stderr.strip() or 'could not remove managed mesh address')
+            if not up and forward_state.exists():
+                forward_knob.write_text(forward_state.read_text().strip());forward_state.unlink()
+            if not up and rpf_dir.is_dir() and not any(rpf_dir.iterdir()):rpf_dir.rmdir()
         except Exception:
-            for route in reversed(done):run('route','del' if up else 'add',*route)
+            if not up:
+                for knob,state in reversed(rpf_states):
+                    try:knob.write_text(state.read_text().strip());state.unlink()
+                    except Exception:pass
+            if up:subprocess.run(['/usr/sbin/ip','address','del',str(mesh_address)+'/32','dev','lo'],capture_output=True,text=True)
+            if up:
+                for knob,state in reversed(rpf_states):
+                    try:knob.write_text(state.read_text().strip());state.unlink()
+                    except Exception:pass
+            if up and previous_forward is not None:
+                forward_knob.write_text(previous_forward);forward_state.unlink(missing_ok=True)
             raise
     else:raise ValueError('unknown kind')
 

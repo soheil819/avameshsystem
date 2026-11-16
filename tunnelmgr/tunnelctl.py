@@ -12,10 +12,11 @@ from concurrent.futures import ThreadPoolExecutor
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from topology import mesh_plan
+from mesh_routing import routed_mesh_plan, routed_mesh_inventory_plan
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="2.0.0"
+APP_VERSION="alpha.02"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 MANAGER=os.environ.get("BACKHAUL_MANAGER","backhaul-manager")
@@ -28,6 +29,8 @@ FORWARD_LOCK=threading.Lock()
 PROXY_LOCK=threading.RLock()
 NATIVE_PAIR_LOCK=threading.RLock()
 SPEEDTEST_LOCK=threading.Lock()
+ROUTED_MESH_APPLY_LOCK=threading.Lock()
+ROUTED_MESH_RECONCILE_INTERVAL=60
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
 
 def db():
@@ -925,6 +928,9 @@ def server_remote(server,payload):
     replacement="  try:x['traffic_raw']=t.tunnel_counter(x)\n  except Exception:x['traffic_raw']=None\n  x['server_id']="+repr(server['id'])+";out.append(x)"
     code=code.replace(needle,replacement,1)
     code=code.replace("out={'items':out,'services':services}","out={'items':out,'services':services,'forward_counters':t.privileged({'op':'haproxy','id':'forwards','action':'status'}).get('forwards',{}),'app_version':getattr(t,'APP_VERSION','نامشخص')}",1)
+    nl=chr(10)
+    route_ops="elif op=='mesh-keygen':"+nl+" private=subprocess.run(['/usr/bin/wg','genkey'],capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" public=subprocess.run(['/usr/bin/wg','pubkey'],input=private+'\\n',capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" out={'private_key':private,'public_key':public}"+nl+"elif op=='mesh-profile':"+nl+" request=d.get('request',{})"+nl+" profile_id=str(request.get('id',''));action=request.get('action')"+nl+" allowed=profile_id=='inventory' and action=='list' or profile_id.startswith('rmesh-') and action in ('read','status','create','update','start','stop','delete')"+nl+" if request.get('op')!='profile' or request.get('group')!='network' or not allowed:raise ValueError('invalid routed mesh profile request')"+nl+" out=t.privileged(request)"+nl+"elif op=='network-info':"+nl+" out=t.network_snapshot()"
+    code=code.replace("elif op=='network-info':"+nl+" out=t.network_snapshot()",route_ops,1)
     guarded_code="import json\ntry:\n exec(compile("+repr(code)+", '<tunnelmgr-remote>', 'exec'))\nexcept Exception as exc:\n print(json.dumps({'error':str(exc)},ensure_ascii=False))"
     remote="runuser -u tunnelmgr -- env TUNNELMGR_HOME=/var/lib/tunnelmgr /usr/bin/python3 -c "+shlex.quote(guarded_code)
     proc=subprocess.run(ssh_argv(server)+[remote],input=json.dumps(payload),capture_output=True,text=True,timeout=180)
@@ -933,6 +939,345 @@ def server_remote(server,payload):
     except json.JSONDecodeError as e:raise RuntimeError("invalid response from remote tunnel manager") from e
     if isinstance(result,dict) and result.get("error"):raise RuntimeError(result["error"])
     return result
+
+def routed_mesh_live_plan(data=None):
+    """Create a read-only routed-mesh plan from the latest server inventory."""
+    data=data or {}
+    if not isinstance(data,dict) or set(data)-{'link_pool','mesh_pool','max_paths'}:
+        raise ValueError('Unexpected routed mesh inventory option')
+    with MONITOR_LOCK:
+        statuses=[dict(item,tunnels=list(item.get('tunnels',[]))) for item in MONITOR_SERVERS]
+        local_health=dict(MONITOR_TUNNELS)
+    local={'id':'local','reachable':True,'tunnels':[]}
+    for item in rows():
+        health=local_health.get(item['id'],{})
+        local['tunnels'].append({**item,'health':health,
+            'live':{'active':health.get('reachable') is True}})
+    servers={item['id']:item for item in server_rows()}
+    # MONITOR_SERVERS is refreshed periodically, so it can briefly retain a
+    # deleted server after the authoritative server record has been removed.
+    # Drop those stale rows before using the inventory to make remote calls.
+    statuses=[item for item in statuses if item.get('id')=='local' or item.get('id') in servers]
+    statuses=[local if item.get('id')=='local' else item for item in statuses]
+    status_ids={item.get('id') for item in statuses}
+    if 'local' not in status_ids:statuses.insert(0,local)
+    if set(servers)-status_ids:
+        raise RuntimeError('Server tunnel inventory is still loading; retry shortly')
+    snapshots={'local':network_snapshot()}
+    remotes=[item for item in statuses if item.get('id')!='local']
+    with ThreadPoolExecutor(max_workers=min(8,max(1,len(remotes)))) as pool:
+        results=list(pool.map(lambda status:(status['id'],server_remote(servers[status['id']],{'op':'network-info'})),remotes))
+    snapshots.update(results)
+    # Our own deterministic `am*` WireGuard devices must not look like
+    # collisions when an already-applied mesh is previewed or reconciled.
+    # Keep every unrelated interface in the collision check.
+    mesh_profiles={}
+    profile_requests=[('local',None)] + [(sid,server) for sid,server in servers.items()]
+    def managed_mesh_interfaces(entry):
+        sid,server=entry
+        request={'op':'profile','group':'network','id':'inventory','action':'list'}
+        listed=privileged(request,timeout=30) if sid=='local' else server_remote(server,{'op':'mesh-profile','request':request})
+        if listed.get('error') or not isinstance(listed.get('items'),list):raise RuntimeError('Could not safely inspect existing routed mesh profiles.')
+        result={'interfaces':[],'networks':set(),'udp_ports':set()}
+        for profile_id in listed.get('items',[]):
+            if not profile_id.startswith('rmesh-'):continue
+            item=privileged({'op':'profile','group':'network','id':profile_id,'action':'read'},timeout=30) if sid=='local' else server_remote(server,{'op':'mesh-profile','request':{'op':'profile','group':'network','id':profile_id,'action':'read'}})
+            if item.get('error'):raise RuntimeError('Could not safely inspect an existing routed mesh profile.')
+            config=item.get('config') or {}
+            if config.get('kind')=='wireguard' and config.get('interface'):
+                result['interfaces'].append(config['interface'])
+                result['udp_ports'].add(int(config['listen_port']))
+                try:
+                    for field in ('inner_local','inner_peer'):
+                        host=ipaddress.IPv4Interface(config[field]).ip
+                        result['networks'].add(str(ipaddress.IPv4Network(f'{host}/32')))
+                    result['networks'].add(str(ipaddress.IPv4Interface(config['inner_local']).network))
+                except (KeyError,TypeError,ValueError):raise RuntimeError('An existing routed mesh WireGuard profile has an invalid address.')
+            elif config.get('kind')=='routes':
+                try:
+                    result['networks'].add(str(ipaddress.IPv4Network(str(config['mesh_ip'])+'/32')))
+                    result['networks'].update(str(ipaddress.IPv4Network(route['prefix'],strict=True)) for route in config['routes'])
+                except (KeyError,TypeError,ValueError):raise RuntimeError('An existing routed mesh route profile is invalid.')
+        return sid,result
+    with ThreadPoolExecutor(max_workers=min(8,max(1,len(profile_requests)))) as pool:
+        mesh_profiles=dict(pool.map(managed_mesh_interfaces,profile_requests))
+    for sid,owned in mesh_profiles.items():
+        if sid not in snapshots:continue
+        snapshot=snapshots[sid]
+        if isinstance(snapshot.get('interfaces'),list):
+            snapshot['interfaces']=[name for name in snapshot['interfaces'] if name not in set(owned['interfaces'])]
+        if isinstance(snapshot.get('networks'),list):
+            snapshot['networks']=[network for network in snapshot['networks'] if network not in owned['networks']]
+        if isinstance(snapshot.get('udp_ports'),list):
+            snapshot['udp_ports']=[port for port in snapshot['udp_ports'] if port not in owned['udp_ports']]
+    return routed_mesh_inventory_plan(statuses,snapshots,
+        link_pool=data.get('link_pool','172.29.0.0/16'),
+        mesh_pool=data.get('mesh_pool','10.253.0.0/16'),
+        max_paths=data.get('max_paths',16))
+
+def _routed_mesh_profile_call(server_id,servers,request):
+    result=privileged(request,timeout=120) if server_id=='local' else server_remote(servers[server_id],{'op':'mesh-profile','request':request})
+    if isinstance(result,dict) and result.get('error'):raise RuntimeError(result['error'])
+    return result
+
+def _routed_mesh_keypair(server_id,servers):
+    if server_id=='local':
+        private=subprocess.run(['/usr/bin/wg','genkey'],capture_output=True,text=True,check=True,timeout=5).stdout.strip()
+        public=subprocess.run(['/usr/bin/wg','pubkey'],input=private+'\n',capture_output=True,text=True,check=True,timeout=5).stdout.strip()
+        return {'private_key':private,'public_key':public}
+    return server_remote(servers[server_id],{'op':'mesh-keygen'})
+
+def _routed_mesh_profile_action(server_id,servers,profile_id,action,config=None,previous=None):
+    request={'op':'profile','group':'network','id':profile_id,'action':action}
+    if config is not None:request['config']=config
+    if previous is not None:request['previous']=previous
+    return _routed_mesh_profile_call(server_id,servers,request)
+
+def routed_mesh_status():
+    """Read installed routed-mesh links and route-profile state for the panel map."""
+    servers={item['id']:item for item in server_rows()}
+    plan=routed_mesh_live_plan()
+    node_ids=[node['id'] for node in plan.get('nodes',[])]
+    if set(node_ids)!={'local',*servers}:
+        raise RuntimeError('Mesh status does not match the registered server inventory; refresh and retry.')
+    def inspect_node(server_id):
+        listed=_routed_mesh_profile_call(server_id,servers,{'op':'profile','group':'network','id':'inventory','action':'list'})
+        profile_ids=[profile_id for profile_id in listed.get('items',[]) if profile_id.startswith('rmesh-')]
+        states={}
+        for profile_id in profile_ids:
+            status=_routed_mesh_profile_call(server_id,servers,{'op':'profile','group':'network','id':profile_id,'action':'status'})
+            config=_routed_mesh_profile_call(server_id,servers,{'op':'profile','group':'network','id':profile_id,'action':'read'}).get('config')
+            states[profile_id]={'active':'ActiveState=active' in status.get('output',''),'config':config}
+        return server_id,states
+    with ThreadPoolExecutor(max_workers=min(8,max(1,len(node_ids)))) as pool:
+        profile_states=dict(pool.map(inspect_node,node_ids))
+    node_plans={node['id']:node for node in plan['nodes']}
+    expected_profile_ids={server_id:{'rmesh-routes'} for server_id in node_plans}
+    expected_link_configs={}
+    for link in plan['links']:
+        profile_id='rmesh-'+link['id']
+        for server_id,peer_id in ((link['a'],link['b']),(link['b'],link['a'])):
+            expected_profile_ids[server_id].add(profile_id)
+            underlay=link['underlay'][server_id]
+            peer_underlay=link['underlay'][peer_id]
+            expected_link_configs[(server_id,profile_id)]={
+                'kind':'wireguard','interface':link['interfaces'][server_id],
+                'outer_peer':underlay['endpoint'],'inner_local':link['locals'][server_id]+'/31',
+                'inner_peer':link['locals'][peer_id]+'/31','listen_port':underlay['listen_port'],
+                'endpoint_port':peer_underlay['listen_port'],'keepalive':25,'mtu':1300,
+                'allowed_ips':[plan['address_pools']['mesh_pool']]}
+    nodes=[]
+    for server_id,node in node_plans.items():
+        requirements=sorted({'rmesh-'+link['id'] for link in plan['links'] if server_id in (link['a'],link['b'])})
+        route_rows=[{'prefix':route['prefix'],'nexthops':[{'via':hop['via'],'interface':hop['interface']} for hop in route['nexthops']]}
+                    for route in node['routes']]
+        expected_route={'kind':'routes','mesh_ip':node['mesh_ip'],
+            'mesh_pool':plan['address_pools']['mesh_pool'],'routes':route_rows,'requires':requirements}
+        entry=profile_states.get(server_id,{}).get('rmesh-routes',{})
+        configured=entry.get('config')==expected_route
+        active=entry.get('active',False) and configured
+        nodes.append({'id':server_id,'mesh_ip':node['mesh_ip'],'active':active,'configured':configured,
+            'routes':len(node.get('routes',[])),'links':sum(server_id in (link['a'],link['b']) for link in plan['links'])})
+    links=[]
+    for link in plan['links']:
+        profile_id='rmesh-'+link['id']
+        ends={server_id:profile_states.get(server_id,{}).get(profile_id,{}) for server_id in (link['a'],link['b'])}
+        configured=all(entry.get('config') is not None and all(entry['config'].get(key)==value
+            for key,value in expected_link_configs[(server_id,profile_id)].items())
+            for server_id,entry in ends.items())
+        active=configured and all(entry.get('active',False) for entry in ends.values())
+        links.append({'id':link['id'],'a':link['a'],'b':link['b'],'active':active,
+            'configured':configured,
+            'interfaces':link['interfaces'],'locals':link['locals']})
+    stale_profiles=[{'server':server_id,'id':profile_id}
+        for server_id,profiles in profile_states.items()
+        for profile_id in profiles if profile_id not in expected_profile_ids.get(server_id,set())]
+    route_count=sum(node['routes'] for node in nodes)
+    applied=bool(plan.get('ready') and nodes and all(node['active'] and node['configured'] for node in nodes)
+        and links and all(link['active'] and link['configured'] for link in links) and not stale_profiles)
+    return {'ok':True,'applied':applied,'ready':bool(plan.get('ready')),'nodes':nodes,'links':links,
+        'node_count':len(nodes),'link_count':len(links),'active_link_count':sum(link['active'] for link in links),
+        'route_count':route_count,'address_pools':plan.get('address_pools',{}),
+        'stale_profiles':stale_profiles,'warnings':plan.get('warnings',[]),'notices':plan.get('notices',[])}
+
+def routed_mesh_apply(auto_reconcile=False):
+    """Install the WireGuard transport layer and managed multi-hop routes."""
+    if not ROUTED_MESH_APPLY_LOCK.acquire(blocking=not auto_reconcile):
+        raise RuntimeError('A routed Mesh apply is already in progress.')
+    try:
+        return _routed_mesh_apply_locked(auto_reconcile=auto_reconcile)
+    finally:
+        ROUTED_MESH_APPLY_LOCK.release()
+
+def _routed_mesh_apply_locked(auto_reconcile=False):
+    servers={item['id']:item for item in server_rows()}
+    initial_plan=routed_mesh_live_plan()
+    if not initial_plan.get('ready'):
+        raise ValueError('Mesh plan is not connected across all registered servers; resolve disconnected nodes before applying.')
+    # Remote managers need the route-profile validation/runtime shipped with
+    # this controller. Upgrade nodes one at a time so existing links can come
+    # back before the next node is touched.
+    upgraded=[]
+    if not auto_reconcile:
+        for server_id,server in servers.items():
+            install_remote(server)
+            upgraded.append(server_id)
+    plan=routed_mesh_live_plan()
+    if not plan.get('ready'):
+        raise ValueError('Mesh plan is not connected across all registered servers; resolve disconnected nodes before applying.')
+    node_ids=[node['id'] for node in plan['nodes']]
+    all_servers={'local',*servers}
+    if set(node_ids)!=all_servers:raise ValueError('The routed mesh plan changed while servers were being prepared; refresh and retry.')
+    link_profiles={}
+    configs={sid:{} for sid in all_servers}
+    profile_state={}
+    for sid in all_servers:
+        listed=_routed_mesh_profile_call(sid,servers,{'op':'profile','group':'network','id':'inventory','action':'list'})
+        ids=set(listed.get('items',[]))
+        profile_state[sid]={}
+        for profile_id in ids:
+            if profile_id.startswith('rmesh-'):
+                current=_routed_mesh_profile_call(sid,servers,{'op':'profile','group':'network','id':profile_id,'action':'read'}).get('config')
+                if current:profile_state[sid][profile_id]=current
+    for link in plan['links']:
+        profile_id='rmesh-'+link['id']
+        link_profiles[link['id']]=profile_id
+        a,b=link['a'],link['b']
+        old_a=profile_state[a].get(profile_id,{})
+        old_b=profile_state[b].get(profile_id,{})
+        reusable=(old_a.get('kind')=='wireguard' and old_b.get('kind')=='wireguard'
+                  and old_a.get('private_key') and old_a.get('peer_public_key')
+                  and old_b.get('private_key') and old_b.get('peer_public_key'))
+        if reusable:
+            # Each peer stores its own private key and the remote public key.
+            # The reciprocal public key is therefore available at the other
+            # endpoint, so reapplying an unchanged plan does not rotate keys.
+            keys={a:{'private_key':old_a['private_key'],'public_key':old_b['peer_public_key']},
+                  b:{'private_key':old_b['private_key'],'public_key':old_a['peer_public_key']}}
+        else:
+            keys={sid:_routed_mesh_keypair(sid,servers) for sid in (a,b)}
+        for sid,peer_sid in ((a,b),(b,a)):
+            underlay=link['underlay'][sid];peer_underlay=link['underlay'][peer_sid]
+            config={'kind':'wireguard','interface':link['interfaces'][sid],
+                'outer_peer':underlay['endpoint'],'inner_local':link['locals'][sid]+'/31',
+                'inner_peer':link['locals'][peer_sid]+'/31','private_key':keys[sid]['private_key'],
+                'peer_public_key':keys[peer_sid]['public_key'],'listen_port':underlay['listen_port'],
+                'endpoint_port':peer_underlay['listen_port'],'keepalive':25,'mtu':1300,
+                'allowed_ips':[plan['address_pools']['mesh_pool']]}
+            configs[sid][profile_id]=config
+    routes_by_node={node['id']:node for node in plan['nodes']}
+    route_profiles={}
+    for sid,node in routes_by_node.items():
+        route_profile='rmesh-routes';route_profiles[sid]=route_profile
+        requirements=sorted({link_profiles[link['id']] for link in plan['links'] if sid in (link['a'],link['b'])})
+        route_rows=[]
+        for route in node['routes']:
+            route_rows.append({'prefix':route['prefix'],'nexthops':[{'via':hop['via'],'interface':hop['interface']} for hop in route['nexthops']]})
+        configs[sid][route_profile]={'kind':'routes','mesh_ip':node['mesh_ip'],
+            'mesh_pool':plan['address_pools']['mesh_pool'],'routes':route_rows,'requires':requirements}
+
+    changes=[]
+    def apply_config(sid,profile_id,config,start):
+        old=profile_state[sid].get(profile_id)
+        status=_routed_mesh_profile_call(sid,servers,{'op':'profile','group':'network','id':profile_id,'action':'status'}) if old else {}
+        was_active='ActiveState=active' in status.get('output','')
+        changed=old!=config
+        if not old or changed:
+            changes.append({'server':sid,'id':profile_id,'old':old,'was_active':was_active})
+            if was_active:_routed_mesh_profile_action(sid,servers,profile_id,'stop')
+            if old:_routed_mesh_profile_action(sid,servers,profile_id,'update',config,old)
+            else:_routed_mesh_profile_action(sid,servers,profile_id,'create',config)
+            profile_state[sid][profile_id]=config
+        if start and (changed or not was_active):
+            _routed_mesh_profile_action(sid,servers,profile_id,'start')
+
+    try:
+        for sid in sorted(all_servers):
+            for profile_id,config in configs[sid].items():
+                if profile_id!='rmesh-routes':apply_config(sid,profile_id,config,False)
+        for sid in sorted(all_servers):
+            for profile_id,config in configs[sid].items():
+                if profile_id!='rmesh-routes':apply_config(sid,profile_id,config,True)
+        for sid in sorted(all_servers):apply_config(sid,route_profiles[sid],configs[sid]['rmesh-routes'],True)
+        # Route profiles now point only at the desired topology. Remove any
+        # leftover WireGuard interfaces for tunnels that disappeared later.
+        cleanup_warnings=[]
+        for sid in sorted(all_servers):
+            desired=set(configs[sid])
+            for profile_id in sorted(set(profile_state[sid])-desired):
+                try:
+                    _routed_mesh_profile_action(sid,servers,profile_id,'delete')
+                    profile_state[sid].pop(profile_id,None)
+                except Exception as error:
+                    cleanup_warnings.append({'server':sid,'profile':profile_id,'error':str(error)[-300:]})
+        return {'ok':True,'ready':True,'nodes':len(node_ids),'links':len(plan['links']),
+                'routes':sum(len(node['routes']) for node in plan['nodes']),
+                'upgraded_servers':upgraded,'warnings':plan.get('warnings',[]),
+                'cleanup_warnings':cleanup_warnings}
+    except Exception:
+        for change in reversed(changes):
+            sid=change['server'];profile_id=change['id'];old=change['old']
+            try:
+                status=_routed_mesh_profile_call(sid,servers,{'op':'profile','group':'network','id':profile_id,'action':'status'})
+                if 'ActiveState=active' in status.get('output',''):_routed_mesh_profile_action(sid,servers,profile_id,'stop')
+            except Exception:pass
+            try:
+                if old is None:_routed_mesh_profile_action(sid,servers,profile_id,'delete')
+                else:
+                    current=profile_state[sid].get(profile_id)
+                    if current!=old:_routed_mesh_profile_action(sid,servers,profile_id,'update',old,current)
+                    if change['was_active']:_routed_mesh_profile_action(sid,servers,profile_id,'start')
+            except Exception:pass
+        raise
+
+def mesh_reconcile_loop():
+    """Repair a previously deployed Mesh after stable tunnel inventory changes."""
+    candidate=None
+    stable_scans=0
+    last_apply=0.0
+    while True:
+        time.sleep(ROUTED_MESH_RECONCILE_INTERVAL)
+        try:
+            with MONITOR_LOCK:
+                monitored=list(MONITOR_SERVERS)
+            if not monitored:
+                candidate=None;stable_scans=0
+                continue
+            plan=routed_mesh_live_plan()
+            # Never rewrite Mesh while its underlay is unstable or while a
+            # temporary outage makes the desired graph incomplete.
+            if not plan.get('ready') or not plan.get('links') or not all(link.get('up') for link in plan['links']):
+                candidate=None;stable_scans=0
+                continue
+            signature=json.dumps({
+                'nodes':[{key:node.get(key) for key in ('id','mesh_ip','routes')} for node in plan['nodes']],
+                'links':[{key:link.get(key) for key in ('id','a','b','interfaces','locals','underlay')} for link in plan['links']],
+            },sort_keys=True,separators=(',',':'))
+            if signature!=candidate:
+                candidate=signature;stable_scans=1
+                continue
+            stable_scans+=1
+            if stable_scans<2 or time.monotonic()-last_apply<300:
+                continue
+            status=routed_mesh_status()
+            # Auto-reconcile only an already-created Mesh. Initial creation
+            # remains an explicit administrator action from the panel.
+            if not any(node.get('active') for node in status.get('nodes',[])):
+                continue
+            if status.get('applied'):
+                continue
+            print('routed Mesh drift detected; reconciling stable tunnel inventory',file=sys.stderr,flush=True)
+            last_apply=time.monotonic()
+            result=routed_mesh_apply(auto_reconcile=True)
+            print('routed Mesh reconciliation complete: '
+                  f"{result.get('links',0)} links across {result.get('nodes',0)} nodes",file=sys.stderr,flush=True)
+            if result.get('cleanup_warnings'):
+                print(f"routed Mesh left {len(result['cleanup_warnings'])} stale profile(s) for retry",
+                      file=sys.stderr,flush=True)
+            candidate=None;stable_scans=0
+        except Exception as error:
+            last_apply=time.monotonic()
+            print(f'routed Mesh reconciliation: {error}',file=sys.stderr,flush=True)
 
 SLAVE_SYNC_PACKAGES=("ca-certificates","curl","python3","iproute2","haproxy","wireguard-tools","openvpn","iperf3","strongswan-swanctl","charon-systemd","libstrongswan-extra-plugins","libcharon-extra-plugins","openssl","certbot","kmod","qrencode","gh","python3-cryptography","python3-snappy")
 
@@ -1166,20 +1511,42 @@ def normalize_forward(data,server_id,allow_missing_backends=False):
     shutdown_sessions=data.get("shutdown_sessions",False)
     if type(check_send_proxy) is not bool or type(shutdown_sessions) is not bool:raise ValueError("تنظیمات بررسی سلامت نامعتبر است")
     selected=data.get("backends")
-    if not isinstance(selected,list) or not 1<=len(selected)<=32:raise ValueError("یک تا ۳۲ مسیر تونلی انتخاب کن")
+    if not isinstance(selected,list) or not 1<=len(selected)<=32:raise ValueError("یک تا ۳۲ مقصد تونلی یا Mesh انتخاب کن")
     if server_id=="local":available=rows()
     else:
         server=next(s for s in server_rows() if s["id"]==server_id)
         result=server_remote(server,{"op":"list"});available=result.get("items",[])
     tunnel_map={item["id"]:item for item in available}
+    mesh_nodes=None
     backends=[]
     used=set()
     for entry in selected:
         if not isinstance(entry,dict):raise ValueError("مسیر تونلی نامعتبر است")
+        target_type=entry.get('target_type','tunnel')
+        if target_type=='mesh':
+            if mesh_nodes is None:mesh_nodes={node['id']:node for node in routed_mesh_live_plan().get('nodes',[])}
+            node_id=entry.get('node_id')
+            if not isinstance(node_id,str) or not ID.fullmatch(node_id) or node_id==server_id:raise ValueError('گره مقصد Mesh نامعتبر است')
+            node=mesh_nodes.get(node_id)
+            if not node:raise ValueError(f'گره Mesh {node_id} در نقشهٔ فعلی پیدا نشد')
+            try:address_ip=ipaddress.ip_address(entry.get('address',node['mesh_ip']))
+            except ValueError as error:raise ValueError('IP مقصد Mesh نامعتبر است') from error
+            if str(address_ip)!=node['mesh_ip']:raise ValueError('IP مقصد باید با آدرس Mesh همان سرور برابر باشد')
+            key=('mesh',node_id)
+            if key in used:raise ValueError('گره Mesh تکراری انتخاب شده است')
+            used.add(key)
+            weight=entry.get('weight',1)
+            if type(weight) is not int or not 1<=weight<=256:raise ValueError('وزن مسیر باید بین ۱ تا ۲۵۶ باشد')
+            role=entry.get('role','primary')
+            if role not in ('primary','backup'):raise ValueError('نقش مسیر باید primary یا backup باشد')
+            backends.append({'target_type':'mesh','node_id':node_id,'address':str(address_ip),'weight':weight,'role':role})
+            continue
+        if target_type!='tunnel':raise ValueError('نوع مقصد پورت‌فوروارد نامعتبر است')
         tunnel_id=entry.get("tunnel_id")
         if not isinstance(tunnel_id,str) or not ID.fullmatch(tunnel_id):raise ValueError("شناسهٔ تونل نامعتبر است")
-        if tunnel_id in used:raise ValueError("مسیر تونلی تکراری انتخاب شده است")
-        used.add(tunnel_id)
+        key=('tunnel',tunnel_id)
+        if key in used:raise ValueError("مسیر تونلی تکراری انتخاب شده است")
+        used.add(key)
         weight=entry.get("weight",1)
         if type(weight) is not int or not 1<=weight<=256:raise ValueError("وزن مسیر باید بین ۱ تا ۲۵۶ باشد")
         role=entry.get("role","primary")
@@ -1235,7 +1602,7 @@ def _remove_forward_backends_locked(server_id,tunnel_ids):
     for rule in current:
         if rule.get("server_id","local")!=server_id:continue
         backends=rule.get("backends",[])
-        remaining=[backend for backend in backends if backend.get("tunnel_id") not in tunnel_ids]
+        remaining=[backend for backend in backends if backend.get('target_type','tunnel')!='tunnel' or backend.get("tunnel_id") not in tunnel_ids]
         dropped=len(backends)-len(remaining)
         if not dropped:continue
         removed_backends+=dropped
@@ -1265,7 +1632,7 @@ def remove_tunnel_from_forward_backends(server_id,tunnel_id):
 
 def prune_missing_forward_backends_locked(server_id,available_tunnel_ids):
     available_tunnel_ids=set(available_tunnel_ids)
-    stale={backend.get("tunnel_id") for rule in forward_rows() if rule.get("server_id","local")==server_id for backend in rule.get("backends",[]) if backend.get("tunnel_id") not in available_tunnel_ids}
+    stale={backend.get("tunnel_id") for rule in forward_rows() if rule.get("server_id","local")==server_id for backend in rule.get("backends",[]) if backend.get('target_type','tunnel')=='tunnel' and backend.get("tunnel_id") not in available_tunnel_ids}
     return _remove_forward_backends_locked(server_id,stale)
 
 def set_forward_enabled(ident, server_id, enabled):
@@ -2850,7 +3217,7 @@ def server(host,port):
             operator_action=re.fullmatch(r"/api/v1/tunnels/[a-z0-9_-]+/(start|stop|restart|health|delete)",self.path)
             speedtest_action=re.fullmatch(r"/api/v1/tunnels/([a-z0-9_-]+)/speedtest",self.path)
             operator_create=self.path in ("/api/v1/tunnels/native","/api/v1/tunnels/native-pair","/api/v1/tunnels/backhaul-pair","/api/v1/tunnels/rebuild","/api/v1/tunnels/backhaul","/api/v1/tunnels/secrets","/api/v1/tunnels/wireguard-pair","/api/v1/tunnels/openvpn-pair","/api/v1/tunnels/mtu-probe") or bool(speedtest_action) or bool(re.fullmatch(r"/api/v1/servers/[a-z0-9][a-z0-9_-]{0,47}/tunnels/(native|backhaul)",self.path))
-            if role!="admin" and (self.path!="/api/v1/mesh/plan" and not (role=="operator" and (operator_action or operator_create))):
+            if role!="admin" and (self.path not in ("/api/v1/mesh/plan", "/api/v1/mesh/routed-plan", "/api/v1/mesh/routed-inventory-plan", "/api/v1/mesh/routed-status") and not (role=="operator" and (operator_action or operator_create))):
                 return self.send(403,{"error":"insufficient permissions"})
             try:
                 if speedtest_action:
@@ -2888,6 +3255,14 @@ def server(host,port):
                     req=self.body()
                     result=privileged({**req,"op":"profile"})
                     return self.send(400 if "error" in result else 200,result)
+                if self.path=="/api/v1/mesh/routed-plan":
+                    return self.send(200,routed_mesh_plan(**self.body()))
+                if self.path=="/api/v1/mesh/routed-inventory-plan":
+                    return self.send(200,routed_mesh_live_plan(self.body()))
+                if self.path=="/api/v1/mesh/routed-status":
+                    return self.send(200,routed_mesh_status())
+                if self.path=="/api/v1/mesh/routed-apply":
+                    return self.send(200,routed_mesh_apply())
                 match=re.fullmatch(r"/api/v1/mesh/(apply|status)/([a-z0-9][a-z0-9_-]{0,47})",self.path)
                 if match:
                     result=privileged({"op":"mesh-"+match[1],"id":match[2]})
@@ -2948,6 +3323,7 @@ def server(host,port):
     threading.Thread(target=geoip_monitor_loop,name="geoip-monitor",daemon=True).start()
     threading.Thread(target=monitor_loop,name="tunnel-health-monitor",daemon=True).start()
     threading.Thread(target=resource_monitor_loop,name="resource-monitor",daemon=True).start()
+    threading.Thread(target=mesh_reconcile_loop,name="mesh-auto-reconcile",daemon=True).start()
     ThreadingHTTPServer((host,port),H).serve_forever()
 
 def main():
@@ -2955,6 +3331,7 @@ def main():
     s.add_parser("init");s.add_parser("list");a=s.add_parser("api");a.add_argument("--host",default="127.0.0.1");a.add_argument("--port",type=int,default=8765)
     b=s.add_parser("backhaul");b.add_argument("args",nargs=argparse.REMAINDER)
     m=s.add_parser("mesh");ms=m.add_subparsers(dest="mesh_cmd",required=True);mp=ms.add_parser("plan");mp.add_argument("--nodes",required=True);mp.add_argument("--pool",default="10.240.0.0/16");mp.add_argument("--topology",choices=("full","hub"),default="full");mp.add_argument("--hub");mp.add_argument("--direction",choices=("direct","reverse"),default="direct");mp.add_argument("--public-nodes");mp.add_argument("--endpoints",help="comma-separated node=host entries")
+    rp=ms.add_parser("routed-plan",help="preview routes for a multi-hop routed mesh JSON document");rp.add_argument("--input",required=True,help="JSON file with nodes and links")
     u=s.add_parser("account");u.add_argument("action",choices=("create","edit","revoke","list","password","mfa-reset"));u.add_argument("name",nargs="?");u.add_argument("--role",choices=("viewer","operator","admin"));u.add_argument("--set-password",action="store_true",help="prompt for a new password (edit only)");u.add_argument("--password",help=argparse.SUPPRESS);u.add_argument("--password-stdin",action="store_true",help=argparse.SUPPRESS)
     n=p.parse_args()
     try:
@@ -2963,14 +3340,18 @@ def main():
         elif n.cmd=="list":print(json.dumps(rows(),separators=(",",":")))
         elif n.cmd=="api":server(n.host,n.port)
         elif n.cmd=="mesh":
-            public=n.public_nodes.split(",") if n.public_nodes else None
-            endpoints={}
-            if n.endpoints:
-                for pair in n.endpoints.split(","):
-                    node,sep,host=pair.partition("=")
-                    if not sep or not node or not host:raise ValueError("endpoints use node=host,node=host")
-                    endpoints[node.strip()]=host.strip()
-            print(json.dumps(mesh_plan(n.nodes.split(","),n.pool,n.topology,n.hub,n.direction,public,endpoints or None),indent=2))
+            if n.mesh_cmd=="routed-plan":
+                payload=json.loads(pathlib.Path(n.input).read_text())
+                print(json.dumps(routed_mesh_plan(**payload),indent=2))
+            else:
+                public=n.public_nodes.split(",") if n.public_nodes else None
+                endpoints={}
+                if n.endpoints:
+                    for pair in n.endpoints.split(","):
+                        node,sep,host=pair.partition("=")
+                        if not sep or not node or not host:raise ValueError("endpoints use node=host,node=host")
+                        endpoints[node.strip()]=host.strip()
+                print(json.dumps(mesh_plan(n.nodes.split(","),n.pool,n.topology,n.hub,n.direction,public,endpoints or None),indent=2))
         elif n.cmd=="backhaul":
             if n.args[:1]==["create"]:
                 q=argparse.ArgumentParser(add_help=False);q.add_argument("id");q.add_argument("--mode",choices=("server","client"),required=True);ns,rest=q.parse_known_args(n.args[1:]);create_instance({"id":ns.id,"mode":ns.mode,**{}} if not rest else create_from_cli(ns,rest))

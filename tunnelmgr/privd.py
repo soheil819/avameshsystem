@@ -291,31 +291,46 @@ def haproxy_apply(req):
         for idx,backend in enumerate(backends,1):
             if not isinstance(backend,dict):raise ValueError('invalid backend entry')
             if backend.get('role','primary') not in ('primary','backup'):raise ValueError('invalid backend role')
-            tunnel=backend.get('tunnel_id','')
-            if not isinstance(tunnel,str) or not ID.fullmatch(tunnel):raise ValueError('invalid tunnel id in backend')
-            if tunnel in used_tunnels:raise ValueError('duplicate tunnel path')
-            used_tunnels.add(tunnel)
             try:address=ipaddress.ip_address(backend.get('address',''))
             except ValueError as e:raise ValueError('backend address must be an IP address') from e
-            with sqlite3.connect('/var/lib/tunnelmgr/state.sqlite3') as database:
-                row=database.execute('SELECT metadata FROM tunnels WHERE id=?',(tunnel,)).fetchone()
-            if not row:raise ValueError('backend tunnel does not exist on this server')
-            metadata=json.loads(row[0]);peer=metadata.get('tun_remote','')
-            ipx=metadata.get('carrier')=='tun' and metadata.get('encapsulation')=='ipx'
-            if metadata.get('transport')=='erspan':raise ValueError('backend address does not match an eligible tunnel peer')
-            if ipx:
-                interface=metadata.get('tun_name','')
-                if not isinstance(interface,str) or not NAME.fullmatch(interface):raise ValueError('IPX tunnel interface is invalid')
+            target_type=backend.get('target_type','tunnel')
+            if target_type=='mesh':
+                node=backend.get('node_id','')
+                if not isinstance(node,str) or not ID.fullmatch(node):raise ValueError('invalid Mesh node id in backend')
+                identity='mesh_'+node
+                if not address.is_private:raise ValueError('Mesh backend address must be private')
                 ipbin=shutil.which('ip') or '/usr/sbin/ip';family='-6' if address.version==6 else '-4'
                 route=subprocess.run([ipbin,family,'-json','route','get',str(address)],capture_output=True,text=True,timeout=8)
-                if route.returncode:raise ValueError('IPX backend address has no route through its TUN interface')
+                if route.returncode:raise ValueError('Mesh backend has no installed route from this listener server')
                 try:routes=json.loads(route.stdout or '[]')
-                except ValueError as e:raise ValueError('could not verify IPX backend route') from e
-                if not routes or routes[0].get('dev')!=interface:raise ValueError('IPX backend address must be reachable through tunnel interface '+interface)
-            elif not peer or str(ipaddress.ip_interface(peer).ip)!=str(address):raise ValueError('backend address does not match an eligible tunnel peer')
+                except ValueError as e:raise ValueError('could not verify Mesh backend route') from e
+                if not routes or not re.fullmatch(r'am[0-9a-f]{6}',routes[0].get('dev','')):raise ValueError('Mesh backend address must route through an active Mesh WireGuard interface')
+            elif target_type=='tunnel':
+                tunnel=backend.get('tunnel_id','')
+                if not isinstance(tunnel,str) or not ID.fullmatch(tunnel):raise ValueError('invalid tunnel id in backend')
+                identity=tunnel
+                with sqlite3.connect('/var/lib/tunnelmgr/state.sqlite3') as database:
+                    row=database.execute('SELECT metadata FROM tunnels WHERE id=?',(tunnel,)).fetchone()
+                if not row:raise ValueError('backend tunnel does not exist on this server')
+                metadata=json.loads(row[0]);peer=metadata.get('tun_remote','')
+                ipx=metadata.get('carrier')=='tun' and metadata.get('encapsulation')=='ipx'
+                if metadata.get('transport')=='erspan':raise ValueError('backend address does not match an eligible tunnel peer')
+                if ipx:
+                    interface=metadata.get('tun_name','')
+                    if not isinstance(interface,str) or not NAME.fullmatch(interface):raise ValueError('IPX tunnel interface is invalid')
+                    family='-6' if address.version==6 else '-4'
+                    route=subprocess.run([ipbin,family,'-json','route','get',str(address)],capture_output=True,text=True,timeout=8)
+                    if route.returncode:raise ValueError('IPX backend address has no route through its TUN interface')
+                    try:routes=json.loads(route.stdout or '[]')
+                    except ValueError as e:raise ValueError('could not verify IPX backend route') from e
+                    if not routes or routes[0].get('dev')!=interface:raise ValueError('IPX backend address must be reachable through tunnel interface '+interface)
+                elif not peer or str(ipaddress.ip_interface(peer).ip)!=str(address):raise ValueError('backend address does not match an eligible tunnel peer')
+            else:raise ValueError('invalid backend target type')
+            if identity in used_tunnels:raise ValueError('duplicate backend path')
+            used_tunnels.add(identity)
             weight=backend.get('weight',1)
             if type(weight) is not int or not 1<=weight<=256:raise ValueError('backend weight must be 1..256')
-            name=f'path{idx}_{tunnel}'
+            name=f'path{idx}_{identity}'
             if name in path_names:raise ValueError('duplicate tunnel path')
             path_names.add(name)
             target=f'[{address}]:{backend_port}' if address.version==6 else f'{address}:{backend_port}'

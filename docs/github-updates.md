@@ -1,7 +1,7 @@
 # GitHub updates
 
 The installer enables a timer that checks the `main` branch of
-`soheil819/avaTUN` every six hours. It compares the GitHub `APP_VERSION` with
+`soheil819/avameshsystem` every six hours. It compares the GitHub `APP_VERSION` with
 the installed version and stores the result in `/var/lib/tunnelmgr/github-update.json`.
 
 Admins can check immediately and install an available version from **Settings →
@@ -24,5 +24,8 @@ and attaches the archive to that release. The updater requires GitHub CLI 2.102.
 or newer and `python3-snappy`; the installer installs both from signed package
 repositories.
 
-Increase `APP_VERSION` for each published change on the tracked branch. Updates
-are offered only when the GitHub version is newer than the installed version.
+Set `APP_VERSION` to the next Greek phase code, such as `alpha.02`, for each
+published change on the tracked branch. The updater orders `alpha`, `beta`, then
+the remaining Greek phase names; legacy numeric versions remain readable during
+the transition. Updates are offered only when the GitHub version is newer than
+the installed version.

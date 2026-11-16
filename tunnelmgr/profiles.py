@@ -30,6 +30,38 @@ def ensure_kernel_modules(cfg):
             detail=result.stderr.strip() or result.stdout.strip() or 'module is unavailable for the running kernel'
             raise RuntimeError(f'Cannot load kernel module {module} required by {kind}: {detail}')
 
+def routed_mesh_firewall(cfg, profile_id, enable):
+    ufw='/usr/sbin/ufw'
+    if not Path(ufw).is_file():return
+    status=subprocess.run([ufw,'status'],capture_output=True,text=True,timeout=10)
+    if status.returncode or not status.stdout.startswith('Status: active'):return
+    rules=[]
+    if cfg.get('kind')=='wireguard' and profile_id.startswith('rmesh-'):
+        peer=ipaddress.IPv4Address(cfg['outer_peer']);port=int(cfg['listen_port'])
+        rules.append((['allow','in','proto','udp','from',str(peer),'to','any','port',str(port)],False))
+    elif cfg.get('kind')=='routes' and profile_id=='rmesh-routes':
+        mesh_pool=str(ipaddress.IPv4Network(cfg['mesh_pool'],strict=True))
+        interfaces=[]
+        for dependency in cfg.get('requires',[]):
+            saved=Path('/etc/tunnelmgr/network')/(dependency+'.json')
+            if saved.is_file():
+                interface=json.loads(saved.read_text()).get('interface')
+                if interface and interface not in interfaces:interfaces.append(iface(interface))
+        for incoming in interfaces:
+            rules.append((['allow','in','on',incoming,'from',mesh_pool],False))
+            for outgoing in interfaces:
+                if incoming!=outgoing:rules.append((['route','allow','in','on',incoming,'out','on',outgoing,'from',mesh_pool,'to',mesh_pool],True))
+    applied=[]
+    for command,_is_route in rules:
+        full=[ufw] if enable else [ufw,'--force','delete']
+        full+=command+['comment','tunnelmgr-rmesh']
+        result=subprocess.run(full,capture_output=True,text=True,timeout=15)
+        if result.returncode and enable:
+            for prior in reversed(applied):
+                subprocess.run([ufw,'--force','delete',*prior,'comment','tunnelmgr-rmesh'],capture_output=True,text=True,timeout=15)
+            raise RuntimeError((result.stderr or result.stdout).strip() or 'Could not add routed mesh firewall rule')
+        if enable:applied.append(command)
+
 
 def validate(group, cfg):
     if group == 'mesh':
@@ -41,6 +73,39 @@ def validate(group, cfg):
             raise ValueError('Every node needs a reachable SSH endpoint')
         return
     kind=cfg.get('kind')
+    if kind=='routes':
+        if set(cfg)-{'kind','mesh_ip','mesh_pool','routes','requires'}:raise ValueError('Unexpected routed mesh property')
+        try:
+            mesh_ip=ipaddress.IPv4Address(cfg.get('mesh_ip'))
+            mesh_pool=ipaddress.IPv4Network(cfg.get('mesh_pool'),strict=True)
+        except (ipaddress.AddressValueError,ipaddress.NetmaskValueError,TypeError) as exc:
+            raise ValueError('invalid routed mesh address pool') from exc
+        private(ipaddress.IPv4Network(f'{mesh_ip}/32'))
+        private(mesh_pool)
+        if mesh_ip not in mesh_pool:raise ValueError('mesh IP must be inside mesh_pool')
+        rows=cfg.get('routes')
+        if not isinstance(rows,list) or len(rows)>4096:raise ValueError('routes must be a list of at most 4096 entries')
+        seen=set()
+        for row in rows:
+            if not isinstance(row,dict) or set(row)-{'prefix','nexthops'}:raise ValueError('invalid route row')
+            try:prefix=ipaddress.IPv4Network(row.get('prefix'),strict=True)
+            except (ipaddress.AddressValueError,ipaddress.NetmaskValueError,TypeError) as exc:raise ValueError('invalid route prefix') from exc
+            private(prefix)
+            if prefix in seen:raise ValueError('route prefixes must be unique')
+            seen.add(prefix)
+            hops=row.get('nexthops')
+            if not isinstance(hops,list) or not 1<=len(hops)<=16:raise ValueError('each route needs 1..16 next hops')
+            for hop in hops:
+                if not isinstance(hop,dict) or set(hop)-{'via','interface'}:raise ValueError('invalid route next hop')
+                try:gateway=ipaddress.IPv4Address(hop.get('via'))
+                except (ipaddress.AddressValueError,TypeError) as exc:raise ValueError('invalid route next-hop address') from exc
+                private(ipaddress.IPv4Network(f'{gateway}/32'))
+                iface(hop.get('interface'))
+        requires=cfg.get('requires',[])
+        if not isinstance(requires,list) or len(requires)>512 or any(not isinstance(x,str) or not re.fullmatch(r'rmesh-[a-z0-9][a-z0-9_-]{0,42}',x) for x in requires):
+            raise ValueError('requires must list managed routed-mesh WireGuard profile IDs')
+        if len(requires)!=len(set(requires)):raise ValueError('required profiles must be unique')
+        return
     if kind not in ('gre','gretap','geneve','vxlan','ipip','sit-6to4','sit-isatap','erspan','gre-fou','ipip-fou','sit-fou','l2tpv3','ipsec-ikev2','ipsec-esp-udp','esp','wireguard','openvpn','openconnect'):
         raise ValueError('Unsupported tunnel type')
     iface(cfg['interface'])
@@ -80,6 +145,12 @@ def validate(group, cfg):
             if len(key)!=32:raise ValueError('WireGuard keys must be base64-encoded 32-byte values')
         local=ipaddress.ip_interface(cfg['inner_local']);peer=ipaddress.ip_interface(cfg['inner_peer'])
         if local.version!=peer.version or local.ip==peer.ip:raise ValueError('WireGuard peer addresses must be distinct and use the same IP version')
+        allowed_ips=cfg.get('allowed_ips',[])
+        if not isinstance(allowed_ips,list) or len(allowed_ips)>64:raise ValueError('WireGuard allowed_ips must be a list of at most 64 networks')
+        for value in allowed_ips:
+            network=ipaddress.ip_network(value,strict=True)
+            if network.version!=peer.version:raise ValueError('WireGuard allowed IP networks must match the peer IP version')
+            private(network)
         if not 1<=int(cfg.get('listen_port',0))<=65535 or not 1<=int(cfg.get('endpoint_port',0))<=65535:raise ValueError('WireGuard UDP ports must be 1..65535')
         ipaddress.ip_address(cfg['outer_peer'])
         if cfg.get('preshared_key'):
@@ -151,16 +222,16 @@ def manage(req, ident):
     path = directory / (ident+'.json')
     action = req['action']
     if action == 'list':
-        return {'items': sorted(p.stem for p in directory.glob('*.json') if group=='mesh' or json.loads(p.read_text()).get('kind') in ('gre','ipip','gretap','geneve','vxlan','sit-6to4','sit-isatap','erspan','gre-fou','ipip-fou','sit-fou','l2tpv3','ipsec-ikev2','ipsec-esp-udp','esp','wireguard','openvpn','openconnect'))}
+        return {'items': sorted(p.stem for p in directory.glob('*.json') if group=='mesh' or json.loads(p.read_text()).get('kind') in ('gre','ipip','gretap','geneve','vxlan','sit-6to4','sit-isatap','erspan','gre-fou','ipip-fou','sit-fou','l2tpv3','ipsec-ikev2','ipsec-esp-udp','esp','wireguard','openvpn','openconnect','routes'))}
     old = json.loads(path.read_text()) if path.exists() else None
-    if old and group=='network' and old.get('kind') not in ('gre','ipip','gretap','geneve','vxlan','sit-6to4','sit-isatap','erspan','gre-fou','ipip-fou','sit-fou','l2tpv3','ipsec-ikev2','ipsec-esp-udp','esp','wireguard','openvpn','openconnect'):
+    if old and group=='network' and old.get('kind') not in ('gre','ipip','gretap','geneve','vxlan','sit-6to4','sit-isatap','erspan','gre-fou','ipip-fou','sit-fou','l2tpv3','ipsec-ikev2','ipsec-esp-udp','esp','wireguard','openvpn','openconnect','routes'):
         raise ValueError('Reserved network profile')
     if action=='read' and old is not None:
         return {'config':old}
     unit = f'tunnelmgr-{group}@{ident}.service'
     if action=='validate' and group=='network':
         cfg=req['config'];validate(group,cfg)
-        if cfg.get('kind') not in ('ipsec-ikev2','ipsec-esp-udp','esp','sit-6to4','sit-isatap'):
+        if cfg.get('kind') not in ('routes','ipsec-ikev2','ipsec-esp-udp','esp','sit-6to4','sit-isatap'):
             device=Path('/sys/class/net')/cfg['interface']
             if device.exists():
                 if not old or old.get('interface')!=cfg['interface']:raise ValueError('The requested tunnel interface is already in use')
@@ -178,12 +249,26 @@ def manage(req, ident):
                 json.dump(cfg,f); f.flush(); os.fsync(f.fileno()); os.replace(f.name,path)
             finally:
                 Path(f.name).unlink(missing_ok=True)
+        dropdir=Path('/etc/systemd/system')/(unit+'.d')
+        if group=='network' and cfg.get('kind')=='routes' and cfg.get('requires'):
+            dropdir.mkdir(mode=0o755,parents=True,exist_ok=True)
+            dependencies=' '.join('tunnelmgr-network@'+name+'.service' for name in cfg['requires'])
+            content='[Unit]\nRequires='+dependencies+'\nAfter='+dependencies+'\n'
+            with tempfile.NamedTemporaryFile('w',dir=dropdir,delete=False) as f:
+                try:f.write(content);f.flush();os.fsync(f.fileno());os.replace(f.name,dropdir/'mesh.conf')
+                finally:Path(f.name).unlink(missing_ok=True)
+        else:
+            (dropdir/'mesh.conf').unlink(missing_ok=True)
+            if dropdir.is_dir() and not any(dropdir.iterdir()):dropdir.rmdir()
+        subprocess.run(['systemctl','daemon-reload'],check=True,capture_output=True,text=True,timeout=15)
         return {'ok':True}
     if old and group=='network' and action in ('start','stop','restart','status'):
         if action in ('start','restart'):ensure_kernel_modules(old)
         if action=='start':
+            routed_mesh_firewall(old,ident,True)
             enabled=subprocess.run(['systemctl','enable',unit],capture_output=True,text=True,timeout=15)
             if enabled.returncode:
+                routed_mesh_firewall(old,ident,False)
                 raise ValueError(enabled.stderr.strip() or enabled.stdout.strip() or 'systemd could not enable the tunnel service')
             result=subprocess.run(['systemctl','start','--no-block',unit],capture_output=True,text=True,timeout=10)
         else:
@@ -192,6 +277,8 @@ def manage(req, ident):
         if result.returncode:
             if action=='start':
                 try:apply(old,False,ident)
+                except Exception:pass
+                try:routed_mesh_firewall(old,ident,False)
                 except Exception:pass
                 status=subprocess.run(['systemctl','show',unit,'-p','Result','-p','ExecMainCode','-p','ExecMainStatus','-p','ActiveState'],capture_output=True,text=True,timeout=8)
                 journal=subprocess.run(['journalctl','-u',unit,'-n','18','-o','cat','--no-pager'],capture_output=True,text=True,timeout=8)
@@ -210,6 +297,8 @@ def manage(req, ident):
                 if values.get('ActiveState')=='failed':
                     try:apply(old,False,ident)
                     except Exception:pass
+                    try:routed_mesh_firewall(old,ident,False)
+                    except Exception:pass
                     journal=subprocess.run(['journalctl','-u',unit,'-n','18','-o','cat','--no-pager'],capture_output=True,text=True,timeout=8)
                     message=journal.stdout.strip() or values.get('Result','systemd could not start the tunnel service')
                     raise ValueError(message[-5000:])
@@ -219,12 +308,14 @@ def manage(req, ident):
             # and let status polling report its eventual state instead of
             # rolling back a valid tunnel on a short client-side timeout.
             return {'ok':True,'output':'Tunnel service start was accepted and is still activating.'}
+        if action=='stop':routed_mesh_firewall(old,ident,False)
         return {'ok':True,'output':result.stdout.strip()}
-    if old and group=='network' and action=='delete' and old.get('kind') in ('gre','ipip','gretap','geneve','vxlan','sit-6to4','sit-isatap','erspan','gre-fou','ipip-fou','sit-fou','l2tpv3','ipsec-ikev2','ipsec-esp-udp','esp','wireguard','openvpn','openconnect'):
-        if old.get('kind') not in ('ipsec-ikev2','ipsec-esp-udp','esp','sit-6to4','sit-isatap'):
+    if old and group=='network' and action=='delete' and old.get('kind') in ('gre','ipip','gretap','geneve','vxlan','sit-6to4','sit-isatap','erspan','gre-fou','ipip-fou','sit-fou','l2tpv3','ipsec-ikev2','ipsec-esp-udp','esp','wireguard','openvpn','openconnect','routes'):
+        if old.get('kind') not in ('routes','ipsec-ikev2','ipsec-esp-udp','esp','sit-6to4','sit-isatap'):
             verify_tunnel_link(old['interface'],old['kind'])
         stopped=subprocess.run(['systemctl','disable','--now',unit],capture_output=True,text=True,timeout=45)
         if stopped.returncode:raise RuntimeError(stopped.stderr.strip() or 'Could not stop and disable '+unit)
+        routed_mesh_firewall(old,ident,False)
         # ExecStop is skipped for inactive/failed oneshot units. Explicit cleanup
         # must run while the old JSON still exists, even if systemd did nothing.
         apply(old,False,ident)
@@ -237,5 +328,8 @@ def manage(req, ident):
         path.unlink()
         subprocess.run(['systemctl','reset-failed',unit],capture_output=True,text=True,timeout=10)
         subprocess.run(['systemctl','daemon-reload'],check=True,capture_output=True,text=True,timeout=10)
+        dropdir=Path('/etc/systemd/system')/(unit+'.d')
+        (dropdir/'mesh.conf').unlink(missing_ok=True)
+        if dropdir.is_dir() and not any(dropdir.iterdir()):dropdir.rmdir()
         return {'ok':True}
     raise ValueError('Unknown profile or action')

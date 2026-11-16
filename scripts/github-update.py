@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 
 OWNER = 'soheil819'
-REPOSITORY = 'avaTUN'
+REPOSITORY = 'avameshsystem'
 REF = 'main'
 API = f'https://api.github.com/repos/{OWNER}/{REPOSITORY}'
 RAW = f'https://raw.githubusercontent.com/{OWNER}/{REPOSITORY}'
@@ -25,16 +25,22 @@ STATUS = pathlib.Path('/var/lib/tunnelmgr/github-update.json')
 ATTESTATION_CACHE = pathlib.Path('/var/lib/tunnelmgr/attestations')
 INSTALLED_APP = pathlib.Path('/opt/tunnelmgr/tunnelmgr/tunnelctl.py')
 USER_AGENT = 'avaTUN-update-checker'
-VERSION_RE = re.compile(r'^APP_VERSION\s*=\s*[\'\"](\d+(?:\.\d+){2,3})[\'\"]', re.M)
+VERSION_PHASES = ('alpha','beta','gamma','delta','epsilon','zeta','eta','theta','iota','kappa',
+                  'lambda','mu','nu','xi','omicron','pi','rho','sigma','tau','upsilon','phi','chi','psi','omega')
+VERSION_PATTERN = r'(?:\d+(?:\.\d+){2,3}|(?:'+'|'.join(VERSION_PHASES)+r')\.\d{2})'
+VERSION_RE = re.compile(r'^APP_VERSION\s*=\s*[\'\"]('+VERSION_PATTERN+r')[\'\"]', re.M)
 SIGNER_WORKFLOW = f'{OWNER}/{REPOSITORY}/.github/workflows/release-assets.yml'
 MIN_GH_VERSION = (2, 102, 0)
 
 
 def version_tuple(value):
-    match = re.fullmatch(r'(\d+(?:\.\d+){2,3})', str(value))
-    if not match:
-        raise ValueError('Invalid avaTUN version string.')
-    return tuple(int(part) for part in match.group(1).split('.'))
+    value=str(value)
+    match=re.fullmatch(r'([a-z]+)\.(\d{2})',value)
+    if match and match.group(1) in VERSION_PHASES:
+        return (1,VERSION_PHASES.index(match.group(1)),int(match.group(2)))
+    legacy=re.fullmatch(r'(\d+(?:\.\d+){2,3})',value)
+    if legacy:return (0,*map(int,legacy.group(1).split('.')))
+    raise ValueError('Invalid avaTUN version string.')
 
 
 def request(url, accept='application/vnd.github+json', timeout=20):

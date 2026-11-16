@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPOSITORY=soheil819/avaTUN
-SIGNER_WORKFLOW=soheil819/avaTUN/.github/workflows/release-assets.yml
+REPOSITORY=soheil819/avameshsystem
+SIGNER_WORKFLOW=soheil819/avameshsystem/.github/workflows/release-assets.yml
 MIN_GH_VERSION=2.102.0
 
 if [[ "$(id -u)" -ne 0 ]]; then
-    echo 'Run as root, for example: curl -fsSL https://raw.githubusercontent.com/soheil819/avaTUN/main/install.sh | sudo bash' >&2
+    echo 'Run as root, for example: curl -fsSL https://raw.githubusercontent.com/soheil819/avameshsystem/main/install.sh | sudo bash' >&2
     exit 1
 fi
 
@@ -73,16 +73,24 @@ headers={'Accept':'application/vnd.github+json','User-Agent':'avaTUN-installer',
 def get(url,api_request=False):
     request=urllib.request.Request(url,headers=headers if api_request else {'User-Agent':'avaTUN-installer'})
     with urllib.request.urlopen(request,timeout=180) as response:return response.read()
-release=json.loads(get(api+'/releases/latest',True))
-tag=release.get('tag_name','')
 import re
-if release.get('draft') or release.get('prerelease') or not re.fullmatch(r'\d+\.\d+\.\d+',tag):
-    raise SystemExit('No published stable avaTUN release was found.')
+phases=('alpha','beta','gamma','delta','epsilon','zeta','eta','theta','iota','kappa','lambda','mu','nu','xi','omicron','pi','rho','sigma','tau','upsilon','phi','chi','psi','omega')
+def version_key(tag):
+    phase=re.fullmatch(r'([a-z]+)\.(\d{2})',tag)
+    if phase and phase.group(1) in phases:return (1,phases.index(phase.group(1)),int(phase.group(2)))
+    stable=re.fullmatch(r'(\d+(?:\.\d+){2,3})',tag)
+    if stable:return (0,*map(int,stable.group(1).split('.')))
+    return None
+releases=json.loads(get(api+'/releases?per_page=100',True))
+candidates=[item for item in releases if not item.get('draft') and version_key(item.get('tag_name','')) is not None]
+if not candidates:raise SystemExit('No published avaTUN release was found.')
+release=max(candidates,key=lambda item:version_key(item['tag_name']))
+tag=release.get('tag_name','')
 name='avaTUN-'+tag+'.tar.gz'
 assets={x.get('name'):x.get('browser_download_url') for x in release.get('assets',[])}
 url=assets.get(name,'')
 if urllib.parse.urlsplit(url).scheme!='https' or urllib.parse.urlsplit(url).hostname!='github.com':
-    raise SystemExit('Stable release archive is missing or has an unexpected download URL.')
+    raise SystemExit('Release archive is missing or has an unexpected download URL.')
 data=get(url)
 open(archive,'wb').write(data)
 digest=hashlib.sha256(data).hexdigest()
