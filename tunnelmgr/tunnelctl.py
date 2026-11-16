@@ -934,7 +934,7 @@ def server_remote(server,payload):
     if isinstance(result,dict) and result.get("error"):raise RuntimeError(result["error"])
     return result
 
-SLAVE_SYNC_PACKAGES=("ca-certificates","curl","python3","iproute2","haproxy","wireguard-tools","openvpn","ocserv","openconnect","iperf3","strongswan-swanctl","charon-systemd","libstrongswan-extra-plugins","libcharon-extra-plugins","openssl","certbot","kmod","qrencode","gh","python3-cryptography","python3-snappy")
+SLAVE_SYNC_PACKAGES=("ca-certificates","curl","python3","iproute2","haproxy","wireguard-tools","openvpn","iperf3","strongswan-swanctl","charon-systemd","libstrongswan-extra-plugins","libcharon-extra-plugins","openssl","certbot","kmod","qrencode","gh","python3-cryptography","python3-snappy")
 
 def slave_package_lock():
     lock={}
