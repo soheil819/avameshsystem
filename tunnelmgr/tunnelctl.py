@@ -7,7 +7,7 @@ import argparse, getpass, ipaddress, json, os, pathlib, re, secrets, shlex, shut
 import unicodedata
 import tarfile, tempfile
 import platform
-import ssl, socket, urllib.request, urllib.parse, signal
+import ssl, socket, urllib.request, urllib.parse, urllib.error, signal
 from concurrent.futures import ThreadPoolExecutor
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,9 +16,13 @@ from mesh_routing import routed_mesh_plan, routed_mesh_inventory_plan
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="alpha.03"
+APP_VERSION="alpha.04"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
+GITHUB_DASHBOARD_OWNER="soheil819"
+GITHUB_DASHBOARD_REPOSITORY="avameshsystem"
+GITHUB_DASHBOARD_CACHE={'expires':0,'value':None}
+GITHUB_DASHBOARD_LOCK=threading.Lock()
 MANAGER=os.environ.get("BACKHAUL_MANAGER","backhaul-manager")
 ID=re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
 SESSIONS={}
@@ -179,6 +183,68 @@ def _mfa_open(secret):
     if not secret:return ''
     try:return _mfa_fernet().decrypt(secret.encode()).decode()
     except Exception as e:raise ValueError(f'TOTP secret cannot be decrypted; preserve {BASE}/mfa.key') from e
+
+def github_dashboard_token():
+    path=BASE/'github-dashboard-token.enc'
+    try:return _mfa_open(path.read_text().strip()) if path.is_file() else ''
+    except OSError:return ''
+
+def github_dashboard_request(path,token):
+    url='https://api.github.com'+path
+    request=urllib.request.Request(url,headers={'Accept':'application/vnd.github+json','Authorization':'Bearer '+token,'X-GitHub-Api-Version':'2022-11-28','User-Agent':'avaTUN-panel'})
+    with urllib.request.urlopen(request,timeout=12) as response:return json.loads(response.read())
+
+def github_dashboard_status(force=False):
+    token=github_dashboard_token()
+    if not token:return {'configured':False,'repository':f'{GITHUB_DASHBOARD_OWNER}/{GITHUB_DASHBOARD_REPOSITORY}','repository_url':f'https://github.com/{GITHUB_DASHBOARD_OWNER}/{GITHUB_DASHBOARD_REPOSITORY}','stars':None,'goals':[],'goal_count':0,'error':None}
+    with GITHUB_DASHBOARD_LOCK:
+        if not force and GITHUB_DASHBOARD_CACHE['value'] and GITHUB_DASHBOARD_CACHE['expires']>time.time():return dict(GITHUB_DASHBOARD_CACHE['value'])
+        repo=f'{GITHUB_DASHBOARD_OWNER}/{GITHUB_DASHBOARD_REPOSITORY}'
+        try:
+            metadata=github_dashboard_request('/repos/'+repo,token)
+            milestones=github_dashboard_request('/repos/'+repo+'/milestones?state=open&per_page=100',token)
+            if not isinstance(milestones,list):raise ValueError('GitHub milestones response was invalid')
+            goals=[{'title':str(item.get('title') or '')[:160],'description':str(item.get('description') or '')[:400],'open_issues':int(item.get('open_issues') or 0),'closed_issues':int(item.get('closed_issues') or 0),'due_on':item.get('due_on'),'url':item.get('html_url') or f'https://github.com/{repo}/milestones'} for item in milestones[:25] if isinstance(item,dict)]
+            result={'configured':True,'repository':repo,'repository_url':metadata.get('html_url') or f'https://github.com/{repo}','stars':int(metadata.get('stargazers_count') or 0),'goals':goals,'goal_count':len(milestones),'error':None}
+        except urllib.error.HTTPError as error:
+            reason='GitHub توکن را نپذیرفت؛ دسترسی Metadata و Issues روی مخزن را بررسی کن.' if error.code in (401,403,404) else f'GitHub پاسخ HTTP {error.code} داد.'
+            result={'configured':True,'repository':repo,'repository_url':f'https://github.com/{repo}','stars':None,'goals':[],'goal_count':0,'error':reason}
+        except (OSError,ValueError,TypeError,json.JSONDecodeError) as error:
+            result={'configured':True,'repository':repo,'repository_url':f'https://github.com/{repo}','stars':None,'goals':[],'goal_count':0,'error':str(error)[:200]}
+        GITHUB_DASHBOARD_CACHE.update({'expires':time.time()+300,'value':result})
+        return dict(result)
+
+def save_github_dashboard_token(token):
+    token=str(token or '').strip();path=BASE/'github-dashboard-token.enc'
+    if not token:
+        try:path.unlink()
+        except FileNotFoundError:pass
+        GITHUB_DASHBOARD_CACHE.update({'expires':0,'value':None})
+        return {'configured':False,'repository':f'{GITHUB_DASHBOARD_OWNER}/{GITHUB_DASHBOARD_REPOSITORY}','repository_url':f'https://github.com/{GITHUB_DASHBOARD_OWNER}/{GITHUB_DASHBOARD_REPOSITORY}','stars':None,'goals':[],'goal_count':0,'error':None}
+    if len(token)<20 or any(ch.isspace() for ch in token):raise ValueError('توکن GitHub معتبر نیست.')
+    repo=f'{GITHUB_DASHBOARD_OWNER}/{GITHUB_DASHBOARD_REPOSITORY}'
+    try:
+        metadata=github_dashboard_request('/repos/'+repo,token)
+        milestones=github_dashboard_request('/repos/'+repo+'/milestones?state=open&per_page=100',token)
+        if not isinstance(milestones,list):raise ValueError('GitHub milestones response was invalid')
+        goals=[{'title':str(item.get('title') or '')[:160],'description':str(item.get('description') or '')[:400],'open_issues':int(item.get('open_issues') or 0),'closed_issues':int(item.get('closed_issues') or 0),'due_on':item.get('due_on'),'url':item.get('html_url') or f'https://github.com/{repo}/milestones'} for item in milestones[:25] if isinstance(item,dict)]
+        result={'configured':True,'repository':repo,'repository_url':metadata.get('html_url') or f'https://github.com/{repo}','stars':int(metadata.get('stargazers_count') or 0),'goals':goals,'goal_count':len(milestones),'error':None}
+    except urllib.error.HTTPError as error:
+        if error.code in (401,403,404):raise ValueError('GitHub توکن را نپذیرفت؛ دسترسی Metadata و Issues روی مخزن را بررسی کن.') from error
+        raise ValueError(f'GitHub پاسخ HTTP {error.code} داد.') from error
+    except (OSError,TypeError,json.JSONDecodeError) as error:raise ValueError(str(error)[:200]) from error
+    BASE.mkdir(parents=True,exist_ok=True,mode=0o700);os.chmod(BASE,0o700)
+    temp=BASE/'github-dashboard-token.enc.tmp'
+    fd=os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
+    try:
+        with os.fdopen(fd,'w') as stream:stream.write(_mfa_seal(token));stream.flush();os.fsync(stream.fileno())
+        os.replace(temp,path);os.chmod(path,0o600)
+    except Exception:
+        try:temp.unlink()
+        except OSError:pass
+        raise
+    GITHUB_DASHBOARD_CACHE.update({'expires':time.time()+300,'value':result})
+    return result
 
 def _totp(secret,step):
     key=base64.b32decode(secret.upper()+'='*((8-len(secret)%8)%8))
@@ -2732,6 +2798,12 @@ def server(host,port):
                 session=self.session()
                 with db() as c:row=c.execute("SELECT role,totp_enabled,totp_pending,totp_pending_at FROM accounts WHERE name=?",(session['name'],)).fetchone()
                 return self.send(200,{'username':session['name'],'enabled':bool(row['totp_enabled']),'required':row['role']=='admin','setup_pending':bool(row['totp_pending'] and row['totp_pending_at']>=int(time.time())-600),'https_required':not isinstance(self.connection,ssl.SSLSocket)})
+            if route=="/api/v1/github/overview":
+                try:return self.send(200,github_dashboard_status())
+                except Exception as e:return self.send(502,{'error':str(e)[:200]})
+            if route=="/api/v1/settings/github":
+                if role!="admin":return self.send(403,{"error":"admin role required"})
+                return self.send(200,{'configured':(BASE/'github-dashboard-token.enc').is_file(),'repository':f'{GITHUB_DASHBOARD_OWNER}/{GITHUB_DASHBOARD_REPOSITORY}'})
             if route=="/api/v1/settings/panel-tls":
                 if role not in ("admin","mfa_setup"):return self.send(403,{"error":"admin role required"})
                 try:return self.send(200,privileged({'op':'panel-tls','id':'panel-tls','action':'status'}))
@@ -2982,6 +3054,16 @@ def server(host,port):
                     if result.get('error'):return self.send(400,result)
                     return self.send(202,result)
                 except Exception as e:return self.send(400,{'error':str(e)})
+            if self.path=="/api/v1/settings/github":
+                if role!="admin":return self.send(403,{"error":"admin role required"})
+                if not self.is_secure():return self.send(400,{'error':'برای ذخیرهٔ توکن GitHub، پنل را با HTTPS باز کن.'})
+                try:
+                    data=self.body();action=data.get('action','connect')
+                    if action=='disconnect':result=save_github_dashboard_token('')
+                    elif action=='connect':result=save_github_dashboard_token(data.get('token',''))
+                    else:raise ValueError('عملیات GitHub نامعتبر است.')
+                    return self.send(200,result)
+                except Exception as e:return self.send(400,{'error':str(e)[:240]})
             if self.path=="/api/v1/settings/theme":
                 if role not in ("admin","operator","viewer"):return self.send(403,{"error":"sign in required"})
                 try:
