@@ -277,6 +277,7 @@ def haproxy_apply(req):
         backends=rule.get('backends')
         if not isinstance(backends,list) or not 1<=len(backends)<=32:raise ValueError('select 1..32 healthy tunnel paths')
         if algorithm=='first' and sum(1 for b in backends if isinstance(b,dict) and b.get('role','primary')=='primary')!=1:raise ValueError('failover requires exactly one primary backend')
+        ipbin=shutil.which('ip') or '/usr/sbin/ip'
         bind=f'[{listen}]:{port}' if listen.version==6 else f'{listen}:{port}'
         lines += ['',f'frontend tm_fwd_{ident}','    mode tcp',f'    bind {bind}']
         if add_loopback_bind:lines.append(f'    bind 127.0.0.1:{port}')
@@ -299,7 +300,7 @@ def haproxy_apply(req):
                 if not isinstance(node,str) or not ID.fullmatch(node):raise ValueError('invalid Mesh node id in backend')
                 identity='mesh_'+node
                 if not address.is_private:raise ValueError('Mesh backend address must be private')
-                ipbin=shutil.which('ip') or '/usr/sbin/ip';family='-6' if address.version==6 else '-4'
+                family='-6' if address.version==6 else '-4'
                 route=subprocess.run([ipbin,family,'-json','route','get',str(address)],capture_output=True,text=True,timeout=8)
                 if route.returncode:raise ValueError('Mesh backend has no installed route from this listener server')
                 try:routes=json.loads(route.stdout or '[]')

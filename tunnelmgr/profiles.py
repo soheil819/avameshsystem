@@ -32,8 +32,12 @@ def ensure_kernel_modules(cfg):
 
 def routed_mesh_firewall(cfg, profile_id, enable):
     ufw='/usr/sbin/ufw'
-    if not Path(ufw).is_file():return
-    status=subprocess.run([ufw,'status'],capture_output=True,text=True,timeout=10)
+    manages_profile=(cfg.get('kind')=='wireguard' and profile_id.startswith('rmesh-')) or (cfg.get('kind')=='routes' and profile_id=='rmesh-routes')
+    if not manages_profile or not Path(ufw).is_file():return
+    try:status=subprocess.run([ufw,'status'],capture_output=True,text=True,timeout=10)
+    except (OSError,subprocess.TimeoutExpired) as error:
+        print(f'routed Mesh firewall skipped: {error}',file=sys.stderr,flush=True)
+        return
     if status.returncode or not status.stdout.startswith('Status: active'):return
     rules=[]
     if cfg.get('kind')=='wireguard' and profile_id.startswith('rmesh-'):
