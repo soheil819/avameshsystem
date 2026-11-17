@@ -16,7 +16,7 @@ from mesh_routing import routed_mesh_plan, routed_mesh_inventory_plan
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="alpha.04"
+APP_VERSION="alpha.05"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -34,7 +34,7 @@ PROXY_LOCK=threading.RLock()
 NATIVE_PAIR_LOCK=threading.RLock()
 SPEEDTEST_LOCK=threading.Lock()
 ROUTED_MESH_APPLY_LOCK=threading.Lock()
-ROUTED_MESH_RECONCILE_INTERVAL=60
+ROUTED_MESH_RECONCILE_INTERVAL=15
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
 
 def db():
@@ -1300,7 +1300,7 @@ def mesh_reconcile_loop():
     """Repair a previously deployed Mesh after stable tunnel inventory changes."""
     candidate=None
     stable_scans=0
-    last_apply=0.0
+    last_reconcile_attempt=0.0
     while True:
         time.sleep(ROUTED_MESH_RECONCILE_INTERVAL)
         try:
@@ -1310,20 +1310,20 @@ def mesh_reconcile_loop():
                 candidate=None;stable_scans=0
                 continue
             plan=routed_mesh_live_plan()
-            # Never rewrite Mesh while its underlay is unstable or while a
-            # temporary outage makes the desired graph incomplete.
-            if not plan.get('ready') or not plan.get('links') or not all(link.get('up') for link in plan['links']):
+            # Wait when an outage makes the desired graph incomplete, while
+            # still reconciling a reachable graph with a failed redundant edge.
+            if not plan.get('ready') or not plan.get('links'):
                 candidate=None;stable_scans=0
                 continue
             signature=json.dumps({
                 'nodes':[{key:node.get(key) for key in ('id','mesh_ip','routes')} for node in plan['nodes']],
-                'links':[{key:link.get(key) for key in ('id','a','b','interfaces','locals','underlay')} for link in plan['links']],
+                'links':[{key:link.get(key) for key in ('id','a','b','interfaces','locals','underlay','up')} for link in plan['links']],
             },sort_keys=True,separators=(',',':'))
             if signature!=candidate:
                 candidate=signature;stable_scans=1
                 continue
             stable_scans+=1
-            if stable_scans<2 or time.monotonic()-last_apply<300:
+            if stable_scans<2 or time.monotonic()-last_reconcile_attempt<30:
                 continue
             status=routed_mesh_status()
             # Auto-reconcile only an already-created Mesh. Initial creation
@@ -1333,7 +1333,7 @@ def mesh_reconcile_loop():
             if status.get('applied'):
                 continue
             print('routed Mesh drift detected; reconciling stable tunnel inventory',file=sys.stderr,flush=True)
-            last_apply=time.monotonic()
+            last_reconcile_attempt=time.monotonic()
             result=routed_mesh_apply(auto_reconcile=True)
             print('routed Mesh reconciliation complete: '
                   f"{result.get('links',0)} links across {result.get('nodes',0)} nodes",file=sys.stderr,flush=True)
@@ -1342,7 +1342,7 @@ def mesh_reconcile_loop():
                       file=sys.stderr,flush=True)
             candidate=None;stable_scans=0
         except Exception as error:
-            last_apply=time.monotonic()
+            last_reconcile_attempt=time.monotonic()
             print(f'routed Mesh reconciliation: {error}',file=sys.stderr,flush=True)
 
 SLAVE_SYNC_PACKAGES=("ca-certificates","curl","python3","iproute2","haproxy","wireguard-tools","openvpn","iperf3","strongswan-swanctl","charon-systemd","libstrongswan-extra-plugins","libcharon-extra-plugins","openssl","certbot","kmod","qrencode","gh","python3-cryptography","python3-snappy")

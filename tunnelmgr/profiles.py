@@ -3,6 +3,7 @@ import ipaddress
 import json
 import os
 import re
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -34,6 +35,10 @@ def routed_mesh_firewall(cfg, profile_id, enable):
     ufw='/usr/sbin/ufw'
     manages_profile=(cfg.get('kind')=='wireguard' and profile_id.startswith('rmesh-')) or (cfg.get('kind')=='routes' and profile_id=='rmesh-routes')
     if not manages_profile or not Path(ufw).is_file():return
+    try:
+        service=subprocess.run(['/usr/bin/systemctl','is-active','--quiet','ufw.service'],capture_output=True,timeout=2)
+    except (OSError,subprocess.TimeoutExpired):return
+    if service.returncode:return
     try:status=subprocess.run([ufw,'status'],capture_output=True,text=True,timeout=10)
     except (OSError,subprocess.TimeoutExpired) as error:
         print(f'routed Mesh firewall skipped: {error}',file=sys.stderr,flush=True)
