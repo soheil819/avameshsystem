@@ -16,7 +16,7 @@ from mesh_routing import routed_mesh_plan, routed_mesh_inventory_plan
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="alpha.05"
+APP_VERSION="alpha.07"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -990,6 +990,7 @@ def resource_monitor_loop():
 def server_remote(server,payload):
     import inspect
     code="import sys,json,subprocess,os,pathlib,shutil,time,ipaddress;sys.path.insert(0,'/opt/tunnelmgr/tunnelmgr');import tunnelctl as t;d=json.load(sys.stdin);op=d.get('op');out=None\nif op=='list':\n out=[]\n for x in t.rows():\n  try:\n   m=x['metadata'];native=m.get('native_profile');r=t.privileged({'op':'profile','group':'network','id':native,'action':'status'} if native else {'op':'status','id':x['id']});x['live']={'active':'ActiveState=active' in r.get('output','')} if native else r.get('status',{});ipsec=m.get('transport') in ('ipsec-ikev2','ipsec-esp-udp','esp');interface=m.get('tun_name') if m.get('manager')=='Backhaul' else (None if ipsec else (m.get('interface') or m.get('tun_name')));x['interface_addresses']=t.interface_ip_addresses(interface) if interface else [];x['tun_addresses']=x['interface_addresses'];x['health']={'state':'monitor-only','reachable':None,'checked_at':int(time.time()),'probe_error':'waiting for central TUN peer probe'} if m.get('carrier')=='tun' and m.get('encapsulation')=='ipx' else t.tunnel_health(x)\n  except Exception as e:x['live']={'active':False};x['health']={'state':'error','error':str(e)}\n  x['server_id']="+repr(server['id'])+";out.append(x)\n services=[subprocess.run(['/usr/bin/systemctl','is-active',u],capture_output=True,text=True).stdout.strip() for u in ('tunnelmgr.service','tunnelmgr-privd.service')];out={'items':out,'services':services}\nelif op=='probe':\n out=t.privileged({'op':'probe','id':d['id'],'peer':d['peer'],'interface':d.get('interface'),'local':d.get('local')})\nelif op=='resources':\n out=t.resource_snapshot()\nelif op=='network-info':\n out=t.network_snapshot()\nelif op=='allocation-snapshot':\n out={'items':t.rows(),'network':t.network_snapshot()}\n if d.get('include_network_profiles'):\n  out['network_profiles']=[]\n  listed=t.privileged({'op':'profile','group':'network','id':'inventory','action':'list'})\n  if listed.get('error') or not isinstance(listed.get('items'),list):raise RuntimeError('Could not safely inspect saved network profiles.')\n  for profile_id in listed.get('items',[]):\n   result=t.privileged({'op':'profile','group':'network','id':profile_id,'action':'read'})\n   if result.get('error'):raise RuntimeError('Could not safely inspect saved network profiles.')\n   config=result.get('config')\n   if not config:raise RuntimeError('A network profile changed during allocation; retry after it finishes.')\n   out['network_profiles'].append({'profile_id':profile_id,**{key:config[key] for key in ('kind','interface','vni','port','inner_local','inner_peer') if key in config}})\n if d.get('include_l2tp'):\n  out['l2tp_profiles']=[]\n  for item in out['items']:\n   meta=item.get('metadata') or {};profile=meta.get('native_profile')\n   if meta.get('transport')!='l2tpv3' or not profile:continue\n   result=t.privileged({'op':'profile','group':'network','id':profile,'action':'read'})\n   if not result.get('config'):raise RuntimeError(result.get('error','could not read managed L2TPv3 profile'))\n   out['l2tp_profiles'].append(result['config'])\nelif op=='native-config':\n x=t.find(d['id']);n=x['metadata'].get('native_profile') if x else None\n out=t.privileged({'op':'profile','group':'network','id':n,'action':'read'}) if n else {'error':'native tunnel is missing'}\nelif op=='interface-stats':\n out=t.privileged({'op':'interface-stats','id':d['id'],'interface':d['interface']})\nelif op=='mtu-probe':\n out=t.path_mtu_probe(d['host'])\nelif op=='create':\n out=t.create_instance(d['data']) if d['data'].get('transport')=='backhaul' else t.create_native(d['data'])\nelif op=='config':\n out=t.tunnel_config(d['id'])\nelif op=='validate':\n out=t.validate_tunnel_config(d['data'])\nelif op=='update':\n out=t.update_tunnel(d['data'])\nelif op=='forward-apply':\n out=t.privileged({'op':'haproxy','id':'forwards','action':'apply','rules':d['rules']})\nelif op=='xray-config':\n out=t.privileged({'op':'xray-config','id':'xray','action':d.get('action','apply'),'config':d.get('config')})\nelif op=='forward-status':\n out=t.privileged({'op':'haproxy','id':'forwards','action':'status'})\nelif op=='secret':\n out=t.privileged({'op':'secret','id':d['id'],'action':d['action'],'kind':d.get('kind','token'),'value':d.get('value')})\nelif op=='operate':\n x=t.find(d['id'])\n if not x:raise ValueError('unknown tunnel')\n if d['action']=='delete':\n  out=t.remove_tunnel_endpoint(d['id'],delete_secret=True)\n else:\n  n=x['metadata'].get('native_profile');out=t.privileged({'op':'profile','group':'network','id':n,'action':d['action']} if n else {'op':d['action'],'id':d['id']})\nprint(json.dumps(out,ensure_ascii=False))"
+    code=code.replace("('kind','interface','vni','port','inner_local','inner_peer')","('kind','interface','vni','port','inner_local','inner_peer','mesh_pool')",1)
     needle="  x['server_id']="+repr(server['id'])+";out.append(x)"
     replacement="  try:x['traffic_raw']=t.tunnel_counter(x)\n  except Exception:x['traffic_raw']=None\n  x['server_id']="+repr(server['id'])+";out.append(x)"
     code=code.replace(needle,replacement,1)
@@ -1803,7 +1804,7 @@ def allocation_snapshot(server_id,servers,include_l2tp=False,include_network_pro
             if result.get('error'):raise RuntimeError('Could not safely inspect saved network profiles on the local server.')
             config=result.get('config')
             if not config:raise RuntimeError('A network profile changed during allocation; retry after it finishes.')
-            snapshot['network_profiles'].append({'profile_id':profile_id,**{key:config[key] for key in ('kind','interface','vni','port','inner_local','inner_peer') if key in config}})
+            snapshot['network_profiles'].append({'profile_id':profile_id,**{key:config[key] for key in ('kind','interface','vni','port','inner_local','inner_peer','mesh_pool') if key in config}})
     if include_l2tp:
         snapshot['l2tp_profiles']=[]
         for item in items:
@@ -1886,6 +1887,10 @@ def allocate_pair_resources(snapshots,prefix='tn'):
                     if iface.version==4:networks.add(iface.network)
                 except ValueError:continue
         for profile in snapshot.get('network_profiles',[]):
+            if profile.get('profile_id')=='rmesh-routes' and profile.get('mesh_pool'):
+                try:networks.add(ipaddress.IPv4Network(profile['mesh_pool'],strict=True))
+                except (ipaddress.AddressValueError,ipaddress.NetmaskValueError,TypeError):
+                    raise RuntimeError('The active Mesh address pool is invalid; refusing to allocate a tunnel address.')
             for field in ('inner_local','inner_peer'):
                 value=profile.get(field)
                 if not value:continue
@@ -1894,7 +1899,10 @@ def allocate_pair_resources(snapshots,prefix='tn'):
                     if iface.version==4:networks.add(iface.network)
                 except ValueError:continue
     interface=allocate_pair_interface(snapshots,prefix)
-    pools=tuple(ipaddress.IPv4Network(value) for value in ('10.240.0.0/12','172.30.0.0/15','192.168.240.0/20'))
+    # Keep all tunnel transit subnets outside 10/8. Routed Mesh owns its own
+    # dedicated 10.x pool, and sharing its parent private block makes the
+    # allocation boundary easy to violate when a Mesh pool changes.
+    pools=tuple(ipaddress.IPv4Network(value) for value in ('172.30.0.0/15','192.168.240.0/20'))
     subnet=None
     for _ in range(1024):
         pool=secrets.choice(pools);slots=int(pool.num_addresses)//4
@@ -1906,6 +1914,22 @@ def allocate_pair_resources(snapshots,prefix='tn'):
     local=str(subnet.network_address+1)+'/'+str(subnet.prefixlen)
     peer=str(subnet.network_address+2)+'/'+str(subnet.prefixlen)
     return interface,local,peer
+
+def validate_mesh_pool_exclusive(snapshots,network,label='Tunnel network'):
+    """Reject tunnel address spaces inside an active routed Mesh pool."""
+    network=ipaddress.ip_network(network,strict=False)
+    if network.version!=4:return
+    checked=set()
+    for snapshot in snapshots:
+        for profile in snapshot.get('network_profiles',[]):
+            if profile.get('profile_id')!='rmesh-routes' or not profile.get('mesh_pool'):continue
+            try:pool=ipaddress.IPv4Network(profile['mesh_pool'],strict=True)
+            except (ipaddress.AddressValueError,ipaddress.NetmaskValueError,TypeError):
+                raise RuntimeError('The active Mesh address pool is invalid; refusing to create or update a tunnel.')
+            if str(pool) in checked:continue
+            checked.add(str(pool))
+            if network.overlaps(pool):
+                raise ValueError(f'{label} {network} overlaps the reserved Mesh address pool {pool}; choose a different tunnel subnet.')
 
 def allocate_backhaul_health_port(snapshot):
     network=snapshot.get('network') or {}
@@ -2060,7 +2084,7 @@ def create_native_pair(data):
     if config_a.get('id')!=ident or config_b.get('id')!=ident or config_a.get('transport')!=kind or config_b.get('transport')!=kind:
         raise ValueError('native tunnel endpoint configs do not match the requested tunnel')
     with NATIVE_PAIR_LOCK:
-        snapshots={sid:allocation_snapshot(sid,servers,include_l2tp=kind=='l2tpv3',include_network_profiles=kind in ('geneve','vxlan')) for sid in (a_id,b_id)}
+        snapshots={sid:allocation_snapshot(sid,servers,include_l2tp=kind=='l2tpv3',include_network_profiles=True) for sid in (a_id,b_id)}
         existing={sid:next((item for item in snapshot.get('items',[]) if item.get('id')==ident),None) for sid,snapshot in snapshots.items()}
         if action=='create':
             for sid,item in existing.items():
@@ -2096,6 +2120,10 @@ def create_native_pair(data):
                 if kind in ('geneve','vxlan'):
                     for field in ('vni','port'):cfg[field]=cfg.get(field) or previous[sid].get(field)
             interface=config_a['interface']
+        if kind in address_kinds:
+            for sid,cfg in ((a_id,config_a),(b_id,config_b)):
+                value=cfg.get('inner_local')
+                if value:validate_mesh_pool_exclusive([snapshots[sid]],ipaddress.ip_interface(value).network,f'{kind} subnet')
         if kind in ('ipsec-ikev2','ipsec-esp-udp'):
             configured_psks={cfg.get('psk') for cfg in (config_a,config_b) if cfg.get('psk')}
             if len(configured_psks)>1:raise ValueError('Both IPsec peers must use the same shared PSK.')
@@ -2201,11 +2229,8 @@ def create_wireguard_pair(data):
     if local.version!=peer.version or local.ip==peer.ip or local.network!=peer.network:raise ValueError("peer IPs must be distinct addresses in the same subnet")
     existing={};snapshots={};allocated_interface=None
     for sid in (a_id,b_id):
-        if data.get("action")=="update":
-            items=rows() if sid=="local" else server_remote(servers[sid],{"op":"list"}).get("items",[])
-        else:
-            snapshots[sid]=allocation_snapshot(sid,servers)
-            items=snapshots[sid].get("items",[])
+        snapshots[sid]=allocation_snapshot(sid,servers,include_network_profiles=True)
+        items=snapshots[sid].get("items",[])
         existing[sid]=items
         for item in items:
             if data.get("action")=="update" and item.get("id")==ident:continue
@@ -2213,6 +2238,7 @@ def create_wireguard_pair(data):
             for field in ("tun_local","tun_remote"):
                 old=meta.get(field)
                 if old and ipaddress.ip_interface(old).ip in (local.ip,peer.ip):raise ValueError(f"WireGuard address already belongs to tunnel {item['id']} on {sid}")
+    validate_mesh_pool_exclusive(list(snapshots.values()),local.network,"WireGuard subnet")
     port=data.get("port",51820)
     if type(port) is not int or not 1<=port<=65535:raise ValueError("WireGuard UDP port must be 1..65535")
     mtu=data.get("mtu",1400)
@@ -2280,13 +2306,15 @@ def create_openvpn_pair(data):
     port=data.get("port",1194);mtu=data.get("mtu",1400)
     if type(port) is not int or not 1<=port<=65535:raise ValueError("OpenVPN UDP port must be 1..65535")
     if type(mtu) is not int or not 576<=mtu<=9000:raise ValueError("MTU must be 576..9000")
-    existing={}
+    existing={};snapshots={}
     for sid in (a_id,b_id):
-        existing[sid]=rows() if sid=="local" else server_remote(servers[sid],{"op":"list"}).get("items",[])
+        snapshots[sid]=allocation_snapshot(sid,servers,include_network_profiles=True)
+        existing[sid]=snapshots[sid].get("items",[])
     exists_a=any(x.get("id")==ident for x in existing[a_id]);exists_b=any(x.get("id")==ident for x in existing[b_id])
     updating=data.get("action")=="update"
     if updating and not (exists_a and exists_b):raise ValueError("both OpenVPN peers must exist before editing")
     if not updating and (exists_a or exists_b):raise ValueError("tunnel id already exists on one selected server")
+    validate_mesh_pool_exclusive(list(snapshots.values()),local.network,"OpenVPN subnet")
     for sid in (a_id,b_id):
         for item in existing[sid]:
             if item.get("id")==ident:continue
@@ -2381,12 +2409,15 @@ def create_openconnect_pair(data):
     port=data.get("port",443);mtu=data.get("mtu",1350)
     if type(port) is not int or not 1<=port<=65535:raise ValueError("OpenConnect TCP/UDP port must be 1..65535")
     if type(mtu) is not int or not 576<=mtu<=9000:raise ValueError("MTU must be 576..9000")
-    existing={}
-    for sid in (a_id,b_id):existing[sid]=rows() if sid=="local" else server_remote(servers[sid],{"op":"list"}).get("items",[])
+    existing={};snapshots={}
+    for sid in (a_id,b_id):
+        snapshots[sid]=allocation_snapshot(sid,servers,include_network_profiles=True)
+        existing[sid]=snapshots[sid].get("items",[])
     exists_a=any(x.get("id")==ident for x in existing[a_id]);exists_b=any(x.get("id")==ident for x in existing[b_id])
     updating=data.get("action")=="update"
     if updating and not (exists_a and exists_b):raise ValueError("both OpenConnect peers must exist before editing")
     if not updating and (exists_a or exists_b):raise ValueError("tunnel id already exists on one selected server")
+    validate_mesh_pool_exclusive(list(snapshots.values()),local.network,"OpenConnect pool")
     for sid in (a_id,b_id):
         for item in existing[sid]:
             if item.get("id")==ident:continue

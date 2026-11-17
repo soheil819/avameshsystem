@@ -24,7 +24,7 @@ and attaches the archive to that release. The updater requires GitHub CLI 2.102.
 or newer and `python3-snappy`; the installer installs both from signed package
 repositories.
 
-Set `APP_VERSION` to the next Greek phase code, such as `alpha.05`, for each
+Set `APP_VERSION` to the next Greek phase code, such as `alpha.07`, for each
 published change on the tracked branch. The updater orders `alpha`, `beta`, then
 the remaining Greek phase names; legacy numeric versions remain readable during
 the transition. Updates are offered only when the GitHub version is newer than
