@@ -561,7 +561,7 @@ function setupGlobeTexture(){
   buffer(positions,3,'aPosition');buffer(uvs,2,'aUv');const indexBuffer=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,indexBuffer);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(indices),gl.STATIC_DRAW);
   const texture=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,texture);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
   gl.enable(gl.DEPTH_TEST);gl.disable(gl.CULL_FACE);gl.clearColor(0,0,0,0);
-  const image=new Image();image.onload=()=>{gl.bindTexture(gl.TEXTURE_2D,texture);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,1);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);gl.generateMipmap(gl.TEXTURE_2D);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);overviewGlobeWebGL.loaded=true};image.onerror=()=>{overviewGlobeWebGL.error=true};image.src='/assets/world_neon_4096x2048.svg?v=alpha.07';
+  const image=new Image();image.onload=()=>{gl.bindTexture(gl.TEXTURE_2D,texture);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,1);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);gl.generateMipmap(gl.TEXTURE_2D);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);overviewGlobeWebGL.loaded=true};image.onerror=()=>{overviewGlobeWebGL.error=true};image.src='/assets/world_neon_4096x2048.svg?v=alpha.08';
   overviewGlobeWebGL={gl,program,indexBuffer,indexCount:indices.length,rotation:gl.getUniformLocation(program,'uRotation'),tilt:gl.getUniformLocation(program,'uTilt'),scale:gl.getUniformLocation(program,'uScale'),texture,loaded:false,error:false};
  }catch(error){overviewGlobeWebGL={error:true};console.warn('Globe texture unavailable:',error.message)}
 }
@@ -837,7 +837,7 @@ function renderTunnelRows(){const groups=new Map();for(const t of state.tunnels)
 const renderTunnelRowsWithoutTraffic=renderTunnelRows;
 renderTunnelRows=function(){renderTunnelRowsWithoutTraffic();for(const row of $('#tunnelRows').rows){if(row.cells.length<2)continue;const id=row.cells[0].textContent.trim(),traffic=state.tunnels.find(item=>item.id===id&&item.traffic)?.traffic,cell=row.insertCell(8);cell.className='traffic-cell';cell.innerHTML=transferTrafficCell(traffic)}}
 function renderServers(){
- const map=new Map(state.serverStatus.map(x=>[x.id,x])),mapButtons=state.role==='admin',local=map.get('local'),panelVersion=local?.app_version||'alpha.07',localServices=local?.services?.every(x=>x==='active'),localCount=state.tunnels.filter(t=>String(t.server_id||'local')==='local').length;
+ const map=new Map(state.serverStatus.map(x=>[x.id,x])),mapButtons=state.role==='admin',local=map.get('local'),panelVersion=local?.app_version||'alpha.08',localServices=local?.services?.every(x=>x==='active'),localCount=state.tunnels.filter(t=>String(t.server_id||'local')==='local').length;
  const options=state.servers.map(s=>`<option value="${esc(s.id)}">${esc(s.name||s.id)} · ${esc(s.host)}</option>`).join('');
  const addProxy=$('#proxyServerSelect');if(addProxy){const chosen=addProxy.value;addProxy.innerHTML='<option value="">بدون پروکسی</option>'+options;addProxy.value=chosen}
  const editProxy=$('#serverEditForm [name=proxy_server_id]');if(editProxy){const chosen=editProxy.value;editProxy.innerHTML='<option value="">بدون پروکسی</option>'+options;editProxy.value=chosen}
@@ -909,7 +909,7 @@ $('#tunnelCards').onchange=handleTunnelOperation;
 $('#tunnelRows').onchange=handleTunnelOperation;
 $('#meshInspector').onchange=handleTunnelOperation;
 $('#tunnelRows').onclick=async e=>{const button=e.target.closest('[data-tunnel-speedtest]');if(!button)return;const id=button.dataset.tunnelSpeedtest,endpoints=[...new Map(state.tunnels.filter(t=>t.id===id).map(t=>[String(t.server_id||'local'),t])).values()];if(endpoints.length!==2){alert('برای تست سرعت باید هر دو سمت تونل در پنل در دسترس باشند.');return}button.disabled=true;button.textContent='در حال تست…';try{const result=await runTunnelSpeedtest(id,String(endpoints[0].server_id||'local'),String(endpoints[1].server_id||'local'));await refreshAll();if(result.state==='error')alert('تست سرعت انجام نشد: '+(result.error||'خطای نامشخص'));else if(result.state==='unsupported')alert('این نوع تونل IP داخلی قابل آزمون ندارد.')}catch(error){alert('تست سرعت انجام نشد: '+error.message)}finally{if(button.isConnected){button.disabled=false;button.textContent='تست دستی'}}};
- function panelVersion(){return state.serverStatus.find(x=>x.id==='local')?.app_version||'alpha.07'}
+function panelVersion(){return state.serverStatus.find(x=>x.id==='local')?.app_version||'alpha.08'}
 function showServerUpdateDialog({title,subtitle,body,details='',retryId=''}){const dialog=$('#serverUpdateDialog');$('#serverUpdateTitle').textContent=title;$('#serverUpdateSubtitle').textContent=subtitle;$('#serverUpdateBody').textContent=body;$('#serverUpdateDetails').hidden=!details;$('#serverUpdateLog').textContent=details;$('#serverUpdateRetry').hidden=!retryId;$('#serverUpdateRetry').onclick=()=>{const id=retryId;dialog.close();const button=$(`#serverRows [data-server-action="install"][data-id="${CSS.escape(id)}"]`);if(button)runServerUpdate(id,button)};if(!dialog.open)dialog.showModal()}
 async function runServerUpdate(id,button){
  const desired=panelVersion(),idleLabel=button.dataset.idleLabel||`به‌روزرسانی به ${desired}`,findButton=()=>$('#serverRows [data-server-action="install"][data-id="'+CSS.escape(id)+'"]');
@@ -999,7 +999,8 @@ async function openTunnelEdit(id,source,target){
   $('#nativeFields [name=encap]').dispatchEvent(new Event('change'));
   updateTunnelOuterDefaults();
   for(const [name,value] of Object.entries(primary)){
-   const field=form.elements.namedItem(name);
+   const fields=transport==='backhaul'?$('#backhaulFields'):$('#nativeFields');
+   const field=Array.from(fields.querySelectorAll('[name]')).find(input=>input.name===name);
    if(field&&value!==null&&value!==undefined&&['id','transport','mode','kind','server_id'].indexOf(name)<0)field.value=String(value);
   }
   $('#tunnelForm [name=id]').value=id;
