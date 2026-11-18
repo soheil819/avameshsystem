@@ -1,0 +1,30 @@
+import en from './locales/en';
+import fa from './locales/fa';
+import type { LocaleCode, LocaleDefinition } from './types';
+
+const locales = new Map<LocaleCode, LocaleDefinition>();
+
+export function registerLocale(locale: LocaleDefinition): void {
+  if (!/^[a-z]{2,3}(?:-[A-Z]{2})?$/.test(locale.code)) {
+    throw new Error(`Invalid locale code: ${locale.code}`);
+  }
+  locales.set(locale.code, locale);
+}
+
+registerLocale(fa);
+registerLocale(en);
+
+export function getLocale(code: LocaleCode): LocaleDefinition | undefined {
+  return locales.get(code);
+}
+
+export function listLocales(): LocaleDefinition[] {
+  return [...locales.values()];
+}
+
+export function translate(locale: LocaleDefinition, key: string, values: Record<string, string | number> = {}): string {
+  const template = locale.messages[key] ?? key;
+  return template.replace(/\{(\w+)\}/g, (match, name: string) => (
+    Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : match
+  ));
+}

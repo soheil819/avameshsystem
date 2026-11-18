@@ -1,0 +1,3957 @@
+// web/src/panel/navigation.ts
+var labels = {
+  overview: "\u0646\u0645\u0627\u06CC \u06A9\u0644\u06CC",
+  tunnels: "\u062A\u0648\u0646\u0644\u200C\u0647\u0627",
+  forwards: "\u067E\u0648\u0631\u062A\u200C\u0641\u0648\u0631\u0648\u0627\u0631\u062F",
+  "proxy-lines": "\u062E\u0637\u0648\u0637 \u067E\u0631\u0648\u06A9\u0633\u06CC",
+  mesh: "\u0646\u0642\u0634\u0647 Mesh",
+  servers: "\u0633\u0631\u0648\u0631\u0647\u0627",
+  accounts: "\u06A9\u0627\u0631\u0628\u0631\u0627\u0646",
+  settings: "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A",
+  security: "\u0627\u0645\u0646\u06CC\u062A \u062D\u0633\u0627\u0628"
+};
+var subtitles = {
+  overview: "\u0648\u0636\u0639\u06CC\u062A \u0632\u0646\u062F\u0647 \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \u0648 \u06AF\u0631\u0647\u200C\u0647\u0627\u06CC \u0634\u0628\u06A9\u0647",
+  tunnels: "\u0645\u062F\u06CC\u0631\u06CC\u062A\u060C \u0633\u0644\u0627\u0645\u062A \u0648 \u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644\u200C\u0647\u0627",
+  mesh: "\u0646\u0645\u0627\u06CC\u0634 \u06AF\u0631\u0627\u0641\u06CC\u06A9\u06CC \u06AF\u0631\u0647\u200C\u0647\u0627 \u0648 \u067E\u06CC\u0648\u0646\u062F\u0647\u0627\u06CC \u0634\u0628\u06A9\u0647",
+  servers: "\u062B\u0628\u062A\u060C \u0627\u062A\u0635\u0627\u0644 \u0648 \u0646\u0635\u0628 \u067E\u0646\u0644 \u0631\u0648\u06CC \u0633\u0631\u0648\u0631\u0647\u0627",
+  accounts: "\u0645\u062F\u06CC\u0631\u06CC\u062A \u062F\u0633\u062A\u0631\u0633\u06CC \u06A9\u0627\u0631\u0628\u0631\u0627\u0646",
+  forwards: "\u0641\u0648\u0631\u0648\u0627\u0631\u062F \u0648 \u062A\u0648\u0632\u06CC\u0639 TCP \u0631\u0648\u06CC \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u062A\u0648\u0646\u0644\u06CC",
+  "proxy-lines": "\u0645\u062F\u06CC\u0631\u06CC\u062A \u062E\u0637\u0648\u0637 \u067E\u0631\u0648\u06A9\u0633\u06CC \u0648 \u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627\u06CC \u0622\u0646\u200C\u0647\u0627",
+  settings: "\u062F\u0627\u0645\u0646\u0647\u060C \u06AF\u0648\u0627\u0647\u06CC TLS\u060C \u0631\u0628\u0627\u062A\u060C \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0648 \u0627\u0645\u0646\u06CC\u062A \u062D\u0633\u0627\u0628"
+};
+function createPageNavigator(state2, actions) {
+  return (requestedName) => {
+    const meshApply = document.querySelector("#meshRoutedApply");
+    if (meshApply) meshApply.hidden = state2.role !== "admin";
+    let name = requestedName;
+    if (name === "security") name = "settings";
+    if (!labels[name]) name = "overview";
+    if (["mfa_setup", "mfa_verify"].includes(state2.role) && name !== "settings") name = "settings";
+    state2.page = name;
+    document.querySelectorAll("[data-page]").forEach((button) => {
+      button.hidden = ["mfa_setup", "mfa_verify"].includes(state2.role) && button.dataset.page !== "settings";
+      button.classList.toggle("active", button.dataset.page === name);
+    });
+    document.querySelectorAll("[data-page-view]").forEach((view) => {
+      view.hidden = view.dataset.pageView !== name;
+    });
+    const pageTitle = document.querySelector("#pageTitle");
+    if (pageTitle) pageTitle.textContent = name === "settings" ? "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A" : labels[name];
+    const subtitle = document.querySelector("#subtitle");
+    if (subtitle) subtitle.textContent = subtitles[name];
+    location.hash = name;
+    if ((name === "mesh" || name === "forwards") && !state2.routedMesh && !state2.routedMeshBusy) {
+      actions.refreshRoutedMeshStatus();
+    }
+    if (name === "overview") actions.renderOverviewGlobe();
+    if (name !== "settings") return;
+    actions.loadMfaSecurity();
+    const isAdmin = state2.role === "admin";
+    const isMfaSetup = state2.role === "mfa_setup";
+    document.querySelectorAll(".settings-admin-only").forEach((item) => {
+      item.hidden = !isAdmin;
+    });
+    const panelTlsCard = document.querySelector("#panelTlsCard");
+    if (panelTlsCard) panelTlsCard.hidden = !(isAdmin || isMfaSetup);
+    if (isAdmin) {
+      actions.loadPanelTls();
+      actions.loadTelegramSettings();
+      actions.loadGithubUpdate();
+      actions.loadGithubSettings();
+    } else if (isMfaSetup) {
+      actions.loadPanelTls();
+    }
+  };
+}
+
+// web/src/panel/auth.ts
+function setHidden(selector, hidden) {
+  const element14 = document.querySelector(selector);
+  if (element14) element14.hidden = hidden;
+}
+function messageFrom(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+function createAuthentication({
+  state: state2,
+  api: api2,
+  page: page2,
+  loadMfaSecurity: loadMfaSecurity2,
+  refreshAll: refreshAll2,
+  loadGithubSidebar: loadGithubSidebar2,
+  checkPanelGithubUpdate: checkPanelGithubUpdate2,
+  renderGithubUpdate: renderGithubUpdate2,
+  panelVersion: panelVersion2
+}) {
+  function showLogin2() {
+    setHidden("#app", true);
+    setHidden("#loginView", false);
+    state2.mfaChallenge = null;
+    setHidden("#loginCredentials", false);
+    setHidden("#loginMfaField", true);
+    const code = document.querySelector("#loginMfaCode");
+    if (code) code.required = false;
+    const submit = document.querySelector("#loginSubmit");
+    if (submit) submit.textContent = "\u0648\u0631\u0648\u062F \u0627\u0645\u0646";
+  }
+  function signed2() {
+    setHidden("#loginView", true);
+    setHidden("#app", false);
+  }
+  async function finishAuthentication2(data) {
+    state2.username = data.username || state2.username;
+    state2.role = data.role;
+    signed2();
+    if (["mfa_setup", "mfa_verify"].includes(state2.role)) {
+      page2("security");
+      await loadMfaSecurity2();
+      return;
+    }
+    try {
+      await window.avatunTheme?.load?.();
+    } catch (error) {
+      console.warn("theme load failed", error);
+    }
+    const hash2 = location.hash.slice(1);
+    page2(labels[hash2] ? hash2 : "overview");
+    await refreshAll2();
+    void loadGithubSidebar2();
+    if (state2.role === "admin") {
+      void checkPanelGithubUpdate2().catch((error) => renderGithubUpdate2({
+        state: "error",
+        current_version: panelVersion2(),
+        update_available: false,
+        error: messageFrom(error)
+      }));
+    }
+  }
+  const loginForm = document.querySelector("#loginForm");
+  loginForm?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const errorOutput = document.querySelector("#loginError");
+    if (errorOutput) errorOutput.textContent = "";
+    const form = new FormData(loginForm);
+    const code = document.querySelector("#loginMfaCode");
+    try {
+      if (state2.mfaChallenge) {
+        const data2 = await api2("/api/v1/auth/mfa/verify", {
+          method: "POST",
+          body: JSON.stringify({ challenge: state2.mfaChallenge, code: code?.value })
+        });
+        state2.mfaChallenge = null;
+        await finishAuthentication2(data2);
+        return;
+      }
+      const data = await api2("/api/v1/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ username: form.get("username"), password: form.get("password") })
+      });
+      if (data.mfa_required) {
+        state2.mfaChallenge = data.challenge;
+        setHidden("#loginCredentials", true);
+        setHidden("#loginMfaField", false);
+        if (code) {
+          code.required = true;
+          code.focus();
+        }
+        const submit = document.querySelector("#loginSubmit");
+        if (submit) submit.textContent = "\u062A\u0623\u06CC\u06CC\u062F \u06A9\u062F";
+        return;
+      }
+      await finishAuthentication2(data);
+    } catch (error) {
+      if (errorOutput) errorOutput.textContent = messageFrom(error);
+      if (state2.mfaChallenge && code) {
+        code.value = "";
+        code.focus();
+      }
+    }
+  });
+  document.querySelector("#logout")?.addEventListener("click", async () => {
+    try {
+      await api2("/api/v1/auth/logout", { method: "POST", body: "{}" });
+    } catch {
+    }
+    showLogin2();
+  });
+  return { showLogin: showLogin2, signed: signed2, finishAuthentication: finishAuthentication2 };
+}
+
+// web/src/shared/html.ts
+var htmlEntities = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;"
+};
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (character) => htmlEntities[character]);
+}
+
+// web/src/shared/format.ts
+function formatBytes(value) {
+  let amount = Math.max(0, Number(value) || 0);
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let unitIndex = 0;
+  while (amount >= 1024 && unitIndex < units.length - 1) {
+    amount /= 1024;
+    unitIndex += 1;
+  }
+  return `${amount.toFixed(unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`;
+}
+function formatRate(value) {
+  let amount = Math.max(0, Number(value) || 0);
+  const units = ["B/s", "KB/s", "MB/s", "GB/s"];
+  let unitIndex = 0;
+  while (amount >= 1024 && unitIndex < units.length - 1) {
+    amount /= 1024;
+    unitIndex += 1;
+  }
+  return `${amount.toFixed(unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`;
+}
+function formatUptime(value) {
+  let seconds = Math.max(0, Number(value) || 0);
+  const days = Math.floor(seconds / 86400);
+  seconds %= 86400;
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds % 3600 / 60);
+  return days ? `${days} \u0631\u0648\u0632 \u0648 ${hours} \u0633\u0627\u0639\u062A` : `${hours} \u0633\u0627\u0639\u062A \u0648 ${minutes} \u062F\u0642\u06CC\u0642\u0647`;
+}
+function transferTrafficCell(traffic, receivedLabel = "\u2193 \u062F\u0631\u06CC\u0627\u0641\u062A", sentLabel = "\u2191 \u0627\u0631\u0633\u0627\u0644") {
+  if (!traffic) return '<span class="muted">\u062F\u0631 \u062D\u0627\u0644 \u062C\u0645\u0639\u200C\u0622\u0648\u0631\u06CC \u0622\u0645\u0627\u0631\u2026</span>';
+  const received = formatBytes(traffic.received_bytes);
+  const sent = formatBytes(traffic.sent_bytes);
+  const total = formatBytes(traffic.total_bytes);
+  const server = escapeHtml(traffic.server_id || "\u0633\u0631\u0648\u0631");
+  const sampledAt = traffic.checked_at ? new Date(traffic.checked_at * 1e3).toLocaleTimeString("fa-IR") : "\u2014";
+  return `<span class="traffic-counter" title="\u0634\u0645\u0627\u0631\u0646\u062F\u0647\u0654 ${server} \xB7 \u0622\u062E\u0631\u06CC\u0646 \u0646\u0645\u0648\u0646\u0647 ${sampledAt}"><span>${receivedLabel} ${escapeHtml(received)}</span><span>${sentLabel} ${escapeHtml(sent)}</span><small>\u062C\u0645\u0639 ${escapeHtml(total)}</small></span>`;
+}
+function resourceMeter(icon, label, percentage, detail) {
+  const value = Math.max(0, Math.min(100, Number(percentage) || 0));
+  const tone = value >= 90 ? "high" : value >= 75 ? "mid" : "";
+  return '<div class="resource-meter"><div class="resource-meter-top"><span class="resource-meter-label"><span class="resource-meter-icon">' + icon + "</span>" + label + "</span><b>" + value.toFixed(1) + '\u066A</b></div><div class="resource-track"><div class="resource-fill ' + tone + '" style="width:' + value + '%"></div></div><div class="resource-meter-foot">' + detail + "</div></div>";
+}
+
+// web/src/shared/api.ts
+async function requestJson(path, options = {}, onHttpError) {
+  const headers = new Headers({ "Content-Type": "application/json" });
+  new Headers(options.headers).forEach((value, key) => headers.set(key, value));
+  const response = await fetch(path, {
+    credentials: "same-origin",
+    cache: "no-store",
+    ...options,
+    headers
+  });
+  let data = {};
+  try {
+    data = await response.json();
+  } catch {
+  }
+  if (!response.ok) {
+    const payload = typeof data === "object" && data !== null ? data : {};
+    onHttpError?.(path, response.status, payload);
+    throw new Error(payload.error || `\u062E\u0637\u0627\u06CC ${response.status}`);
+  }
+  return data;
+}
+
+// web/src/panel/github.ts
+function messageFrom2(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+function element(selector) {
+  return document.querySelector(selector);
+}
+function safeGithubUrl(value, fallback) {
+  const url = String(value || "");
+  return url.startsWith("https://github.com/") ? url : fallback;
+}
+function createGithubFeatures({ state: state2, api: api2, page: page2, panelVersion: panelVersion2, refreshAll: refreshAll2, renderServers: renderServers2 }) {
+  function renderGithubUpdate2(data) {
+    state2.panelUpdateStatus = data;
+    const pill = element("#githubUpdateState");
+    const message = element("#githubUpdateMessage");
+    const button = element("#githubUpdateButton");
+    const notice = element("#panelUpdateNotice");
+    const noticeText = element("#panelUpdateNoticeText");
+    if (!pill || !message || !button || !notice || !noticeText) return;
+    button.hidden = false;
+    button.disabled = data.state === "installing";
+    button.textContent = data.update_available ? "\u0646\u0635\u0628 \u0646\u0633\u062E\u0647\u0654 \u062C\u062F\u06CC\u062F \u0631\u0648\u06CC \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC" : "\u0628\u0631\u0631\u0633\u06CC \u0648 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC";
+    if (data.state === "available") {
+      pill.className = "pill warn";
+      pill.textContent = "\u0646\u0633\u062E\u0647\u0654 \u062C\u062F\u06CC\u062F \u0645\u0648\u062C\u0648\u062F \u0627\u0633\u062A";
+      message.textContent = `\u0646\u0633\u062E\u0647\u0654 \u0641\u0639\u0644\u06CC ${data.current_version || ""} \xB7 \u0646\u0633\u062E\u0647\u0654 GitHub ${data.latest_version || ""}`;
+    } else if (data.state === "installing") {
+      pill.className = "pill warn";
+      pill.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0646\u0635\u0628";
+      message.textContent = "\u067E\u0646\u0644 \u067E\u0633 \u0627\u0632 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u062F\u0648\u0628\u0627\u0631\u0647 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F.";
+    } else if (data.state === "error") {
+      pill.className = "pill down";
+      pill.textContent = "\u0628\u0631\u0631\u0633\u06CC \u0646\u0627\u0645\u0648\u0641\u0642";
+      message.textContent = data.error || "\u0627\u062A\u0635\u0627\u0644 \u0628\u0647 GitHub \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.";
+    } else if (data.state === "current" || data.state === "updated") {
+      pill.className = "pill up";
+      pill.textContent = "\u0628\u0647\u200C\u0631\u0648\u0632";
+      message.textContent = `\u0646\u0633\u062E\u0647\u0654 ${data.current_version || ""} \u0646\u0635\u0628 \u0627\u0633\u062A.`;
+    } else {
+      pill.className = "pill";
+      pill.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC";
+      message.textContent = "\u0628\u0631\u0631\u0633\u06CC \u0646\u0633\u062E\u0647\u0654 GitHub \u062F\u0631 \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647 \u0627\u0646\u062C\u0627\u0645 \u0645\u06CC\u200C\u0634\u0648\u062F.";
+    }
+    const available = state2.role === "admin" && data.update_available === true && data.state === "available";
+    notice.hidden = !available;
+    if (available) noticeText.textContent = `\u0646\u0633\u062E\u0647\u0654 ${data.latest_version} \u0627\u0632 GitHub \u0622\u0645\u0627\u062F\u0647 \u0627\u0633\u062A\u061B \u0646\u0633\u062E\u0647\u0654 \u0641\u0639\u0644\u06CC \u067E\u0646\u0644 ${data.current_version} \u0627\u0633\u062A.`;
+    if (state2.page === "servers" && data.state !== "checking" && data.state !== "installing") renderServers2();
+  }
+  async function loadGithubUpdate2() {
+    try {
+      renderGithubUpdate2(await api2("/api/v1/updates"));
+    } catch (error) {
+      renderGithubUpdate2({ state: "error", current_version: panelVersion2(), update_available: false, error: messageFrom2(error) });
+    }
+  }
+  function renderGithubSidebar(data) {
+    const stars = element("#githubStarCount");
+    const count = element("#githubGoalCount");
+    const status = element("#githubSidebarStatus");
+    const list = element("#githubGoalsList");
+    const connect = element("#githubConnectButton");
+    const toggle = element("#githubGoalsToggle");
+    if (!stars || !count || !status || !list || !connect || !toggle) return;
+    if (!data.configured) {
+      stars.textContent = "\u2014";
+      count.textContent = "\u2014";
+      status.textContent = state2.role === "admin" ? "\u0628\u0631\u0627\u06CC \u062F\u06CC\u062F\u0646 \u0622\u0645\u0627\u0631\u060C GitHub \u0631\u0627 \u0627\u0632 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0648\u0635\u0644 \u06A9\u0646." : "\u0628\u0631\u0627\u06CC \u0627\u062A\u0635\u0627\u0644 GitHub \u0627\u0632 \u0645\u062F\u06CC\u0631 \u067E\u0646\u0644 \u06A9\u0645\u06A9 \u0628\u06AF\u06CC\u0631.";
+      connect.hidden = state2.role !== "admin";
+      list.innerHTML = "";
+      toggle.setAttribute("aria-expanded", "false");
+      return;
+    }
+    connect.hidden = true;
+    if (data.error) {
+      stars.textContent = "\u2014";
+      count.textContent = "\u2014";
+      status.textContent = data.error;
+      list.innerHTML = "";
+      return;
+    }
+    const goalCount = Number(data.goal_count ?? data.goals?.length ?? 0);
+    stars.textContent = Number(data.stars || 0).toLocaleString("fa-IR");
+    count.textContent = goalCount.toLocaleString("fa-IR");
+    status.textContent = `${goalCount.toLocaleString("fa-IR")} \u0647\u062F\u0641 \u0628\u0627\u0632 \xB7 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0647\u0631 \u06F5 \u062F\u0642\u06CC\u0642\u0647`;
+    const goals = Array.isArray(data.goals) ? data.goals : [];
+    list.innerHTML = goals.length ? goals.slice(0, 5).map((goal) => {
+      const url = safeGithubUrl(goal.url, "https://github.com/soheil819/avameshsystem/milestones");
+      const progress = Number(goal.closed_issues || 0) + Number(goal.open_issues || 0);
+      const due = goal.due_on ? ` \xB7 \u0645\u0648\u0639\u062F ${escapeHtml(String(goal.due_on).slice(0, 10))}` : "";
+      return `<a class="gh-goal" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(goal.title || "\u0647\u062F\u0641 \u0628\u062F\u0648\u0646 \u0639\u0646\u0648\u0627\u0646")}<small>${Number(goal.closed_issues || 0)} \u0627\u0632 ${progress} \u0645\u0648\u0631\u062F \u062A\u06A9\u0645\u06CC\u0644\u200C\u0634\u062F\u0647${due}</small></a>`;
+    }).join("") : '<div class="gh-goals-empty">\u0647\u062F\u0641 \u0628\u0627\u0632\u06CC \u0628\u0631\u0627\u06CC \u0645\u062E\u0632\u0646 \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</div>';
+    list.insertAdjacentHTML("beforeend", '<a class="gh-goal" href="https://github.com/soheil819/avameshsystem/milestones" target="_blank" rel="noopener noreferrer">\u0645\u0634\u0627\u0647\u062F\u0647\u0654 \u0647\u0645\u0647\u0654 \u0647\u062F\u0641\u200C\u0647\u0627 \u062F\u0631 GitHub</a>');
+  }
+  async function loadGithubSidebar2() {
+    try {
+      renderGithubSidebar(await api2("/api/v1/github/overview"));
+    } catch {
+      const status = element("#githubSidebarStatus");
+      const stars = element("#githubStarCount");
+      const count = element("#githubGoalCount");
+      if (status) status.textContent = "\u0627\u062A\u0635\u0627\u0644 GitHub \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A";
+      if (stars) stars.textContent = "\u2014";
+      if (count) count.textContent = "\u2014";
+    }
+  }
+  async function loadGithubSettings2() {
+    const pill = element("#githubSettingsState");
+    const message = element("#githubSettingsMessage");
+    const disconnect = element("#githubSettingsDisconnect");
+    if (!pill || !message || !disconnect) return;
+    try {
+      const data = await api2("/api/v1/settings/github");
+      pill.className = data.configured ? "pill up" : "pill warn";
+      pill.textContent = data.configured ? "\u0645\u062A\u0635\u0644 \xB7 \u062A\u0648\u06A9\u0646 \u0631\u0645\u0632\u06AF\u0630\u0627\u0631\u06CC\u200C\u0634\u062F\u0647" : "\u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0627\u062A\u0635\u0627\u0644";
+      disconnect.hidden = !data.configured;
+      message.textContent = data.configured ? "\u062A\u0648\u06A9\u0646 \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u0647 \u0648 \u062F\u0631 \u0645\u0631\u0648\u0631\u06AF\u0631 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0646\u0645\u06CC\u200C\u0634\u0648\u062F." : "\u062A\u0648\u06A9\u0646 Fine-grained \u0647\u0645\u06CC\u0646 \u0645\u062E\u0632\u0646 \u0631\u0627 \u0628\u0627 Metadata\u060C Contents \u0648 Issues \u0641\u0642\u0637\u200C\u062E\u0648\u0627\u0646\u062F\u0646\u06CC \u0648\u0627\u0631\u062F \u06A9\u0646.";
+    } catch (error) {
+      pill.className = "pill down";
+      pill.textContent = "\u0648\u0636\u0639\u06CC\u062A \u0646\u0627\u0645\u0634\u062E\u0635";
+      message.textContent = messageFrom2(error);
+    }
+  }
+  async function checkPanelGithubUpdate2() {
+    const beforeResponse = await api2("/api/v1/updates");
+    const before = Number(beforeResponse.checked_at) || 0;
+    await api2("/api/v1/updates", { method: "POST", body: JSON.stringify({ action: "check" }) });
+    let data = null;
+    for (let index = 0; index < 45; index += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 1e3));
+      data = await api2("/api/v1/updates");
+      if ((Number(data.checked_at) || 0) > before || data.state === "error") break;
+    }
+    if (!data || !data.checked_at || Number(data.checked_at) <= before && data.state !== "error") {
+      throw new Error("\u0628\u0631\u0631\u0633\u06CC GitHub \u0647\u0646\u0648\u0632 \u062A\u0645\u0627\u0645 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A\u061B \u06A9\u0645\u06CC \u0628\u0639\u062F \u062F\u0648\u0628\u0627\u0631\u0647 \u062A\u0644\u0627\u0634 \u06A9\u0646.");
+    }
+    renderGithubUpdate2(data);
+    return data;
+  }
+  async function runPanelUpdate2() {
+    if (state2.role !== "admin") return;
+    const buttons = () => [
+      element("#githubUpdateButton"),
+      ...document.querySelectorAll('[data-panel-action="update"]')
+    ].filter((button) => button !== null);
+    let installing = false;
+    buttons().forEach((button) => {
+      button.disabled = true;
+      button.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC GitHub\u2026";
+    });
+    try {
+      renderGithubUpdate2({ state: "checking", current_version: panelVersion2(), update_available: false });
+      const data = await checkPanelGithubUpdate2();
+      if (data.state === "error") throw new Error(data.error || "\u0628\u0631\u0631\u0633\u06CC GitHub \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
+      if (!data.update_available) {
+        const output2 = element("#globalError");
+        if (output2) {
+          output2.textContent = "\u067E\u0646\u0644 \u0628\u0647\u200C\u0631\u0648\u0632 \u0627\u0633\u062A\u061B \u0646\u0633\u062E\u0647\u0654 \u062C\u062F\u06CC\u062F\u06CC \u062F\u0631 GitHub \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F.";
+          setTimeout(() => {
+            output2.textContent = "";
+          }, 6e3);
+        }
+        return;
+      }
+      if (!window.confirm(`\u0646\u0633\u062E\u0647\u0654 ${data.latest_version} \u0627\u0632 GitHub \u0646\u0635\u0628 \u0634\u0648\u062F\u061F \u067E\u0646\u0644 \u0647\u0646\u06AF\u0627\u0645 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0628\u0631\u0627\u06CC \u0686\u0646\u062F \u0644\u062D\u0638\u0647 \u062F\u0648\u0628\u0627\u0631\u0647 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F.`)) return;
+      await api2("/api/v1/updates", { method: "POST", body: JSON.stringify({ action: "apply" }) });
+      installing = true;
+      renderGithubUpdate2({ ...data, state: "installing" });
+      const output = element("#globalError");
+      if (output) output.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0646\u0635\u0628 \u0646\u0633\u062E\u0647\u0654 \u062C\u062F\u06CC\u062F\u061B \u0627\u06CC\u0646 \u0635\u0641\u062D\u0647 \u0648\u0636\u0639\u06CC\u062A \u0646\u0635\u0628 \u0631\u0627 \u062F\u0646\u0628\u0627\u0644 \u0645\u06CC\u200C\u06A9\u0646\u062F.";
+      for (let index = 0; index < 600; index += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 2e3));
+        try {
+          const status = await api2("/api/v1/updates");
+          renderGithubUpdate2(status);
+          if (status.state === "updated") {
+            installing = false;
+            if (output) output.textContent = `avaTUN ${status.current_version} \u0646\u0635\u0628 \u0634\u062F.`;
+            await refreshAll2();
+            break;
+          }
+          if (status.state === "error") {
+            installing = false;
+            throw new Error(status.error || "\u0646\u0635\u0628 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
+          }
+        } catch (error) {
+          if (!(error instanceof TypeError)) throw error;
+          if (output) output.textContent = "\u067E\u0646\u0644 \u0647\u0646\u06AF\u0627\u0645 \u0646\u0635\u0628 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u062F\u0631 \u062D\u0627\u0644 \u0627\u062A\u0635\u0627\u0644 \u062F\u0648\u0628\u0627\u0631\u0647\u2026";
+        }
+      }
+      if (installing) throw new Error("\u0646\u0635\u0628 \u0647\u0646\u0648\u0632 \u062F\u0631 \u062D\u0627\u0644 \u0627\u062C\u0631\u0627\u0633\u062A\u061B \u0648\u0636\u0639\u06CC\u062A \u0631\u0627 \u06A9\u0645\u06CC \u0628\u0639\u062F \u062F\u0648\u0628\u0627\u0631\u0647 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646.");
+    } catch (error) {
+      const message = messageFrom2(error);
+      renderGithubUpdate2({ state: "error", current_version: panelVersion2(), update_available: false, error: message });
+      const output = element("#globalError");
+      if (output) output.textContent = message;
+    } finally {
+      buttons().forEach((button) => {
+        button.disabled = installing;
+        if (!installing) button.textContent = state2.panelUpdateStatus?.update_available ? `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644 \u0628\u0647 ${state2.panelUpdateStatus.latest_version}` : "\u0628\u0631\u0631\u0633\u06CC \u0648 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644";
+      });
+    }
+  }
+  element("#githubGoalsToggle")?.addEventListener("click", () => {
+    const list = element("#githubGoalsList");
+    const toggle = element("#githubGoalsToggle");
+    if (!list || !toggle) return;
+    list.hidden = !list.hidden;
+    toggle.setAttribute("aria-expanded", String(!list.hidden));
+  });
+  element("#githubConnectButton")?.addEventListener("click", () => {
+    page2("settings");
+    setTimeout(() => element("#githubSettingsCard")?.scrollIntoView({ behavior: "smooth", block: "center" }), 80);
+  });
+  element("#githubSettingsForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const token = String(new FormData(form).get("token") || "").trim();
+    const button = element("#githubSettingsSave");
+    const message = element("#githubSettingsMessage");
+    const pill = element("#githubSettingsState");
+    const disconnect = element("#githubSettingsDisconnect");
+    if (!button || !message || !pill || !disconnect) return;
+    if (!token) {
+      message.textContent = "\u062A\u0648\u06A9\u0646 \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646.";
+      return;
+    }
+    button.disabled = true;
+    button.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC\u2026";
+    message.textContent = "\u062F\u0633\u062A\u0631\u0633\u06CC read-only \u0645\u062E\u0632\u0646 \u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC \u0627\u0633\u062A\u2026";
+    try {
+      const result = await api2("/api/v1/settings/github", { method: "POST", body: JSON.stringify({ action: "connect", token }) });
+      form.elements.namedItem("token").value = "";
+      pill.className = "pill up";
+      pill.textContent = "\u0645\u062A\u0635\u0644 \xB7 \u062A\u0648\u06A9\u0646 \u0631\u0645\u0632\u06AF\u0630\u0627\u0631\u06CC\u200C\u0634\u062F\u0647";
+      disconnect.hidden = false;
+      message.textContent = "GitHub \u0648\u0635\u0644 \u0634\u062F\u061B \u0633\u062A\u0627\u0631\u0647\u200C\u0647\u0627 \u0648 Goal\u0647\u0627\u06CC \u0628\u0627\u0632 \u062F\u0631 \u067E\u0627\u06CC\u06CC\u0646 \u0645\u0646\u0648 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.";
+      renderGithubSidebar(result);
+    } catch (error) {
+      pill.className = "pill down";
+      pill.textContent = "\u0627\u062A\u0635\u0627\u0644 \u0646\u0627\u0645\u0648\u0641\u0642";
+      message.textContent = messageFrom2(error);
+    } finally {
+      button.disabled = false;
+      button.textContent = "\u0627\u062A\u0635\u0627\u0644 \u0648 \u0630\u062E\u06CC\u0631\u0647\u0654 \u0627\u0645\u0646";
+    }
+  });
+  element("#githubSettingsDisconnect")?.addEventListener("click", async () => {
+    const button = element("#githubSettingsDisconnect");
+    const pill = element("#githubSettingsState");
+    const message = element("#githubSettingsMessage");
+    const form = element("#githubSettingsForm");
+    if (!button || !pill || !message || !form) return;
+    button.disabled = true;
+    try {
+      const result = await api2("/api/v1/settings/github", { method: "POST", body: JSON.stringify({ action: "disconnect" }) });
+      pill.className = "pill warn";
+      pill.textContent = "\u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0627\u062A\u0635\u0627\u0644";
+      message.textContent = "\u062A\u0648\u06A9\u0646 \u0627\u0632 \u067E\u0646\u0644 \u062D\u0630\u0641 \u0634\u062F.";
+      button.hidden = true;
+      renderGithubSidebar(result);
+      form.elements.namedItem("token").value = "";
+    } catch (error) {
+      message.textContent = messageFrom2(error);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  element("#githubUpdateButton")?.addEventListener("click", () => void runPanelUpdate2());
+  element("#panelUpdateNoticeButton")?.addEventListener("click", () => void runPanelUpdate2());
+  element("#githubCheckButton")?.addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    button.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC\u2026";
+    try {
+      await checkPanelGithubUpdate2();
+    } catch (error) {
+      renderGithubUpdate2({ state: "error", current_version: panelVersion2(), update_available: false, error: messageFrom2(error) });
+    } finally {
+      button.disabled = false;
+      button.textContent = "\u0628\u0631\u0631\u0633\u06CC \u0627\u06A9\u0646\u0648\u0646";
+    }
+  });
+  return { renderGithubUpdate: renderGithubUpdate2, loadGithubUpdate: loadGithubUpdate2, loadGithubSidebar: loadGithubSidebar2, loadGithubSettings: loadGithubSettings2, checkPanelGithubUpdate: checkPanelGithubUpdate2, runPanelUpdate: runPanelUpdate2 };
+}
+
+// web/src/panel/telegram-settings.ts
+function messageFrom3(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+function element2(selector) {
+  return document.querySelector(selector);
+}
+function createTelegramSettings(api2) {
+  function renderStatus(data) {
+    const pill = element2("#telegramSettingsState");
+    if (!pill) return;
+    if (!data.configured) {
+      pill.className = "pill warn";
+      pill.textContent = "\u0631\u0628\u0627\u062A \u062A\u0646\u0638\u06CC\u0645 \u0646\u0634\u062F\u0647";
+      return;
+    }
+    if (data.service_state !== "active") {
+      pill.className = "pill down";
+      pill.textContent = "\u0633\u0631\u0648\u06CC\u0633 \u0631\u0628\u0627\u062A \u0645\u062A\u0648\u0642\u0641 \u0627\u0633\u062A";
+      return;
+    }
+    if (data.bot_state === "ready") {
+      pill.className = "pill up";
+      pill.textContent = "\u0631\u0628\u0627\u062A \u0641\u0639\u0627\u0644 \xB7 \u0622\u0645\u0627\u062F\u0647\u0654 \u067E\u0627\u0633\u062E\u200C\u06AF\u0648\u06CC\u06CC";
+    } else if (data.bot_state === "starting") {
+      pill.className = "pill warn";
+      pill.textContent = "\u0631\u0628\u0627\u062A \u062F\u0631 \u062D\u0627\u0644 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC";
+    } else if (data.bot_state === "retrying") {
+      pill.className = "pill down";
+      pill.textContent = "\u0627\u062A\u0635\u0627\u0644 \u062A\u0644\u06AF\u0631\u0627\u0645 \u0646\u0627\u0645\u0648\u0641\u0642 \xB7 \u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647";
+    } else if (data.bot_state === "stale") {
+      pill.className = "pill down";
+      pill.textContent = "\u0648\u0636\u0639\u06CC\u062A \u0631\u0628\u0627\u062A \u0628\u0647\u200C\u0631\u0648\u0632 \u0646\u06CC\u0633\u062A";
+    } else {
+      pill.className = "pill warn";
+      pill.textContent = "\u0633\u0631\u0648\u06CC\u0633 \u0641\u0639\u0627\u0644 \xB7 \u0628\u0631\u0631\u0633\u06CC \u0627\u062A\u0635\u0627\u0644 \u062A\u0644\u06AF\u0631\u0627\u0645";
+    }
+  }
+  async function loadTelegramSettings2() {
+    try {
+      const data = await api2("/api/v1/settings/telegram");
+      renderStatus(data);
+      const adminIds = element2('#telegramSettingsForm [name="admin_ids"]');
+      if (adminIds) adminIds.value = (data.admin_ids || []).join(", ");
+    } catch (error) {
+      const pill = element2("#telegramSettingsState");
+      if (pill) {
+        pill.className = "pill down";
+        pill.textContent = "\u0648\u0636\u0639\u06CC\u062A \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A";
+      }
+      const message = element2("#telegramSettingsMessage");
+      if (message) message.textContent = messageFrom3(error);
+    }
+  }
+  async function waitUntilReady(requestedAt) {
+    for (let index = 0; index < 25; index += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      try {
+        const status = await api2("/api/v1/settings/telegram");
+        renderStatus(status);
+        if (status.bot_state === "ready" && Number(status.bot_updated_at) >= requestedAt) {
+          const message3 = element2("#telegramSettingsMessage");
+          if (message3) message3.textContent = "\u0631\u0628\u0627\u062A \u0628\u0627 \u0645\u0648\u0641\u0642\u06CC\u062A \u0628\u0647 \u062A\u0644\u06AF\u0631\u0627\u0645 \u0648\u0635\u0644 \u0634\u062F \u0648 \u0622\u0645\u0627\u062F\u0647\u0654 \u067E\u0627\u0633\u062E\u200C\u06AF\u0648\u06CC\u06CC \u0627\u0633\u062A.";
+          return;
+        }
+        if (status.bot_state === "ready") {
+          const pill = element2("#telegramSettingsState");
+          if (pill) {
+            pill.className = "pill warn";
+            pill.textContent = "\u0631\u0628\u0627\u062A \u062F\u0631 \u062D\u0627\u0644 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F";
+          }
+        }
+        if (status.bot_state === "retrying") {
+          const message3 = element2("#telegramSettingsMessage");
+          const reason = status.bot_error ? ` (${status.bot_error})` : "";
+          if (message3) message3.textContent = `\u0631\u0628\u0627\u062A \u0628\u0647 \u062A\u0644\u06AF\u0631\u0627\u0645 \u0648\u0635\u0644 \u0646\u0634\u062F \u0648 \u062F\u0631 \u062D\u0627\u0644 \u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647 \u0627\u0633\u062A${reason}\u061B \u0648\u0636\u0639\u06CC\u062A \u0628\u0627\u0644\u0627 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646.`;
+          return;
+        }
+        const message2 = element2("#telegramSettingsMessage");
+        if (message2) message2.textContent = "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u061B \u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u0627\u062A\u0635\u0627\u0644 \u0631\u0628\u0627\u062A \u0628\u0647 \u062A\u0644\u06AF\u0631\u0627\u0645\u2026";
+      } catch (error) {
+        const message2 = element2("#telegramSettingsMessage");
+        if (message2) message2.textContent = `\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u060C \u0627\u0645\u0627 \u062F\u0631\u06CC\u0627\u0641\u062A \u0648\u0636\u0639\u06CC\u062A \u0631\u0628\u0627\u062A \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F: ${messageFrom3(error)}`;
+        return;
+      }
+    }
+    const message = element2("#telegramSettingsMessage");
+    if (message) message.textContent = "\u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0628\u06CC\u0634 \u0627\u0632 \u06F2\u06F0 \u062B\u0627\u0646\u06CC\u0647 \u0637\u0648\u0644 \u06A9\u0634\u06CC\u062F\u061B \u0648\u0636\u0639\u06CC\u062A \u0641\u0639\u0644\u06CC \u062F\u0631 \u0646\u0634\u0627\u0646\u06AF\u0631 \u0628\u0627\u0644\u0627\u06CC \u0627\u06CC\u0646 \u0628\u062E\u0634 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.";
+  }
+  element2("#telegramSettingsForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const button = element2("#telegramSettingsSubmit");
+    const message = element2("#telegramSettingsMessage");
+    const pill = element2("#telegramSettingsState");
+    if (!button || !message || !pill) return;
+    const ids = String(data.get("admin_ids") || "").split(",").map((value) => Number(value.trim()));
+    if (!ids.length || ids.some((value) => !Number.isSafeInteger(value) || value <= 0)) {
+      message.textContent = "\u0634\u0646\u0627\u0633\u0647\u0654 \u0639\u062F\u062F\u06CC \u0645\u0639\u062A\u0628\u0631 \u0648\u0627\u0631\u062F \u06A9\u0646\u061B \u0686\u0646\u062F \u0634\u0646\u0627\u0633\u0647 \u0631\u0627 \u0628\u0627 \u0648\u06CC\u0631\u06AF\u0648\u0644 \u062C\u062F\u0627 \u06A9\u0646.";
+      return;
+    }
+    button.disabled = true;
+    button.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0630\u062E\u06CC\u0631\u0647\u2026";
+    message.textContent = "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0627\u0645\u0646 \u0630\u062E\u06CC\u0631\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F\u2026";
+    try {
+      const result = await api2("/api/v1/settings/telegram", {
+        method: "POST",
+        body: JSON.stringify({ bot_token: String(data.get("bot_token") || "").trim(), admin_ids: ids })
+      });
+      form.elements.namedItem("bot_token").value = "";
+      form.elements.namedItem("admin_ids").value = (result.admin_ids || []).join(", ");
+      pill.className = "pill warn";
+      pill.textContent = "\u0631\u0628\u0627\u062A \u062F\u0631 \u062D\u0627\u0644 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC";
+      message.textContent = "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u061B \u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u0627\u062A\u0635\u0627\u0644 \u0631\u0628\u0627\u062A \u0628\u0647 \u062A\u0644\u06AF\u0631\u0627\u0645\u2026";
+      await waitUntilReady(Number(result.restart_requested_at) || Date.now() / 1e3);
+    } catch (error) {
+      pill.className = "pill down";
+      pill.textContent = "\u0630\u062E\u06CC\u0631\u0647 \u0646\u0627\u0645\u0648\u0641\u0642";
+      message.textContent = messageFrom3(error);
+    } finally {
+      button.disabled = false;
+      button.textContent = "\u0630\u062E\u06CC\u0631\u0647 \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0631\u0628\u0627\u062A";
+    }
+  });
+  return { loadTelegramSettings: loadTelegramSettings2 };
+}
+
+// web/src/panel/panel-tls.ts
+function messageFrom4(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+function element3(selector) {
+  return document.querySelector(selector);
+}
+function createPanelTlsSettings(api2) {
+  function renderLinks(data) {
+    const domain = String(data.domain || "");
+    const port = Number(data.port) || 8765;
+    const links = element3("#panelTlsLinks");
+    if (!domain || !links) return;
+    const safeDomain = escapeHtml(domain);
+    links.hidden = false;
+    links.innerHTML = `HTTP: <a href="http://${safeDomain}:${port}/">http://${safeDomain}:${port}</a> &nbsp; HTTPS: <a href="https://${safeDomain}:${port}/">https://${safeDomain}:${port}</a><br><small>\u0647\u0631 \u062F\u0648 \u0646\u0634\u0627\u0646\u06CC \u0631\u0648\u06CC \u06CC\u06A9 \u067E\u0648\u0631\u062A \u0647\u0633\u062A\u0646\u062F\u061B HTTP \u0628\u062F\u0648\u0646 \u0627\u062C\u0628\u0627\u0631 \u0628\u0647 HTTPS \u0641\u0639\u0627\u0644 \u0645\u06CC\u200C\u0645\u0627\u0646\u062F.</small>`;
+  }
+  function render2(data) {
+    const pill = element3("#panelTlsState");
+    const form = element3("#panelTlsForm");
+    const message = element3("#panelTlsMessage");
+    const progress = element3("#panelTlsProgress");
+    const progressText = element3("#panelTlsProgressText");
+    if (!pill || !form || !message || !progress || !progressText) return;
+    const domain = form.elements.namedItem("domain");
+    const email = form.elements.namedItem("email");
+    const port = form.elements.namedItem("port");
+    if (data.domain) domain.value = data.domain;
+    if (data.email) email.value = data.email;
+    if (data.port) port.value = String(data.port);
+    if (data.state === "ready") {
+      pill.className = "pill up";
+      pill.textContent = `HTTPS \u0641\u0639\u0627\u0644 \xB7 ${data.certificate_expires || ""}`;
+      message.textContent = data.message || "\u06AF\u0648\u0627\u0647\u06CC \u0646\u0635\u0628 \u0648 \u062A\u0645\u062F\u06CC\u062F \u062E\u0648\u062F\u06A9\u0627\u0631 \u0641\u0639\u0627\u0644 \u0627\u0633\u062A.";
+      progress.hidden = true;
+      renderLinks(data);
+    } else if (data.state === "working") {
+      pill.className = "pill warn";
+      pill.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC HTTPS";
+      progress.hidden = false;
+      progressText.textContent = data.message || "\u062F\u0631 \u062D\u0627\u0644 \u0635\u062F\u0648\u0631 \u06AF\u0648\u0627\u0647\u06CC\u2026";
+    } else if (data.state === "error") {
+      pill.className = "pill down";
+      pill.textContent = "\u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0646\u0627\u0645\u0648\u0641\u0642";
+      progress.hidden = true;
+      message.textContent = data.message || "\u0635\u062F\u0648\u0631 \u06AF\u0648\u0627\u0647\u06CC \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.";
+    } else {
+      pill.className = "pill up";
+      pill.textContent = "HTTPS \u0641\u0639\u0627\u0644 \xB7 \u06AF\u0648\u0627\u0647\u06CC \u062F\u0627\u0645\u0646\u0647 \u062A\u0646\u0638\u06CC\u0645 \u0646\u0634\u062F\u0647";
+      message.textContent = "HTTPS \u0628\u0627 \u06AF\u0648\u0627\u0647\u06CC \u062E\u0648\u062F\u0627\u0645\u0636\u0627 \u0641\u0639\u0627\u0644 \u0627\u0633\u062A\u061B \u0628\u0631\u0627\u06CC \u062D\u0630\u0641 \u0647\u0634\u062F\u0627\u0631 \u0645\u0631\u0648\u0631\u06AF\u0631\u060C \u06AF\u0648\u0627\u0647\u06CC \u0645\u0639\u062A\u0628\u0631 \u062F\u0627\u0645\u0646\u0647 \u0646\u0635\u0628 \u06A9\u0646.";
+      progress.hidden = true;
+      port.value = String(data.port || 8765);
+    }
+  }
+  async function loadPanelTls2() {
+    try {
+      render2(await api2("/api/v1/settings/panel-tls"));
+    } catch {
+      const pill = element3("#panelTlsState");
+      const message = element3("#panelTlsMessage");
+      if (pill) {
+        pill.className = "pill down";
+        pill.textContent = "\u0648\u0636\u0639\u06CC\u062A \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A";
+      }
+      if (message) message.textContent = "\u0648\u0636\u0639\u06CC\u062A TLS \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A.";
+    }
+  }
+  async function waitUntilComplete() {
+    for (let index = 0; index < 240; index += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+      try {
+        const data = await api2("/api/v1/settings/panel-tls");
+        render2(data);
+        const button2 = element3("#panelTlsSubmit");
+        const message2 = element3("#panelTlsMessage");
+        if (data.state === "ready") {
+          if (button2) {
+            button2.disabled = false;
+            button2.textContent = "\u0630\u062E\u06CC\u0631\u0647 \u0648 \u062A\u0645\u062F\u06CC\u062F \u06AF\u0648\u0627\u0647\u06CC";
+          }
+          return;
+        }
+        if (data.state === "error" || data.state === "unconfigured") {
+          if (button2) {
+            button2.disabled = false;
+            button2.textContent = "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647";
+          }
+          if (data.state === "unconfigured" && message2) message2.textContent = "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062B\u0628\u062A \u0634\u062F\u060C \u0627\u0645\u0627 \u0633\u0631\u0648\u06CC\u0633 \u0635\u062F\u0648\u0631 \u06AF\u0648\u0627\u0647\u06CC \u0634\u0631\u0648\u0639 \u0646\u0634\u062F. \u0648\u0636\u0639\u06CC\u062A \u0633\u0631\u0648\u0631 \u0631\u0627 \u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC \u06A9\u0646.";
+          return;
+        }
+      } catch {
+        const progressText = element3("#panelTlsProgressText");
+        if (progressText) progressText.textContent = "\u0633\u0631\u0648\u06CC\u0633 \u067E\u0646\u0644 \u062F\u0631 \u062D\u0627\u0644 \u0627\u0646\u062A\u0642\u0627\u0644 \u0628\u0647 \u067E\u0648\u0631\u062A \u0627\u0646\u062A\u062E\u0627\u0628\u06CC \u0627\u0633\u062A\u061B \u0628\u0631\u0627\u06CC \u0627\u062A\u0635\u0627\u0644 \u062F\u0648\u0628\u0627\u0631\u0647 \u0627\u0632 \u067E\u06CC\u0648\u0646\u062F\u0647\u0627\u06CC \u0628\u0627\u0644\u0627 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646.";
+      }
+    }
+    const button = element3("#panelTlsSubmit");
+    const message = element3("#panelTlsMessage");
+    if (button) button.disabled = false;
+    if (message) message.textContent = "\u0639\u0645\u0644\u06CC\u0627\u062A \u0647\u0646\u0648\u0632 \u062F\u0631 \u062D\u0627\u0644 \u0627\u062C\u0631\u0627\u0633\u062A\u061B \u0686\u0646\u062F \u0644\u062D\u0638\u0647\u0654 \u062F\u06CC\u06AF\u0631 \u0648\u0636\u0639\u06CC\u062A \u0631\u0627 \u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC \u06A9\u0646.";
+  }
+  element3("#panelTlsForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const button = element3("#panelTlsSubmit");
+    const message = element3("#panelTlsMessage");
+    const progress = element3("#panelTlsProgress");
+    const progressText = element3("#panelTlsProgressText");
+    const links = element3("#panelTlsLinks");
+    if (!button || !message || !progress || !progressText || !links) return;
+    const body = {
+      domain: String(fields.get("domain") || "").trim(),
+      email: String(fields.get("email") || "").trim(),
+      port: Number(fields.get("port"))
+    };
+    button.disabled = true;
+    button.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0634\u0631\u0648\u0639\u2026";
+    message.textContent = "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0628\u0647 \u0633\u0631\u0648\u06CC\u0633 \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647 \u0641\u0631\u0633\u062A\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F\u2026";
+    progress.hidden = false;
+    progressText.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0622\u0645\u0627\u062F\u0647\u200C\u0633\u0627\u0632\u06CC \u0635\u062F\u0648\u0631 \u06AF\u0648\u0627\u0647\u06CC\u2026";
+    links.hidden = true;
+    try {
+      const queued = await api2("/api/v1/settings/panel-tls", { method: "POST", body: JSON.stringify(body) });
+      render2(queued);
+      button.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0635\u062F\u0648\u0631 \u06AF\u0648\u0627\u0647\u06CC\u2026";
+      await waitUntilComplete();
+    } catch (error) {
+      button.disabled = false;
+      button.textContent = "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647";
+      progress.hidden = true;
+      message.textContent = messageFrom4(error);
+    }
+  });
+  return { loadPanelTls: loadPanelTls2 };
+}
+
+// web/src/panel/mfa.ts
+function element4(selector) {
+  return document.querySelector(selector);
+}
+function messageFrom5(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+function createMfaSecurity({ state: state2, api: api2, page: page2, refreshAll: refreshAll2 }) {
+  function showRecoveryCodes(codes = []) {
+    const output = element4("#mfaRecoveryCodes");
+    const panel = element4("#mfaRecoveryPanel");
+    if (!output || !panel) return;
+    output.innerHTML = codes.map((code) => `<code>${escapeHtml(code)}</code>`).join("");
+    panel.hidden = false;
+  }
+  async function loadMfaSecurity2() {
+    try {
+      const data = await api2("/api/v1/auth/mfa");
+      state2.mfaStatus = data;
+      const info = element4("#mfaSecurityInfo");
+      if (info) info.textContent = data.required ? "\u0628\u0631\u0627\u06CC \u0645\u062F\u06CC\u0631\u0647\u0627 \u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u0627\u062C\u0628\u0627\u0631\u06CC \u0627\u0633\u062A." : "\u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC \u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u0631\u0627 \u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u062D\u0633\u0627\u0628 \u0641\u0639\u0627\u0644 \u06A9\u0646\u06CC.";
+      const secure = location.protocol === "https:";
+      const setHidden2 = (selector, hidden) => {
+        const node = element4(selector);
+        if (node) node.hidden = hidden;
+      };
+      setHidden2("#mfaHttpsNotice", secure);
+      setHidden2("#mfaTlsAction", secure || state2.role === "mfa_verify");
+      setHidden2("#mfaBeginForm", Boolean(data.enabled) || state2.role === "mfa_verify" || !secure);
+      setHidden2("#mfaCurrentPasswordField", state2.role === "mfa_setup");
+      setHidden2("#mfaEnrollment", true);
+      setHidden2("#mfaVerifySessionForm", state2.role !== "mfa_verify");
+      setHidden2("#mfaEnabledActions", !data.enabled || state2.role === "mfa_verify");
+      setHidden2("#mfaDisableForm", Boolean(data.required) || !data.enabled);
+    } catch (error) {
+      const info = element4("#mfaSecurityInfo");
+      if (info) info.textContent = messageFrom5(error);
+    }
+  }
+  element4("#mfaTlsSettingsButton")?.addEventListener("click", () => page2("settings"));
+  element4("#mfaBeginForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const message = element4("#mfaActionMessage");
+    if (message) message.textContent = "";
+    try {
+      const password = element4("#mfaCurrentPassword")?.value || "";
+      const result = await api2("/api/v1/auth/mfa", { method: "POST", body: JSON.stringify({ action: "begin", current_password: password }) });
+      const qr = element4("#mfaQr");
+      const key = element4("#mfaManualKey");
+      const form = element4("#mfaBeginForm");
+      const enrollment = element4("#mfaEnrollment");
+      if (qr) qr.src = `data:image/svg+xml;base64,${result.qr_svg_base64 || ""}`;
+      if (key) key.textContent = result.secret || "";
+      if (form) form.hidden = true;
+      if (enrollment) enrollment.hidden = false;
+    } catch (error) {
+      if (message) message.textContent = messageFrom5(error);
+    }
+  });
+  element4("#mfaConfirmForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    try {
+      const form = event.currentTarget;
+      const result = await api2("/api/v1/auth/mfa", { method: "POST", body: JSON.stringify({ action: "confirm", code: new FormData(form).get("code") }) });
+      state2.role = result.role || state2.role;
+      showRecoveryCodes(result.recovery_codes);
+      const enrollment = element4("#mfaEnrollment");
+      const enabled = element4("#mfaEnabledActions");
+      const message = element4("#mfaActionMessage");
+      if (enrollment) enrollment.hidden = true;
+      if (enabled) enabled.hidden = true;
+      if (message) message.textContent = "\u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u0641\u0639\u0627\u0644 \u0634\u062F.";
+    } catch (error) {
+      const message = element4("#mfaEnrollMessage");
+      if (message) message.textContent = messageFrom5(error);
+    }
+  });
+  element4("#mfaVerifySessionForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    try {
+      const form = event.currentTarget;
+      const result = await api2("/api/v1/auth/mfa", { method: "POST", body: JSON.stringify({ action: "verify-session", code: new FormData(form).get("code") }) });
+      state2.role = result.role || state2.role;
+      state2.username = result.username || state2.username;
+      page2("overview");
+      await refreshAll2();
+    } catch (error) {
+      const message = element4("#mfaVerifyMessage");
+      if (message) message.textContent = messageFrom5(error);
+    }
+  });
+  element4("#mfaRotateForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    try {
+      const result = await api2("/api/v1/auth/mfa", { method: "POST", body: JSON.stringify({ action: "rotate-recovery", code: new FormData(form).get("code") }) });
+      showRecoveryCodes(result.recovery_codes);
+      form.reset();
+    } catch (error) {
+      const message = element4("#mfaActionMessage");
+      if (message) message.textContent = messageFrom5(error);
+    }
+  });
+  element4("#mfaDisableForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!window.confirm("\u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u0627\u06CC\u0646 \u062D\u0633\u0627\u0628 \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u0634\u0648\u062F\u061F")) return;
+    const form = event.currentTarget;
+    try {
+      const values = Object.fromEntries(new FormData(form));
+      await api2("/api/v1/auth/mfa", { method: "POST", body: JSON.stringify({ action: "disable", ...values }) });
+      const message = element4("#mfaActionMessage");
+      if (message) message.textContent = "\u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u0634\u062F.";
+      await loadMfaSecurity2();
+    } catch (error) {
+      const message = element4("#mfaActionMessage");
+      if (message) message.textContent = messageFrom5(error);
+    }
+  });
+  element4("#mfaRecoveryDone")?.addEventListener("click", () => {
+    const panel = element4("#mfaRecoveryPanel");
+    if (panel) panel.hidden = true;
+    if (state2.role === "mfa_setup") state2.role = "admin";
+    page2("overview");
+    void refreshAll2();
+  });
+  return { loadMfaSecurity: loadMfaSecurity2 };
+}
+
+// web/src/panel/forward-model.ts
+function isRecord(value) {
+  return typeof value === "object" && value !== null;
+}
+function createForwardModel(state2) {
+  function tunnelList(serverId) {
+    if (serverId === "local") return state2.tunnels.filter((tunnel) => String(tunnel.server_id || "local") === "local");
+    return state2.serverStatus.find((server) => server.id === serverId)?.tunnels || [];
+  }
+  function isIpx(tunnel) {
+    const metadata = tunnel.metadata || {};
+    return (tunnel.transport === "backhaul" || tunnel.kind === "backhaul" || metadata.manager === "Backhaul" || metadata.transport === "backhaul") && metadata.carrier === "tun" && metadata.encapsulation === "ipx";
+  }
+  function peerAddress(tunnel, serverId) {
+    const remote = tunnel.metadata?.tun_remote;
+    if (remote) return String(remote).split("/")[0];
+    if (!isIpx(tunnel)) return "";
+    const probed = tunnel.health?.tun_peer_ip;
+    if (probed) return probed;
+    const peer = state2.tunnels.find((item) => item.id === tunnel.id && String(item.server_id || "local") !== serverId);
+    const addresses = peer?.tun_addresses || [];
+    const local = addresses.find((item) => isRecord(item) && item.local);
+    if (isRecord(local)) return String(local.local);
+    const textAddress = addresses.find((item) => typeof item === "string");
+    return textAddress || "";
+  }
+  function tunnelOptions(serverId) {
+    return tunnelList(serverId).filter((tunnel) => String(tunnel.server_id || serverId) === serverId && (tunnel.metadata?.tun_remote || isIpx(tunnel)) && tunnel.metadata?.transport !== "erspan");
+  }
+  function backendId(backend) {
+    return backend.target_type === "mesh" ? `mesh_${backend.node_id}` : backend.tunnel_id;
+  }
+  function pathBadge(rule, backend) {
+    if (rule.enabled === false) return '<span class="pill warn">\u0645\u062A\u0648\u0642\u0641</span>';
+    const status = state2.haproxy?.paths?.[rule.id]?.[backendId(backend) || ""];
+    const className = status === "UP" ? "up" : ["DOWN", "MAINT", "NOLB"].includes(status || "") ? "down" : "";
+    return `<span class="pill ${className}">${escapeHtml(status || "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u0628\u0631\u0631\u0633\u06CC")}</span>`;
+  }
+  return { tunnelList, isIpx, peerAddress, tunnelOptions, backendId, pathBadge };
+}
+
+// web/src/panel/forward-feature.ts
+function element5(selector) {
+  return document.querySelector(selector);
+}
+function messageFrom6(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+function checkedValues(name) {
+  return [...document.querySelectorAll(`input[name="${name}"]:checked`)];
+}
+function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll2, renderProxyLines: renderProxyLines2, tunnelType: tunnelType2 }) {
+  const model = createForwardModel(state2);
+  let editingForward = null;
+  function renderForwards2() {
+    const serverId = element5("#forwardServer")?.value || "local";
+    const service = element5("#haproxyServiceState");
+    if (service) {
+      service.textContent = state2.haproxy?.active ? `HAProxy \u0641\u0639\u0627\u0644 \u0631\u0648\u06CC ${serverId === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : serverId}` : state2.haproxy?.status === "inactive" ? "HAProxy \u0646\u0635\u0628 \u0627\u0633\u062A \xB7 \u0647\u0646\u0648\u0632 \u0642\u0627\u0646\u0648\u0646 \u0641\u0639\u0627\u0644\u06CC \u0646\u06CC\u0633\u062A" : `HAProxy \u0646\u0635\u0628/\u0641\u0639\u0627\u0644 \u0646\u06CC\u0633\u062A \u0631\u0648\u06CC ${serverId === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : serverId}`;
+      service.className = `pill ${state2.haproxy?.active ? "up" : "warn"}`;
+    }
+    const choices = element5("#forwardTunnelChoices");
+    if (choices) {
+      const selectedTunnels = new Set(checkedValues("forward_tunnels").map((input) => input.value));
+      const selectedMesh = new Set(checkedValues("forward_mesh_nodes").map((input) => input.value));
+      const weights = new Map([...document.querySelectorAll("input[data-forward-weight]")].map((input) => [input.dataset.forwardWeight, input.value]));
+      const addresses = new Map([...document.querySelectorAll("input[data-forward-address]")].map((input) => [input.dataset.forwardAddress, input.value]));
+      const roles = new Map([...document.querySelectorAll("select[data-forward-role]")].map((select) => [select.dataset.forwardRole, select.value]));
+      const failover = element5("#forwardForm [name=algorithm]")?.value === "first";
+      const tunnelHtml = model.tunnelOptions(serverId).map((tunnel) => {
+        const id = escapeHtml(tunnel.id);
+        const role = roles.get(tunnel.id);
+        const peer = model.peerAddress(tunnel, serverId);
+        return `<label class="path-option"><input type="checkbox" name="forward_tunnels" value="${id}" ${selectedTunnels.has(tunnel.id) ? "checked" : ""}><b>${id}</b><span class="pill path-type">${escapeHtml(tunnelType2(tunnel))}</span><span class="path-distribution"><span class="path-priority" ${failover ? "" : "hidden"}>\u0646\u0642\u0634 <select data-forward-role="${id}"><option value="primary" ${role !== "backup" ? "selected" : ""}>\u0627\u0635\u0644\u06CC</option><option value="backup" ${role === "backup" ? "selected" : ""}>\u067E\u0634\u062A\u06CC\u0628\u0627\u0646</option></select></span><span class="path-weight-control" ${failover ? "hidden" : ""}>\u0648\u0632\u0646 <input type="number" min="1" max="256" value="${escapeHtml(weights.get(tunnel.id) || "1")}" data-forward-weight="${id}"></span></span><span class="pill path-health ${tunnel.health?.state === "up" ? "up" : tunnel.health?.state === "down" ? "down" : ""}">${escapeHtml(tunnel.health?.state || "\u0646\u0627\u0645\u0634\u062E\u0635")}</span><code>${escapeHtml(peer || "IP \u0645\u0642\u0635\u062F \u0645\u0633\u06CC\u0631 \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646")}</code><input class="path-target" type="text" dir="ltr" placeholder="${model.isIpx(tunnel) ? "IP \u0645\u0642\u0635\u062F \u0627\u0632 \u0645\u0633\u06CC\u0631 \u0631\u0627\u0628\u0637 TUN/IPX" : "IP \u0645\u0642\u0635\u062F \u0645\u0633\u06CC\u0631 (\u0627\u062E\u062A\u06CC\u0627\u0631\u06CC)"}" value="${escapeHtml(addresses.get(tunnel.id) || peer)}" data-forward-address="${id}"></label>`;
+      }).join("");
+      const meshHtml = (state2.routedMesh?.nodes || []).filter((node) => node.id !== serverId).map((node) => {
+        const key = `mesh_${node.id}`;
+        const role = roles.get(key);
+        return `<label class="path-option"><input type="checkbox" name="forward_mesh_nodes" value="${escapeHtml(node.id)}" ${selectedMesh.has(node.id) ? "checked" : ""}><b>${escapeHtml(node.id)}</b><span class="pill path-type">Mesh</span><span class="path-distribution"><span class="path-priority" ${failover ? "" : "hidden"}>\u0646\u0642\u0634 <select data-forward-role="${escapeHtml(key)}"><option value="primary" ${role !== "backup" ? "selected" : ""}>\u0627\u0635\u0644\u06CC</option><option value="backup" ${role === "backup" ? "selected" : ""}>\u067E\u0634\u062A\u06CC\u0628\u0627\u0646</option></select></span><span class="path-weight-control" ${failover ? "hidden" : ""}>\u0648\u0632\u0646 <input type="number" min="1" max="256" value="${escapeHtml(weights.get(key) || "1")}" data-forward-weight="${escapeHtml(key)}"></span></span><span class="pill path-health ${node.active ? "up" : "down"}">${node.active ? "route \u0641\u0639\u0627\u0644" : "route \u063A\u06CC\u0631\u0641\u0639\u0627\u0644"}</span><code>${escapeHtml(node.mesh_ip || "")}</code></label>`;
+      }).join("");
+      choices.innerHTML = tunnelHtml || meshHtml ? tunnelHtml + meshHtml : '<div class="empty">\u062A\u0648\u0646\u0644 \u06CC\u0627 \u06AF\u0631\u0647 Mesh \u062F\u06CC\u06AF\u0631\u06CC \u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F.</div>';
+    }
+    const body = element5("#forwardRows");
+    if (!body) return;
+    const rows = state2.forwards.map((rule) => {
+      const ruleServerId = rule.server_id || "local";
+      const tunnelById = new Map(model.tunnelList(ruleServerId).map((tunnel) => [tunnel.id, tunnel]));
+      const paths = (rule.backends || []).map((backend) => {
+        const tunnel = tunnelById.get(backend.tunnel_id || "") || { id: backend.tunnel_id || "" };
+        const mesh2 = backend.target_type === "mesh";
+        const role = rule.algorithm === "first" ? backend.role === "backup" ? "\u067E\u0634\u062A\u06CC\u0628\u0627\u0646" : "\u0627\u0635\u0644\u06CC" : "";
+        const label = mesh2 ? backend.node_id || "" : backend.tunnel_id || "";
+        const backendType = mesh2 ? "Mesh" : tunnelType2(tunnel);
+        return `<div class="forward-path-item"><div class="forward-path-head"><strong>${escapeHtml(label)}</strong><span class="pill">${escapeHtml(backendType)}</span>${role ? `<span class="pill path-role">${role}</span>` : ""}${model.pathBadge(rule, backend)}</div><code class="forward-path-address">${escapeHtml(backend.address || "")}:${escapeHtml(rule.backend_port)}</code></div>`;
+      }).join("");
+      const algorithm = rule.algorithm === "first" ? "Failover \xB7 \u0627\u0635\u0644\u06CC \u0648 \u067E\u0634\u062A\u06CC\u0628\u0627\u0646" : rule.algorithm === "leastconn" ? "\u06A9\u0645\u062A\u0631\u06CC\u0646 \u0627\u062A\u0635\u0627\u0644" : rule.algorithm === "roundrobin" ? "\u0686\u0631\u062E\u0634\u06CC" : rule.algorithm === "source" ? "\u062B\u0628\u0627\u062A \u0628\u0631 \u0627\u0633\u0627\u0633 IP \u0645\u0628\u062F\u0623" : rule.algorithm || "";
+      const serverLabel = ruleServerId === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : ruleServerId;
+      return `<tr class="forward-rule-row"><td class="code"><strong>${escapeHtml(rule.id)}</strong><br><small>${escapeHtml(serverLabel)}</small>${rule.enabled === false ? '<br><span class="pill warn">\u063A\u06CC\u0631\u0641\u0639\u0627\u0644</span>' : ""}</td><td class="code">${escapeHtml(rule.listen_ip)}:${escapeHtml(rule.listen_port)}</td><td class="forward-paths-cell"><div class="forward-backend-grid">${paths}</div></td><td><span class="pill algorithm-pill">${escapeHtml(algorithm)}</span></td><td><div class="forward-actions"><button class="ghost" data-forward-edit="${escapeHtml(rule.id)}">\u0648\u06CC\u0631\u0627\u06CC\u0634</button><button class="danger" data-forward-delete="${escapeHtml(rule.id)}" data-forward-server="${escapeHtml(ruleServerId)}">\u062D\u0630\u0641</button></div></td></tr>`;
+    }).join("");
+    body.innerHTML = rows || '<tr><td colspan="6" class="empty">\u0647\u0646\u0648\u0632 \u0642\u0627\u0646\u0648\u0646 \u067E\u0648\u0631\u062A\u200C\u0641\u0648\u0631\u0648\u0627\u0631\u062F\u06CC \u0646\u0633\u0627\u062E\u062A\u0647\u200C\u0627\u06CC.</td></tr>';
+    for (const row of body.rows) {
+      if (row.cells.length < 3) continue;
+      const id = row.cells[0].querySelector("strong")?.textContent;
+      const rule = state2.forwards.find((item) => item.id === id);
+      const cell = row.insertCell(4);
+      cell.className = "traffic-cell";
+      cell.innerHTML = transferTrafficCell(rule?.traffic, "\u2193 \u0627\u0632 \u06A9\u0627\u0631\u0628\u0631\u0627\u0646", "\u2191 \u0628\u0647 \u06A9\u0627\u0631\u0628\u0631\u0627\u0646");
+    }
+  }
+  function resetForwardForm() {
+    const form = element5("#forwardForm");
+    const server = element5("#forwardServer");
+    if (!form || !server) return;
+    const serverId = server.value;
+    editingForward = null;
+    form.reset();
+    server.disabled = false;
+    server.value = serverId;
+    form.elements.namedItem("listen_ip").value = "";
+    form.elements.namedItem("id").readOnly = false;
+    const submit = element5("#forwardSubmit");
+    const cancel = element5("#forwardCancel");
+    const message = element5("#forwardMessage");
+    if (submit) submit.textContent = "\u0633\u0627\u062E\u062A \u0648 \u0641\u0639\u0627\u0644\u200C\u0633\u0627\u0632\u06CC";
+    if (cancel) cancel.hidden = true;
+    if (message) message.textContent = "";
+    renderForwards2();
+    renderProxyLines2();
+  }
+  function editForward(id) {
+    const rule = state2.forwards.find((item) => item.id === id);
+    const form = element5("#forwardForm");
+    const server = element5("#forwardServer");
+    if (!rule || !form || !server) return;
+    editingForward = { id: rule.id, server_id: rule.server_id || "local" };
+    server.value = editingForward.server_id;
+    server.disabled = true;
+    renderForwards2();
+    const setValue = (name, value) => {
+      const field = form.elements.namedItem(name);
+      if (field) field.value = value;
+    };
+    setValue("id", rule.id);
+    form.elements.namedItem("id").readOnly = true;
+    setValue("listen_ip", rule.listen_ip || "");
+    setValue("listen_port", String(rule.listen_port || ""));
+    setValue("backend_port", String(rule.backend_port || ""));
+    setValue("algorithm", rule.algorithm || "");
+    setValue("proxy_protocol", rule.proxy_protocol || "none");
+    setValue("check_send_proxy", String(Boolean(rule.check_send_proxy)));
+    setValue("shutdown_sessions", String(Boolean(rule.shutdown_sessions)));
+    renderForwards2();
+    for (const input of document.querySelectorAll('input[name="forward_tunnels"]')) {
+      const backend = rule.backends.find((item) => item.target_type !== "mesh" && item.tunnel_id === input.value);
+      input.checked = Boolean(backend);
+      const key = input.value;
+      const weight = element5(`[data-forward-weight="${CSS.escape(key)}"]`);
+      const role = element5(`[data-forward-role="${CSS.escape(key)}"]`);
+      const address = element5(`[data-forward-address="${CSS.escape(key)}"]`);
+      if (weight) weight.value = String(backend?.weight || 1);
+      if (role) role.value = backend?.role || "primary";
+      if (address) address.value = backend?.address || "";
+    }
+    for (const input of document.querySelectorAll('input[name="forward_mesh_nodes"]')) {
+      const backend = rule.backends.find((item) => item.target_type === "mesh" && item.node_id === input.value);
+      input.checked = Boolean(backend);
+      const key = `mesh_${input.value}`;
+      const weight = element5(`[data-forward-weight="${CSS.escape(key)}"]`);
+      const role = element5(`[data-forward-role="${CSS.escape(key)}"]`);
+      if (weight) weight.value = String(backend?.weight || 1);
+      if (role) role.value = backend?.role || "primary";
+    }
+    const submit = element5("#forwardSubmit");
+    const cancel = element5("#forwardCancel");
+    const message = element5("#forwardMessage");
+    if (submit) submit.textContent = "\u0630\u062E\u06CC\u0631\u0647 \u0648 \u0627\u0639\u0645\u0627\u0644";
+    if (cancel) cancel.hidden = false;
+    if (message) message.textContent = "";
+    form.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+  element5("#forwardForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const formData = new FormData(form);
+    const tunnelBackends = checkedValues("forward_tunnels").map((input) => {
+      const key = input.value;
+      return {
+        tunnel_id: key,
+        weight: Number(element5(`[data-forward-weight="${CSS.escape(key)}"]`)?.value) || 1,
+        address: element5(`[data-forward-address="${CSS.escape(key)}"]`)?.value.trim() || void 0,
+        role: element5(`[data-forward-role="${CSS.escape(key)}"]`)?.value || "primary"
+      };
+    });
+    const meshBackends = checkedValues("forward_mesh_nodes").map((input) => {
+      const key = `mesh_${input.value}`;
+      const node = state2.routedMesh?.nodes?.find((item) => item.id === input.value);
+      return {
+        target_type: "mesh",
+        node_id: input.value,
+        address: node?.mesh_ip,
+        weight: Number(element5(`[data-forward-weight="${CSS.escape(key)}"]`)?.value) || 1,
+        role: element5(`[data-forward-role="${CSS.escape(key)}"]`)?.value || "primary"
+      };
+    });
+    const backends = [...tunnelBackends, ...meshBackends];
+    const message = element5("#forwardMessage");
+    const button = element5("#forwardSubmit");
+    if (!message || !button) return;
+    if (!backends.length) {
+      message.textContent = "\u062D\u062F\u0627\u0642\u0644 \u06CC\u06A9 \u0645\u0633\u06CC\u0631 \u062A\u0648\u0646\u0644\u06CC \u06CC\u0627 Mesh \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646.";
+      return;
+    }
+    const server = element5("#forwardServer");
+    const data = {
+      action: editingForward ? "update" : "create",
+      server_id: editingForward?.server_id || server?.value || "local",
+      id: String(formData.get("id") || "").trim(),
+      listen_ip: String(formData.get("listen_ip") || "").trim(),
+      listen_port: Number(formData.get("listen_port")),
+      backend_port: Number(formData.get("backend_port")),
+      algorithm: formData.get("algorithm"),
+      proxy_protocol: formData.get("proxy_protocol"),
+      check_send_proxy: formData.get("check_send_proxy") === "true",
+      shutdown_sessions: formData.get("shutdown_sessions") === "true",
+      backends
+    };
+    button.disabled = true;
+    message.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC \u0648 \u0627\u0639\u0645\u0627\u0644 HAProxy \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647\u2026";
+    try {
+      await api2("/api/v1/forwards", { method: "POST", body: JSON.stringify(data) });
+      resetForwardForm();
+      await refreshAll2();
+    } catch (error) {
+      message.textContent = messageFrom6(error);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  element5("#forwardForm [name=algorithm]")?.addEventListener("change", renderForwards2);
+  element5("#forwardCancel")?.addEventListener("click", resetForwardForm);
+  element5("#forwardRefresh")?.addEventListener("click", () => {
+    void refreshAll2();
+  });
+  element5("#forwardServer")?.addEventListener("change", () => {
+    renderForwards2();
+    void refreshAll2();
+  });
+  element5("#forwardRows")?.addEventListener("click", async (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const edit = target?.closest("[data-forward-edit]");
+    const del = target?.closest("[data-forward-delete]");
+    if (edit) {
+      editForward(edit.dataset.forwardEdit || "");
+      return;
+    }
+    if (!del || !window.confirm(`\u0642\u0627\u0646\u0648\u0646 ${del.dataset.forwardDelete} \u062D\u0630\u0641 \u0634\u0648\u062F\u061F`)) return;
+    try {
+      await api2("/api/v1/forwards", { method: "POST", body: JSON.stringify({ action: "delete", id: del.dataset.forwardDelete, server_id: del.dataset.forwardServer || "local" }) });
+      await refreshAll2();
+    } catch (error) {
+      window.alert(messageFrom6(error));
+    }
+  });
+  return { renderForwards: renderForwards2, resetForwardForm };
+}
+
+// web/src/panel/accounts.ts
+function element6(selector) {
+  return document.querySelector(selector);
+}
+function messageFrom7(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+function createAccountsFeature(api2, state2) {
+  async function loadAccounts2() {
+    const rows = element6("#accountRows");
+    if (!rows) return;
+    try {
+      const result = await api2("/api/v1/admin/accounts", { method: "POST", body: JSON.stringify({ action: "list" }) });
+      rows.innerHTML = (result.items || []).map((account) => {
+        const name = escapeHtml(account.name);
+        const role = escapeHtml(account.role);
+        const resetMfa = account.name !== state2.username ? `<button class="ghost" data-reset-mfa="${name}">\u0628\u0627\u0632\u0646\u0634\u0627\u0646\u06CC MFA</button> ` : "";
+        const mfa = account.totp_enabled ? '<span class="pill up">MFA \u0641\u0639\u0627\u0644</span>' : '<span class="pill warn">MFA \u062E\u0627\u0645\u0648\u0634</span>';
+        return `<div class="row" style="padding:9px;border-bottom:1px solid var(--line)"><span>${name} <span class="pill">${role}</span> ${mfa}</span><span>${resetMfa}<button class="ghost" data-password="${name}">\u062A\u063A\u06CC\u06CC\u0631 \u06AF\u0630\u0631\u0648\u0627\u0698\u0647</button> <button class="danger" data-revoke="${name}">\u0644\u063A\u0648 \u062F\u0633\u062A\u0631\u0633\u06CC</button></span></div>`;
+      }).join("") || "\u06A9\u0627\u0631\u0628\u0631\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647";
+    } catch (error) {
+      rows.textContent = messageFrom7(error);
+    }
+  }
+  element6("#accountForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = Object.fromEntries(new FormData(form));
+    const message = element6("#accountMessage");
+    try {
+      await api2("/api/v1/admin/accounts", { method: "POST", body: JSON.stringify({ ...data, action: "create" }) });
+      if (message) message.textContent = "\u06A9\u0627\u0631\u0628\u0631 \u0633\u0627\u062E\u062A\u0647 \u0634\u062F.";
+      form.reset();
+      await loadAccounts2();
+    } catch (error) {
+      if (message) message.textContent = messageFrom7(error);
+    }
+  });
+  element6("#accountRows")?.addEventListener("click", async (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    const revoke = target.closest("[data-revoke]");
+    const passwordButton = target.closest("[data-password]");
+    const reset = target.closest("[data-reset-mfa]");
+    try {
+      if (reset && window.confirm(`\u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC ${reset.dataset.resetMfa} \u0628\u0627\u0632\u0646\u0634\u0627\u0646\u06CC \u0634\u0648\u062F\u061F \u0646\u0634\u0633\u062A\u200C\u0647\u0627\u06CC \u0627\u0648 \u0644\u063A\u0648 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.`)) {
+        await api2("/api/v1/admin/accounts", { method: "POST", body: JSON.stringify({ action: "mfa-reset", name: reset.dataset.resetMfa }) });
+        await loadAccounts2();
+        return;
+      }
+      if (passwordButton) {
+        const password = window.prompt("\u06AF\u0630\u0631\u0648\u0627\u0698\u0647 \u062C\u062F\u06CC\u062F (\u062D\u062F\u0627\u0642\u0644 \u06F1\u06F2 \u0646\u0648\u06CC\u0633\u0647):");
+        if (!password) return;
+        await api2("/api/v1/admin/accounts", { method: "POST", body: JSON.stringify({ action: "password", name: passwordButton.dataset.password, password }) });
+        await loadAccounts2();
+        return;
+      }
+      if (revoke && window.confirm(`\u062F\u0633\u062A\u0631\u0633\u06CC ${revoke.dataset.revoke} \u0644\u063A\u0648 \u0634\u0648\u062F\u061F`)) {
+        await api2("/api/v1/admin/accounts", { method: "POST", body: JSON.stringify({ action: "revoke", name: revoke.dataset.revoke }) });
+        await loadAccounts2();
+      }
+    } catch (error) {
+      window.alert(messageFrom7(error));
+    }
+  });
+  return { loadAccounts: loadAccounts2 };
+}
+
+// web/src/panel/proxy-features.ts
+function element7(selector) {
+  return document.querySelector(selector);
+}
+function messageFrom8(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+function createProxyFeatures(api2, refreshAll2) {
+  element7("#proxyLineRefresh")?.addEventListener("click", () => {
+    void refreshAll2();
+  });
+  element7("#proxyForwardRefresh")?.addEventListener("click", () => {
+    void refreshAll2();
+  });
+  element7("#proxyForwardServer")?.addEventListener("change", () => {
+    void refreshAll2();
+  });
+  element7("#proxyLineForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const id = String(form.elements.namedItem("id").value).trim();
+    const link = String(form.elements.namedItem("link").value).trim();
+    const button = element7("#proxyLineSubmit");
+    const message = element7("#proxyLineMessage");
+    if (!link || !button || !message) return;
+    button.disabled = true;
+    form.elements.namedItem("link").value = "";
+    message.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC \u0644\u06CC\u0646\u06A9 \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC Xray \u0645\u0631\u06A9\u0632\u06CC\u2026";
+    try {
+      await api2("/api/v1/proxy-lines", { method: "POST", body: JSON.stringify({ action: "create", id, link }) });
+      form.reset();
+      message.textContent = "\u062E\u0637 \u0633\u0627\u062E\u062A\u0647 \u0634\u062F \u0648 Xray \u0645\u0631\u06A9\u0632\u06CC \u0641\u0639\u0627\u0644 \u0627\u0633\u062A.";
+      await refreshAll2();
+    } catch (error) {
+      message.textContent = messageFrom8(error);
+      await refreshAll2();
+    } finally {
+      button.disabled = false;
+    }
+  });
+  element7("#proxyLineRows")?.addEventListener("click", async (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const button = target?.closest("[data-proxy-line-delete]");
+    if (!button) return;
+    const id = button.dataset.proxyLineDelete || "";
+    if (!window.confirm(`\u062E\u0637 ${id} \u062D\u0630\u0641 \u0634\u0648\u062F\u061F`)) return;
+    try {
+      await api2("/api/v1/proxy-lines", { method: "POST", body: JSON.stringify({ action: "delete", id }) });
+      await refreshAll2();
+    } catch (error) {
+      window.alert(messageFrom8(error));
+    }
+  });
+  element7("#proxyForwardForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = Object.fromEntries(new FormData(form));
+    const payload = { ...data, action: "create", listen_port: Number(data.listen_port), target_port: Number(data.target_port) };
+    const button = element7("#proxyForwardSubmit");
+    const message = element7("#proxyForwardMessage");
+    if (!button || !message) return;
+    button.disabled = true;
+    message.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC \u0648 \u0627\u0639\u0645\u0627\u0644 Xray \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0634\u0646\u0648\u062F\u2026";
+    try {
+      await api2("/api/v1/proxy-forwards", { method: "POST", body: JSON.stringify(payload) });
+      form.reset();
+      form.elements.namedItem("listen_ip").value = "0.0.0.0";
+      message.textContent = "\u0641\u0648\u0631\u0648\u0627\u0631\u062F \u0633\u0627\u062E\u062A\u0647 \u0648 Xray \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0627\u0646\u062A\u062E\u0627\u0628\u06CC \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0634\u062F.";
+      await refreshAll2();
+    } catch (error) {
+      message.textContent = messageFrom8(error);
+      await refreshAll2();
+    } finally {
+      button.disabled = false;
+    }
+  });
+  for (const form of [element7("#serverForm"), element7("#serverEditForm")]) {
+    const proxyServer = form?.elements.namedItem("proxy_server_id");
+    const proxyLine = form?.elements.namedItem("proxy_line_id");
+    if (!proxyServer || !proxyLine) continue;
+    proxyServer.addEventListener("change", () => {
+      if (proxyServer.value) proxyLine.value = "";
+    });
+    proxyLine.addEventListener("change", () => {
+      if (proxyLine.value) proxyServer.value = "";
+    });
+  }
+  element7("#proxyForwardRows")?.addEventListener("click", async (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const button = target?.closest("[data-proxy-forward-delete]");
+    if (!button) return;
+    const id = button.dataset.proxyForwardDelete || "";
+    const serverId = button.dataset.server || "";
+    if (!window.confirm(`\u0641\u0648\u0631\u0648\u0627\u0631\u062F ${id} \u062D\u0630\u0641 \u0634\u0648\u062F\u061F`)) return;
+    try {
+      await api2("/api/v1/proxy-forwards", { method: "POST", body: JSON.stringify({ action: "delete", id, server_id: serverId }) });
+      await refreshAll2();
+    } catch (error) {
+      window.alert(messageFrom8(error));
+    }
+  });
+}
+
+// web/src/panel/server-update.ts
+function element8(selector) {
+  return document.querySelector(selector);
+}
+function messageFrom9(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+function createServerUpdates({ state: state2, api: api2, panelVersion: panelVersion2, refreshAll: refreshAll2 }) {
+  async function runServerUpdate2(id, button) {
+    const desired = panelVersion2();
+    const idleLabel = button.dataset.idleLabel || `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0628\u0647 ${desired}`;
+    const selector = `#serverRows [data-server-action="install"][data-id="${CSS.escape(id)}"]`;
+    const findButton = () => element8(selector);
+    const paintProgress = (text, done = false) => {
+      const current = findButton() || button;
+      current.disabled = true;
+      current.classList.toggle("is-running", !done);
+      const fill = current.querySelector(".server-install-fill");
+      const label = current.querySelector(".server-install-label");
+      if (fill) fill.style.width = done ? "100%" : "34%";
+      if (label) label.textContent = text;
+    };
+    paintProgress("\u062F\u0631 \u062D\u0627\u0644 \u0646\u0635\u0628 \u0648 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0627\u0633\u0644\u06CC\u0648\u2026");
+    let result = null;
+    let error = "";
+    try {
+      result = await api2(`/api/v1/servers/${encodeURIComponent(id)}/install`, { method: "POST", body: "{}" });
+    } catch (reason) {
+      error = messageFrom9(reason) || "\u062E\u0637\u0627\u06CC \u0646\u0627\u0645\u0634\u062E\u0635";
+    }
+    paintProgress("\u062F\u0631 \u062D\u0627\u0644 \u062A\u0623\u06CC\u06CC\u062F \u0646\u062A\u06CC\u062C\u0647\u0654 \u0646\u0635\u0628\u2026");
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      try {
+        await refreshAll2();
+      } catch {
+      }
+      const currentVersion = state2.serverStatus.find((item) => item.id === id)?.app_version;
+      if (currentVersion === desired || attempt === 7) break;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+    const status = state2.serverStatus.find((item) => item.id === id);
+    if (status && result?.app_version) status.app_version = result.app_version;
+    const installed = result?.app_version || status?.app_version || "\u0646\u0627\u0645\u0634\u062E\u0635";
+    const upToDate = installed === desired;
+    const succeeded = !error && result?.ok !== false && upToDate;
+    const details = error || result?.output || "";
+    paintProgress(succeeded ? "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u06A9\u0627\u0645\u0644 \u0634\u062F" : "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F", true);
+    const finalButton = findButton() || button;
+    const finalFill = finalButton.querySelector(".server-install-fill");
+    if (finalFill) finalFill.style.background = succeeded ? "linear-gradient(90deg,#087f78,#20b89f)" : "linear-gradient(90deg,#a83d44,#e35c64)";
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    if (succeeded) {
+      showServerUpdateDialog2({ title: "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0627\u0646\u062C\u0627\u0645 \u0634\u062F", subtitle: `${id} \xB7 avatun ${desired}`, body: `\u0646\u0635\u0628\u200C\u06A9\u0646\u0646\u062F\u0647 \u0628\u062F\u0648\u0646 \u062E\u0637\u0627 \u062A\u0645\u0627\u0645 \u0634\u062F \u0648 \u0646\u0633\u062E\u0647\u0654 ${desired} \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F.` });
+    } else if (error || result?.ok === false) {
+      const versionNote = upToDate ? `\u0634\u0645\u0627\u0631\u0647\u0654 \u0646\u0633\u062E\u0647 \u0627\u0632 \u0642\u0628\u0644 ${desired} \u0628\u0648\u062F\u060C \u0627\u0645\u0627 \u0627\u06CC\u0646 \u0628\u0647\u200C\u062A\u0646\u0647\u0627\u06CC\u06CC \u0645\u0648\u0641\u0642\u06CC\u062A \u0646\u0635\u0628 \u0648\u0627\u0628\u0633\u062A\u06AF\u06CC\u200C\u0647\u0627 \u0631\u0627 \u062A\u0623\u06CC\u06CC\u062F \u0646\u0645\u06CC\u200C\u06A9\u0646\u062F.` : `\u0646\u0633\u062E\u0647\u0654 \u06AF\u0632\u0627\u0631\u0634\u200C\u0634\u062F\u0647 ${installed} \u0627\u0633\u062A \u0648 \u0646\u0633\u062E\u0647\u0654 \u0645\u0648\u0631\u062F \u0627\u0646\u062A\u0638\u0627\u0631 ${desired} \u0645\u06CC\u200C\u0628\u0627\u0634\u062F.`;
+      showServerUpdateDialog2({ title: "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F", subtitle: `${id} \xB7 \u0646\u0635\u0628 \u0645\u062A\u0648\u0642\u0641 \u0634\u062F`, body: `\u0646\u0635\u0628\u200C\u06A9\u0646\u0646\u062F\u0647 \u0628\u0627 \u062E\u0637\u0627 \u0645\u062A\u0648\u0642\u0641 \u0634\u062F. ${versionNote} \u062C\u0632\u0626\u06CC\u0627\u062A \u062E\u0637\u0627 \u0631\u0627 \u0628\u0627\u0632 \u06A9\u0646 \u0648 \u067E\u0633 \u0627\u0632 \u0631\u0641\u0639 \u0622\u0646 \u062F\u0648\u0628\u0627\u0631\u0647 \u062A\u0644\u0627\u0634 \u06A9\u0646.`, details, retryId: id });
+    } else {
+      showServerUpdateDialog2({ title: "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F", subtitle: `${id} \xB7 \u0646\u0633\u062E\u0647\u0654 \u0641\u0639\u0644\u06CC ${installed}`, body: "\u0646\u0635\u0628\u200C\u06A9\u0646\u0646\u062F\u0647 \u067E\u0627\u06CC\u0627\u0646 \u06CC\u0627\u0641\u062A\u060C \u0627\u0645\u0627 \u0646\u0633\u062E\u0647\u0654 \u0645\u0648\u0631\u062F \u0627\u0646\u062A\u0638\u0627\u0631 \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F. \u0627\u062A\u0635\u0627\u0644 SSH \u0648 \u0633\u0631\u0648\u06CC\u0633 \u067E\u0646\u0644 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646 \u0648 \u0633\u067E\u0633 \u062F\u0648\u0628\u0627\u0631\u0647 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0631\u0627 \u0628\u0632\u0646.", details, retryId: id });
+    }
+    const resetButton = findButton() || button;
+    const resetFill = resetButton.querySelector(".server-install-fill");
+    const resetLabel = resetButton.querySelector(".server-install-label");
+    resetButton.disabled = false;
+    resetButton.classList.remove("is-running");
+    resetButton.dataset.idleLabel = idleLabel;
+    if (resetFill) {
+      resetFill.style.width = "0";
+      resetFill.style.background = "";
+    }
+    if (resetLabel) resetLabel.textContent = idleLabel;
+  }
+  function showServerUpdateDialog2({ title, subtitle, body, details = "", retryId = "" }) {
+    const dialog = element8("#serverUpdateDialog");
+    const titleElement = element8("#serverUpdateTitle");
+    const subtitleElement = element8("#serverUpdateSubtitle");
+    const bodyElement = element8("#serverUpdateBody");
+    const detailsElement = element8("#serverUpdateDetails");
+    const log = element8("#serverUpdateLog");
+    const retry = element8("#serverUpdateRetry");
+    if (!dialog || !titleElement || !subtitleElement || !bodyElement || !detailsElement || !log || !retry) return;
+    titleElement.textContent = title;
+    subtitleElement.textContent = subtitle;
+    bodyElement.textContent = body;
+    detailsElement.hidden = !details;
+    log.textContent = details;
+    retry.hidden = !retryId;
+    retry.onclick = () => {
+      const id = retryId;
+      dialog.close();
+      const button = element8(`#serverRows [data-server-action="install"][data-id="${CSS.escape(id)}"]`);
+      if (button) void runServerUpdate2(id, button);
+    };
+    if (!dialog.open) dialog.showModal();
+  }
+  element8("#serverUpdateClose")?.addEventListener("click", () => element8("#serverUpdateDialog")?.close());
+  element8("#serverUpdateDialog")?.addEventListener("click", (event) => {
+    if (event.target === event.currentTarget) event.currentTarget.close();
+  });
+  return { runServerUpdate: runServerUpdate2, showServerUpdateDialog: showServerUpdateDialog2 };
+}
+
+// web/src/panel/tunnel-actions.ts
+function messageFrom10(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+function uniqueEndpoints(tunnels, id) {
+  return [...new Map(tunnels.filter((tunnel) => tunnel.id === id).map((tunnel) => [String(tunnel.server_id || "local"), tunnel])).values()];
+}
+function createTunnelActions(api2, state2, openTunnelEdit2, refreshAll2) {
+  async function operate(event) {
+    const target = event.target instanceof Element ? event.target : null;
+    const select = target?.closest("[data-tunnel]");
+    if (!select || !select.value) return;
+    const id = select.dataset.tunnel || "";
+    const operation = select.value;
+    select.value = "";
+    const endpoints = state2.tunnels.filter((tunnel) => tunnel.id === id);
+    if (operation === "edit") {
+      const ids = [...new Set(endpoints.map((tunnel) => String(tunnel.server_id || "local")))];
+      if (ids.length !== 2) {
+        window.alert("\u0628\u0631\u0627\u06CC \u0648\u06CC\u0631\u0627\u06CC\u0634 \u0628\u0627\u06CC\u062F \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A \u062A\u0648\u0646\u0644 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0628\u0627\u0634\u062F.");
+        return;
+      }
+      await openTunnelEdit2(id, ids[0], ids[1]);
+      return;
+    }
+    if (operation === "delete" && !window.confirm(`\u0647\u0631 \u062F\u0648 \u0633\u0631 \u062A\u0648\u0646\u0644 ${id} \u062D\u0630\u0641 \u0634\u0648\u0646\u062F\u061F`)) return;
+    select.disabled = true;
+    const errors = [];
+    if (operation === "restart") {
+      try {
+        await api2(`/api/v1/tunnels/${encodeURIComponent(id)}/restart`, {
+          method: "POST",
+          body: JSON.stringify({ servers: [...new Set(endpoints.map((tunnel) => String(tunnel.server_id || "local")))] })
+        });
+      } catch (error) {
+        errors.push(messageFrom10(error) || "\u062E\u0637\u0627");
+      }
+    } else {
+      const results = await Promise.allSettled(endpoints.map(async (tunnel) => {
+        const serverId = String(tunnel.server_id || "local");
+        const url = serverId === "local" ? `/api/v1/tunnels/${encodeURIComponent(id)}/${operation}` : `/api/v1/servers/${encodeURIComponent(serverId)}/tunnels/${encodeURIComponent(id)}/${operation}`;
+        await api2(url, { method: "POST", body: "{}" });
+      }));
+      errors.push(...results.filter((result) => result.status === "rejected").map((result) => messageFrom10(result.reason) || "\u062E\u0637\u0627"));
+    }
+    if (errors.length) window.alert(`\u0639\u0645\u0644\u06CC\u0627\u062A \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F: ${errors.join("\u061B ")}`);
+    select.disabled = false;
+    await refreshAll2();
+  }
+  async function runSpeedtest(id, serverA, serverB) {
+    try {
+      return await api2(`/api/v1/tunnels/${encodeURIComponent(id)}/speedtest`, {
+        method: "POST",
+        body: JSON.stringify({ id, server_a: serverA, server_b: serverB })
+      });
+    } catch (error) {
+      return { state: "error", error: messageFrom10(error) };
+    }
+  }
+  for (const selector of ["#tunnelCards", "#tunnelRows", "#meshInspector"]) {
+    document.querySelector(selector)?.addEventListener("change", (event) => {
+      void operate(event);
+    });
+  }
+  document.querySelector("#tunnelRows")?.addEventListener("click", async (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const button = target?.closest("[data-tunnel-speedtest]");
+    if (!button) return;
+    const id = button.dataset.tunnelSpeedtest || "";
+    const endpoints = uniqueEndpoints(state2.tunnels, id);
+    if (endpoints.length !== 2) {
+      window.alert("\u0628\u0631\u0627\u06CC \u062A\u0633\u062A \u0633\u0631\u0639\u062A \u0628\u0627\u06CC\u062F \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A \u062A\u0648\u0646\u0644 \u062F\u0631 \u067E\u0646\u0644 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0628\u0627\u0634\u0646\u062F.");
+      return;
+    }
+    button.disabled = true;
+    button.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062A\u0633\u062A\u2026";
+    try {
+      const result = await runSpeedtest(id, String(endpoints[0].server_id || "local"), String(endpoints[1].server_id || "local"));
+      await refreshAll2();
+      if (result.state === "error") window.alert(`\u062A\u0633\u062A \u0633\u0631\u0639\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F: ${result.error || "\u062E\u0637\u0627\u06CC \u0646\u0627\u0645\u0634\u062E\u0635"}`);
+      else if (result.state === "unsupported") window.alert("\u0627\u06CC\u0646 \u0646\u0648\u0639 \u062A\u0648\u0646\u0644 IP \u062F\u0627\u062E\u0644\u06CC \u0642\u0627\u0628\u0644 \u0622\u0632\u0645\u0648\u0646 \u0646\u062F\u0627\u0631\u062F.");
+    } catch (error) {
+      window.alert(`\u062A\u0633\u062A \u0633\u0631\u0639\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F: ${messageFrom10(error)}`);
+    } finally {
+      if (button.isConnected) {
+        button.disabled = false;
+        button.textContent = "\u062A\u0633\u062A \u062F\u0633\u062A\u06CC";
+      }
+    }
+  });
+  return { runTunnelSpeedtest: runSpeedtest };
+}
+
+// web/src/panel/server-management.ts
+function element9(selector) {
+  return document.querySelector(selector);
+}
+function messageFrom11(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+function createServerManagement({ state: state2, api: api2, refreshAll: refreshAll2, runPanelUpdate: runPanelUpdate2, runServerUpdate: runServerUpdate2, showServerUpdateDialog: showServerUpdateDialog2, openResourceReportDialog: openResourceReportDialog2 }) {
+  async function detectGeoIp(host, select, hint) {
+    const form = select.form;
+    const automatic = form?.elements.namedItem("auto_geoip");
+    const normalizedHost = host.trim();
+    if (!normalizedHost || !automatic?.checked) return;
+    hint.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC GeoIP\u2026";
+    try {
+      const result = await api2("/api/v1/servers", { method: "POST", body: JSON.stringify({ action: "geoip", host: normalizedHost }) });
+      select.value = result.location;
+      hint.textContent = `\u0645\u0648\u0642\u0639\u06CC\u062A \u062A\u0634\u062E\u06CC\u0635\u200C\u062F\u0627\u062F\u0647\u200C\u0634\u062F\u0647: ${result.country_name || ""} \xB7 ${result.country_code || ""} \xB7 ${result.location === "iran" ? "\u0627\u06CC\u0631\u0627\u0646" : "\u062E\u0627\u0631\u062C \u0627\u0632 \u0627\u06CC\u0631\u0627\u0646"}`;
+    } catch (error) {
+      hint.textContent = `GeoIP \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F: ${messageFrom11(error)} \xB7 \u0645\u0648\u0642\u0639\u06CC\u062A \u0631\u0627 \u062F\u0633\u062A\u06CC \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646.`;
+    }
+  }
+  const serverHost = element9("#serverHost");
+  const serverForm = element9("#serverForm");
+  const serverGeoHint = element9("#serverGeoipHint");
+  serverHost?.addEventListener("change", () => {
+    const location2 = serverForm?.elements.namedItem("location");
+    if (location2 && serverGeoHint) void detectGeoIp(serverHost.value, location2, serverGeoHint);
+  });
+  const editHost = element9("#serverEditHost");
+  const editForm = element9("#serverEditForm");
+  const editGeoHint = element9("#serverEditGeoipHint");
+  editHost?.addEventListener("change", () => {
+    const location2 = editForm?.elements.namedItem("location");
+    if (location2 && editGeoHint) void detectGeoIp(editHost.value, location2, editGeoHint);
+  });
+  const serverAutoGeo = element9("#serverForm [name=auto_geoip]");
+  serverAutoGeo?.addEventListener("change", () => {
+    const location2 = serverForm?.elements.namedItem("location");
+    if (serverAutoGeo.checked && serverHost && location2 && serverGeoHint) void detectGeoIp(serverHost.value, location2, serverGeoHint);
+  });
+  const editAutoGeo = element9("#serverEditForm [name=auto_geoip]");
+  editAutoGeo?.addEventListener("change", () => {
+    const location2 = editForm?.elements.namedItem("location");
+    if (editAutoGeo.checked && editHost && location2 && editGeoHint) void detectGeoIp(editHost.value, location2, editGeoHint);
+  });
+  function openServerEdit(id) {
+    const server = state2.servers.find((item) => item.id === id);
+    const form = element9("#serverEditForm");
+    const dialog = element9("#serverEditDialog");
+    if (!server || !form || !dialog) return;
+    const setValue = (name, value) => {
+      const field = form.elements.namedItem(name);
+      if (field) field.value = value;
+    };
+    setValue("id", id);
+    setValue("id_view", id);
+    setValue("host", server.host);
+    setValue("user", server.user);
+    setValue("location", server.location || "abroad");
+    form.elements.namedItem("auto_geoip").checked = Boolean(server.auto_geoip ?? true);
+    form.elements.namedItem("ssh_password").value = "";
+    if (editGeoHint) editGeoHint.textContent = "\u0628\u0627 \u062A\u063A\u06CC\u06CC\u0631 IP\u060C \u0645\u0648\u0642\u0639\u06CC\u062A \u0627\u0632 GeoIP \u062F\u0648\u0628\u0627\u0631\u0647 \u062A\u0634\u062E\u06CC\u0635 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u062F\u0631 \u0635\u0648\u0631\u062A \u062E\u0637\u0627 \u0627\u06CC\u0646 \u0627\u0646\u062A\u062E\u0627\u0628 \u062D\u0641\u0638 \u0645\u06CC\u200C\u0634\u0648\u062F.";
+    const proxies = form.elements.namedItem("proxy_server_id");
+    proxies.innerHTML = '<option value="">\u0628\u062F\u0648\u0646 \u067E\u0631\u0648\u06A9\u0633\u06CC</option>' + state2.servers.filter((item) => item.id !== id).map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.id)} \xB7 ${escapeHtml(item.host)}</option>`).join("");
+    proxies.value = server.proxy_server_id || "";
+    const lines = form.elements.namedItem("proxy_line_id");
+    lines.innerHTML = '<option value="">\u0628\u062F\u0648\u0646 \u062E\u0637 \u067E\u0631\u0648\u06A9\u0633\u06CC</option>' + state2.proxyLines.map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} \xB7 ${escapeHtml(line.protocol)} \xB7 ${escapeHtml(line.address)}:${escapeHtml(line.port)}</option>`).join("");
+    lines.value = server.proxy_line_id || "";
+    const message = element9("#serverEditMessage");
+    if (message) message.textContent = "";
+    dialog.showModal();
+  }
+  function closeServerEdit() {
+    const form = element9("#serverEditForm");
+    const dialog = element9("#serverEditDialog");
+    if (form) form.elements.namedItem("ssh_password").value = "";
+    dialog?.close();
+  }
+  element9("#serverEditClose")?.addEventListener("click", closeServerEdit);
+  element9("#serverEditCancel")?.addEventListener("click", closeServerEdit);
+  editForm?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const id = String(fields.get("id") || "");
+    const old = state2.servers.find((item) => item.id === id);
+    const host = String(fields.get("host") || "").trim();
+    const user = String(fields.get("user") || "").trim();
+    const location2 = String(fields.get("location") || "abroad");
+    const autoGeoIp = form.elements.namedItem("auto_geoip").checked;
+    const proxyServerId = String(fields.get("proxy_server_id") || "");
+    const proxyLineId = String(fields.get("proxy_line_id") || "");
+    const password = String(fields.get("ssh_password") || "");
+    const button = element9("#serverEditSubmit");
+    const message = element9("#serverEditMessage");
+    if (!button || !message) return;
+    const status = state2.serverStatus.find((item) => item.id === id);
+    const tunnelCount = (/* @__PURE__ */ new Set([
+      ...state2.tunnels.filter((tunnel) => String(tunnel.server_id || "local") === id).map((tunnel) => tunnel.id),
+      ...(status?.tunnels || []).map((tunnel) => tunnel.id)
+    ])).size;
+    if (old && host !== old.host && tunnelCount && !window.confirm(`IP \u0633\u0631\u0648\u0631 \u0639\u0648\u0636 \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u062A\u0646\u0638\u06CC\u0645\u0627\u062A ${tunnelCount} \u062A\u0648\u0646\u0644 \u0645\u0631\u062A\u0628\u0637 \u062F\u0631 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A \u0627\u0639\u0645\u0627\u0644 \u0648 endpoint\u0647\u0627\u06CC\u0634\u0627\u0646 restart \u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u0627\u062F\u0627\u0645\u0647 \u0645\u06CC\u200C\u062F\u0647\u06CC\u061F`)) return;
+    const connectionChanged = Boolean(old && (host !== old.host || user !== old.user || proxyServerId !== (old.proxy_server_id || "") || proxyLineId !== (old.proxy_line_id || "") || password));
+    button.disabled = true;
+    message.textContent = connectionChanged ? "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC SSH \u0648 \u0627\u0639\u0645\u0627\u0644 \u062A\u063A\u06CC\u06CC\u0631 \u0627\u062A\u0635\u0627\u0644\u2026" : "\u062F\u0631 \u062D\u0627\u0644 \u0630\u062E\u06CC\u0631\u0647\u0654 \u0645\u0648\u0642\u0639\u06CC\u062A \u0633\u0631\u0648\u0631 \u0628\u0631\u0627\u06CC \u0646\u0642\u0634\u0647\u2026";
+    const request = api2("/api/v1/servers", { method: "POST", body: JSON.stringify({ action: "update-connection", id, host, user, location: location2, auto_geoip: autoGeoIp, proxy_server_id: proxyServerId, proxy_line_id: proxyLineId, ssh_password: password }) });
+    form.elements.namedItem("ssh_password").value = "";
+    try {
+      const result = await request;
+      const geo = result.geoip ? ` GeoIP: ${result.geoip.country_name || ""} \xB7 ${result.geoip.country_code || ""}.` : result.geoip_error ? ` GeoIP \u062A\u0634\u062E\u06CC\u0635 \u0646\u062F\u0627\u062F: ${result.geoip_error}` : "";
+      message.textContent = `\u0627\u062A\u0635\u0627\u0644 \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F. ${result.updated_tunnels || 0} \u062A\u0648\u0646\u0644 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0648 ${result.restarted_endpoints || 0} \u0633\u0645\u062A \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0634\u062F.${geo}`;
+      await refreshAll2();
+      setTimeout(() => {
+        if (element9("#serverEditDialog")?.open) closeServerEdit();
+      }, 1200);
+    } catch (error) {
+      message.textContent = messageFrom11(error);
+      await refreshAll2();
+    } finally {
+      button.disabled = false;
+    }
+  });
+  serverForm?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const data = Object.fromEntries(fields);
+    const identityFile = fields.get("identity_file");
+    delete data.identity_file;
+    if (identityFile instanceof File && identityFile.size) {
+      data.identity_key = await identityFile.text();
+      form.elements.namedItem("identity_file").value = "";
+    }
+    data.action = "add";
+    data.install = Boolean(data.install);
+    data.auto_geoip = form.elements.namedItem("auto_geoip").checked;
+    const password = form.elements.namedItem("ssh_password");
+    const message = element9("#serverMessage");
+    if (!message) return;
+    message.textContent = data.install ? "\u0633\u0631\u0648\u0631 \u062B\u0628\u062A \u0634\u062F\u061B \u0646\u0635\u0628 \u0627\u0632 \u0637\u0631\u06CC\u0642 SSH \u062F\u0631 \u062D\u0627\u0644 \u0627\u062C\u0631\u0627\u0633\u062A\u2026" : "\u062F\u0631 \u062D\u0627\u0644 \u062B\u0628\u062A \u0633\u0631\u0648\u0631\u2026";
+    const payload = JSON.stringify(data);
+    password.value = "";
+    try {
+      const result = await api2("/api/v1/servers", { method: "POST", body: payload });
+      const geo = result.geoip ? ` \u0645\u0648\u0642\u0639\u06CC\u062A \u0628\u0627 GeoIP: ${result.geoip.country_name || ""} \xB7 ${result.geoip.country_code || ""}.` : result.geoip_error ? ` GeoIP \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u0628\u0648\u062F\u061B \u0645\u0648\u0642\u0639\u06CC\u062A \u0627\u0646\u062A\u062E\u0627\u0628\u06CC \u062D\u0641\u0638 \u0634\u062F (${result.geoip_error}).` : "";
+      form.reset();
+      form.elements.namedItem("user").value = "root";
+      message.textContent = `\u0633\u0631\u0648\u0631 \u062B\u0628\u062A \u0648 \u067E\u0646\u0644 \u0646\u0635\u0628 \u0634\u062F.${geo}`;
+      await refreshAll2();
+    } catch (error) {
+      message.textContent = messageFrom11(error);
+      await refreshAll2();
+    }
+  });
+  element9("#serverRows")?.addEventListener("click", async (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    if (target.closest('[data-panel-action="update"]')) {
+      await runPanelUpdate2();
+      return;
+    }
+    const report = target.closest("[data-resource-config]");
+    if (report) {
+      openResourceReportDialog2(report.dataset.resourceConfig || "");
+      return;
+    }
+    const button = target.closest("[data-server-action]");
+    if (!button) return;
+    const id = button.dataset.id || "";
+    const action = button.dataset.serverAction || "";
+    if (action === "edit") {
+      openServerEdit(id);
+      return;
+    }
+    if (action === "delete" && !window.confirm(`\u0633\u0631\u0648\u0631 ${id} \u0627\u0632 \u0641\u0647\u0631\u0633\u062A \u062D\u0630\u0641 \u0634\u0648\u062F\u061F`)) return;
+    if (action === "install") {
+      await runServerUpdate2(id, button);
+      return;
+    }
+    button.disabled = true;
+    try {
+      if (action === "delete") await api2("/api/v1/servers", { method: "POST", body: JSON.stringify({ action: "delete", id }) });
+      else {
+        await api2(`/api/v1/servers/${encodeURIComponent(id)}/${action}`, { method: "POST", body: "{}" });
+        showServerUpdateDialog2({ title: "\u0627\u062A\u0635\u0627\u0644 SSH \u0628\u0631\u0642\u0631\u0627\u0631 \u0627\u0633\u062A", subtitle: id, body: "\u062F\u0633\u062A\u0631\u0633\u06CC SSH \u0633\u0631\u0648\u0631 \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F." });
+      }
+      await refreshAll2();
+    } catch (error) {
+      window.alert(messageFrom11(error));
+    } finally {
+      button.disabled = false;
+    }
+  });
+  element9("#serverRefresh")?.addEventListener("click", () => {
+    void refreshAll2();
+  });
+  return { openServerEdit, closeServerEdit, detectGeoIp };
+}
+
+// web/src/panel/server-rendering.ts
+function element10(selector) {
+  return document.querySelector(selector);
+}
+function updateOptions(select, html) {
+  const selected = select.value;
+  select.innerHTML = html;
+  select.value = selected;
+}
+function createServerRenderer(state2, panelVersion2) {
+  function renderServers2() {
+    const statusById = new Map(state2.serverStatus.map((item) => [item.id, item]));
+    const isAdmin = state2.role === "admin";
+    const local = statusById.get("local");
+    const currentVersion = local?.app_version || panelVersion2();
+    const localServicesActive = local?.services?.every((service) => service === "active");
+    const localTunnelCount = state2.tunnels.filter((tunnel) => String(tunnel.server_id || "local") === "local").length;
+    const options = state2.servers.map((server) => `<option value="${escapeHtml(server.id)}">${escapeHtml(server.name || server.id)} \xB7 ${escapeHtml(server.host)}</option>`).join("");
+    const proxyServerSelect = element10("#proxyServerSelect");
+    if (proxyServerSelect) updateOptions(proxyServerSelect, '<option value="">\u0628\u062F\u0648\u0646 \u067E\u0631\u0648\u06A9\u0633\u06CC</option>' + options);
+    const editProxySelect = element10("#serverEditForm [name=proxy_server_id]");
+    if (editProxySelect) updateOptions(editProxySelect, '<option value="">\u0628\u062F\u0648\u0646 \u067E\u0631\u0648\u06A9\u0633\u06CC</option>' + options);
+    const lineOptions = state2.proxyLines.map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} \xB7 ${escapeHtml(line.protocol)} \xB7 ${escapeHtml(line.address)}:${escapeHtml(line.port)}</option>`).join("");
+    for (const selector of ["#proxyLineSelect", "#serverEditForm [name=proxy_line_id]"]) {
+      const select = element10(selector);
+      if (select) updateOptions(select, '<option value="">\u0628\u062F\u0648\u0646 \u062E\u0637 \u067E\u0631\u0648\u06A9\u0633\u06CC</option>' + lineOptions);
+    }
+    const addForm = element10("#serverForm");
+    if (addForm) addForm.hidden = !isAdmin;
+    const update = state2.panelUpdateStatus;
+    const updateLabel = update?.update_available ? `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644 \u0628\u0647 ${escapeHtml(update.latest_version || "")}` : "\u0628\u0631\u0631\u0633\u06CC \u0648 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644";
+    const localAction = isAdmin ? `<button class="ghost" data-panel-action="update" ${update?.state === "installing" ? "disabled" : ""}>${updateLabel}</button>` : "\u0633\u0631\u0648\u0631 \u0627\u0635\u0644\u06CC \u067E\u0646\u0644";
+    const reportButton = (id, item) => {
+      const metrics = item?.telegram_resource_metrics || ["cpu", "memory", "swap", "disk", "network"];
+      return isAdmin ? `<button class="ghost resource-report-button" data-resource-config="${escapeHtml(id)}">\u06AF\u0632\u0627\u0631\u0634 \u062A\u0644\u06AF\u0631\u0627\u0645 \xB7 ${item?.telegram_resources_enabled === false ? "\u062E\u0627\u0645\u0648\u0634" : "\u0641\u0639\u0627\u0644"} \xB7 ${metrics.length} \u0634\u0627\u062E\u0635</button>` : "\u2014";
+    };
+    const localReport = reportButton("local", local);
+    const localRow = `<tr><td>local</td><td>\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC \xB7 \u067E\u0646\u0644</td><td>\u2014</td><td>${localServicesActive ? '<span class="pill up">\u0641\u0639\u0627\u0644</span>' : '<span class="pill warn">\u0628\u0631\u0631\u0633\u06CC \u0634\u0648\u062F</span>'}</td><td>${localTunnelCount}</td><td><span class="pill">${escapeHtml(local?.app_version || currentVersion)}${update?.update_available ? " \xB7 \u0646\u0633\u062E\u0647\u0654 \u062C\u062F\u06CC\u062F \u0645\u0648\u062C\u0648\u062F \u0627\u0633\u062A" : ""}</span></td><td>${localReport}</td><td>${localAction}</td></tr>`;
+    const remoteRows = state2.servers.map((server) => {
+      const status = statusById.get(server.id);
+      const servicesActive = status?.services?.every((service) => service === "active");
+      const location2 = server.location === "iran" ? "\u0627\u06CC\u0631\u0627\u0646" : "\u062E\u0627\u0631\u062C \u0627\u0632 \u0627\u06CC\u0631\u0627\u0646";
+      const report = reportButton(server.id, status);
+      const proxyRoute = server.proxy_server_id ? `<br><small>\u0627\u0632 \u0645\u0633\u06CC\u0631 SSH ${escapeHtml(server.proxy_server_id)}</small>` : "";
+      const proxyLine = server.proxy_line_id ? `<br><small>\u0627\u0632 \u062E\u0637 Xray ${escapeHtml(server.proxy_line_id)}</small>` : "";
+      const actions = isAdmin ? `<button class="ghost" data-server-action="test" data-id="${escapeHtml(server.id)}">\u062A\u0633\u062A SSH</button> <button class="ghost server-install-btn" data-server-action="install" data-id="${escapeHtml(server.id)}" data-idle-label="\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0628\u0647 ${escapeHtml(currentVersion)}"><span class="server-install-fill" aria-hidden="true"></span><span class="server-install-label">\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0628\u0647 ${escapeHtml(currentVersion)}</span></button> <button class="ghost" data-server-action="edit" data-id="${escapeHtml(server.id)}">\u0648\u06CC\u0631\u0627\u06CC\u0634 \u0627\u062A\u0635\u0627\u0644</button> <button class="danger" data-server-action="delete" data-id="${escapeHtml(server.id)}">\u062D\u0630\u0641</button>` : "\u0641\u0642\u0637 \u0645\u0634\u0627\u0647\u062F\u0647";
+      const appVersion = status?.app_version || "\u0646\u0627\u0645\u0634\u062E\u0635";
+      const updateNotice = status?.app_version && status.app_version !== currentVersion ? " \xB7 \u0646\u06CC\u0627\u0632 \u0628\u0647 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC" : "";
+      const serviceLabel = servicesActive ? '<span class="pill up">\u0641\u0639\u0627\u0644</span>' : status?.reachable ? '<span class="pill warn">\u0628\u0631\u0631\u0633\u06CC \u0634\u0648\u062F</span>' : "\u2014";
+      const sshLabel = status?.reachable ? '<span class="pill up">SSH \u0645\u062A\u0635\u0644</span>' : '<span class="pill down">\u062F\u0631\u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A</span>';
+      return `<tr><td>${escapeHtml(server.id)}</td><td class="code">${escapeHtml(server.user || "root")}@${escapeHtml(server.host)}<br><small class="pill">${location2}</small>${proxyRoute}${proxyLine}</td><td>${sshLabel}</td><td>${serviceLabel}</td><td>${status?.tunnels?.length ?? "\u2014"}</td><td><span class="pill">${escapeHtml(appVersion)}${updateNotice}</span></td><td>${report}</td><td>${actions}</td></tr>`;
+    }).join("");
+    const rows = element10("#serverRows");
+    if (rows) rows.innerHTML = localRow + (remoteRows || '<tr><td colspan="8" class="empty">\u0647\u0646\u0648\u0632 \u0633\u0631\u0648\u0631 \u0645\u062F\u06CC\u0631\u06CC\u062A\u200C\u0634\u062F\u0647\u200C\u0627\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</td></tr>');
+    const newTunnel = element10("#newTunnel");
+    if (newTunnel) newTunnel.hidden = state2.role === "viewer";
+    const accountsNav = element10('[data-page="accounts"]');
+    if (accountsNav) accountsNav.hidden = !isAdmin;
+  }
+  return { renderServers: renderServers2 };
+}
+
+// web/src/panel/resource-report.ts
+function element11(selector) {
+  return document.querySelector(selector);
+}
+function messageFrom12(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+function createResourceReport({ getSettings, api: api2, refreshAll: refreshAll2 }) {
+  function openResourceReportDialog2(id) {
+    const settings = getSettings(id);
+    const selected = new Set(settings?.telegram_resource_metrics || ["cpu", "memory", "swap", "disk", "network"]);
+    const dialog = element11("#resourceReportDialog");
+    const form = element11("#resourceReportForm");
+    if (!dialog || !form) return;
+    const serverId = form.elements.namedItem("server_id");
+    const enabled = form.elements.namedItem("enabled");
+    if (serverId) serverId.value = id;
+    const subtitle = element11("#resourceReportSubtitle");
+    if (subtitle) subtitle.textContent = `${id === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC \u067E\u0646\u0644" : id} \xB7 \u0627\u0646\u062A\u062E\u0627\u0628 \u0634\u0627\u062E\u0635\u200C\u0647\u0627\u06CC \u06AF\u0632\u0627\u0631\u0634`;
+    if (enabled) enabled.checked = settings?.telegram_resources_enabled !== false;
+    form.querySelectorAll('input[name="metric"]').forEach((input) => {
+      input.checked = selected.has(input.value);
+    });
+    const message = element11("#resourceReportMessage");
+    if (message) message.textContent = "";
+    dialog.showModal();
+  }
+  element11("#resourceReportCancel")?.addEventListener("click", () => {
+    element11("#resourceReportDialog")?.close();
+  });
+  element11("#resourceReportDialog")?.addEventListener("click", (event) => {
+    if (event.target === event.currentTarget) event.currentTarget.close();
+  });
+  element11("#resourceReportForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const serverId = form.elements.namedItem("server_id")?.value || "";
+    const enabled = form.elements.namedItem("enabled")?.checked ?? true;
+    const metrics = [...form.querySelectorAll('input[name="metric"]:checked')].map((input) => input.value);
+    const button = element11("#resourceReportSubmit");
+    const message = element11("#resourceReportMessage");
+    if (!button || !message) return;
+    button.disabled = true;
+    message.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0630\u062E\u06CC\u0631\u0647 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A\u2026";
+    try {
+      await api2("/api/v1/servers/resources", {
+        method: "POST",
+        body: JSON.stringify({ server_id: serverId, telegram_resources_enabled: enabled, telegram_resource_metrics: metrics })
+      });
+      element11("#resourceReportDialog")?.close();
+      await refreshAll2();
+    } catch (error) {
+      message.textContent = messageFrom12(error);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  return { openResourceReportDialog: openResourceReportDialog2 };
+}
+
+// web/src/panel/overview-globe.ts
+function element12(selector) {
+  return document.querySelector(selector);
+}
+function createOverviewGlobe(state2) {
+  let overviewGlobeNodes = [];
+  let overviewGlobeLinks = [];
+  let overviewGlobeRotation = null;
+  let overviewGlobeTilt = 0;
+  let overviewGlobeFrame = 0;
+  let overviewGlobeDrag = null;
+  let overviewGlobeObserver = null;
+  let overviewGlobeWebGL = null;
+  const $2 = element12;
+  function setupGlobeTexture() {
+    const canvas = $2("#overviewGlobeBase");
+    if (!canvas || overviewGlobeWebGL) return;
+    const gl = canvas.getContext("webgl", { alpha: true, antialias: true });
+    if (!gl) {
+      overviewGlobeWebGL = { error: true };
+      return;
+    }
+    const compile = (type, source) => {
+      const shader = gl.createShader(type);
+      if (!shader) throw Error("shader allocation failed");
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader) || "shader compile error");
+      return shader;
+    };
+    try {
+      const vertex = compile(gl.VERTEX_SHADER, "attribute vec3 aPosition;attribute vec2 aUv;uniform float uRotation;uniform float uTilt;uniform vec2 uScale;varying vec2 vUv;varying vec3 vNormal;void main(){float c=cos(uRotation),s=sin(uRotation),ct=cos(uTilt),st=sin(uTilt);vec3 y=vec3(aPosition.x*c+aPosition.z*s,aPosition.y,aPosition.z*c-aPosition.x*s);vec3 p=vec3(y.x,y.y*ct-y.z*st,y.y*st+y.z*ct);vUv=aUv;vNormal=p;gl_Position=vec4(p.x*uScale.x,p.y*uScale.y,-p.z*0.8,1.0);}");
+      const fragment = compile(gl.FRAGMENT_SHADER, "precision mediump float;uniform sampler2D uMap;varying vec2 vUv;varying vec3 vNormal;void main(){vec3 color=texture2D(uMap,vUv).rgb;vec3 light=normalize(vec3(-0.38,0.42,0.82));float diffuse=max(dot(normalize(vNormal),light),0.0);float shade=0.52+0.48*diffuse;gl_FragColor=vec4(color*shade,1.0);}");
+      const program = gl.createProgram();
+      if (!program) throw Error("program allocation failed");
+      gl.attachShader(program, vertex);
+      gl.attachShader(program, fragment);
+      gl.linkProgram(program);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program) || "program link error");
+      gl.useProgram(program);
+      const latSteps = 48, lonSteps = 96, positions = [], uvs = [], indices = [];
+      for (let row = 0; row <= latSteps; row++) {
+        const lat = -Math.PI / 2 + Math.PI * row / latSteps, cl = Math.cos(lat);
+        for (let col = 0; col <= lonSteps; col++) {
+          const lon = -Math.PI + 2 * Math.PI * col / lonSteps;
+          positions.push(cl * Math.sin(lon), Math.sin(lat), cl * Math.cos(lon));
+          uvs.push(col / lonSteps, row / latSteps);
+        }
+      }
+      const stride = lonSteps + 1;
+      for (let row = 0; row < latSteps; row++) for (let col = 0; col < lonSteps; col++) {
+        const a = row * stride + col, b = a + stride;
+        indices.push(a, b, a + 1, a + 1, b, b + 1);
+      }
+      const buffer = (data, size, location2) => {
+        const item = gl.createBuffer();
+        if (!item) throw Error("buffer allocation failed");
+        gl.bindBuffer(gl.ARRAY_BUFFER, item);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
+        const attr = gl.getAttribLocation(program, location2);
+        gl.enableVertexAttribArray(attr);
+        gl.vertexAttribPointer(attr, size, gl.FLOAT, false, 0, 0);
+      };
+      buffer(positions, 3, "aPosition");
+      buffer(uvs, 2, "aUv");
+      const indexBuffer = gl.createBuffer();
+      if (!indexBuffer) throw Error("index buffer allocation failed");
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(indices), gl.STATIC_DRAW);
+      const texture = gl.createTexture();
+      if (!texture) throw Error("texture allocation failed");
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.enable(gl.DEPTH_TEST);
+      gl.disable(gl.CULL_FACE);
+      gl.clearColor(0, 0, 0, 0);
+      const webgl = { error: false, gl, program, indexBuffer, indexCount: indices.length, rotation: gl.getUniformLocation(program, "uRotation"), tilt: gl.getUniformLocation(program, "uTilt"), scale: gl.getUniformLocation(program, "uScale"), texture, loaded: false };
+      overviewGlobeWebGL = webgl;
+      const image = new Image();
+      image.onload = () => {
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+        gl.generateMipmap(gl.TEXTURE_2D);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+        webgl.loaded = true;
+      };
+      image.onerror = () => {
+        overviewGlobeWebGL = { error: true };
+      };
+      image.src = "/assets/world_neon_4096x2048.svg?v=beta.01";
+    } catch (error) {
+      overviewGlobeWebGL = { error: true };
+      console.warn("Globe texture unavailable:", error instanceof Error ? error.message : String(error));
+    }
+  }
+  function drawGlobeTexture(width, height, radius, dpr) {
+    setupGlobeTexture();
+    const base = $2("#overviewGlobeBase"), webgl = overviewGlobeWebGL;
+    if (!base || !webgl || webgl.error) return;
+    if (base.width !== Math.round(width * dpr) || base.height !== Math.round(height * dpr)) {
+      base.width = Math.round(width * dpr);
+      base.height = Math.round(height * dpr);
+    }
+    const { gl } = webgl;
+    gl.viewport(0, 0, base.width, base.height);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    if (!webgl.loaded) return;
+    gl.useProgram(webgl.program);
+    gl.bindTexture(gl.TEXTURE_2D, webgl.texture);
+    gl.uniform1f(webgl.rotation, overviewGlobeRotation || 0);
+    gl.uniform1f(webgl.tilt, overviewGlobeTilt || 0);
+    gl.uniform2f(webgl.scale, 2 * radius / width, 2 * radius / height);
+    gl.drawElements(gl.TRIANGLES, webgl.indexCount, gl.UNSIGNED_SHORT, 0);
+  }
+  function rotateGlobeVector(v, rotation = overviewGlobeRotation || 0, tilt = overviewGlobeTilt || 0) {
+    const c = Math.cos(rotation), s = Math.sin(rotation), ct = Math.cos(tilt), st = Math.sin(tilt), x = v.x * c + v.z * s, z = v.z * c - v.x * s;
+    return { x, y: v.y * ct - z * st, z: v.y * st + z * ct };
+  }
+  function globeVector(lat, lon, rotation = overviewGlobeRotation || 0) {
+    const p = lat * Math.PI / 180, l = lon * Math.PI / 180, c = Math.cos(p);
+    return rotateGlobeVector({ x: c * Math.sin(l), y: Math.sin(p), z: c * Math.cos(l) }, rotation);
+  }
+  function renderOverviewGlobe2() {
+    const canvas = $2("#overviewGlobeCanvas");
+    if (!canvas) return;
+    const nodes = [];
+    const valid = (lat, lon) => Number.isFinite(Number(lat)) && Number.isFinite(Number(lon)) && Math.abs(Number(lat)) <= 90 && Math.abs(Number(lon)) <= 180;
+    const local = state2.localGeo;
+    if (local && valid(local.latitude, local.longitude)) nodes.push({ id: "local", name: "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC", host: "", city: local.city || "", country: local.country_name || "", lat: Number(local.latitude), lon: Number(local.longitude), online: true });
+    for (const server of state2.servers) {
+      if (!valid(server.geo_latitude, server.geo_longitude)) continue;
+      const status = state2.serverStatus.find((x) => x.id === server.id);
+      nodes.push({ id: server.id, name: server.name || server.id, host: server.host || "", city: server.geo_city || "", country: server.geo_country_name || "", lat: Number(server.geo_latitude), lon: Number(server.geo_longitude), online: status?.reachable !== false });
+    }
+    const byId = new Map(nodes.map((n) => [n.id, n])), links = /* @__PURE__ */ new Map(), groups = /* @__PURE__ */ new Map();
+    for (const tunnel of state2.tunnels) {
+      const id = tunnel.id || "unknown", list = groups.get(id) || [];
+      list.push(tunnel);
+      groups.set(id, list);
+    }
+    for (const [id, items] of groups) {
+      const endpoints = [...new Map(items.map((t) => [String(t.server_id || "local"), t])).values()];
+      let pairs = [];
+      if (endpoints.length > 1) {
+        for (let i = 1; i < endpoints.length; i++) pairs.push([String(endpoints[0].server_id || "local"), String(endpoints[i].server_id || "local")]);
+      } else {
+        const item = endpoints[0], source = String(item.server_id || "local"), meta = item.metadata || {};
+        let peer = String(meta.outer_peer || meta.peer || "").replace(/^\[|\]$/g, "");
+        if ((peer.match(/:/g) || []).length === 1) peer = peer.slice(0, peer.lastIndexOf(":"));
+        const target = state2.servers.find((s) => s.host === peer)?.id;
+        if (target) pairs.push([source, target]);
+      }
+      for (const [a, b] of pairs) {
+        if (a === b || !byId.has(a) || !byId.has(b)) continue;
+        const key = [a, b].sort().join("|"), entry = links.get(key) || { a, b, items: [] };
+        entry.items.push(...items);
+        links.set(key, entry);
+      }
+    }
+    overviewGlobeNodes = nodes;
+    overviewGlobeLinks = [...links.values()];
+    if (overviewGlobeRotation === null && nodes.length) {
+      const avg = nodes.reduce((sum, n) => sum + n.lon, 0) / nodes.length;
+      overviewGlobeRotation = -avg * Math.PI / 180;
+    }
+    const count = $2("#overviewGlobeCount");
+    if (count) count.textContent = `${nodes.length} \u0633\u0631\u0648\u0631 \xB7 ${overviewGlobeLinks.length} \u0645\u0633\u06CC\u0631`;
+    const serverList = $2("#overviewGlobeServers");
+    if (serverList) serverList.innerHTML = nodes.map((n) => `<span class="globe-server-chip ${n.online ? "" : "offline"}"><i></i><span>${escapeHtml(n.name)}</span><small>${escapeHtml([n.city, n.country].filter(Boolean).join(" \xB7 ") || "\u0645\u06A9\u0627\u0646 GeoIP")}</small></span>`).join("") || "";
+    const missing = state2.servers.length + 1 - nodes.length, message = $2("#overviewGlobeMessage");
+    if (!message) return;
+    if (overviewGlobeWebGL?.error) {
+      message.textContent = "\u0628\u0627\u0641\u062A \u0646\u0642\u0634\u0647 \u0631\u0648\u06CC \u0627\u06CC\u0646 \u0645\u0631\u0648\u0631\u06AF\u0631 \u0628\u0627\u0631\u06AF\u0630\u0627\u0631\u06CC \u0646\u0634\u062F.";
+      message.hidden = false;
+    } else if (missing) {
+      message.textContent = `\u0645\u06A9\u0627\u0646 GeoIP \u0628\u0631\u0627\u06CC ${missing} \u0633\u0631\u0648\u0631 \u0647\u0646\u0648\u0632 \u0645\u0634\u062E\u0635 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A\u061B \u0627\u06AF\u0631 \u062A\u0627\u0632\u0647 \u062B\u0628\u062A \u0634\u062F\u0647\u060C \u0686\u0646\u062F \u0644\u062D\u0638\u0647 \u0628\u0639\u062F \u062F\u0648\u0628\u0627\u0631\u0647 \u0628\u0631\u0631\u0633\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F.`;
+      message.hidden = false;
+    } else message.hidden = true;
+    if (!overviewGlobeObserver) {
+      overviewGlobeObserver = new ResizeObserver(() => {
+        if (state2.page === "overview" && !($2("#app")?.hidden ?? true) && !overviewGlobeFrame) overviewGlobeFrame = requestAnimationFrame(drawOverviewGlobe);
+      });
+      const parent = canvas.parentElement;
+      if (parent) overviewGlobeObserver.observe(parent);
+    }
+    if (!overviewGlobeFrame) overviewGlobeFrame = requestAnimationFrame(drawOverviewGlobe);
+  }
+  function drawOverviewGlobe() {
+    overviewGlobeFrame = 0;
+    const canvas = $2("#overviewGlobeCanvas"), stage = canvas?.parentElement;
+    if (!canvas || !stage) return;
+    if (state2.page !== "overview" || ($2("#app")?.hidden ?? true)) return;
+    const bounds = stage.getBoundingClientRect(), width = Math.max(1, bounds.width), height = Math.max(1, bounds.height), dpr = Math.min(2, window.devicePixelRatio || 1);
+    if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+    }
+    drawGlobeTexture(width, height, Math.min(width * 0.41, height * 0.47, 280), dpr);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    const cx = width / 2, cy = height / 2, radius = Math.min(width * 0.41, height * 0.47, 280), reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (!overviewGlobeDrag && !reduced) overviewGlobeRotation = (overviewGlobeRotation || 0) + 22e-5;
+    const project = (v, scale = 1) => ({ x: cx + v.x * radius * scale, y: cy - v.y * radius * scale, z: v.z });
+    const globePath = (points, close = false) => {
+      let open = false, segments = 0;
+      ctx.beginPath();
+      for (const [lat, lon] of points) {
+        const q = project(globeVector(lat, lon, overviewGlobeRotation || 0));
+        if (q.z > 0.015) {
+          if (!open) {
+            ctx.moveTo(q.x, q.y);
+            open = true;
+          } else ctx.lineTo(q.x, q.y);
+          segments++;
+        } else open = false;
+      }
+      if (close && segments > 2) ctx.closePath();
+      return segments;
+    };
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.strokeStyle = "#72d8d522";
+    ctx.lineWidth = 0.8;
+    for (let lat = -60; lat <= 60; lat += 30) {
+      const points = [];
+      for (let lon = -180; lon <= 180; lon += 4) points.push([lat, lon]);
+      globePath(points);
+    }
+    for (let lon = -150; lon < 180; lon += 30) {
+      const points = [];
+      for (let lat = -88; lat <= 88; lat += 3) points.push([lat, lon]);
+      globePath(points);
+    }
+    for (const link of overviewGlobeLinks) {
+      const a = overviewGlobeNodes.find((n) => n.id === link.a), b = overviewGlobeNodes.find((n) => n.id === link.b);
+      if (!a || !b) continue;
+      const av = globeVectorRaw(a.lat, a.lon), bv = globeVectorRaw(b.lat, b.lon), dot = Math.max(-1, Math.min(1, av.x * bv.x + av.y * bv.y + av.z * bv.z)), angle = Math.acos(dot), sin = Math.sin(angle), up = link.items.some((t) => t.health?.state === "up"), down = link.items.some((t) => ["down", "error"].includes(String(t.health?.state)));
+      ctx.beginPath();
+      let open = false;
+      for (let i = 0; i <= 48; i++) {
+        const t = i / 48, wa = sin ? Math.sin((1 - t) * angle) / sin : 1 - t, wb = sin ? Math.sin(t * angle) / sin : t, v = rotateGlobeVector({ x: wa * av.x + wb * bv.x, y: wa * av.y + wb * bv.y, z: wa * av.z + wb * bv.z }), lift = 1 + 0.18 * Math.sin(Math.PI * t), q = project(v, lift);
+        if (q.z > 0) {
+          if (!open) {
+            ctx.moveTo(q.x, q.y);
+            open = true;
+          } else ctx.lineTo(q.x, q.y);
+        } else open = false;
+      }
+      ctx.strokeStyle = down ? "#ef7479" : up ? "#35d2a5" : "#b59bea";
+      ctx.lineWidth = 1.7;
+      ctx.setLineDash(down ? [4, 4] : []);
+      ctx.shadowColor = down ? "#ef747955" : up ? "#35d2a566" : "transparent";
+      ctx.shadowBlur = 7;
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.strokeStyle = "#70cfe966";
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+    const visible = [];
+    ctx.font = "600 10px Tahoma,Arial";
+    for (const node of overviewGlobeNodes) {
+      const q = project(globeVector(node.lat, node.lon));
+      if (q.z < 0) continue;
+      visible.push({ node, q, label: node.name.length > 18 ? node.name.slice(0, 17) + "\u2026" : node.name });
+    }
+    for (const item of visible) {
+      const { node, q } = item;
+      ctx.beginPath();
+      ctx.arc(q.x, q.y, 8, 0, Math.PI * 2);
+      ctx.fillStyle = node.id === "local" ? "#66e0c0" : "#7de5ef";
+      ctx.globalAlpha = 0.2;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.beginPath();
+      ctx.arc(q.x, q.y, 4, 0, Math.PI * 2);
+      ctx.fillStyle = node.id === "local" ? "#66e0c0" : "#8beaf2";
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = "#e8ffff";
+      ctx.stroke();
+    }
+    const placed = [], labelNodes = visible.map((x) => x.q);
+    for (const { q, label } of visible) {
+      const tw = ctx.measureText(label).width + 12, h = 19, candidates = [[q.x + 10, q.y - h / 2], [q.x - tw - 10, q.y - h / 2], [q.x - tw / 2, q.y - h - 9], [q.x - tw / 2, q.y + 9], [q.x + 8, q.y - h - 5], [q.x + 8, q.y + 5], [q.x - tw - 8, q.y - h - 5], [q.x - tw - 8, q.y + 5]];
+      let best = null, bestScore = Infinity;
+      for (const [x, y] of candidates) {
+        const rect = { x, y, w: tw, h }, outside = Math.max(0, 6 - x) + Math.max(0, x + tw - width - 6) + Math.max(0, 6 - y) + Math.max(0, y + h - height - 6);
+        let score = outside * 100;
+        for (const other of placed) {
+          const overlap = Math.max(0, Math.min(x + tw, other.x + other.w) - Math.max(x, other.x)) * Math.max(0, Math.min(y + h, other.y + other.h) - Math.max(y, other.y));
+          score += overlap * 8;
+        }
+        for (const point of labelNodes) {
+          if (Math.abs(point.x - (x + tw / 2)) < tw / 2 + 7 && Math.abs(point.y - (y + h / 2)) < h / 2 + 7) score += 100;
+        }
+        if (score < bestScore) {
+          bestScore = score;
+          best = rect;
+        }
+      }
+      if (!best) continue;
+      placed.push(best);
+      ctx.fillStyle = "#07151ddd";
+      ctx.beginPath();
+      ctx.roundRect(best.x, best.y, tw, h, 7);
+      ctx.fill();
+      ctx.fillStyle = "#e8f6f7";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, best.x + 6, best.y + h / 2);
+    }
+    overviewGlobeFrame = requestAnimationFrame(drawOverviewGlobe);
+  }
+  function globeVectorRaw(lat, lon) {
+    const p = lat * Math.PI / 180, l = lon * Math.PI / 180, c = Math.cos(p);
+    return { x: c * Math.sin(l), y: Math.sin(p), z: c * Math.cos(l) };
+  }
+  const overviewGlobeCanvas = $2("#overviewGlobeCanvas");
+  if (overviewGlobeCanvas) {
+    overviewGlobeCanvas.style.touchAction = "none";
+    overviewGlobeCanvas.addEventListener("pointerdown", (e) => {
+      overviewGlobeDrag = { x: e.clientX, y: e.clientY };
+      overviewGlobeCanvas.setPointerCapture(e.pointerId);
+    });
+    overviewGlobeCanvas.addEventListener("pointermove", (e) => {
+      if (overviewGlobeDrag) {
+        overviewGlobeRotation = (overviewGlobeRotation || 0) + (e.clientX - overviewGlobeDrag.x) * 8e-3;
+        overviewGlobeTilt = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, (overviewGlobeTilt || 0) + (e.clientY - overviewGlobeDrag.y) * 8e-3));
+        overviewGlobeDrag.x = e.clientX;
+        overviewGlobeDrag.y = e.clientY;
+      }
+    });
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) overviewGlobeCanvas.addEventListener(type, () => {
+      overviewGlobeDrag = null;
+    });
+  }
+  return { renderOverviewGlobe: renderOverviewGlobe2 };
+}
+
+// web/src/panel/overview-resources.ts
+function element13(selector) {
+  return document.querySelector(selector);
+}
+function createOverviewResources({ state: state2, getPositions }) {
+  function orderedStatuses(items) {
+    const fallback = { local: { x: 760, y: 500 } };
+    const positions = getPositions();
+    return [...items].sort((left, right) => {
+      if (left.id === "local") return -1;
+      if (right.id === "local") return 1;
+      const a = positions?.[left.id] || fallback[left.id];
+      const b = positions?.[right.id] || fallback[right.id];
+      if (!a && !b) return left.id.localeCompare(right.id);
+      if (!a) return 1;
+      if (!b) return -1;
+      return Number(a.y) - Number(b.y) || Number(b.x) - Number(a.x);
+    });
+  }
+  function renderOverviewResources2() {
+    const box = element13("#resourceCards");
+    if (!box) return;
+    const samples = state2.serverStatus.filter((server) => server.resources);
+    const checked = Math.max(0, ...samples.map((server) => Number(server.resources?.checked_at) || 0));
+    const online = state2.serverStatus.filter((server) => server.reachable).length;
+    const activeTunnels = new Set(state2.tunnels.filter((tunnel) => tunnel.health?.state === "up").map((tunnel) => tunnel.id)).size;
+    const central = state2.serverStatus.find((server) => server.id === "local")?.resources;
+    const download = element13("#overviewDownload");
+    const upload = element13("#overviewUpload");
+    const serverCount = element13("#overviewHeroServers");
+    const tunnelCount = element13("#overviewHeroTunnels");
+    const updated = element13("#overviewUpdated");
+    if (download) download.textContent = central ? formatRate(central.download_bytes_per_sec) : "\u2014";
+    if (upload) upload.textContent = central ? formatRate(central.upload_bytes_per_sec) : "\u2014";
+    if (serverCount) serverCount.textContent = String(online);
+    if (tunnelCount) tunnelCount.textContent = String(activeTunnels);
+    if (updated) updated.textContent = checked ? `\u0622\u062E\u0631\u06CC\u0646 \u0646\u0645\u0648\u0646\u0647\u200C\u0628\u0631\u062F\u0627\u0631\u06CC \xB7 ${new Date(checked * 1e3).toLocaleTimeString("fa-IR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}` : "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u0646\u062E\u0633\u062A\u06CC\u0646 \u0646\u0645\u0648\u0646\u0647\u200C\u0628\u0631\u062F\u0627\u0631\u06CC";
+    const items = orderedStatuses(state2.serverStatus);
+    if (!items.length) {
+      box.innerHTML = '<div class="resource-empty">\u062F\u0631 \u062D\u0627\u0644 \u06AF\u0631\u0641\u062A\u0646 \u0646\u062E\u0633\u062A\u06CC\u0646 \u0646\u0645\u0648\u0646\u0647 \u0627\u0632 \u0633\u0631\u0648\u0631\u0647\u0627\u2026</div>';
+      return;
+    }
+    box.innerHTML = items.map((server) => {
+      const resource = server.resources;
+      const name = server.id === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : state2.servers.find((item) => item.id === server.id)?.name || server.id;
+      const host = server.id === "local" ? "\u0645\u06CC\u0632\u0628\u0627\u0646 \u067E\u0646\u0644" : state2.servers.find((item) => item.id === server.id)?.host || server.host || "";
+      const badge = server.reachable ? '<span class="pill resource-state up">\u0622\u0646\u0644\u0627\u06CC\u0646</span>' : '<span class="pill resource-state down">\u0642\u0637\u0639</span>';
+      const head = `<article class="resource-server"><div class="resource-server-head"><div class="resource-server-name"><span class="resource-server-icon">\u25A3</span><div><strong>${escapeHtml(name)}</strong><small>${escapeHtml(host)}</small></div></div>${badge}</div>`;
+      if (!resource) return `${head}<div class="resource-empty">${server.reachable ? "\u062F\u0627\u062F\u0647\u0654 \u0645\u0646\u0627\u0628\u0639 \u0647\u0646\u0648\u0632 \u062F\u0631\u06CC\u0627\u0641\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A" : "\u0628\u0631\u0627\u06CC \u062F\u0631\u06CC\u0627\u0641\u062A \u0645\u0646\u0627\u0628\u0639\u060C \u0627\u062A\u0635\u0627\u0644 \u0633\u0631\u0648\u0631 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646."}</div></article>`;
+      const swap = resource.swap_total_bytes ? resourceMeter("\u21C5", "Swap", resource.swap_percent, `${formatBytes(resource.swap_used_bytes)} \u0627\u0632 ${formatBytes(resource.swap_total_bytes)}`) : resourceMeter("\u21C5", "Swap", 0, "\u0631\u0648\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u0641\u0639\u0627\u0644 \u0646\u06CC\u0633\u062A");
+      const interfaces = (resource.net_interfaces || []).join(", ") || "\u06A9\u0627\u0631\u062A \u0641\u06CC\u0632\u06CC\u06A9\u06CC \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F";
+      const checkedAt = resource.checked_at ? new Date(resource.checked_at * 1e3).toLocaleTimeString("fa-IR", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
+      return `${head}<div class="resource-metrics">${resourceMeter("\u25C9", "CPU", resource.cpu_percent, `Load \xB7 ${Number(resource.load_1m || 0).toFixed(2)}`)}${resourceMeter("\u25A4", "RAM", resource.memory_percent, `${formatBytes(resource.memory_used_bytes)} \u0627\u0632 ${formatBytes(resource.memory_total_bytes)}`)}${swap}${resourceMeter("\u25A7", `\u062F\u06CC\u0633\u06A9 ${escapeHtml(resource.disk_mount || "/")}`, resource.disk_percent, `${formatBytes(resource.disk_used_bytes)} \u0627\u0632 ${formatBytes(resource.disk_total_bytes)}`)}<div class="resource-network"><span class="resource-network-title">\u062A\u0631\u0627\u0641\u06CC\u06A9 \u06A9\u0627\u0631\u062A \u0634\u0628\u06A9\u0647 \xB7 ${escapeHtml(interfaces)}</span><span class="resource-network-item download"><span><i>\u2193</i> \u062F\u0627\u0646\u0644\u0648\u062F</span><b>${formatRate(resource.download_bytes_per_sec)}</b></span><span class="resource-network-item"><span><i>\u2191</i> \u0622\u067E\u0644\u0648\u062F</span><b>${formatRate(resource.upload_bytes_per_sec)}</b></span></div></div><div class="resource-server-foot"><span>\u0631\u0648\u0634\u0646 \u0627\u0632 ${formatUptime(resource.uptime_seconds)}</span><span>${checkedAt}</span></div></article>`;
+    }).join("");
+  }
+  return { renderOverviewResources: renderOverviewResources2 };
+}
+
+// web/src/panel/tunnel-config.ts
+function secretUrl(server) {
+  return server === "local" ? "/api/v1/tunnels/secrets" : `/api/v1/servers/${encodeURIComponent(server)}/secrets`;
+}
+function tunnelConfigUrl(server, id) {
+  return server === "local" ? `/api/v1/tunnels/${encodeURIComponent(id)}/config` : `/api/v1/servers/${encodeURIComponent(server)}/tunnels/${encodeURIComponent(id)}/config`;
+}
+function endpointUrl(server, transport, id, operation = "create") {
+  const prefix = server === "local" ? "/api/v1/tunnels" : `/api/v1/servers/${encodeURIComponent(server)}/tunnels`;
+  if (operation === "delete") return `${prefix}/${encodeURIComponent(id)}/delete`;
+  return transport === "backhaul" ? `${prefix}/backhaul` : `${prefix}/native`;
+}
+function activeTunnelOn(item) {
+  return item?.live?.active === true || item?.health?.state === "up";
+}
+function nextHealthPort(tunnels, server, base) {
+  const used = new Set(tunnels.filter((tunnel) => String(tunnel.server_id || "local") === server).map((tunnel) => Number(tunnel.metadata?.health_port)).filter(Boolean));
+  while (used.has(base) && base < 65535) base += 1;
+  return base;
+}
+function validIPv4(value) {
+  const parts = String(value || "").trim().split(".");
+  return parts.length === 4 && parts.every((part) => /^(0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255);
+}
+function makePeerConfig(config, transport, direction) {
+  const peer = { ...config };
+  const pairs = [
+    ["outer_local", "outer_peer"],
+    ["local_ip", "peer_ip"],
+    ["spoof_source", "expected_peer_source"],
+    ["inner_local", "inner_peer"],
+    ["tun_local", "tun_remote"],
+    ["local_id", "remote_id"],
+    ["tunnel_id", "peer_tunnel_id"],
+    ["session_id", "peer_session_id"],
+    ["udp_sport", "udp_dport"],
+    ["spi", "peer_spi"],
+    ["enc_key", "peer_enc_key"],
+    ["auth_key", "peer_auth_key"]
+  ];
+  for (const [left, right] of pairs) {
+    const originalLeft = peer[left];
+    peer[left] = config[right];
+    peer[right] = originalLeft;
+  }
+  const firstMode = direction === "direct" ? "client" : "server";
+  const secondMode = firstMode === "client" ? "server" : "client";
+  config.mode = firstMode;
+  peer.mode = secondMode;
+  if (transport.startsWith("ipsec-")) {
+    config.role = firstMode;
+    peer.role = secondMode;
+  }
+  if (transport === "erspan") {
+    const mirror = config.mirror_interface;
+    delete config.mirror_interface;
+    delete peer.mirror_interface;
+    if (direction === "direct") config.mirror_interface = mirror;
+    else peer.mirror_interface = mirror;
+  }
+  return peer;
+}
+
+// web/src/panel/tunnel-presenters.ts
+function tunnelInactiveReason(tunnels) {
+  const local = tunnels.find((tunnel) => String(tunnel.server_id || "local") === "local") || tunnels[0];
+  const metadata = local?.metadata || {};
+  if (metadata.transport !== "sit-isatap") return "";
+  const pair = [metadata.outer_local, metadata.outer_peer].filter(Boolean).sort().join("|");
+  const sixToFour = tunnels.find((tunnel) => tunnel.metadata?.transport === "sit-6to4" && tunnel.live?.active && [tunnel.metadata.outer_local, tunnel.metadata.outer_peer].filter(Boolean).sort().join("|") === pair);
+  return sixToFour ? `\u062A\u062F\u0627\u062E\u0644 SIT \u0628\u0627 \u062A\u0648\u0646\u0644 \u0641\u0639\u0627\u0644 ${sixToFour.id}` : "";
+}
+function statusPill(health, active, reason = "") {
+  if (health?.state === "up") return '<span class="pill up">\u25CF \u0628\u0631\u0642\u0631\u0627\u0631</span>';
+  if (health?.state === "monitor-only") return active ? '<span class="pill warn" title="ERSPAN \u0628\u0633\u062A\u0647\u200C\u0647\u0627 \u0631\u0627 mirror \u0645\u06CC\u200C\u06A9\u0646\u062F \u0648 IP \u062F\u0627\u062E\u0644\u06CC \u06CC\u0627 \u067E\u06CC\u0646\u06AF \u0646\u062F\u0627\u0631\u062F">\u25CF \u0641\u0639\u0627\u0644 \xB7 \u067E\u0627\u06CC\u0634 \u062A\u0631\u0627\u0641\u06CC\u06A9</span>' : '<span class="pill">\u25CF \u063A\u06CC\u0631\u0641\u0639\u0627\u0644</span>';
+  if (!active) return `<span class="pill warn" title="${escapeHtml(reason || "\u0633\u0631\u0648\u06CC\u0633 \u062A\u0648\u0646\u0644 \u0631\u0648\u06CC \u062F\u0633\u062A\u200C\u06A9\u0645 \u06CC\u06A9 \u0633\u0645\u062A \u0641\u0639\u0627\u0644 \u0646\u06CC\u0633\u062A")}">\u25CF \u0645\u062A\u0648\u0642\u0641${reason ? " \xB7 \u062A\u062F\u0627\u062E\u0644 SIT" : ""}</span>`;
+  if (health?.state === "down") return '<span class="pill down">\u25CF \u0642\u0637\u0639</span>';
+  return '<span class="pill warn">\u25CF \u0641\u0639\u0627\u0644 \xB7 \u067E\u0627\u06CC\u0634 \u0646\u0627\u0645\u0648\u062C\u0648\u062F</span>';
+}
+var tunnelNames = {
+  gre: "GRE",
+  ipip: "IPIP",
+  gretap: "GRETAP",
+  geneve: "Geneve",
+  vxlan: "VXLAN",
+  erspan: "ERSPAN",
+  wireguard: "WireGuard",
+  openvpn: "OpenVPN",
+  openconnect: "OpenConnect",
+  "sit-6to4": "6to4",
+  "sit-isatap": "ISATAP",
+  "gre-fou": "GRE / FoU",
+  "ipip-fou": "IPIP / FoU",
+  "sit-fou": "SIT / FoU",
+  l2tpv3: "L2TPv3",
+  "ipsec-ikev2": "IPsec IKEv2",
+  "ipsec-esp-udp": "ESP over UDP",
+  esp: "ESP"
+};
+function tunnelType(tunnel) {
+  const kind = String(tunnel.metadata?.transport || tunnel.kind || "");
+  const named = tunnelNames[kind];
+  if (named) return named;
+  if (kind === "backhaul" && tunnel.metadata?.carrier) {
+    return `Backhaul \xB7 ${tunnel.metadata.tun_carrier ? `TUN / ${tunnel.metadata.tun_carrier}` : tunnel.metadata.carrier}`;
+  }
+  return kind.startsWith("backhaul") ? "Backhaul TUN" : kind || "\u2014";
+}
+function speedTestOf(tunnel) {
+  return tunnel.speedtest || tunnel.metadata?.speedtest;
+}
+function tunnelEndpointIp(tunnel) {
+  const serverId = String(tunnel?.server_id || "local");
+  const speed = tunnel ? speedTestOf(tunnel) : void 0;
+  const fromSpeed = speed?.a_server === serverId ? speed.a_local_ip : speed?.b_server === serverId ? speed.b_local_ip : "";
+  const interfaceAddresses = tunnel?.interface_addresses;
+  const tunAddresses = tunnel?.tun_addresses;
+  const address = tunnel?.metadata?.tun_local || tunnel?.health?.interface_local_ip || tunnel?.health?.tun_local_ip || fromSpeed || interfaceAddresses?.find((item) => item.local)?.local || tunAddresses?.find((item) => item.local)?.local || "";
+  return String(address).split("/")[0];
+}
+function tunnelSpeedTestText(tunnels) {
+  const test = tunnels.map(speedTestOf).find((item) => Boolean(item));
+  if (!test || test.state === "unsupported") return "\u2014";
+  if (test.state !== "complete") return test.state === "error" ? "\u0646\u0627\u0645\u0648\u062C\u0648\u062F" : "\u2014";
+  return `A\u2192B ${Number(test.a_to_b_mbps).toFixed(2)} \xB7 B\u2192A ${Number(test.b_to_a_mbps).toFixed(2)} Mbps`;
+}
+function speedTestEligible(tunnels) {
+  return tunnels.every((tunnel) => {
+    const metadata = tunnel.metadata || {};
+    if (metadata.manager === "Backhaul") return metadata.carrier === "tun";
+    return !["erspan", "gretap", "geneve", "vxlan"].includes(String(metadata.transport || ""));
+  });
+}
+
+// web/src/panel/app.ts
+var $ = (s) => document.querySelector(s);
+var $$ = (s) => [...document.querySelectorAll(s)];
+var state = { tunnels: [], servers: [], serverStatus: [], sharedMeshView: null, meshLayout: {}, localGeo: null, localGeoBusy: false, localGeoCheckedAt: 0, forwards: [], proxyLines: [], proxyForwards: [], meshProxyForwards: [], routedMesh: null, routedMeshBusy: false, xrayStatus: null, proxyXrayStatus: null, haproxy: null, panelUpdateStatus: null, role: "viewer", page: "overview", busy: false, mfaChallenge: null, mfaStatus: null, username: null };
+var page = createPageNavigator(state, {
+  refreshRoutedMeshStatus: () => {
+    void refreshRoutedMeshStatus();
+  },
+  renderOverviewGlobe: () => renderOverviewGlobe(),
+  loadMfaSecurity: () => {
+    void loadMfaSecurity();
+  },
+  loadPanelTls: () => {
+    void loadPanelTls();
+  },
+  loadTelegramSettings: () => {
+    void loadTelegramSettings();
+  },
+  loadGithubUpdate: () => {
+    void loadGithubUpdate();
+  },
+  loadGithubSettings: () => {
+    void loadGithubSettings();
+  }
+});
+var { renderServers } = createServerRenderer(state, () => panelVersion());
+function api(path, options = {}) {
+  return requestJson(path, options, (requestPath, status, payload) => {
+    if (status === 401 && (requestPath !== "/api/v1/auth/mfa/verify" || payload.restart_login)) showLogin();
+    if (status === 429 && requestPath === "/api/v1/auth/mfa/verify") showLogin();
+  });
+}
+var { renderGithubUpdate, loadGithubUpdate, loadGithubSidebar, loadGithubSettings, checkPanelGithubUpdate, runPanelUpdate } = createGithubFeatures({ state, api, page, panelVersion: () => panelVersion(), refreshAll: () => refreshAll(), renderServers: () => renderServers() });
+var { loadTelegramSettings } = createTelegramSettings(api);
+var { loadPanelTls } = createPanelTlsSettings(api);
+var { runServerUpdate, showServerUpdateDialog } = createServerUpdates({ state, api, panelVersion: () => panelVersion(), refreshAll: () => refreshAll() });
+var { loadMfaSecurity } = createMfaSecurity({ state, api, page, refreshAll: () => refreshAll() });
+function showTunnelProgress(message) {
+  $("#tunnelProgressLabel").textContent = message;
+  $("#tunnelProgress").hidden = false;
+}
+function hideTunnelProgress() {
+  $("#tunnelProgress").hidden = true;
+}
+function errorMessage(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+var { showLogin, signed, finishAuthentication } = createAuthentication({
+  state,
+  api,
+  page,
+  loadMfaSecurity,
+  refreshAll,
+  loadGithubSidebar,
+  checkPanelGithubUpdate,
+  renderGithubUpdate,
+  panelVersion
+});
+$("#nav").onclick = (e) => {
+  const b = e.target?.closest("[data-page]");
+  if (b?.dataset.page) page(b.dataset.page);
+};
+$$("[data-goto]").forEach((b) => b.onclick = () => {
+  if (b.dataset.goto) page(b.dataset.goto);
+});
+$("#refresh").onclick = refreshAll;
+$("#meshRefresh").onclick = () => {
+  void refreshAll();
+  void refreshRoutedMeshStatus();
+};
+$("#tunnelRefresh").onclick = refreshAll;
+var routedMeshCard = document.createElement("div");
+routedMeshCard.className = "card mesh-routed-card";
+routedMeshCard.innerHTML = '<div class="mesh-routed-head"><div class="mesh-routed-copy"><h2>\u0645\u0633\u06CC\u0631\u06CC\u0627\u0628\u06CC \u0628\u06CC\u0646 \u0633\u0631\u0648\u0631\u0647\u0627</h2><p>\u0644\u06CC\u0646\u06A9\u200C\u0647\u0627\u06CC \u0632\u0631\u062F\u060C WireGuard\u0647\u0627\u06CC Mesh \u0627\u0639\u0645\u0627\u0644\u200C\u0634\u062F\u0647 \u0631\u0627 \u0646\u0634\u0627\u0646 \u0645\u06CC\u200C\u062F\u0647\u0646\u062F\u061B \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u0686\u0646\u062F\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u0631\u0648\u06CC \u062A\u0648\u0646\u0644\u200C\u0647\u0627\u06CC \u0641\u0639\u0627\u0644 \u0645\u062D\u0627\u0633\u0628\u0647 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.</p></div><div class="mesh-routed-actions"><button class="ghost" id="meshRoutedStatus">\u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC Mesh</button><button class="ghost" id="meshRoutedPlan">\u0633\u0627\u062E\u062A \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0645\u0633\u06CC\u0631</button><button id="meshRoutedApply" hidden>\u0627\u0639\u0645\u0627\u0644 Mesh \u0631\u0648\u06CC \u0633\u0631\u0648\u0631\u0647\u0627</button></div></div><div id="meshRoutedPlanResult" class="mesh-routed-result" aria-live="polite">\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A Mesh\u2026</div>';
+var meshSection = document.querySelector('[data-page-view="mesh"] .mesh-redesign');
+if (meshSection) meshSection.insertBefore(routedMeshCard, meshSection.querySelector(".mesh-summary"));
+var meshLegendItem = document.createElement("span");
+meshLegendItem.innerHTML = '<i class="legend-line routed-mesh-key"></i> \u0644\u06CC\u0646\u06A9 WireGuard Mesh';
+document.querySelector(".mesh-redesign .mesh-legend")?.prepend(meshLegendItem);
+$("#meshRoutedPlan").onclick = async () => {
+  const button = $("#meshRoutedPlan"), output = $("#meshRoutedPlanResult");
+  button.disabled = true;
+  output.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \u0648 \u0634\u0628\u06A9\u0647\u200C\u0647\u0627\u06CC \u0633\u0631\u0648\u0631\u0647\u0627\u2026";
+  try {
+    const plan = await api("/api/v1/mesh/routed-inventory-plan", { method: "POST", body: "{}" });
+    const routes = plan.nodes.map((node) => `<details><summary><b>${escapeHtml(node.id)}</b> \xB7 ${node.routes.length} \u0645\u0633\u06CC\u0631 \xB7 mesh <code>${escapeHtml(node.mesh_ip)}</code></summary><ul>${node.routes.map((route) => `<li><code>${escapeHtml(route.prefix)}</code> \u2190 ${route.nexthops.map((hop) => `${escapeHtml(hop.via)} (${escapeHtml(hop.interface)})`).join("\u060C ")}</li>`).join("")}</ul></details>`).join("");
+    const warnings = (plan.warnings || []).map((item) => `<li>${escapeHtml(item.server || item.tunnel || "\u0634\u0628\u06A9\u0647")}: ${escapeHtml(item.reason)}</li>`).join("");
+    const notices = (plan.notices || []).map((item) => `<li>${escapeHtml(item.tunnel)} (${(item.servers || []).map(escapeHtml).join("\u060C ")}): ${escapeHtml(item.reason)}</li>`).join("");
+    output.innerHTML = `<p><b>${plan.ready ? "\u0634\u0628\u06A9\u0647\u0654 \u0645\u0633\u06CC\u0631\u067E\u0630\u06CC\u0631 \u0622\u0645\u0627\u062F\u0647 \u0627\u0633\u062A" : "\u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0646\u0627\u0642\u0635 \u0627\u0633\u062A"}</b> \xB7 ${plan.nodes.length} \u0633\u0631\u0648\u0631 \xB7 ${plan.eligible_tunnel_count} \u0644\u06CC\u0646\u06A9 L3 \xB7 ${plan.disconnected.length} \u0632\u0648\u062C \u062C\u062F\u0627 \u0627\u0632 \u0647\u0645</p>${routes}${warnings ? `<p>\u0645\u0648\u0627\u0631\u062F \u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0628\u0631\u0631\u0633\u06CC:</p><ul>${warnings}</ul>` : ""}${notices ? `<p>\u0644\u06CC\u0646\u06A9\u200C\u0647\u0627\u06CC \u06A9\u0646\u0627\u0631\u06AF\u0630\u0627\u0634\u062A\u0647\u200C\u0634\u062F\u0647 (\u0635\u0631\u0641\u0627\u064B \u0627\u0637\u0644\u0627\u0639):</p><ul>${notices}</ul>` : ""}`;
+  } catch (error) {
+    output.textContent = `\u0633\u0627\u062E\u062A \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F: ${errorMessage(error)}`;
+  } finally {
+    button.disabled = false;
+  }
+};
+async function refreshRoutedMeshStatus() {
+  if (state.routedMeshBusy) return;
+  const button = $("#meshRoutedStatus"), output = $("#meshRoutedPlanResult");
+  state.routedMeshBusy = true;
+  if (button) button.disabled = true;
+  if (!state.routedMesh && output) output.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u0644\u06CC\u0646\u06A9\u200C\u0647\u0627\u06CC Mesh \u0627\u0632 \u0633\u0631\u0648\u0631\u0647\u0627\u2026";
+  try {
+    state.routedMesh = await api("/api/v1/mesh/routed-status", { method: "POST", body: "{}" });
+    const status = state.routedMesh;
+    if (!Array.isArray(status?.nodes)) throw Error(status?.error || "\u067E\u0627\u0633\u062E \u0648\u0636\u0639\u06CC\u062A Mesh \u0633\u0627\u062E\u062A\u0627\u0631 \u0645\u0639\u062A\u0628\u0631\u06CC \u0646\u062F\u0627\u0631\u062F.");
+    const nodeCards = status.nodes.map((node) => `<div class="mesh-routed-node"><b>${escapeHtml(node.id)}</b><code>${escapeHtml(node.mesh_ip)}</code><span class="pill ${node.active ? "up" : "down"}">${node.active ? "\u0641\u0639\u0627\u0644" : "route \u0642\u0637\u0639"}</span></div>`).join(""), stale = status.stale_profiles?.length || 0, routeDrift = status.nodes.filter((node) => !node.configured).length, drift = stale ? `${stale} \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 \u0642\u062F\u06CC\u0645\u06CC \u0628\u0631\u0627\u06CC \u067E\u0627\u06A9\u0633\u0627\u0632\u06CC` : routeDrift ? `\u0645\u0633\u06CC\u0631\u0647\u0627\u06CC ${routeDrift} \u0633\u0631\u0648\u0631 \u0646\u06CC\u0627\u0632 \u0628\u0647 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u062F\u0627\u0631\u0646\u062F` : "";
+    if (output) {
+      output.className = `mesh-routed-result ${status.applied ? "is-ready" : "is-incomplete"}`;
+      output.innerHTML = `<div class="mesh-routed-overview"><b>${status.applied ? "Mesh \u0641\u0639\u0627\u0644 \u0627\u0633\u062A" : "\u0648\u0636\u0639\u06CC\u062A Mesh \u0646\u0627\u0642\u0635 \u0627\u0633\u062A"}</b><span>${status.node_count} \u0633\u0631\u0648\u0631</span><span>${status.active_link_count} \u0627\u0632 ${status.link_count} \u0644\u06CC\u0646\u06A9 WireGuard</span><span>${status.route_count} \u0645\u0633\u06CC\u0631</span>${drift ? `<span class="mesh-routed-drift">${escapeHtml(drift)}</span>` : ""}</div><div class="mesh-routed-nodes">${nodeCards}</div>`;
+    }
+    renderMeshGraph();
+    if (state.page === "forwards") renderForwards();
+  } catch (error) {
+    state.routedMesh = null;
+    if (output) {
+      output.className = "mesh-routed-result is-error";
+      output.textContent = `\u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A Mesh \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F: ${errorMessage(error)}`;
+    }
+    renderMeshGraph();
+    if (state.page === "forwards") renderForwards();
+  } finally {
+    state.routedMeshBusy = false;
+    if (button) button.disabled = false;
+  }
+}
+$("#meshRoutedStatus").onclick = refreshRoutedMeshStatus;
+$("#meshRoutedApply").onclick = async () => {
+  if (!window.confirm("\u0627\u0639\u0645\u0627\u0644 Mesh \u0631\u0648\u06CC \u0647\u0645\u0647\u0654 \u0633\u0631\u0648\u0631\u0647\u0627\u06CC \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u0645\u062F\u06CC\u0631 \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \u0631\u0627 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0645\u06CC\u200C\u06A9\u0646\u062F\u060C \u0631\u0627\u0628\u0637\u200C\u0647\u0627\u06CC WireGuard \u0648 \u0645\u0633\u06CC\u0631\u0647\u0627 \u0631\u0627 \u0645\u06CC\u200C\u0633\u0627\u0632\u062F \u0648 \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u062A\u0648\u0646\u0644\u200C\u0647\u0627\u06CC \u0641\u0639\u0644\u06CC \u0644\u062D\u0638\u0647\u200C\u0627\u06CC \u0642\u0637\u0639 \u0648 \u0648\u0635\u0644 \u0634\u0648\u0646\u062F. \u0627\u062F\u0627\u0645\u0647 \u0628\u062F\u0647\u0645\u061F")) return;
+  const button = $("#meshRoutedApply"), preview = $("#meshRoutedPlan"), output = $("#meshRoutedPlanResult");
+  button.disabled = true;
+  preview.disabled = true;
+  output.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0622\u0645\u0627\u062F\u0647\u200C\u0633\u0627\u0632\u06CC \u0633\u0631\u0648\u0631\u0647\u0627 \u0648 \u0633\u0627\u062E\u062A \u0631\u0627\u0628\u0637\u200C\u0647\u0627\u06CC Mesh\u061B \u0627\u06CC\u0646 \u06A9\u0627\u0631 \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u0686\u0646\u062F \u062F\u0642\u06CC\u0642\u0647 \u0637\u0648\u0644 \u0628\u06A9\u0634\u062F\u2026";
+  try {
+    await api("/api/v1/mesh/routed-apply", { method: "POST", body: "{}" });
+    await refreshRoutedMeshStatus();
+  } catch (error) {
+    output.textContent = `\u0627\u0639\u0645\u0627\u0644 Mesh \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F: ${errorMessage(error)}`;
+  } finally {
+    button.disabled = false;
+    preview.disabled = false;
+  }
+};
+var { renderForwards } = createForwardFeature({ state, api, refreshAll: () => refreshAll(), renderProxyLines: () => renderProxyLines(), tunnelType });
+async function refreshAll() {
+  if (state.busy) return;
+  state.busy = true;
+  $("#connection").textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC\u2026";
+  try {
+    const proxyHost = $("#proxyForwardServer")?.value || "local";
+    const [t, s, ss, ff, pl, pf, mf, mv, ml] = await Promise.all([api("/api/v1/tunnels"), api("/api/v1/servers"), api("/api/v1/servers/status").catch(() => ({ items: [] })), state.role === "admin" ? api("/api/v1/forwards?server_id=" + encodeURIComponent($("#forwardServer")?.value || "local")).catch(() => ({ items: [], service: null })) : Promise.resolve({ items: [], service: null }), state.role === "admin" ? api("/api/v1/proxy-lines").catch(() => ({ items: [], service: null })) : Promise.resolve({ items: [], service: null }), state.role === "admin" ? api("/api/v1/proxy-forwards?server_id=" + encodeURIComponent(proxyHost)).catch(() => ({ items: [], service: null })) : Promise.resolve({ items: [], service: null }), state.role === "admin" ? api("/api/v1/proxy-forwards?server_id=all").catch(() => ({ items: [] })) : Promise.resolve({ items: [] }), api("/api/v1/mesh/shared-view").catch(() => ({ available: false })), api("/api/v1/mesh/layout").catch(() => null)]);
+    const local = await Promise.all(t.items.map(async (x) => {
+      try {
+        return { ...await api("/api/v1/tunnels/" + encodeURIComponent(x.id)), server_id: "local" };
+      } catch {
+        return { ...x, server_id: "local" };
+      }
+    }));
+    state.serverStatus = ss.items.map((x) => ({ ...x, resources: state.serverStatus.find((y) => y.id === x.id)?.resources }));
+    state.tunnels = [...local, ...ss.items.flatMap((x) => x.tunnels || [])];
+    state.servers = s.items;
+    state.forwards = ff.items || [];
+    state.haproxy = ff.service || null;
+    state.proxyLines = pl.items || [];
+    state.xrayStatus = pl.service;
+    state.proxyForwards = pf.items || [];
+    state.meshProxyForwards = mf.items || [];
+    state.proxyXrayStatus = pf.service;
+    state.sharedMeshView = mv?.available && mv?.snapshot?.source === "central" ? mv.snapshot : null;
+    if (state.sharedMeshView) {
+      const snap = state.sharedMeshView;
+      state.servers = (snap.nodes || []).filter((node) => node.id !== "local");
+      state.tunnels = snap.tunnels || [];
+      state.serverStatus = snap.nodes || [];
+      state.routedMesh = { nodes: snap.mesh_nodes || [], links: snap.mesh_links || [] };
+      state.proxyLines = [];
+      state.meshProxyForwards = [];
+      meshPositions = { ...snap.positions || {} };
+    } else if (ml) {
+      const positions = ml.positions || {};
+      if (Object.keys(positions).length) meshPositions = { ...positions };
+    }
+    render();
+    if (!state.sharedMeshView && ml && !Object.keys(ml.positions || {}).length && ["admin", "operator"].includes(state.role)) void syncMeshLayout();
+    void refreshLocalGeo();
+    $("#connection").textContent = "\u25CF \u067E\u0627\u06CC\u0634 \u0641\u0639\u0627\u0644 \xB7 \u0647\u0631 \u06F1\u06F0 \u062B\u0627\u0646\u06CC\u0647";
+    $("#globalError").textContent = "";
+  } catch (e) {
+    $("#connection").textContent = "\u25CF \u0627\u062A\u0635\u0627\u0644 \u0646\u0627\u0645\u0648\u0641\u0642";
+    $("#globalError").textContent = errorMessage(e);
+  } finally {
+    state.busy = false;
+  }
+}
+async function refreshReportButtons() {
+  if (state.role !== "admin" || state.page !== "servers") return;
+  try {
+    const [servers, status] = await Promise.all([api("/api/v1/servers"), api("/api/v1/servers/status")]), settings = new Map(servers.items.map((item) => [item.id, item]));
+    state.servers = servers.items;
+    state.serverStatus = status.items.map((item) => {
+      const config = settings.get(item.id);
+      return { ...item, ...Object.fromEntries(["telegram_resources_enabled", "telegram_resource_metrics"].filter((key) => config?.[key] !== void 0).map((key) => [key, config?.[key]])) };
+    });
+    const local = settings.get("local");
+    if (local) {
+      const old = state.serverStatus.find((item) => item.id === "local") || { id: "local" };
+      state.serverStatus = state.serverStatus.filter((item) => item.id !== "local");
+      state.serverStatus.unshift({ ...old, telegram_resources_enabled: local.telegram_resources_enabled, telegram_resource_metrics: local.telegram_resource_metrics });
+    }
+    renderServers();
+  } catch {
+  }
+}
+async function refreshLocalGeo() {
+  if (state.localGeoBusy || Date.now() - state.localGeoCheckedAt < 3e5) return;
+  state.localGeoBusy = true;
+  try {
+    const result = await api("/api/v1/geoip/local");
+    state.localGeo = result;
+    renderOverviewGlobe();
+  } catch {
+  } finally {
+    state.localGeoBusy = false;
+    state.localGeoCheckedAt = Date.now();
+  }
+}
+async function refreshResources() {
+  if ($("#app").hidden || state.resourceBusy) return;
+  state.resourceBusy = true;
+  try {
+    const d = await api("/api/v1/servers/resources"), merged = new Map(state.serverStatus.map((status) => [status.id, status]));
+    for (const item of d.items || []) merged.set(item.id, { ...merged.get(item.id) || {}, ...item });
+    state.serverStatus = [...merged.values()];
+    renderOverviewResources();
+  } catch {
+  } finally {
+    state.resourceBusy = false;
+  }
+}
+var { renderOverviewResources } = createOverviewResources({ state, getPositions: () => meshPositions });
+var { renderOverviewGlobe } = createOverviewGlobe(state);
+function renderProxyLines() {
+  const active = Boolean(state.xrayStatus?.active);
+  $("#xrayServiceState").className = "pill " + (active ? "up" : "warn");
+  $("#xrayServiceState").textContent = active ? "Xray \u0645\u0631\u06A9\u0632\u06CC \u0641\u0639\u0627\u0644" : "Xray \u0645\u0631\u06A9\u0632\u06CC \u0645\u062A\u0648\u0642\u0641";
+  const lineOptions = state.proxyLines.map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} \xB7 ${escapeHtml(line.protocol)} \xB7 ${escapeHtml(line.address)}:${escapeHtml(line.port)}</option>`).join("");
+  const lineSelect = $("#proxyForwardLine"), selectedLine = lineSelect.value;
+  lineSelect.innerHTML = '<option value="">\u0627\u0646\u062A\u062E\u0627\u0628 \u062E\u0637</option>' + lineOptions;
+  lineSelect.value = selectedLine;
+  const serverSelect = $("#proxyForwardServer"), selectedServer = serverSelect.value;
+  serverSelect.innerHTML = '<option value="local">\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC \u067E\u0646\u0644</option>' + state.servers.map((server) => `<option value="${escapeHtml(server.id)}">${escapeHtml(server.id)} \xB7 ${escapeHtml(server.host)}</option>`).join("");
+  serverSelect.value = [...serverSelect.options].some((option) => option.value === selectedServer) ? selectedServer : "local";
+  const proxyActive = Boolean(state.proxyXrayStatus?.active);
+  $("#proxyForwardServiceState").className = "pill " + (proxyActive ? "up" : "warn");
+  $("#proxyForwardServiceState").textContent = proxyActive ? "Xray \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0634\u0646\u0648\u062F \u0641\u0639\u0627\u0644" : "Xray \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0634\u0646\u0648\u062F \u0645\u062A\u0648\u0642\u0641";
+  $("#proxyLineRows").innerHTML = state.proxyLines.map((line) => `<tr><td class="code">${escapeHtml(line.id)}<br><small>${escapeHtml(line.label || "")}</small></td><td>${escapeHtml(line.protocol)}</td><td class="code">${escapeHtml(line.address)}:${escapeHtml(line.port)}</td><td>${active ? '<span class="pill up">\u0641\u0639\u0627\u0644</span>' : '<span class="pill warn">\u0645\u062A\u0648\u0642\u0641</span>'}</td><td><button class="danger" data-proxy-line-delete="${escapeHtml(line.id)}">\u062D\u0630\u0641</button></td></tr>`).join("") || '<tr><td colspan="5" class="empty">\u0647\u0646\u0648\u0632 \u062E\u0637\u06CC \u062A\u0639\u0631\u06CC\u0641 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</td></tr>';
+  $("#proxyForwardRows").innerHTML = (state.meshProxyForwards || state.proxyForwards).map((item) => {
+    const line = state.proxyLines.find((row) => row.id === item.line_id);
+    return `<tr><td class="code">${escapeHtml(item.id)}</td><td>${escapeHtml(item.server_id === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : item.server_id)}</td><td class="code">${escapeHtml(item.listen_ip)}:${escapeHtml(item.listen_port)} \xB7 ${escapeHtml(item.network.toUpperCase())}</td><td class="code">${escapeHtml(item.target_host)}:${escapeHtml(item.target_port)}</td><td>${escapeHtml(line?.id || item.line_id)}</td><td><button class="danger" data-proxy-forward-delete="${escapeHtml(item.id)}" data-server="${escapeHtml(item.server_id)}">\u062D\u0630\u0641</button></td></tr>`;
+  }).join("") || '<tr><td colspan="6" class="empty">\u0641\u0648\u0631\u0648\u0627\u0631\u062F\u06CC \u0627\u0632 \u0627\u06CC\u0646 \u0646\u0648\u0639 \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</td></tr>';
+}
+function render() {
+  renderOverviewResources();
+  const linkCount = new Set(state.tunnels.map((t) => t.id)).size, up = new Set(state.tunnels.filter((t) => t.health?.state === "up").map((t) => t.id)).size;
+  $("#tunnelCount").textContent = linkCount;
+  $("#tunnelUp").textContent = up;
+  $("#serverCount").textContent = state.servers.length;
+  $("#serverUp").textContent = state.serverStatus.filter((s) => s.id !== "local" && s.reachable).length;
+  renderTunnelCards();
+  renderTunnelRows();
+  renderMeshGraph();
+  $("#overviewTunnels").innerHTML = (() => {
+    const groups = /* @__PURE__ */ new Map();
+    for (const t of state.tunnels) {
+      const a = groups.get(t.id) || [];
+      a.push(t);
+      groups.set(t.id, a);
+    }
+    const rows = [...groups].slice(0, 6).map(([id, all]) => {
+      const peer = all.find((t) => String(t.server_id || "local") !== "local"), server = peer && state.servers.find((x) => x.id === peer.server_id), label = server?.id || peer?.server_id || all.find((t) => t.server_id === "local")?.metadata?.outer_peer || "\u0633\u0631\u0648\u0631 \u0645\u0642\u0627\u0628\u0644", host = server?.host || peer?.metadata?.outer_local || "", type = [...new Set(all.map(tunnelType))].join(" + "), ok = all.filter((t) => t.health?.state === "up").length, erSpan = all.some((t) => t.metadata?.transport === "erspan"), monitorOnly = all.every((t) => t.health?.state === "monitor-only"), active = all.every((t) => t.live?.active !== false), health = ok === all.length || erSpan && ok > 0 ? statusPill({ state: "up" }, active) : monitorOnly ? statusPill({ state: "monitor-only" }, active) : ok ? '<span class="pill warn">\u067E\u0627\u06CC\u0634 \u06CC\u06A9\u200C\u0637\u0631\u0641\u0647</span>' : statusPill({ state: "down" }, active, tunnelInactiveReason(all)), rtt = all.map((t) => t.health?.rtt_ms).filter((x) => x != null);
+      return `<tr><td class="code">${escapeHtml(id)}</td><td>${escapeHtml(type)}</td><td>${escapeHtml(label)}${host ? `<br><small class="code">${escapeHtml(host)}</small>` : ""}</td><td>${health}</td><td class="code">${rtt.length ? escapeHtml(Math.max(...rtt)) + " ms" : "\u2014"}</td></tr>`;
+    });
+    return rows.join("") || '<tr><td colspan="5" class="empty">\u062A\u0648\u0646\u0644\u06CC \u0628\u0631\u0627\u06CC \u067E\u0627\u06CC\u0634 \u0646\u06CC\u0633\u062A.</td></tr>';
+  })();
+  renderOverviewGlobe();
+  renderServers();
+  renderGraph($("#miniGraph"), 720, 330);
+  const serverOptions = '<option value="local">\u0633\u0631\u0648\u0631 \u067E\u0646\u0644</option>' + state.servers.map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.id)} \xB7 ${escapeHtml(s.host)}</option>`).join("");
+  for (const [sel, def] of [[$("#serverASelect"), "local"], [$("#serverBSelect"), state.servers[0]?.id || ""]]) {
+    const old = sel.value;
+    sel.innerHTML = serverOptions;
+    sel.value = [...sel.options].some((o) => o.value === old) ? old : def;
+  }
+  const forwardServer = $("#forwardServer"), oldForwardServer = forwardServer.value;
+  forwardServer.innerHTML = '<option value="local">\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC \u067E\u0646\u0644</option>' + state.servers.map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.id)} \xB7 ${escapeHtml(s.host)}</option>`).join("");
+  forwardServer.value = [...forwardServer.options].some((o) => o.value === oldForwardServer) ? oldForwardServer : "local";
+  if (state.role === "admin") {
+    loadAccounts();
+    $("#nav [data-page=forwards]").hidden = false;
+  } else $("#nav [data-page=forwards]").hidden = true;
+  $("#nav [data-page=settings]").hidden = state.role !== "admin";
+  $("#nav [data-page=proxy-lines]").hidden = state.role !== "admin";
+  renderForwards();
+  renderProxyLines();
+}
+function renderTunnelCards() {
+  const groups = /* @__PURE__ */ new Map();
+  for (const t of state.tunnels) {
+    const id = t.id || "unknown", list = groups.get(id) || [];
+    list.push(t);
+    groups.set(id, list);
+  }
+  const query = ($("#meshSearch")?.value || "").trim().toLocaleLowerCase("fa-IR"), cards = [...groups].filter(([id, all]) => !query || `${id} ${all.map(tunnelType).join(" ")} ${all.map((t) => state.servers.find((server) => server.id === t.server_id)?.name || t.server_id || "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC").join(" ")} ${all.map((t) => t.metadata?.peer || t.metadata?.outer_peer || "").join(" ")}`.toLocaleLowerCase("fa-IR").includes(query)).map(([id, all]) => {
+    const nodes = [...new Map(all.map((t) => [String(t.server_id || "local"), t])).values()], local = nodes.find((t) => String(t.server_id || "local") === "local") || nodes[0], remote = nodes.find((t) => t !== local), server = remote && state.servers.find((s) => s.id === remote.server_id), host = server?.host || remote?.metadata?.outer_local || remote?.metadata?.peer || local?.metadata?.outer_peer || local?.metadata?.peer || "\u0645\u0642\u0635\u062F \u062B\u0628\u062A\u200C\u0634\u062F\u0647", serverName = server?.name || server?.id || remote?.server_id || "\u0645\u0642\u0635\u062F \u062A\u0648\u0646\u0644", pairKey = remote ? [String(local?.server_id || "local"), String(remote.server_id || "local")].sort().join("|") : "", type = [...new Set(all.map(tunnelType))].join(" + "), isUp = all.some((t) => t.health?.state === "up"), live = all.every((t) => t.live?.active !== false), rtts = all.map((t) => t.health?.rtt_ms).filter((x) => x != null), rtt = rtts.length ? Math.max(...rtts) : null, localIp = tunnelEndpointIp(local) || "\u2014", remoteIp = tunnelEndpointIp(remote) || local?.health?.interface_peer_ip || local?.health?.tun_peer_ip || "\u2014", direction = tunnelType(local).startsWith("Backhaul") ? local?.mode === "client" ? "\u062F\u0627\u06CC\u0631\u06A9\u062A" : "\u0631\u06CC\u0648\u0631\u0633" : "\u062F\u0648\u0637\u0631\u0641\u0647", status = statusPill({ state: isUp ? "up" : all.some((t) => t.health?.state === "down") ? "down" : "monitor-only" }, live, tunnelInactiveReason(all)), menus = `<select aria-label="\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644 ${escapeHtml(id)} \u0631\u0648\u06CC \u0647\u0645\u0647 \u0633\u0631\u0648\u0631\u0647\u0627" data-tunnel="${escapeHtml(id)}"><option value="">\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644</option><option value="edit">\u0648\u06CC\u0631\u0627\u06CC\u0634 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A</option><option value="start">\u0634\u0631\u0648\u0639 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="restart">\u0628\u0627\u0632\u0633\u0627\u0632\u06CC \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="stop">\u062A\u0648\u0642\u0641 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="delete">\u062D\u0630\u0641 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option></select>`;
+    return `<article class="tunnel-card ${isUp ? "" : "is-down"}"><div class="tunnel-card-top"><button type="button" class="tunnel-peer mesh-pair-select" ${pairKey ? `data-mesh-select-pair="${escapeHtml(pairKey)}"` : "disabled"}><span class="tunnel-led"></span><span class="tunnel-peer-name">${escapeHtml(serverName)}</span><span class="tunnel-peer-host">${escapeHtml(host)}</span></button><div class="tunnel-badges"><span class="tunnel-badge">${escapeHtml(type)}</span><span class="tunnel-badge type">${escapeHtml(direction)}</span></div></div><div class="tunnel-card-bottom"><div class="tunnel-metrics">${status}<span>${rtt === null ? "\u2014" : escapeHtml(rtt) + " ms"}</span><span class="muted">${escapeHtml(id)}</span></div><div class="tunnel-detail"><b>\u062F\u0627\u062E\u0644\u06CC:</b> <span dir="ltr">${escapeHtml(localIp)}</span> \u21C4 <span dir="ltr">${escapeHtml(remoteIp)}</span></div></div><div class="tunnel-card-actions">${menus}</div></article>`;
+  }).join("");
+  $("#tunnelCards").innerHTML = cards || `<div class="empty">${query ? "\u062A\u0648\u0646\u0644\u06CC \u0628\u0627 \u0627\u06CC\u0646 \u062C\u0633\u062A\u200C\u0648\u062C\u0648 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F." : "\u0647\u0646\u0648\u0632 \u062A\u0648\u0646\u0644\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A."}</div>`;
+}
+var meshLayoutKey = "tunnelmgr.mesh.layout.v2";
+var meshZoomKey = "tunnelmgr.mesh.zoom.v1";
+var mesh3dKey = "tunnelmgr.mesh.3d.v1";
+var mesh3d = (() => {
+  try {
+    return localStorage.getItem(mesh3dKey) !== "false";
+  } catch {
+    return true;
+  }
+})();
+function applyMesh3d() {
+  const canvas = $(".mesh-canvas"), button = $("#mesh3dToggle");
+  canvas?.classList.toggle("is-3d", mesh3d);
+  if (button) {
+    button.textContent = mesh3d ? "\u062D\u0627\u0644\u062A \u062F\u0648\u0628\u0639\u062F\u06CC" : "\u062D\u0627\u0644\u062A \u0633\u0647\u200C\u0628\u0639\u062F\u06CC";
+    button.setAttribute("aria-pressed", String(mesh3d));
+  }
+}
+var meshPositions = (() => {
+  try {
+    return JSON.parse(localStorage.getItem(meshLayoutKey) || "{}");
+  } catch {
+    return {};
+  }
+})();
+var meshZoom = (() => {
+  try {
+    const z = Number(localStorage.getItem(meshZoomKey));
+    return Number.isFinite(z) && z >= 0.55 && z <= 1.4 ? z : 0.8;
+  } catch {
+    return 0.8;
+  }
+})();
+function meshZoomViewBox(width, height) {
+  const w = width / meshZoom, h = height / meshZoom;
+  return `${(width - w) / 2} ${(height - h) / 2} ${w} ${h}`;
+}
+function setMeshZoom(value) {
+  meshZoom = Math.round(Math.max(0.55, Math.min(1.4, value)) * 100) / 100;
+  try {
+    localStorage.setItem(meshZoomKey, String(meshZoom));
+  } catch {
+  }
+  renderMeshGraph();
+}
+var meshLayoutSaveTimer = 0;
+async function syncMeshLayout() {
+  if (!["admin", "operator"].includes(state.role) || state.sharedMeshView) return;
+  const validIds = /* @__PURE__ */ new Set(["local", ...state.servers.map((server) => String(server.id))]), positions = Object.fromEntries(Object.entries(meshPositions).filter(([id, point]) => validIds.has(id) && point && Number.isFinite(Number(point.x)) && Number.isFinite(Number(point.y))).map(([id, point]) => [id, { x: Math.max(0, Math.min(1520, Number(point.x))), y: Math.max(0, Math.min(5e3, Number(point.y))) }]));
+  try {
+    const saved = await api("/api/v1/mesh/layout", { method: "POST", body: JSON.stringify({ positions }) });
+    state.meshLayout = saved.positions || positions;
+    return true;
+  } catch (error) {
+    console.warn("Mesh layout sync failed:", error);
+    return false;
+  }
+}
+function saveMeshPositions(sync = false) {
+  try {
+    localStorage.setItem(meshLayoutKey, JSON.stringify(meshPositions));
+  } catch {
+  }
+  if (sync && !state.sharedMeshView && ["admin", "operator"].includes(state.role)) {
+    clearTimeout(meshLayoutSaveTimer);
+    meshLayoutSaveTimer = setTimeout(() => void syncMeshLayout(), 350);
+  }
+}
+function meshTunnelTone(items) {
+  const types = [...new Set(items.map(tunnelType))].join(" ");
+  if (/WireGuard|OpenVPN|Backhaul/.test(types)) return "vpn";
+  if (/IPsec|ESP/.test(types)) return "secure";
+  return "gre";
+}
+function renderMeshSummary(edges) {
+  const online = 1 + state.serverStatus.filter((x) => x.id !== "local" && x.reachable).length;
+  const tunnelEdges = edges.filter((e) => !e.kind), healthy = tunnelEdges.filter((e) => (e.items || []).some((t) => t.health?.state === "up")).length;
+  const meshEdges = edges.filter((e) => e.kind === "routed-mesh"), meshActive = meshEdges.filter((e) => e.active).length;
+  const rtts = tunnelEdges.flatMap((e) => (e.items || []).map((t) => Number(t.health?.rtt_ms)).filter(Number.isFinite));
+  const avg = rtts.length ? (rtts.reduce((a, b) => a + b, 0) / rtts.length).toFixed(1) + " ms" : "\u2014";
+  $("#meshSummary").innerHTML = `<div class="mesh-stat"><div><span class="mesh-stat-label">\u0633\u0631\u0648\u0631\u0647\u0627\u06CC \u0622\u0646\u0644\u0627\u06CC\u0646</span><b>${online} \u0627\u0632 ${state.servers.length + 1}</b></div><i class="mesh-stat-icon">\u25A3</i></div><div class="mesh-stat"><div><span class="mesh-stat-label">\u0644\u06CC\u0646\u06A9\u200C\u0647\u0627\u06CC WireGuard Mesh</span><b>${state.routedMesh ? `${meshActive} \u0627\u0632 ${meshEdges.length}` : "\u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A\u2026"}</b></div><i class="mesh-stat-icon">\u27F7</i></div><div class="mesh-stat"><div><span class="mesh-stat-label">\u062A\u0648\u0646\u0644\u200C\u0647\u0627\u06CC \u0632\u06CC\u0631\u0633\u0627\u062E\u062A \u0628\u0631\u0642\u0631\u0627\u0631</span><b>${healthy} \u0627\u0632 ${tunnelEdges.length}</b></div><i class="mesh-stat-icon">\u25CF</i></div><div class="mesh-stat"><div><span class="mesh-stat-label">\u062E\u0637\u200C\u0647\u0627 \xB7 \u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627</span><b>${state.proxyLines.length} \xB7 ${state.meshProxyForwards.length}</b></div><i class="mesh-stat-icon">\u25F7</i></div>`;
+}
+function meshNodeLayout(kind) {
+  const height = kind === "iran" ? 165 : kind === "central" ? 230 : 197.5;
+  return { height, y: -height / 2, labelY: height / 2 - 2, top: -height / 2 + 4, bottom: height / 2 + 66 };
+}
+function meshServerArt(kind) {
+  const layout = meshNodeLayout(kind);
+  return `<image class="mesh-node-art" href="/assets/mesh-${kind}.svg" x="-100" y="${layout.y}" width="200" height="${layout.height}" preserveAspectRatio="xMidYMid meet"/>`;
+}
+var meshPairGroups = [];
+function meshSearchNodeIds(allNodes, groups) {
+  const query = ($("#meshSearch")?.value || "").trim().toLocaleLowerCase("fa-IR");
+  if (!query) return new Set(allNodes.map((node) => node.id));
+  const matches = new Set(allNodes.filter((node) => `${node.name} ${node.id} ${node.host} ${state.routedMesh?.nodes?.find((item) => item.id === node.id)?.mesh_ip || ""}`.toLocaleLowerCase("fa-IR").includes(query)).map((node) => node.id));
+  for (const group of groups) {
+    const tunnelHit = group.tunnelIds?.some((id) => id.toLocaleLowerCase("fa-IR").includes(query) || state.tunnels.filter((tunnel) => tunnel.id === id).some((tunnel) => tunnelType(tunnel).toLocaleLowerCase("fa-IR").includes(query))) || group.meshLinks?.some((link) => String(link.label || "WireGuard Mesh").toLocaleLowerCase("fa-IR").includes(query));
+    if (tunnelHit) {
+      matches.add(group.a);
+      matches.add(group.b);
+    }
+  }
+  if (!matches.size) return matches;
+  const direct = new Set(matches);
+  for (const group of groups) if (direct.has(group.a) || direct.has(group.b)) {
+    matches.add(group.a);
+    matches.add(group.b);
+  }
+  return matches;
+}
+function renderMeshMatrix(allNodes) {
+  const box = $("#meshMatrixView");
+  if (!box) return;
+  const visible = meshSearchNodeIds(allNodes, meshPairGroups), nodes = allNodes.filter((node) => visible.has(node.id));
+  const groupByKey = new Map(meshPairGroups.map((group) => [group.key, group]));
+  const rows = nodes.map((a) => `<tr><th scope="row" title="${escapeHtml(a.name)}"><button class="mesh-matrix-server ${selectedMeshNode === a.id ? "selected" : ""}" type="button" data-mesh-select-node="${escapeHtml(a.id)}">${escapeHtml(a.name)}</button></th>${nodes.map((b) => {
+    if (a.id === b.id) return '<td><button class="mesh-matrix-cell" type="button" disabled aria-label="\u0647\u0645\u0627\u0646 \u0633\u0631\u0648\u0631">\u2014</button></td>';
+    const group = groupByKey.get([a.id, b.id].sort().join("|"));
+    if (!group) return '<td><button class="mesh-matrix-cell" type="button" disabled aria-label="\u0627\u0631\u062A\u0628\u0627\u0637\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647">\xB7</button></td>';
+    const selected = selectedMeshPair === group.key && !selectedMeshNode;
+    return `<td><button class="mesh-matrix-cell ${group.status} ${selected ? "selected" : ""}" type="button" data-mesh-select-pair="${escapeHtml(group.key)}" aria-label="${escapeHtml(a.name)} \u0648 ${escapeHtml(b.name)}: ${group.count} \u062A\u0648\u0646\u0644\u060C ${group.up} \u0628\u0631\u0642\u0631\u0627\u0631">${group.count}</button></td>`;
+  }).join("")}</tr>`).join("");
+  const headings = nodes.map((node) => `<th scope="col" title="${escapeHtml(node.name)}"><button class="matrix-col-label ${selectedMeshNode === node.id ? "selected" : ""}" type="button" data-mesh-select-node="${escapeHtml(node.id)}">${escapeHtml(node.name)}</button></th>`).join("");
+  box.innerHTML = nodes.length ? `<table class="mesh-matrix" aria-label="\u0645\u0627\u062A\u0631\u06CC\u0633 \u0627\u0631\u062A\u0628\u0627\u0637 ${nodes.length} \u0633\u0631\u0648\u0631"><thead><tr><th scope="col" class="matrix-corner">\u0633\u0631\u0648\u0631 / \u06A9\u062F \u0631\u0646\u06AF</th>${headings}</tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">\u0633\u0631\u0648\u0631\u06CC \u0628\u0627 \u0627\u06CC\u0646 \u062C\u0633\u062A\u200C\u0648\u062C\u0648 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F.</div>';
+}
+function renderMeshGraph() {
+  const svg = $("#meshGraph");
+  const shared = !!state.sharedMeshView, root = document.querySelector('[data-page-view="mesh"] .mesh-redesign');
+  root?.classList.toggle("shared-mesh-mode", shared);
+  svg.classList.toggle("shared-readonly", shared);
+  document.querySelectorAll('[data-page-view="mesh"] .mesh-tools,[data-page-view="mesh"] .mesh-view-toolbar,[data-page-view="mesh"] .mesh-hint,.mesh-routed-card').forEach((el) => el.hidden = shared);
+  const inspector = $("#meshInspector");
+  if (inspector) inspector.hidden = shared;
+  const records = /* @__PURE__ */ new Map(), nodes = /* @__PURE__ */ new Map();
+  const addNode = (id, name, host, registered = true, location2 = "abroad") => {
+    if (!nodes.has(id)) nodes.set(id, { id, name, host, registered, location: location2 });
+  };
+  addNode("local", "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC", $("#panelHost").value.trim() || "\u0633\u0631\u0648\u0631 \u067E\u0646\u0644");
+  for (const server of state.servers) addNode(server.id, server.name || server.id, server.host, true, server.location || "abroad");
+  for (const tunnel of state.tunnels) {
+    const list = records.get(tunnel.id) || [];
+    list.push(tunnel);
+    records.set(tunnel.id, list);
+  }
+  const edges = [];
+  for (const [id, items] of records) {
+    const endpoints = [...new Map(items.map((t) => [String(t.server_id || "local"), t])).values()];
+    if (endpoints.length > 1) {
+      for (let i = 1; i < endpoints.length; i++) edges.push({ id, source: String(endpoints[0].server_id || "local"), target: String(endpoints[i].server_id || "local"), items });
+    } else {
+      const item = endpoints[0], source = String(item.server_id || "local"), meta = item.metadata || {};
+      let host = meta.outer_peer || meta.peer || "";
+      if (host.includes(":")) host = host.split(":")[0];
+      let target = [...nodes.values()].find((n) => n.host === host)?.id;
+      if (!target) {
+        target = host ? "peer-" + host : "peer-" + id;
+        addNode(target, host || "Peer \u0646\u0627\u0645\u0634\u062E\u0635", host || "\u0622\u062F\u0631\u0633 \u062B\u0628\u062A\u200C\u0646\u0634\u062F\u0647", false);
+      }
+      edges.push({ id, source, target, items, unresolved: !nodes.get(target)?.registered });
+    }
+  }
+  for (const link of state.routedMesh?.links || []) {
+    if (!nodes.has(link.a) || !nodes.has(link.b)) continue;
+    const inner = link.locals || {};
+    edges.push({ id: "mesh-" + link.id, source: link.a, target: link.b, kind: "routed-mesh", active: link.active, locals: inner, label: `WireGuard Mesh \xB7 ${inner[link.a] || "\u2014"} \u21C4 ${inner[link.b] || "\u2014"}` });
+  }
+  const lineNodes = /* @__PURE__ */ new Map();
+  const ensureLineNode = (lineId) => {
+    const id = "proxy-line:" + lineId;
+    let node = nodes.get(id);
+    if (!node) {
+      const line = state.proxyLines.find((item) => item.id === lineId);
+      node = { id, name: "Xray \xB7 " + lineId, host: line ? `${line.protocol} \xB7 ${line.address}:${line.port}` : "\u062E\u0637 Xray \u062B\u0628\u062A\u200C\u0646\u0634\u062F\u0647", registered: false, location: "abroad", kind: "proxy-line" };
+      nodes.set(id, node);
+    }
+    lineNodes.set(lineId, id);
+    return id;
+  };
+  for (const line of state.proxyLines) {
+    const target = ensureLineNode(line.id);
+    edges.push({ id: "proxy-line:" + line.id, source: "local", target, kind: "proxy-line", label: `\u062E\u0637 ${line.id} \xB7 ${line.protocol} \xB7 ${line.address}:${line.port}` });
+  }
+  const normalizedHost = (value) => String(value || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+  for (const forward of state.meshProxyForwards) {
+    const lineId = forward.line_id || forward.proxy_line_id;
+    if (!lineId) continue;
+    const lineNode = ensureLineNode(lineId), source = String(forward.server_id || "local");
+    if (!nodes.has(source)) continue;
+    const targetHost = String(forward.target_host || "\u0645\u0642\u0635\u062F \u0646\u0627\u0645\u0634\u062E\u0635"), matched = [...nodes.values()].find((node) => node.registered && normalizedHost(node.host) === normalizedHost(targetHost));
+    let target = matched?.id;
+    if (!target) {
+      target = "proxy-target:" + source + ":" + forward.id;
+      if (!nodes.has(target)) nodes.set(target, { id: target, name: "\u0645\u0642\u0635\u062F \xB7 " + (forward.id || ""), host: `${targetHost}:${forward.target_port || ""}`, registered: false, location: "abroad", kind: "proxy-target" });
+    }
+    edges.push({ id: "proxy-forward:" + forward.id + ":via", source, target: lineNode, kind: "proxy-forward", label: `${source === "local" ? "\u0645\u0631\u06A9\u0632\u06CC" : source} \u2192 \u062E\u0637 ${lineId}` });
+    edges.push({ id: "proxy-forward:" + forward.id + ":target", source: lineNode, target, kind: "proxy-forward", label: `${forward.id} \xB7 ${String(forward.network || "tcp").toUpperCase()} ${forward.listen_port} \u2192 ${targetHost}:${forward.target_port}` });
+  }
+  const servers = [...nodes.values()].filter((node) => node.registered), groups = /* @__PURE__ */ new Map();
+  for (const edge of edges) {
+    if (edge.kind && edge.kind !== "routed-mesh") continue;
+    if (!nodes.get(edge.source)?.registered || !nodes.get(edge.target)?.registered) continue;
+    const key = [edge.source, edge.target].sort().join("|");
+    let group = groups.get(key);
+    if (!group) {
+      group = { key, a: edge.source, b: edge.target, tunnelEdges: [], meshLinks: [] };
+      groups.set(key, group);
+    }
+    if (edge.kind === "routed-mesh") group.meshLinks.push(edge);
+    else group.tunnelEdges.push(edge);
+  }
+  meshPairGroups = [...groups.values()].map((group) => {
+    const tunnelIds = [...new Set(group.tunnelEdges.map((edge) => edge.id))], tunnelHealth = tunnelIds.map((id) => state.tunnels.filter((tunnel) => tunnel.id === id)), upTunnels = tunnelHealth.filter((items) => items.some((tunnel) => tunnel.health?.state === "up")).length, downTunnels = tunnelHealth.filter((items) => items.length && items.every((tunnel) => ["down", "error"].includes(tunnel.health?.state || ""))).length, upMesh = group.meshLinks.filter((link) => link.active === true).length, count = tunnelIds.length + group.meshLinks.length, up = upTunnels + upMesh, down = downTunnels + group.meshLinks.filter((link) => link.active === false).length, status = up === count ? "good" : up ? "partial" : down === count ? "down" : "unknown";
+    return { ...group, tunnelIds, count, up, down, status };
+  });
+  if (selectedMeshPair && !groups.has(selectedMeshPair)) selectedMeshPair = null;
+  const W = 1520, H = Math.max(940, 920 + Math.max(0, servers.length - 8) * 14), cx = W / 2, cy = H / 2, ring = Math.max(1, servers.length - 1), rx = Math.min(630, Math.max(390, ring * 190 / (2 * Math.PI))), ry = Math.min(420, Math.max(270, ring * 150 / (2 * Math.PI))), defaultPos = /* @__PURE__ */ new Map([["local", { x: cx, y: cy }]]);
+  servers.filter((node) => node.id !== "local").forEach((node, index, arr) => {
+    const angle = arr.length === 1 ? Math.PI : -Math.PI / 2 + 2 * Math.PI * index / arr.length;
+    defaultPos.set(node.id, { x: cx + Math.cos(angle) * rx, y: cy + Math.sin(angle) * ry });
+  });
+  for (const node of servers) {
+    const saved = meshPositions[node.id];
+    if (!saved || !Number.isFinite(Number(saved.x)) || !Number.isFinite(Number(saved.y))) meshPositions[node.id] = defaultPos.get(node.id) || { x: cx, y: cy };
+    else meshPositions[node.id] = { x: Math.max(115, Math.min(W - 115, Number(saved.x))), y: Math.max(125, Math.min(H - 125, Number(saved.y))) };
+  }
+  const positions = new Map(servers.map((node) => [node.id, meshPositions[node.id] || { x: cx, y: cy }])), visible = meshSearchNodeIds(servers, meshPairGroups), visibleGroups = meshPairGroups.filter((group) => visible.has(group.a) && visible.has(group.b));
+  let body = "";
+  for (const group of visibleGroups) {
+    const a = positions.get(group.a), b = positions.get(group.b), nodeA = nodes.get(group.a), nodeB = nodes.get(group.b);
+    if (!a || !b || !nodeA || !nodeB) continue;
+    const selected = selectedMeshPair === group.key && !selectedMeshNode, dx = b.x - a.x, dy = b.y - a.y, length = Math.max(1, Math.hypot(dx, dy)), nx = -dy / length, ny = dx / length, mx = (a.x + b.x) / 2 + nx * 16, my = (a.y + b.y) / 2 + ny * 16, d = `M ${a.x} ${a.y} Q ${mx} ${my} ${b.x} ${b.y}`, label = `${group.count} \u062A\u0648\u0646\u0644 \xB7 ${group.up} \u0628\u0631\u0642\u0631\u0627\u0631`, width = Math.max(126, Math.min(210, label.length * 7.2 + 28)), status = group.status === "good" ? "up" : group.status === "down" ? "down" : group.status === "partial" ? "partial" : "unknown";
+    body += `<g class="mesh-link grouped ${status} ${selected ? "selected" : ""}" data-mesh-select-pair="${escapeHtml(group.key)}" tabindex="0" role="button" aria-label="${escapeHtml(nodeA.name)} \u0648 ${escapeHtml(nodeB.name)}\u060C ${group.count} \u062A\u0648\u0646\u0644\u060C ${group.up} \u0628\u0631\u0642\u0631\u0627\u0631"><title>${escapeHtml(nodeA.name)} \u2194 ${escapeHtml(nodeB.name)} \xB7 ${label}</title><path class="mesh-edge-hit" d="${d}"/><path class="mesh-edge grouped ${status}" d="${d}"/><rect class="mesh-edge-label-bg grouped" x="${mx - width / 2}" y="${my - 17}" width="${width}" height="34" rx="12"/><text class="mesh-edge-label grouped" x="${mx}" y="${my + 1}">${escapeHtml(label)}</text></g>`;
+  }
+  for (const node of servers) {
+    if (!visible.has(node.id)) continue;
+    const point = positions.get(node.id);
+    if (!point) continue;
+    const local = node.id === "local", kind = local ? "central" : node.location === "iran" ? "iran" : "abroad", status = local ? "online" : state.serverStatus.find((item) => item.id === node.id)?.reachable === true ? "online" : state.serverStatus.find((item) => item.id === node.id)?.reachable === false ? "offline" : "unknown", title = (node.name || node.id).length > 25 ? (node.name || node.id).slice(0, 23) + "\u2026" : node.name || node.id, meshIp = state.routedMesh?.nodes?.find((item) => item.id === node.id)?.mesh_ip || "", selected = selectedMeshNode === node.id, layout = meshNodeLayout(kind), labelY = layout.labelY;
+    body += `<g class="mesh-node-card-wrap ${selected ? "selected" : ""}" data-mesh-drag="${escapeHtml(node.id)}" data-node="${escapeHtml(node.id)}" tabindex="0" role="button" aria-label="\u0627\u0646\u062A\u062E\u0627\u0628 ${escapeHtml(node.name)} ${escapeHtml(node.host)}"><title>${escapeHtml(node.name)} \xB7 ${escapeHtml(node.host || "")}</title><g transform="translate(${point.x} ${point.y})"><rect x="-88" y="-112" width="176" height="192" fill="transparent" pointer-events="all"/><g transform="translate(0 -56) scale(.5)">${meshServerArt(kind)}</g><circle class="mesh-node-status ${status}" cx="67" cy="-102" r="5"/><text class="mesh-node-label" x="0" y="9">${escapeHtml(title)}</text><text class="mesh-node-host" x="0" y="28">${escapeHtml(node.host || "")}</text>${meshIp ? `<text class="mesh-node-meship" x="0" y="45">Mesh \xB7 ${escapeHtml(meshIp)}</text>` : ""}<text class="mesh-node-meta" x="0" y="${meshIp ? 62 : 47}">${meshPairGroups.filter((group) => group.a === node.id || group.b === node.id).length} \u0627\u0631\u062A\u0628\u0627\u0637 \xB7 ${local ? "\u067E\u0646\u0644 \u0641\u0639\u0627\u0644" : status === "online" ? "\u0622\u0646\u0644\u0627\u06CC\u0646" : status === "offline" ? "\u0642\u0637\u0639" : "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u067E\u0627\u06CC\u0634"}</text></g></g>`;
+  }
+  if (!visibleGroups.length && !visible.size) body += `<text class="mesh-empty-label" x="${cx}" y="${cy}">\u0633\u0631\u0648\u0631\u06CC \u0628\u0627 \u0627\u06CC\u0646 \u062C\u0633\u062A\u200C\u0648\u062C\u0648 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F.</text>`;
+  else if (!visibleGroups.length) body += `<text class="mesh-empty-label" x="${cx}" y="${cy}">\u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631\u0647\u0627 \u0627\u0631\u062A\u0628\u0627\u0637\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</text>`;
+  svg.dataset.width = String(W);
+  svg.dataset.height = String(H);
+  svg.setAttribute("viewBox", meshZoomViewBox(W, H));
+  svg.innerHTML = body;
+  const zoomValue = $("#meshZoomValue");
+  if (zoomValue) zoomValue.textContent = Math.round(meshZoom * 100).toLocaleString("fa-IR") + "\u066A";
+  saveMeshPositions();
+  renderMeshMatrix(servers);
+  renderMeshSummary(edges);
+  renderMeshInspector();
+}
+var selectedMeshNode = null;
+var selectedMeshPair = null;
+var meshView = "map";
+var wireSource = null;
+var editingTunnel = null;
+var mesh = $("#meshGraph");
+function meshTunnelOperation(id) {
+  if (!["admin", "operator"].includes(state.role)) return "";
+  return `<select aria-label="\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644 ${escapeHtml(id)}" data-tunnel="${escapeHtml(id)}"><option value="">\u0639\u0645\u0644\u06CC\u0627\u062A</option><option value="edit">\u0648\u06CC\u0631\u0627\u06CC\u0634</option><option value="start">\u0634\u0631\u0648\u0639</option><option value="restart">\u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F</option><option value="stop">\u062A\u0648\u0642\u0641</option><option value="delete">\u062D\u0630\u0641</option></select>`;
+}
+function renderMeshTunnelDetail(id, peerName, pairKey) {
+  const endpoints = state.tunnels.filter((tunnel) => tunnel.id === id), states = endpoints.map((tunnel) => tunnel.health?.state || "unknown"), upCount = states.filter((value) => value === "up").length, downCount = states.filter((value) => value === "down" || value === "error").length, status = upCount === states.length && states.length ? "up" : upCount && downCount ? "partial" : upCount ? "warn" : downCount === states.length && states.length ? "down" : "unknown", statusText = status === "up" ? "\u0628\u0631\u0642\u0631\u0627\u0631" : status === "partial" ? "\u0646\u0627\u0642\u0635" : status === "warn" ? "\u06CC\u06A9\u200C\u0637\u0631\u0641\u0647" : status === "down" ? "\u0642\u0637\u0639" : "\u0646\u0627\u0645\u0634\u062E\u0635", pings = endpoints.map((tunnel) => Number(tunnel.health?.rtt_ms)).filter(Number.isFinite), local = endpoints.find((tunnel) => String(tunnel.server_id || "local") === "local") || endpoints[0], remote = endpoints.find((tunnel) => String(tunnel.server_id || "local") !== "local") || endpoints[1], localIp = tunnelEndpointIp(local) || local?.health?.interface_local_ip || "\u2014", remoteIp = String(local?.metadata?.tun_remote || "").split("/")[0] || tunnelEndpointIp(remote) || local?.health?.interface_peer_ip || local?.health?.tun_peer_ip || "\u2014", type = [...new Set(endpoints.map(tunnelType))].join(" + "), peerAction = pairKey ? `<button type="button" class="mesh-detail-peer" data-mesh-select-pair="${escapeHtml(pairKey)}">${escapeHtml(peerName || id)}</button>` : `<strong>${escapeHtml(peerName || id)}</strong>`;
+  return `<article class="mesh-detail-tunnel"><div>${peerAction}<small>${escapeHtml(type)} \xB7 \u067E\u06CC\u0646\u06AF ${pings.length ? Math.max(...pings).toFixed(1) + " ms" : "\u2014"}</small></div><span class="pill ${status === "up" ? "up" : status === "down" ? "down" : status === "partial" ? "warn" : ""} mesh-detail-status">${statusText}</span><code>${escapeHtml(localIp)} \u21C4 ${escapeHtml(remoteIp)}</code>${meshTunnelOperation(id)}</article>`;
+}
+function renderMeshInspector() {
+  const box = $("#meshInspector"), selectedGroup = meshPairGroups.find((group) => group.key === selectedMeshPair);
+  if (selectedMeshPair && !selectedGroup) selectedMeshPair = null;
+  if (selectedGroup && !selectedMeshNode) {
+    const a = state.servers.find((server) => server.id === selectedGroup.a), b = state.servers.find((server) => server.id === selectedGroup.b), name = (id) => id === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : state.servers.find((server) => server.id === id)?.name || id, displayTypes = [...new Set(selectedGroup.tunnelIds.flatMap((id) => state.tunnels.filter((tunnel) => tunnel.id === id).map(tunnelType)).concat(selectedGroup.meshLinks.map(() => "WireGuard Mesh")))], items = selectedGroup.tunnelIds.map((id) => renderMeshTunnelDetail(id, id, null)).join(""), routes = selectedGroup.meshLinks.map((link) => `<article class="mesh-detail-tunnel"><div><strong>WireGuard Mesh</strong><small>\u0644\u06CC\u0646\u06A9 \u0634\u0628\u06A9\u0647\u0654 \u0628\u06CC\u0646 \u062F\u0648 \u0633\u0631\u0648\u0631</small></div><span class="pill ${link.active ? "up" : "down"} mesh-detail-status">${link.active ? "\u0628\u0631\u0642\u0631\u0627\u0631" : "\u0642\u0637\u0639"}</span><code>${escapeHtml(link.locals?.[selectedGroup.a] || a?.mesh_ip || "\u2014")} \u21C4 ${escapeHtml(link.locals?.[selectedGroup.b] || b?.mesh_ip || "\u2014")}</code></article>`).join(""), up = selectedGroup.up;
+    box.className = "mesh-inspector";
+    box.innerHTML = `<div class="mesh-inspector-title"><small>\u0627\u0631\u062A\u0628\u0627\u0637 \u06AF\u0631\u0648\u0647\u200C\u0628\u0646\u062F\u06CC\u200C\u0634\u062F\u0647</small><strong>${escapeHtml(name(selectedGroup.a))} \u2194 ${escapeHtml(name(selectedGroup.b))}</strong><div class="mesh-inspector-types">${displayTypes.map((type) => `<span class="mesh-type-chip">${escapeHtml(type)}</span>`).join("") || '<span class="mesh-type-chip">\u0628\u062F\u0648\u0646 \u0646\u0648\u0639 \u062A\u0648\u0646\u0644</span>'}</div></div><div class="mesh-inspector-summary"><b>${selectedGroup.count} \u062A\u0648\u0646\u0644 \xB7 ${up} \u0628\u0631\u0642\u0631\u0627\u0631</b><span>${selectedGroup.count - up} \u0642\u0637\u0639 \u06CC\u0627 \u0646\u0627\u0645\u0634\u062E\u0635</span></div><div class="mesh-detail-list">${items}${routes}</div>`;
+  } else if (selectedMeshNode) {
+    const local = selectedMeshNode === "local", server = state.servers.find((item) => item.id === selectedMeshNode), status = state.serverStatus.find((item) => item.id === selectedMeshNode), meshNode = state.routedMesh?.nodes?.find((item) => item.id === selectedMeshNode), name = local ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : server?.name || server?.id || selectedMeshNode, host = local ? $("#panelHost").value.trim() || "\u0633\u0631\u0648\u0631 \u067E\u0646\u0644" : server?.host || "\u0622\u062F\u0631\u0633 \u062B\u0628\u062A\u200C\u0646\u0634\u062F\u0647", groups = meshPairGroups.filter((group) => group.a === selectedMeshNode || group.b === selectedMeshNode), tunnelRows = groups.flatMap((group) => group.tunnelIds.map((id) => ({ id, group }))).map(({ id, group }) => renderMeshTunnelDetail(id, `${group.a === selectedMeshNode ? state.servers.find((item) => item.id === group.b)?.name || group.b : state.servers.find((item) => item.id === group.a)?.name || group.a}`, group.key)).join(""), routeRows = groups.flatMap((group) => group.meshLinks.map((link) => {
+      const peer = group.a === selectedMeshNode ? group.b : group.a, ip = link.locals?.[selectedMeshNode] || meshNode?.mesh_ip || "\u2014", peerIp = link.locals?.[peer] || "\u2014";
+      return `<article class="mesh-detail-tunnel"><div><button type="button" class="mesh-detail-peer" data-mesh-select-pair="${escapeHtml(group.key)}">${escapeHtml(state.servers.find((item) => item.id === peer)?.name || peer)}</button><small>WireGuard Mesh \xB7 ping \u2014</small></div><span class="pill ${link.active ? "up" : "down"} mesh-detail-status">${link.active ? "\u0628\u0631\u0642\u0631\u0627\u0631" : "\u0642\u0637\u0639"}</span><code>${escapeHtml(ip)} \u21C4 ${escapeHtml(peerIp)}</code></article>`;
+    })).join(""), up = groups.reduce((total2, group) => total2 + group.up, 0), total = groups.reduce((total2, group) => total2 + group.count, 0), reachable = local ? "\u067E\u0646\u0644 \u0641\u0639\u0627\u0644" : status?.reachable === true ? "SSH \u0645\u062A\u0635\u0644" : status?.reachable === false ? "SSH \u0642\u0637\u0639" : "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u067E\u0627\u06CC\u0634";
+    box.className = "mesh-inspector";
+    box.innerHTML = `<div class="mesh-inspector-title"><small>\u0633\u0631\u0648\u0631 \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647</small><strong>${escapeHtml(name)}</strong><code dir="ltr">${escapeHtml(host)}</code></div><div class="mesh-inspector-summary"><b>${escapeHtml(reachable)}</b><span>${groups.length} \u0647\u0645\u0633\u0627\u06CC\u0647 \xB7 ${total} \u062A\u0648\u0646\u0644</span></div>${meshNode ? `<div class="mesh-inspector-summary"><small>IP Mesh</small><b dir="ltr">${escapeHtml(meshNode.mesh_ip)}</b><span>${meshNode.active ? "\u0645\u0633\u06CC\u0631\u0647\u0627 \u0641\u0639\u0627\u0644" : "\u0645\u0633\u06CC\u0631\u0647\u0627 \u0642\u0637\u0639"} \xB7 ${meshNode.routes} \u0645\u0633\u06CC\u0631</span></div>` : ""}<div class="mesh-inspector-summary"><span>${up} \u0628\u0631\u0642\u0631\u0627\u0631 \xB7 ${Math.max(0, total - up)} \u0642\u0637\u0639 \u06CC\u0627 \u0646\u0627\u0645\u0634\u062E\u0635</span></div><div class="mesh-detail-list">${tunnelRows}${routeRows || ""}</div>`;
+  } else {
+    box.className = "mesh-inspector empty";
+    box.innerHTML = '<span class="mesh-inspector-icon">\u2316</span><div class="mesh-inspector-copy"><small>\u062C\u0632\u0626\u06CC\u0627\u062A \u0634\u0628\u06A9\u0647</small><b>\u06CC\u06A9 \u0633\u0631\u0648\u0631 \u06CC\u0627 \u062E\u0637 \u0627\u0631\u062A\u0628\u0627\u0637\u06CC \u0631\u0627 \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646</b><span>\u0641\u0647\u0631\u0633\u062A \u062A\u0648\u0646\u0644\u200C\u0647\u0627\u060C \u0646\u0648\u0639\u060C \u067E\u06CC\u0646\u06AF\u060C \u0648\u0636\u0639\u06CC\u062A \u0648 \u0639\u0645\u0644\u06CC\u0627\u062A \u062F\u0631 \u0627\u06CC\u0646 \u0628\u062E\u0634 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.</span></div>';
+    return;
+  }
+  if (!["admin", "operator"].includes(state.role)) return;
+  const button = document.createElement("button");
+  button.className = "ghost mesh-connect" + (wireSource ? " connect-active" : "");
+  button.textContent = wireSource ? "\u0644\u063A\u0648 \u0633\u06CC\u0645\u200C\u06A9\u0634\u06CC" : "\u0633\u06CC\u0645\u200C\u06A9\u0634\u06CC \u0627\u0632 \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631";
+  button.onclick = () => {
+    wireSource = wireSource ? null : selectedMeshNode;
+    renderMeshInspector();
+  };
+  if (selectedMeshNode) box.append(button);
+  if (wireSource) {
+    const note = document.createElement("span");
+    note.className = "mesh-wire-note";
+    note.textContent = "\u06AF\u0631\u0647 \u0645\u0642\u0635\u062F \u0631\u0627 \u0631\u0648\u06CC \u0646\u0642\u0634\u0647 \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646";
+    box.append(note);
+  }
+}
+function selectMeshPair(key) {
+  if (!meshPairGroups.some((group) => group.key === key)) return;
+  selectedMeshPair = key;
+  selectedMeshNode = null;
+  wireSource = null;
+  renderMeshGraph();
+}
+function setMeshView(view) {
+  if (!["map", "matrix", "list"].includes(view)) return;
+  meshView = view;
+  document.querySelectorAll("[data-mesh-view]").forEach((button) => {
+    const active = button.dataset.meshView === view;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-selected", String(active));
+  });
+  $("#meshMapView").hidden = view !== "map";
+  $("#meshMatrixView").hidden = view !== "matrix";
+  $("#meshListView").hidden = view !== "list";
+  if (view === "map") applyMesh3d();
+}
+function selectMeshNode(id) {
+  if (wireSource && id !== wireSource) {
+    $("#serverASelect").value = wireSource;
+    $("#serverBSelect").value = id;
+    wireSource = null;
+    openTunnel();
+  }
+  selectedMeshNode = id;
+  selectedMeshPair = null;
+  renderMeshGraph();
+}
+var meshExplorer = document.querySelector(".mesh-redesign");
+meshExplorer?.addEventListener("click", (event) => {
+  const target = event.target instanceof Element ? event.target : null;
+  if (!target) return;
+  const tab = target.closest("[data-mesh-view]");
+  if (tab?.dataset.meshView) {
+    setMeshView(tab.dataset.meshView);
+    return;
+  }
+  const node = target.closest("[data-mesh-select-node]");
+  if (node?.dataset.meshSelectNode) {
+    selectMeshNode(node.dataset.meshSelectNode);
+    return;
+  }
+  const pair = target.closest("[data-mesh-select-pair]");
+  if (pair?.dataset.meshSelectPair) {
+    event.preventDefault();
+    selectMeshPair(pair.dataset.meshSelectPair);
+  }
+});
+meshExplorer?.addEventListener("keydown", (event) => {
+  const target = event.target instanceof Element ? event.target : null;
+  const pair = target?.closest("[data-mesh-select-pair]");
+  if (pair?.dataset.meshSelectPair && ["Enter", " "].includes(event.key)) {
+    event.preventDefault();
+    selectMeshPair(pair.dataset.meshSelectPair);
+  }
+});
+$("#meshSearch").addEventListener("input", () => {
+  renderMeshGraph();
+  renderTunnelCards();
+});
+setMeshView(meshView);
+mesh.addEventListener("keydown", (event) => {
+  const target = event.target instanceof Element ? event.target : null;
+  if (!target) return;
+  const proxyLink = target.closest("[data-proxy-link]");
+  if (proxyLink && ["Enter", " "].includes(event.key)) {
+    event.preventDefault();
+    page("proxy-lines");
+    return;
+  }
+  const link = target.closest("[data-tunnel-id]");
+  if (link && link.dataset.tunnelId && link.dataset.source && link.dataset.target && ["Enter", " "].includes(event.key)) {
+    event.preventDefault();
+    openTunnelEdit(link.dataset.tunnelId, link.dataset.source, link.dataset.target);
+    return;
+  }
+  const node = target.closest("[data-node]");
+  if (node?.dataset.node && ["Enter", " "].includes(event.key)) {
+    event.preventDefault();
+    selectMeshNode(node.dataset.node);
+  }
+});
+mesh.addEventListener("click", (event) => {
+  const target = event.target instanceof Element ? event.target : null;
+  if (!target) return;
+  const proxyLink = target.closest("[data-proxy-link]");
+  if (proxyLink) {
+    page("proxy-lines");
+    return;
+  }
+  const link = target.closest("[data-tunnel-id]");
+  if (link?.dataset.tunnelId && link.dataset.source && link.dataset.target) openTunnelEdit(link.dataset.tunnelId, link.dataset.source, link.dataset.target);
+});
+var meshDrag = null;
+mesh.addEventListener("pointerdown", (event) => {
+  const node = event.target instanceof Element ? event.target.closest("[data-mesh-drag]") : null;
+  if (!node || state.sharedMeshView || event.button !== 0 || !["admin", "operator"].includes(state.role)) return;
+  const matrix = mesh.getScreenCTM();
+  if (!matrix) return;
+  const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+  const id = node.dataset.meshDrag;
+  if (!id) return;
+  const current = meshPositions[id] || { x: 0, y: 0 };
+  meshDrag = { id, node, registered: node.hasAttribute("data-node"), startX: point.x, startY: point.y, x: current.x, y: current.y, moved: false };
+  mesh.setPointerCapture(event.pointerId);
+});
+mesh.addEventListener("pointermove", (event) => {
+  if (!meshDrag) return;
+  const matrix = mesh.getScreenCTM();
+  if (!matrix) return;
+  const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+  const dx = point.x - meshDrag.startX, dy = point.y - meshDrag.startY;
+  if (Math.hypot(dx, dy) > 5) {
+    meshDrag.moved = true;
+    meshDrag.node.style.pointerEvents = "none";
+  }
+  if (meshDrag.moved) meshDrag.node.setAttribute("transform", `translate(${dx} ${dy})`);
+});
+mesh.addEventListener("pointerup", (event) => {
+  if (!meshDrag) return;
+  const drag = meshDrag;
+  meshDrag = null;
+  const target = drag.registered ? document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-node]")?.dataset.node : null;
+  drag.node.style.pointerEvents = "";
+  if (drag.moved && target && target !== drag.id) {
+    drag.node.removeAttribute("transform");
+    wireSource = drag.id;
+    selectMeshNode(target);
+    return;
+  }
+  if (drag.moved) {
+    const matrix = mesh.getScreenCTM();
+    if (!matrix) return;
+    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse()), width = Number(mesh.dataset.width) || 1520, height = Number(mesh.dataset.height) || 1e3;
+    meshPositions[drag.id] = { x: Math.max(130, Math.min(width - 130, drag.x + point.x - drag.startX)), y: Math.max(70, Math.min(height - 90, drag.y + point.y - drag.startY)) };
+    saveMeshPositions(true);
+    renderMeshGraph();
+    if (drag.registered) selectMeshNode(drag.id);
+  } else if (drag.registered) selectMeshNode(drag.id);
+});
+mesh.addEventListener("pointercancel", () => {
+  if (meshDrag?.node) {
+    meshDrag.node.removeAttribute("transform");
+    meshDrag.node.style.pointerEvents = "";
+  }
+  meshDrag = null;
+});
+$("#meshZoomOut").onclick = () => setMeshZoom(meshZoom - 0.1);
+$("#meshZoomIn").onclick = () => setMeshZoom(meshZoom + 0.1);
+$("#meshZoomReset").onclick = () => setMeshZoom(1);
+$("#meshAutoLayout").onclick = () => {
+  meshPositions = {};
+  renderMeshGraph();
+  saveMeshPositions(true);
+};
+$("#mesh3dToggle").onclick = () => {
+  mesh3d = !mesh3d;
+  try {
+    localStorage.setItem(mesh3dKey, String(mesh3d));
+  } catch {
+  }
+  applyMesh3d();
+};
+applyMesh3d();
+async function measureAndApplyTunnelMtu(id, endpoints) {
+  const pair = [...new Map(endpoints.map((t) => [String(t.server_id || "local"), t])).values()];
+  if (pair.length !== 2) throw Error("\u0628\u0631\u0627\u06CC \u0633\u0646\u062C\u0634 MTU \u0628\u0627\u06CC\u062F \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A \u062A\u0648\u0646\u0644 \u062F\u0631 \u067E\u0646\u0644 \u062B\u0628\u062A \u0648 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0628\u0627\u0634\u0646\u062F.");
+  const configs = await Promise.all(pair.map((t) => api(tunnelConfigUrl(String(t.server_id || "local"), id))));
+  const transport = String(configs[0]?.["transport"] || configs[0]?.["kind"] || pair[0].metadata?.transport || "");
+  if (!transport) throw Error("\u0646\u0648\u0639 \u062A\u0648\u0646\u0644 \u0627\u0632 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u062F\u0648 \u0633\u0645\u062A \u062E\u0648\u0627\u0646\u062F\u0647 \u0646\u0634\u062F.");
+  const hosts = configs.map((c, i) => String(c["outer_local"] || pair[i]?.metadata?.outer_local || "").replace(/^\[|\]$/g, ""));
+  const peerHosts = configs.map((c, i) => String(c["outer_peer"] || pair[i]?.metadata?.outer_peer || "").replace(/^\[|\]$/g, ""));
+  const hostA = hosts[0] || peerHosts[1], hostB = hosts[1] || peerHosts[0];
+  if (!hostA || !hostB) throw Error("IP \u0628\u06CC\u0631\u0648\u0646\u06CC \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A \u062A\u0648\u0646\u0644 \u062F\u0631 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F.");
+  const measured = await api("/api/v1/tunnels/mtu-probe", { method: "POST", body: JSON.stringify({ server_a: String(pair[0].server_id || "local"), server_b: String(pair[1].server_id || "local"), host_a: hostA, host_b: hostB, transport }) });
+  const mtu = Math.min(1400, Number(measured.mtu));
+  if (!Number.isFinite(mtu) || mtu < 576) throw Error(`\u0645\u0642\u062F\u0627\u0631 MTU \u0633\u0646\u062C\u06CC\u062F\u0647\u200C\u0634\u062F\u0647 \u0645\u0639\u062A\u0628\u0631 \u0646\u06CC\u0633\u062A: ${measured.mtu}`);
+  const changed = Object.fromEntries(pair.map((t, i) => {
+    const cfg = { ...configs[i], transport };
+    if (transport === "backhaul") cfg["tun_mtu"] = mtu;
+    else cfg["mtu"] = mtu;
+    return [String(t.server_id || "local"), cfg];
+  }));
+  await api("/api/v1/tunnels/rebuild", { method: "POST", body: JSON.stringify({ id, operation: "update", servers: Object.keys(changed), configs: changed }) });
+  return { ...measured, mtu };
+}
+async function measureAllTunnelMtus() {
+  const button = $("#measureAllMtu"), message = $("#mtuBatchMessage");
+  if (!button || button.disabled) return;
+  const groups = /* @__PURE__ */ new Map();
+  for (const t of state.tunnels) {
+    const list = groups.get(t.id) || [];
+    list.push(t);
+    groups.set(t.id, list);
+  }
+  if (!groups.size) {
+    message.textContent = "\u062A\u0648\u0646\u0644\u06CC \u0628\u0631\u0627\u06CC \u0633\u0646\u062C\u0634 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F.";
+    return;
+  }
+  button.disabled = true;
+  const results = [];
+  let index = 0;
+  try {
+    for (const [id, endpoints] of groups) {
+      index++;
+      message.textContent = `\u062F\u0631 \u062D\u0627\u0644 \u0633\u0646\u062C\u0634 \u0645\u0633\u06CC\u0631 \u0648 \u0627\u0639\u0645\u0627\u0644 MTU \u062A\u0648\u0646\u0644 ${id} \xB7 ${index} \u0627\u0632 ${groups.size} \xB7 \u0633\u0642\u0641 \u06F1\u06F4\u06F0\u06F0`;
+      try {
+        const result = await measureAndApplyTunnelMtu(id, endpoints);
+        results.push({ id, ok: true, mtu: result.mtu });
+      } catch (error) {
+        results.push({ id, ok: false, error: errorMessage(error) || "\u062E\u0637\u0627\u06CC \u0646\u0627\u0645\u0634\u062E\u0635" });
+      }
+      message.textContent = `\u062F\u0631 \u062D\u0627\u0644 \u0633\u0646\u062C\u0634 \u0645\u0633\u06CC\u0631 \u0648 \u0627\u0639\u0645\u0627\u0644 MTU \u062A\u0648\u0646\u0644 ${id} \xB7 ${index} \u0627\u0632 ${groups.size}
+${results.filter((x) => x.ok).length} \u0645\u0648\u0641\u0642 \xB7 ${results.filter((x) => !x.ok).length} \u0646\u0627\u0645\u0648\u0641\u0642`;
+    }
+  } finally {
+    button.disabled = false;
+    message.textContent = `\u067E\u0627\u06CC\u0627\u0646 \u0633\u0646\u062C\u0634 MTU \u0647\u0645\u0647\u0654 \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \xB7 ${results.filter((x) => x.ok).length} \u0645\u0648\u0641\u0642 \xB7 ${results.filter((x) => !x.ok).length} \u0646\u0627\u0645\u0648\u0641\u0642
+${results.map((x) => x.ok ? `\u2713 ${x.id}: MTU ${x.mtu} \u0631\u0648\u06CC \u062F\u0648 \u0633\u0645\u062A \u0627\u0639\u0645\u0627\u0644 \u0634\u062F` : `\u2717 ${x.id}: ${x.error}`).join("\n")}`;
+    await refreshAll();
+  }
+}
+$("#measureAllMtu").addEventListener("click", measureAllTunnelMtus);
+var renderTunnelRows = () => {
+  const groups = /* @__PURE__ */ new Map();
+  for (const t of state.tunnels) {
+    const a = groups.get(t.id) || [];
+    a.push(t);
+    groups.set(t.id, a);
+  }
+  const html = [...groups].map(([id, all]) => {
+    const local = all.find((t) => String(t.server_id || "local") === "local") || all[0];
+    if (!local) return "";
+    const remote = all.find((t) => t !== local), server = remote && state.servers.find((x) => x.id === remote.server_id), src = local.server_id === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : state.servers.find((x) => x.id === local.server_id)?.id || local.server_id, dst = server?.id || remote?.server_id || local.metadata?.outer_peer || local.metadata?.peer || "\u0645\u0642\u0635\u062F \u0646\u0627\u0645\u0634\u062E\u0635", hosts = [local.metadata?.outer_local, server?.host || remote?.metadata?.outer_local || local.metadata?.outer_peer].filter(Boolean), ips = [tunnelEndpointIp(local), tunnelEndpointIp(remote) || local.health?.interface_peer_ip || local.health?.tun_peer_ip].filter(Boolean).join(" \u21C4 ") || "\u2014", mtu = all.map((t) => t.metadata?.mtu || t.metadata?.tun_mtu || t.mtu).find((v) => Number(v) > 0) || "\u2014", type = [...new Set(all.map(tunnelType))].join(" + "), isUp = all.some((t) => t.health?.state === "up"), active = all.every((t) => t.live?.active !== false), rtt = all.map((t) => t.health?.rtt_ms).filter((x) => x != null), canSpeedTest = Boolean(remote && String(local.server_id || "local") !== String(remote.server_id || "local") && speedTestEligible(all)), speedCell = `<span class="code">${escapeHtml(tunnelSpeedTestText(all))}</span><br><button type="button" class="ghost tunnel-speedtest" data-tunnel-speedtest="${escapeHtml(id)}" ${canSpeedTest ? "" : 'disabled title="\u0627\u06CC\u0646 \u0646\u0648\u0639 \u062A\u0648\u0646\u0644 IP \u062F\u0627\u062E\u0644\u06CC \u0642\u0627\u0628\u0644 \u0622\u0632\u0645\u0648\u0646 \u0646\u062F\u0627\u0631\u062F"'}>\u062A\u0633\u062A \u062F\u0633\u062A\u06CC</button>`, menus = `<select aria-label="\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644 ${escapeHtml(id)} \u0631\u0648\u06CC \u0647\u0645\u0647 \u0633\u0631\u0648\u0631\u0647\u0627" data-tunnel="${escapeHtml(id)}"><option value="">\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644</option><option value="edit">\u0648\u06CC\u0631\u0627\u06CC\u0634 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A</option><option value="mtu">\u0633\u0646\u062C\u0634 \u0648 \u0627\u0639\u0645\u0627\u0644 MTU</option><option value="start">\u0634\u0631\u0648\u0639 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="restart">\u0628\u0627\u0632\u0633\u0627\u0632\u06CC \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="stop">\u062A\u0648\u0642\u0641 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="delete">\u062D\u0630\u0641 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option></select>`;
+    return `<tr><td class="code">${escapeHtml(id)}</td><td>${escapeHtml(src)} \u21C4 ${escapeHtml(dst)}<br><small class="code">${escapeHtml(hosts.join(" \u21C4 ") || "IP \u062B\u0628\u062A \u0646\u0634\u062F\u0647")}</small></td><td>${escapeHtml(type)}</td><td>${tunnelType(local).startsWith("Backhaul") ? local.mode === "client" ? "\u062F\u0627\u06CC\u0631\u06A9\u062A" : "\u0631\u06CC\u0648\u0631\u0633" : "\u062F\u0648\u0637\u0631\u0641\u0647"}</td><td class="code">${escapeHtml(ips)}</td><td class="code">${escapeHtml(mtu)}${mtu === "\u2014" ? "" : " B"}</td><td>${statusPill({ state: isUp ? "up" : all.some((t) => t.health?.state === "down") ? "down" : "monitor-only" }, active, tunnelInactiveReason(all))}</td><td class="code">${rtt.length ? escapeHtml(Math.max(...rtt)) + " ms" : "\u2014"}</td><td>${speedCell}</td><td>${menus}</td></tr>`;
+  }).join("");
+  $("#tunnelRows").innerHTML = html || '<tr><td colspan="11" class="empty">\u0647\u0646\u0648\u0632 \u062A\u0648\u0646\u0644\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</td></tr>';
+};
+var renderTunnelRowsWithoutTraffic = renderTunnelRows;
+renderTunnelRows = function() {
+  renderTunnelRowsWithoutTraffic();
+  for (const row of $("#tunnelRows").rows) {
+    if (row.cells.length < 2) continue;
+    const id = row.cells[0].textContent.trim(), traffic = state.tunnels.find((item) => item.id === id && item.traffic)?.traffic, cell = row.insertCell(8);
+    cell.className = "traffic-cell";
+    cell.innerHTML = transferTrafficCell(traffic);
+  }
+};
+function renderGraph(element14, w, h) {
+  if (!element14) return;
+  const svg = element14;
+  const W = 1100, nodes = /* @__PURE__ */ new Map();
+  const add = (id, name, host, registered = true, location2 = "abroad") => {
+    if (!nodes.has(id)) nodes.set(id, { id, name, host, registered, location: location2 });
+  };
+  add("local", "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC", $("#panelHost")?.value.trim() || "\u0633\u0631\u0648\u0631 \u067E\u0646\u0644");
+  for (const s of state.servers) add(s.id, s.name || s.id, s.host, true, s.location || "abroad");
+  const groups = /* @__PURE__ */ new Map();
+  for (const t of state.tunnels) {
+    const id = t.id || "unknown", list = groups.get(id) || [];
+    if (!list.some((x) => String(x.server_id || "local") === String(t.server_id || "local"))) list.push(t);
+    groups.set(id, list);
+  }
+  const edges = [];
+  for (const [id, items] of groups) {
+    if (items.length > 1) {
+      for (let i = 1; i < items.length; i++) edges.push({ id, items, source: String(items[0].server_id || "local"), target: String(items[i].server_id || "local") });
+      continue;
+    }
+    const item = items[0], source = String(item.server_id || "local"), meta = item.metadata || {};
+    let host = String(meta.outer_peer || meta.peer || "");
+    if (host.startsWith("[")) {
+      const end = host.indexOf("]");
+      if (end >= 0) host = host.slice(1, end);
+    } else if ((host.match(/:/g) || []).length === 1) host = host.slice(0, host.lastIndexOf(":"));
+    let target = [...nodes.values()].find((n) => n.host === host)?.id;
+    if (!target) {
+      target = host ? "peer-" + host : "peer-" + id;
+      add(target, host || "Peer \u0646\u0627\u0645\u0634\u062E\u0635", host || "\u0622\u062F\u0631\u0633 \u062B\u0628\u062A \u0646\u0634\u062F\u0647", false);
+    }
+    if (target !== source) edges.push({ id, items, source, target, unresolved: !nodes.get(target)?.registered });
+  }
+  const peers = [...nodes.values()].filter((n) => n.id !== "local");
+  const columns = 3, rows = Math.max(1, Math.ceil(peers.length / columns)), top = 138, H = Math.max(620, svg.id === "miniGraph" ? 900 : Number(h) || 620), rowGap = rows > 1 ? Math.min(220, (H - 220) / (rows - 1)) : 220;
+  const fallback = /* @__PURE__ */ new Map([["local", { x: 130, y: H / 2 }]]);
+  peers.forEach((n, i) => {
+    const col = i % columns, row = Math.floor(i / columns);
+    fallback.set(n.id, { x: 440 + col * 270, y: rows === 1 ? H / 2 : Math.min(H - 110, top + row * rowGap) });
+  });
+  const saved = [...nodes.values()].map((n) => meshPositions[n.id]).filter((p) => p && Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y)));
+  const savedMinX = saved.length ? Math.min(...saved.map((p) => Number(p.x))) : 0, savedMaxX = saved.length ? Math.max(...saved.map((p) => Number(p.x))) : 1, savedMinY = saved.length ? Math.min(...saved.map((p) => Number(p.y))) : 0, savedMaxY = saved.length ? Math.max(...saved.map((p) => Number(p.y))) : 1;
+  const savedSpanX = Math.max(1, savedMaxX - savedMinX), savedSpanY = Math.max(1, savedMaxY - savedMinY), pos = /* @__PURE__ */ new Map();
+  for (const node of nodes.values()) {
+    const source = meshPositions[node.id] || fallback.get(node.id);
+    if (!source) continue;
+    const x = saved.length > 1 ? 120 + (Number(source.x) - savedMinX) / savedSpanX * 850 : source.x, y = saved.length > 1 ? 78 + (Number(source.y) - savedMinY) / savedSpanY * (H - 156) : source.y;
+    pos.set(node.id, { x, y });
+  }
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.style.height = "";
+  svg.style.aspectRatio = `${W}/${H}`;
+  const pairTotals = /* @__PURE__ */ new Map();
+  for (const e of edges) {
+    const key = [e.source, e.target].sort().join("|");
+    pairTotals.set(key, (pairTotals.get(key) || 0) + 1);
+  }
+  const pairIndex = /* @__PURE__ */ new Map();
+  let body = "";
+  for (const e of edges) {
+    const a = pos.get(e.source), b = pos.get(e.target);
+    if (!a || !b) continue;
+    const key = [e.source, e.target].sort().join("|"), idx = pairIndex.get(key) || 0;
+    pairIndex.set(key, idx + 1);
+    const total = pairTotals.get(key) || 1, offset = (idx - (total - 1) / 2) * 34, dx = b.x - a.x, dy = b.y - a.y, len = Math.max(1, Math.hypot(dx, dy)), nx = -dy / len, ny = dx / len, midX = (a.x + b.x) / 2 + nx * offset * 0.72, midY = (a.y + b.y) / 2 + ny * offset * 0.72, c1x = a.x + (b.x - a.x) * 0.34 + nx * offset, c1y = a.y + (b.y - a.y) * 0.34 + ny * offset, c2x = a.x + (b.x - a.x) * 0.66 + nx * offset, c2y = a.y + (b.y - a.y) * 0.66 + ny * offset;
+    const healthy = e.items.some((t) => t.health?.state === "up"), known = e.items.some((t) => ["up", "down"].includes(t.health?.state || "")), cls = e.unresolved ? "unknown" : healthy ? "up" : known ? "down" : "unknown", tone = meshTunnelTone(e.items), types = [...new Set(e.items.map(tunnelType))].join(" + "), rtts = e.items.map((t) => Number(t.health?.rtt_ms)).filter(Number.isFinite), latency = rtts.length ? ` \xB7 ${Math.max(...rtts).toFixed(1)} ms` : "", label = types + latency, labelWidth = Math.min(220, Math.max(128, label.length * 6.2 + 30));
+    body += `<path class="mesh-edge ${cls}" d="M ${a.x} ${a.y} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${b.x} ${b.y}"/><rect class="mesh-edge-label-bg ${tone}" x="${midX - labelWidth / 2}" y="${midY - 14}" width="${labelWidth}" height="28" rx="14"/><circle class="mesh-label-status ${cls}" cx="${midX + labelWidth / 2 - 11}" cy="${midY}" r="4"/><text class="mesh-edge-label" x="${midX}" y="${midY + 1}">${escapeHtml(label)}</text>`;
+  }
+  for (const node of nodes.values()) {
+    const p = pos.get(node.id);
+    if (!p) continue;
+    const local = node.id === "local", kind = local ? "central" : node.location === "iran" ? "iran" : "abroad", serverState = state.serverStatus.find((s) => s.id === node.id), status = local ? "online" : serverState?.reachable === true ? "online" : serverState?.reachable === false ? "offline" : "unknown", title = (node.name || node.id).length > 23 ? (node.name || node.id).slice(0, 21) + "\u2026" : node.name || node.id, connected = edges.filter((e) => e.source === node.id || e.target === node.id).length, layout = meshNodeLayout(kind), labelY = layout.labelY, liveLabel = local ? "\u067E\u0646\u0644 \u0641\u0639\u0627\u0644" : status === "online" ? "\u0622\u0646\u0644\u0627\u06CC\u0646" : status === "offline" ? "\u0642\u0637\u0639" : "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u067E\u0627\u06CC\u0634";
+    body += `<g class="mesh-node-card-wrap"><title>${escapeHtml(node.name || node.id)} \xB7 ${escapeHtml(node.host || "")}</title><g transform="translate(${p.x} ${p.y}) scale(.78)"><rect x="-120" y="${layout.top}" width="240" height="${layout.bottom - layout.top}" fill="transparent" pointer-events="all"/>${meshServerArt(kind)}<circle class="mesh-node-status ${status}" cx="80" cy="${layout.top + 12}" r="4"/><text class="mesh-node-label" x="0" y="${labelY}">${escapeHtml(title)}</text><text class="mesh-node-host" x="0" y="${labelY + 22}">${escapeHtml(node.host || "")}</text><text class="mesh-node-meta" x="0" y="${labelY + 42}">${connected} \u062A\u0648\u0646\u0644 \xB7 ${liveLabel}</text></g></g>`;
+  }
+  if (!edges.length) body += `<text class="mesh-empty-label" x="${W / 2}" y="${H - 35}">\u0647\u0646\u0648\u0632 \u067E\u06CC\u0648\u0646\u062F \u062A\u0648\u0646\u0644\u06CC \u062F\u0631 \u0634\u0628\u06A9\u0647 \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</text>`;
+  svg.innerHTML = body;
+}
+var { runTunnelSpeedtest } = createTunnelActions(api, state, (id, source, target) => openTunnelEdit(id, source, target), () => refreshAll());
+function panelVersion() {
+  return state.serverStatus.find((x) => x.id === "local")?.app_version || "beta.01";
+}
+createProxyFeatures(api, () => refreshAll());
+var { openResourceReportDialog } = createResourceReport({
+  getSettings: (id) => state.serverStatus.find((item) => item.id === id) || state.servers.find((item) => item.id === id),
+  api,
+  refreshAll: () => refreshAll()
+});
+createServerManagement({ state, api, refreshAll: () => refreshAll(), runPanelUpdate: () => runPanelUpdate(), runServerUpdate: (id, button) => runServerUpdate(id, button), showServerUpdateDialog, openResourceReportDialog });
+function setTunnelDialogMode(edit) {
+  $("#tunnelDialogTitle").textContent = edit ? "\u0648\u06CC\u0631\u0627\u06CC\u0634 \u062A\u0648\u0646\u0644" : "\u0633\u0627\u062E\u062A \u062A\u0648\u0646\u0644";
+  $("#tunnelDialogHelp").textContent = edit ? "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0627\u06CC\u0646 \u062A\u0648\u0646\u0644 \u0631\u0648\u06CC \u0647\u0631 \u062F\u0648 \u0633\u0631\u0648\u0631 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F." : "\u0646\u0648\u0639\u060C \u062C\u0647\u062A \u0627\u062A\u0635\u0627\u0644 \u0648 \u0645\u0634\u062E\u0635\u0627\u062A \u062F\u0648 \u0633\u0631 \u062A\u0648\u0646\u0644 \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F.";
+  $("#submitTunnel").textContent = edit ? "\u0630\u062E\u06CC\u0631\u0647 \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A" : "\u0633\u0627\u062E\u062A \u0648 \u0627\u062C\u0631\u0627";
+  $("#tunnelForm [name=id]").readOnly = edit;
+  $("#nativeFields [name=interface]").readOnly = edit;
+  $("#transport").disabled = edit;
+  $("#backhaulCarrier").disabled = edit;
+  $("#backhaulEncap").disabled = edit;
+  $("#serverASelect").disabled = edit;
+  $("#serverBSelect").disabled = edit;
+}
+function openTunnel() {
+  editingTunnel = null;
+  hideTunnelProgress();
+  $("#submitTunnel").disabled = false;
+  $("#submitTunnel").textContent = "\u0633\u0627\u062E\u062A \u0648 \u0627\u062C\u0631\u0627";
+  $("#tunnelForm").reset();
+  setTunnelDialogMode(false);
+  $("#tunnelError").className = "error";
+  $("#tunnelError").textContent = "";
+  $("#tunnelDialog").hidden = false;
+  updateTunnelOuterDefaults();
+  updatePanelHostVisibility();
+  $("#direction").dispatchEvent(new Event("change"));
+  $("#transport").dispatchEvent(new Event("change"));
+  updateBackhaulFields();
+}
+function closeTunnelDialog() {
+  editingTunnel = null;
+  hideTunnelProgress();
+  $("#submitTunnel").disabled = false;
+  $("#tunnelError").className = "error";
+  setTunnelDialogMode(false);
+  $("#tunnelDialog").hidden = true;
+}
+async function openTunnelEdit(id, source, target) {
+  if (!["admin", "operator"].includes(state.role)) return;
+  const pair = [.../* @__PURE__ */ new Set([source, target])].filter(Boolean);
+  if (pair.length !== 2 || pair.some((s) => s !== "local" && !state.servers.some((x) => x.id === s))) {
+    alert("\u0648\u06CC\u0631\u0627\u06CC\u0634 \u0627\u06CC\u0646 \u0644\u06CC\u0646\u06A9 \u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u062B\u0628\u062A \u0647\u0631 \u062F\u0648 \u0633\u0631\u0648\u0631 \u062F\u0631 \u067E\u0646\u0644 \u0627\u0633\u062A.");
+    return;
+  }
+  try {
+    const configs = await Promise.all(pair.map((server) => api(tunnelConfigUrl(server, id))));
+    const primary = configs[0], transport = primary.transport;
+    const form = $("#tunnelForm");
+    form.reset();
+    editingTunnel = { id, transport, endpoints: pair, configs };
+    $("#submitTunnel").disabled = false;
+    $("#tunnelError").className = "error";
+    setTunnelDialogMode(true);
+    $("#tunnelError").textContent = "";
+    $("#tunnelDialog").hidden = false;
+    $("#serverASelect").value = pair[0];
+    $("#serverBSelect").value = pair[1];
+    $("#tunnelForm [name=id]").value = id;
+    $("#transport").value = transport;
+    $("#direction").value = primary.mode === "client" ? "direct" : "reverse";
+    $("#nativeFields [name=encap]").value = primary.encap || "udp";
+    $("#direction").dispatchEvent(new Event("change"));
+    $("#transport").dispatchEvent(new Event("change"));
+    $("#nativeFields [name=encap]").dispatchEvent(new Event("change"));
+    updateTunnelOuterDefaults();
+    for (const [name, value] of Object.entries(primary)) {
+      const fields = transport === "backhaul" ? $("#backhaulFields") : $("#nativeFields");
+      const field = Array.from(fields.querySelectorAll("[name]")).find((input) => input.name === name);
+      if (field && value !== null && value !== void 0 && ["id", "transport", "mode", "kind", "server_id"].indexOf(name) < 0) field.value = String(value);
+    }
+    $("#tunnelForm [name=id]").value = id;
+    $("#tunnelForm [name=transport]").value = transport;
+    $("#tunnelForm [name=direction]").value = primary.mode === "client" ? "direct" : "reverse";
+    if (transport === "backhaul" && primary.encapsulation === "ipx" && (primary.spoof_source || primary.expected_peer_source)) {
+      $("#backhaulSpoofEnabled").checked = true;
+      $("#tunnelForm [name=spoof_source_a]").value = primary.spoof_source || "";
+      $("#tunnelForm [name=spoof_source_b]").value = primary.expected_peer_source || "";
+      updateBackhaulFields();
+    }
+    if (transport === "wireguard") {
+      $("#nativeFields [name=peer_interface]").value = configs[1]?.interface || "wg1";
+      $("#nativeFields [name=wg_port]").value = primary.listen_port || 51820;
+      $("#nativeFields [name=mtu]").value = primary.mtu || 1400;
+      $("#nativeFields [name=keepalive]").value = primary.keepalive ?? 25;
+    }
+    if (transport === "openconnect") {
+      $("#nativeFields [name=peer_interface]").value = configs[1]?.interface || "oc1";
+      $("#nativeFields [name=openconnect_port]").value = primary.port || 443;
+      $("#nativeFields [name=mtu]").value = primary.mtu || 1350;
+    }
+    if (transport === "openvpn") {
+      $("#nativeFields [name=peer_interface]").value = configs[1]?.interface || "ovpn1";
+      $("#nativeFields [name=openvpn_port]").value = primary.port || 1194;
+      $("#nativeFields [name=mtu]").value = primary.mtu || 1400;
+    }
+    if (transport === "backhaul") {
+      const responder = configs.find((c) => c.mode === "server") || primary;
+      $("#backhaulCarrier").value = primary.tun_carrier && primary.tun_carrier !== "tcp" ? primary.tun_carrier : primary.carrier || "tun";
+      $("#backhaulEncap").value = primary.encapsulation || "tcp";
+      updateBackhaulFields();
+      $("#backhaulFields [name=endpoint]").value = responder.listen || "0.0.0.0:18443";
+      $("#backhaulFields [name=ports]").value = responder.ports || "";
+      $("#backhaulFields [name=pool]").value = primary.pool || 8;
+      for (const cfg of configs) {
+        if (cfg.mode === "server") {
+          for (const key of ["cert", "key"]) if (cfg[key]) form.elements[key].value = cfg[key];
+        } else {
+          for (const key of ["ca", "sni", "edge"]) if (cfg[key]) form.elements[key].value = cfg[key];
+        }
+      }
+    }
+  } catch (error) {
+    editingTunnel = null;
+    setTunnelDialogMode(false);
+    alert("\u062E\u0648\u0627\u0646\u062F\u0646 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u062A\u0648\u0646\u0644 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F: " + errorMessage(error));
+  }
+}
+$("#newTunnel").onclick = openTunnel;
+$("#closeTunnel").onclick = closeTunnelDialog;
+$("#tunnelDialog").onclick = (e) => {
+  if (e.target === e.currentTarget) closeTunnelDialog();
+};
+function tunnelEndpointHost(id) {
+  if (id === "local") return $("#panelHost").value.trim();
+  return state.servers.find((x) => x.id === id)?.host || "";
+}
+function speedtestNotice(result) {
+  return result?.state === "unsupported" ? "" : result?.state === "complete" ? ` \xB7 \u0633\u0631\u0639\u062A \u062A\u0642\u0631\u06CC\u0628\u06CC A\u2192B ${Number(result.a_to_b_mbps).toFixed(2)} \u0648 B\u2192A ${Number(result.b_to_a_mbps).toFixed(2)} Mbps` : result?.error ? ` \xB7 \u062A\u0633\u062A \u0633\u0631\u0639\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F: ${result.error}` : "";
+}
+function updatePanelHostVisibility() {
+  const required = $("#serverASelect").value === "local" || $("#serverBSelect").value === "local", field = $("#panelHostField"), input = $("#panelHost");
+  if (field) field.hidden = !required;
+  if (input) input.required = required;
+}
+function updateTunnelOuterDefaults() {
+  const a = tunnelEndpointHost($("#serverASelect").value), b = tunnelEndpointHost($("#serverBSelect").value);
+  if (a) $("#nativeFields [name=outer_local]").value = a;
+  if (b) $("#nativeFields [name=outer_peer]").value = b;
+}
+$("#serverASelect").onchange = () => {
+  updateTunnelOuterDefaults();
+  updatePanelHostVisibility();
+};
+$("#serverBSelect").onchange = () => {
+  updateTunnelOuterDefaults();
+  updatePanelHostVisibility();
+};
+$("#panelHost").oninput = () => {
+  if ($("#serverASelect").value === "local" || $("#serverBSelect").value === "local") updateTunnelOuterDefaults();
+};
+$("#direction").onchange = (e) => {
+  const client = e.target.value === "direct";
+  $('#backhaulFields [name="endpoint"]').value = "0.0.0.0:18443";
+  $('#backhaulFields [name="endpoint"]').previousElementSibling.textContent = "\u0622\u062F\u0631\u0633 \u0634\u0646\u0648\u062F \u0633\u0645\u062A \u067E\u0627\u0633\u062E\u200C\u062F\u0647\u0646\u062F\u0647";
+  $("#nativeFields [name=role]").value = client ? "client" : "server";
+};
+function updateBackhaulFields() {
+  const carrier = $("#backhaulCarrier").value, tun = true, ipx = carrier === "tun" && $("#backhaulEncap")?.value === "ipx", tls = ["wss", "wssmux", "anytls"].includes(carrier), ws = ["ws", "wss", "wsmux", "wssmux", "xwsmux"].includes(carrier), spoof = $("#backhaulSpoofEnabled")?.checked === true;
+  $$(".bh-encap").forEach((x) => x.hidden = carrier !== "tun");
+  $$(".bh-tun").forEach((x) => x.hidden = !tun || ipx);
+  $$(".bh-ipx").forEach((x) => x.hidden = !ipx);
+  $$(".bh-spoof-value,.bh-spoof-note").forEach((x) => x.hidden = !ipx || !spoof);
+  $$(".bh-tun-name,.bh-mtu").forEach((x) => x.hidden = !tun);
+  $$(".bh-listen").forEach((x) => x.hidden = ipx);
+  $$(".bh-carrier").forEach((x) => x.hidden = tun);
+  $$(".bh-tls").forEach((x) => x.hidden = !tls);
+  $$(".bh-ws").forEach((x) => x.hidden = !ws);
+  const auto = $("#auto_mtu");
+  if (auto) {
+    auto.disabled = !tun || ipx;
+    if (auto.disabled) auto.checked = false;
+    auto.closest(".field")?.classList.toggle("disabled", auto.disabled);
+  }
+  $("#backhaulHint").textContent = ipx ? "IPX \u0627\u0632 \u0628\u0633\u062A\u0647\u200C\u0647\u0627\u06CC \u062E\u0627\u0645 \u0631\u0648\u06CC \u0631\u0627\u0628\u0637 \u0634\u0628\u06A9\u0647 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u0645\u06CC\u200C\u06A9\u0646\u062F\u061B \u0627\u06CC\u0646 \u062D\u0627\u0644\u062A \u0628\u0627 \u0634\u0628\u06A9\u0647\u0654 \u0628\u06CC\u0631\u0648\u0646\u06CC IPv4 \u0648 \u062F\u0633\u062A\u0631\u0633\u06CC \u062E\u0627\u0645 \u0634\u0628\u06A9\u0647 \u06A9\u0627\u0631 \u0645\u06CC\u200C\u06A9\u0646\u062F \u0648 \u067E\u06CC\u0646\u06AF IP \u062A\u0648\u0646\u0644 \u0645\u0639\u0645\u0648\u0644\u06CC \u0627\u0631\u0627\u0626\u0647 \u0646\u0645\u06CC\u200C\u062F\u0647\u062F." : tun ? "IP \u062F\u0627\u062E\u0644\u06CC \u0648 \u0646\u0627\u0645 \u0631\u0627\u0628\u0637 \u067E\u0633 \u0627\u0632 \u0628\u0631\u0631\u0633\u06CC \u062F\u0648 \u0633\u0631\u0648\u0631 \u062E\u0648\u062F\u06A9\u0627\u0631 \u0627\u0646\u062A\u062E\u0627\u0628 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F." : "\u0628\u0631\u0627\u06CC carrier\u0647\u0627\u06CC \u0627\u0646\u062A\u0642\u0627\u0644\u060C \u0631\u0648\u06CC \u0633\u0645\u062A \u0634\u0646\u0648\u0646\u062F\u0647 \u067E\u0648\u0631\u062A\u200C\u0645\u067E \u0633\u0631\u0648\u06CC\u0633 \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646\u061B \u0627\u06CC\u0646 \u062D\u0627\u0644\u062A \u0631\u0627\u0628\u0637 TUN \u0648 IP \u062F\u0627\u062E\u0644\u06CC \u0627\u06CC\u062C\u0627\u062F \u0646\u0645\u06CC\u200C\u06A9\u0646\u062F.";
+}
+$("#backhaulCarrier").onchange = updateBackhaulFields;
+$("#backhaulEncap").onchange = updateBackhaulFields;
+$("#backhaulSpoofEnabled").onchange = updateBackhaulFields;
+$("#nativeFields [name=encap]").onchange = () => $("#transport").dispatchEvent(new Event("change"));
+$("#transport").addEventListener("change", (e) => {
+  if (e.target.value !== "backhaul") $("#auto_mtu").disabled = false;
+});
+$("#transport").onchange = (e) => {
+  const kind = e.target.value, native = kind !== "backhaul", wireguardAuto = kind === "wireguard";
+  $("#nativeFields [name=interface]").readOnly = Boolean(editingTunnel) || wireguardAuto;
+  const wgPeerInterface = $('#nativeFields .native-extra[data-for="wireguard"] input[name=peer_interface]');
+  if (wgPeerInterface) {
+    wgPeerInterface.readOnly = Boolean(editingTunnel) || wireguardAuto;
+    if (wireguardAuto) wgPeerInterface.placeholder = "\u0631\u0627\u0628\u0637 \u062A\u0635\u0627\u062F\u0641\u06CC \u067E\u0633 \u0627\u0632 \u0628\u0631\u0631\u0633\u06CC \u062F\u0648 \u0633\u0631\u0648\u0631 \u0633\u0627\u062E\u062A\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F";
+  }
+  $("#direction").parentElement.hidden = kind === "wireguard";
+  if (kind === "wireguard" && $("#nativeFields [name=interface]").value === "tun1") $("#nativeFields [name=interface]").value = "wg0";
+  if (kind === "openvpn" && $("#nativeFields [name=interface]").value === "tun1") $("#nativeFields [name=interface]").value = "ovpn0";
+  if (kind === "openconnect" && $("#nativeFields [name=interface]").value === "tun1") $("#nativeFields [name=interface]").value = "oc0";
+  if (kind !== "openconnect" && $("#nativeFields [name=interface]").value === "oc0") $("#nativeFields [name=interface]").value = "tun1";
+  if (kind !== "openvpn" && $("#nativeFields [name=interface]").value === "ovpn0") $("#nativeFields [name=interface]").value = "tun1";
+  if (kind !== "wireguard" && $("#nativeFields [name=interface]").value === "wg0") $("#nativeFields [name=interface]").value = "tun1";
+  $("#nativeFields").hidden = !native;
+  $("#backhaulFields").hidden = native;
+  const ident = $("#tunnelForm [name=id]");
+  ident.maxLength = native ? 41 : 48;
+  ident.pattern = native ? "[a-z0-9][a-z0-9_-]{0,40}" : "[a-z0-9][a-z0-9_-]{0,47}";
+  $$(".native-extra").forEach((el) => {
+    const show = (el.dataset.for || "").split(",").includes(kind);
+    el.hidden = !show;
+    el.querySelectorAll("input,select").forEach((x) => x.required = show && (["fou_port", "vni", "erspan_index", "wg_port", "openvpn_port", "openconnect_port", "encap"].includes(x.name) || kind === "esp" && ["spi", "peer_spi", "enc_key", "auth_key", "peer_enc_key", "peer_auth_key"].includes(x.name)) && !(kind === "l2tpv3" && $("#nativeFields [name=encap]").value === "ip" && ["udp_sport", "udp_dport"].includes(x.name)) && !(["geneve", "vxlan"].includes(kind) && ["vni", "port"].includes(x.name)));
+  });
+  const autoVxlan = ["geneve", "vxlan"].includes(kind);
+  for (const name of ["vni", "port"]) {
+    const input = $(`#nativeFields [name=${name}]`);
+    if (input) {
+      input.readOnly = autoVxlan;
+      input.placeholder = autoVxlan ? "\u0627\u0646\u062A\u062E\u0627\u0628 \u062E\u0648\u062F\u06A9\u0627\u0631 \u067E\u0633 \u0627\u0632 \u0628\u0631\u0631\u0633\u06CC \u062F\u0648 \u0633\u0631\u0648\u0631" : "";
+    }
+  }
+  const ipv6 = ["sit-fou", "sit-isatap"].includes(kind), openconnect = kind === "openconnect", autoPair = ["gre", "ipip", "gretap", "gre-fou", "ipip-fou", "l2tpv3", "ipsec-ikev2", "ipsec-esp-udp", "esp", "geneve", "vxlan"].includes(kind), innerLocal = $('#nativeFields [name="inner_local"]'), innerPeer = $('#nativeFields [name="inner_peer"]');
+  innerLocal.readOnly = autoPair;
+  innerPeer.readOnly = autoPair;
+  innerLocal.placeholder = autoPair ? "\u0628\u0639\u062F \u0627\u0632 \u0628\u0631\u0631\u0633\u06CC \u062F\u0648 \u0633\u0631\u0648\u0631\u060C \u067E\u0646\u0644 \u062E\u0648\u062F\u06A9\u0627\u0631 \u0645\u06CC\u200C\u0633\u0627\u0632\u062F" : ipv6 ? "2001:db8:1::1/64" : openconnect ? "10.250.0.2/30" : "10.250.0.1/30";
+  innerPeer.placeholder = autoPair ? "\u0628\u0639\u062F \u0627\u0632 \u0628\u0631\u0631\u0633\u06CC \u062F\u0648 \u0633\u0631\u0648\u0631\u060C \u067E\u0646\u0644 \u062E\u0648\u062F\u06A9\u0627\u0631 \u0645\u06CC\u200C\u0633\u0627\u0632\u062F" : ipv6 ? "2001:db8:1::2/64" : openconnect ? "10.250.0.1/30" : "10.250.0.2/30";
+  const dir = $("#direction").value;
+  $("#nativeFields [name=role]").value = dir === "direct" ? "client" : "server";
+  $("#formHint").textContent = ["ipsec-ikev2", "ipsec-esp-udp"].includes(kind) ? "\u067E\u0646\u0644 IP\u0647\u0627\u06CC \u062F\u0627\u062E\u0644\u06CC\u060C \u0634\u0646\u0627\u0633\u0647\u200C\u0647\u0627\u06CC IKE\u060C PSK \u0645\u0634\u062A\u0631\u06A9 \u0648 \u0646\u0642\u0634 \u062F\u0648 peer \u0631\u0627 \u062E\u0648\u062F\u06A9\u0627\u0631 \u0645\u06CC\u200C\u0633\u0627\u0632\u062F." : kind === "wireguard" ? "\u0631\u0627\u0628\u0637 \u0634\u0628\u06A9\u0647 \u0648 \u06A9\u0644\u06CC\u062F\u0647\u0627\u06CC WireGuard \u067E\u0633 \u0627\u0632 \u0628\u0631\u0631\u0633\u06CC \u0647\u0631 \u062F\u0648 \u0633\u0631\u0648\u0631 \u062E\u0648\u062F\u06A9\u0627\u0631 \u0627\u0646\u062A\u062E\u0627\u0628 \u0648 \u0633\u0627\u062E\u062A\u0647 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u067E\u0648\u0631\u062A UDP \u0628\u0627\u06CC\u062F \u062F\u0631 \u0641\u0627\u06CC\u0631\u0648\u0627\u0644 \u0645\u06CC\u0632\u0628\u0627\u0646 \u0648 \u0627\u0631\u0627\u0626\u0647\u200C\u062F\u0647\u0646\u062F\u0647 \u0628\u0627\u0632 \u0628\u0627\u0634\u062F." : kind === "openvpn" ? "\u06AF\u0648\u0627\u0647\u06CC\u200C\u0647\u0627\u06CC CA \u0648 \u062F\u0648 peer \u062E\u0648\u062F\u06A9\u0627\u0631 \u0633\u0627\u062E\u062A\u0647 \u0648 \u0627\u0645\u0646 \u0645\u0646\u062A\u0642\u0644 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F\u061B \u062C\u0647\u062A Direct/Reverse \u0646\u0642\u0634 client \u0648 server \u0631\u0627 \u062A\u0639\u06CC\u06CC\u0646 \u0645\u06CC\u200C\u06A9\u0646\u062F. \u067E\u0648\u0631\u062A UDP \u062F\u0631 \u0641\u0627\u06CC\u0631\u0648\u0627\u0644 \u0633\u0631\u0648\u0631 \u0634\u0646\u0648\u0646\u062F\u0647 \u0628\u0627\u06CC\u062F \u0628\u0627\u0632 \u0628\u0627\u0634\u062F." : kind === "sit-fou" ? "\u0628\u0631\u0627\u06CC \u0647\u0631 \u0633\u0645\u062A \u06CC\u06A9 IPv6 \u062F\u0627\u062E\u0644\u06CC \u0648\u0627\u0631\u062F \u06A9\u0646\u061B \u062F\u0648 \u0622\u062F\u0631\u0633 \u0628\u0627\u06CC\u062F \u0645\u062A\u0641\u0627\u0648\u062A \u0648 \u062F\u0631 \u06CC\u06A9 \u067E\u06CC\u0634\u0648\u0646\u062F \u0628\u0627\u0634\u0646\u062F\u060C \u0645\u062B\u0644 2001:db8:1::1/64 \u0648 2001:db8:1::2/64." : kind === "openconnect" ? "ocserv/OpenConnect \u0628\u0627 \u06AF\u0648\u0627\u0647\u06CC \u062F\u0648\u0637\u0631\u0641\u0647 \u0648 pool \u062B\u0627\u0628\u062A /30 \u0633\u0627\u062E\u062A\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u06CC\u06A9 IP \u0628\u0631\u0627\u06CC \u0633\u0645\u062A server \u0648 \u062A\u0646\u0647\u0627 IP \u0642\u0627\u0628\u0644 \u062A\u062E\u0635\u06CC\u0635 \u0628\u0631\u0627\u06CC client \u0627\u0633\u062A. \u067E\u0648\u0631\u062A TCP \u0648 UDP \u0628\u0627\u06CC\u062F \u062F\u0631 \u0641\u0627\u06CC\u0631\u0648\u0627\u0644 \u0633\u0645\u062A \u0633\u0631\u0648\u0631 \u0628\u0627\u0632 \u0628\u0627\u0634\u062F." : ["geneve", "vxlan"].includes(kind) ? "\u0631\u0627\u0628\u0637\u060C IP\u0647\u0627\u06CC \u062F\u0627\u062E\u0644\u06CC\u060C VNI \u0648 \u067E\u0648\u0631\u062A UDP \u067E\u0633 \u0627\u0632 \u0628\u0631\u0631\u0633\u06CC \u062A\u062F\u0627\u062E\u0644 \u0634\u0628\u06A9\u0647\u200C\u0647\u0627 \u0648 \u067E\u0648\u0631\u062A\u200C\u0647\u0627\u06CC \u0647\u0631 \u062F\u0648 \u0633\u0631\u0648\u0631 \u062E\u0648\u062F\u06A9\u0627\u0631 \u0627\u0646\u062A\u062E\u0627\u0628 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F\u061B UDP port \u0631\u0627 \u062F\u0631 \u0641\u0627\u06CC\u0631\u0648\u0627\u0644 \u062F\u0648 \u0633\u0631\u0648\u0631 \u0648 \u0627\u0631\u0627\u0626\u0647\u200C\u062F\u0647\u0646\u062F\u0647 \u0628\u0627\u0632 \u06A9\u0646." : autoPair ? "\u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC \u0631\u0627\u0628\u0637 \u062A\u0635\u0627\u062F\u0641\u06CC \u0648 IP \u062F\u0627\u062E\u0644\u06CC \u062E\u0635\u0648\u0635\u06CC \u0631\u0627 \u0628\u0627 \u0628\u0631\u0631\u0633\u06CC \u0622\u062F\u0631\u0633\u200C\u0647\u0627 \u0648 \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u0647\u0631 \u062F\u0648 \u0633\u0631\u0648\u0631 \u0627\u0646\u062A\u062E\u0627\u0628 \u0645\u06CC\u200C\u06A9\u0646\u062F\u061B \u0645\u0642\u062F\u0627\u0631 \u0646\u0647\u0627\u06CC\u06CC \u067E\u0633 \u0627\u0632 \u0633\u0627\u062E\u062A \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F." : kind === "erspan" ? "ERSPAN \u06CC\u06A9\u200C\u0637\u0631\u0641\u0647 \u0627\u0633\u062A: \u0631\u0627\u0628\u0637 \u0645\u0628\u062F\u0623 \u0631\u0627 \u062F\u0631 \u0641\u0631\u0633\u062A\u0646\u062F\u0647 \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F \u0648 \u062F\u0631 \u06AF\u06CC\u0631\u0646\u062F\u0647 \u062E\u0627\u0644\u06CC \u0628\u06AF\u0630\u0627\u0631\u06CC\u062F." : kind === "l2tpv3" ? "\u0634\u0646\u0627\u0633\u0647\u200C\u0647\u0627\u06CC peer \u0648 \u067E\u0648\u0631\u062A\u200C\u0647\u0627\u06CC UDP \u0633\u0645\u062A \u0645\u0642\u0627\u0628\u0644 \u0631\u0627 \u062C\u0627\u0628\u0647\u200C\u062C\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F." : kind.endsWith("-fou") ? "\u067E\u0648\u0631\u062A FoU \u062F\u0631 \u0647\u0631 \u062F\u0648 \u0637\u0631\u0641 \u0628\u0627\u06CC\u062F \u06CC\u06A9\u0633\u0627\u0646 \u0628\u0627\u0634\u062F." : "\u0628\u0631\u0627\u06CC \u0633\u0627\u062E\u062A \u0647\u0631 \u062F\u0648 \u0633\u0631\u060C local \u0648 peer \u0631\u0627 \u062F\u0631 \u0633\u0645\u062A \u0645\u0642\u0627\u0628\u0644 \u0645\u0639\u06A9\u0648\u0633 \u06A9\u0646\u06CC\u062F.";
+};
+async function listEndpointTunnels(server) {
+  if (server === "local") {
+    const result2 = await api("/api/v1/tunnels");
+    return result2.items || [];
+  }
+  const result = await api(`/api/v1/servers/${encodeURIComponent(server)}/tunnels`);
+  return result.items?.items || [];
+}
+$("#tunnelForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.currentTarget), editing = Boolean(editingTunnel), transport = String(editing ? editingTunnel?.transport : f.get("transport") || "native"), native = transport !== "backhaul", direction = String(f.get("direction") || "direct"), serverA = String(editing ? editingTunnel?.endpoints[0] : f.get("server_a") || ""), serverB = String(editing ? editingTunnel?.endpoints[1] : f.get("server_b") || ""), id = String(editing ? editingTunnel?.id : f.get("id") || ""), submit = $("#submitTunnel");
+  if (transport === "sit-fou" && (!String(f.get("inner_local") || "").trim() || !String(f.get("inner_peer") || "").trim())) {
+    $("#tunnelError").textContent = "\u0628\u0631\u0627\u06CC SIT FoU\u060C \u0622\u062F\u0631\u0633 IPv6 \u062F\u0627\u062E\u0644\u06CC \u0627\u06CC\u0646 \u0633\u0645\u062A \u0648 peer \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646\u061B \u0647\u0631 \u062F\u0648 \u0628\u0627\u06CC\u062F \u062F\u0631 \u06CC\u06A9 \u067E\u06CC\u0634\u0648\u0646\u062F \u0628\u0627\u0634\u0646\u062F.";
+    return;
+  }
+  if (serverA === serverB) {
+    $("#tunnelError").textContent = "\u0628\u0631\u0627\u06CC \u062A\u0648\u0646\u0644 \u062F\u0648\u0637\u0631\u0641\u0647\u060C \u062F\u0648 \u0633\u0631\u0648\u0631 \u0645\u062A\u0641\u0627\u0648\u062A \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646.";
+    return;
+  }
+  const hostA = tunnelEndpointHost(serverA), hostB = tunnelEndpointHost(serverB);
+  if (!hostA || !hostB) {
+    $("#tunnelError").textContent = "IP \u06CC\u0627 \u0646\u0627\u0645 \u0645\u06CC\u0632\u0628\u0627\u0646 \u0647\u0631 \u062F\u0648 \u0633\u0631\u0648\u0631 \u0644\u0627\u0632\u0645 \u0627\u0633\u062A.";
+    return;
+  }
+  let autoMtu = null;
+  const mtuApplicable = native || (f.get("carrier") !== "tun" || f.get("encapsulation") !== "ipx"), autoMtuEnabled = !editing && mtuApplicable && f.get("auto_mtu") === "on";
+  if (autoMtuEnabled) {
+    const status = $("#mtuStatus");
+    submit.disabled = true;
+    showTunnelProgress("\u062F\u0631 \u062D\u0627\u0644 \u0633\u0646\u062C\u0634 MTU \u0645\u0633\u06CC\u0631 \u0627\u0632 \u0647\u0631 \u062F\u0648 \u0633\u0631\u0648\u0631\u2026");
+    $("#tunnelError").textContent = "";
+    try {
+      const measured = await api("/api/v1/tunnels/mtu-probe", { method: "POST", body: JSON.stringify({ server_a: serverA, server_b: serverB, host_a: hostA, host_b: hostB, transport }) });
+      autoMtu = Math.min(1400, Number(measured.mtu));
+      status.textContent = `MTU \u067E\u06CC\u0634\u0646\u0647\u0627\u062F\u06CC ${autoMtu} \xB7 \u0645\u0633\u06CC\u0631\u0647\u0627 ${measured.path_mtu_a}/${measured.path_mtu_b} \xB7 \u0633\u0631\u0628\u0627\u0631 ${measured.overhead} \xB7 ${measured.method_a}/${measured.method_b}`;
+      $("#tunnelError").textContent = `MTU \u0645\u0633\u06CC\u0631 \u0627\u0646\u062F\u0627\u0632\u0647\u200C\u06AF\u06CC\u0631\u06CC \u0634\u062F: ${autoMtu}`;
+      hideTunnelProgress();
+    } catch (error) {
+      hideTunnelProgress();
+      $("#tunnelError").textContent = "\u062A\u0634\u062E\u06CC\u0635 MTU \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F: " + errorMessage(error) + " \xB7 \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC \u0645\u062D\u0627\u0633\u0628\u0647 \u062E\u0648\u062F\u06A9\u0627\u0631 \u0631\u0627 \u062E\u0627\u0645\u0648\u0634 \u0648 \u0645\u0642\u062F\u0627\u0631 \u0631\u0627 \u062F\u0633\u062A\u06CC \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC.";
+      submit.disabled = false;
+      return;
+    }
+  }
+  if (transport === "openconnect") {
+    const request = { action: editing ? "update" : "create", id, server_a: serverA, server_b: serverB, host_a: hostA, host_b: hostB, inner_local: f.get("inner_local"), inner_peer: f.get("inner_peer"), interface: f.get("interface") || "oc0", peer_interface: f.get("peer_interface") || "oc1", port: Number(f.get("openconnect_port")) || 443, mtu: autoMtu || Number(f.get("mtu")) || 1350, direction };
+    $("#tunnelError").textContent = "";
+    submit.disabled = true;
+    showTunnelProgress(editing ? "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC OpenConnect \u0631\u0648\u06CC \u062F\u0648 \u0633\u0631\u0648\u0631\u2026" : "\u062F\u0631 \u062D\u0627\u0644 \u0633\u0627\u062E\u062A OpenConnect \u0631\u0648\u06CC \u062F\u0648 \u0633\u0631\u0648\u0631\u2026");
+    try {
+      const result = await api("/api/v1/tunnels/openconnect-pair", { method: "POST", body: JSON.stringify(request) });
+      hideTunnelProgress();
+      $("#tunnelError").className = "notice";
+      $("#tunnelError").textContent = editing ? "OpenConnect \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0634\u062F." : `OpenConnect \u0633\u0627\u062E\u062A\u0647 \u0634\u062F \xB7 pool ${result.pool} \xB7 \u067E\u0648\u0631\u062A TCP/UDP ${result.tcp_udp_port} \u0631\u0627 \u062F\u0631 \u0641\u0627\u06CC\u0631\u0648\u0627\u0644 \u0633\u0645\u062A \u0633\u0631\u0648\u0631 \u0628\u0627\u0632 \u06A9\u0646. \u067E\u0646\u062C\u0631\u0647 \u0631\u0627 \u062E\u0648\u062F\u062A \u0628\u0628\u0646\u062F.`;
+      await refreshAll();
+      submit.disabled = true;
+      submit.textContent = "\u0627\u0646\u062C\u0627\u0645 \u0634\u062F";
+    } catch (error) {
+      hideTunnelProgress();
+      $("#tunnelError").textContent = errorMessage(error);
+      submit.disabled = false;
+    }
+    return;
+  }
+  if (transport === "openvpn") {
+    const request = { action: editing ? "update" : "create", id, server_a: serverA, server_b: serverB, host_a: hostA, host_b: hostB, inner_local: f.get("inner_local"), inner_peer: f.get("inner_peer"), interface: f.get("interface") || "ovpn0", peer_interface: f.get("peer_interface") || "ovpn1", port: Number(f.get("openvpn_port")) || 1194, mtu: autoMtu || Number(f.get("mtu")) || 1400, direction };
+    $("#tunnelError").textContent = "";
+    submit.disabled = true;
+    showTunnelProgress(editing ? "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC OpenVPN \u0631\u0648\u06CC \u062F\u0648 \u0633\u0631\u0648\u0631\u2026" : "\u062F\u0631 \u062D\u0627\u0644 \u0633\u0627\u062E\u062A \u06AF\u0648\u0627\u0647\u06CC \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC OpenVPN\u2026");
+    try {
+      const result = await api("/api/v1/tunnels/openvpn-pair", { method: "POST", body: JSON.stringify(request) });
+      showTunnelProgress("\u062A\u0648\u0646\u0644 \u0622\u0645\u0627\u062F\u0647 \u0634\u062F\u061B \u062F\u0631 \u062D\u0627\u0644 \u0633\u0646\u062C\u0634 \u0633\u0631\u0639\u062A \u062F\u0648\u0637\u0631\u0641\u0647\u2026");
+      const speed2 = await runTunnelSpeedtest(id, serverA, serverB);
+      hideTunnelProgress();
+      $("#tunnelError").className = "notice";
+      $("#tunnelError").textContent = (editing ? "OpenVPN \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0634\u062F." : `OpenVPN \u0633\u0627\u062E\u062A\u0647 \u0634\u062F \xB7 \u067E\u0648\u0631\u062A UDP ${result.udp_port} \u0631\u0627 \u062F\u0631 \u0641\u0627\u06CC\u0631\u0648\u0627\u0644 \u0633\u0631\u0648\u0631 \u0634\u0646\u0648\u0646\u062F\u0647 \u0648 \u0627\u0631\u0627\u0626\u0647\u200C\u062F\u0647\u0646\u062F\u0647 \u0628\u0627\u0632 \u06A9\u0646. \u067E\u0646\u062C\u0631\u0647 \u0631\u0627 \u062E\u0648\u062F\u062A \u0628\u0628\u0646\u062F.`) + speedtestNotice(speed2);
+      await refreshAll();
+      submit.disabled = true;
+      submit.textContent = "\u0627\u0646\u062C\u0627\u0645 \u0634\u062F";
+    } catch (error) {
+      hideTunnelProgress();
+      $("#tunnelError").textContent = errorMessage(error);
+      submit.disabled = false;
+    }
+    return;
+  }
+  if (transport === "wireguard") {
+    const request = { action: editing ? "update" : "create", id, server_a: serverA, server_b: serverB, host_a: hostA, host_b: hostB, inner_local: f.get("inner_local"), inner_peer: f.get("inner_peer"), interface: f.get("interface") || "wg0", peer_interface: f.get("peer_interface") || "wg1", port: Number(f.get("wg_port")) || 51820, keepalive: Number(f.get("keepalive")) || 0, mtu: autoMtu || Number(f.get("mtu")) || 1400, direction };
+    $("#tunnelError").textContent = "";
+    submit.disabled = true;
+    showTunnelProgress(editing ? "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC WireGuard \u0631\u0648\u06CC \u062F\u0648 \u0633\u0631\u0648\u0631\u2026" : "\u062F\u0631 \u062D\u0627\u0644 \u0633\u0627\u062E\u062A \u06A9\u0644\u06CC\u062F\u0647\u0627 \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC WireGuard\u2026");
+    try {
+      const result = await api("/api/v1/tunnels/wireguard-pair", { method: "POST", body: JSON.stringify(request) });
+      showTunnelProgress("\u062A\u0648\u0646\u0644 \u0622\u0645\u0627\u062F\u0647 \u0634\u062F\u061B \u062F\u0631 \u062D\u0627\u0644 \u0633\u0646\u062C\u0634 \u0633\u0631\u0639\u062A \u062F\u0648\u0637\u0631\u0641\u0647\u2026");
+      const speed2 = await runTunnelSpeedtest(id, serverA, serverB);
+      hideTunnelProgress();
+      $("#tunnelError").className = "notice";
+      $("#tunnelError").textContent = (editing ? "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0647\u0631 \u062F\u0648 \u0647\u0645\u062A\u0627\u06CC WireGuard \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0634\u062F." : `WireGuard \u0633\u0627\u062E\u062A\u0647 \u0634\u062F \xB7 \u067E\u0648\u0631\u062A UDP ${result.udp_port} \u0631\u0627 \u062F\u0631 \u0641\u0627\u06CC\u0631\u0648\u0627\u0644 \u0647\u0631 \u062F\u0648 \u0633\u0631\u0648\u0631 \u0648 \u0641\u0627\u06CC\u0631\u0648\u0627\u0644 \u0627\u0631\u0627\u0626\u0647\u200C\u062F\u0647\u0646\u062F\u0647 \u0628\u0627\u0632 \u06A9\u0646. \u067E\u0646\u062C\u0631\u0647 \u0631\u0627 \u062E\u0648\u062F\u062A \u0628\u0628\u0646\u062F.`) + speedtestNotice(speed2);
+      await refreshAll();
+      submit.disabled = true;
+      submit.textContent = "\u0627\u0646\u062C\u0627\u0645 \u0634\u062F";
+    } catch (error) {
+      hideTunnelProgress();
+      $("#tunnelError").textContent = errorMessage(error);
+      submit.disabled = false;
+    }
+    return;
+  }
+  const a = { id, transport, mode: direction === "direct" ? "client" : "server" };
+  let b, sharedSecret = null;
+  if (native) {
+    for (const k of ["outer_local", "outer_peer", "inner_local", "inner_peer", "key", "vni", "port", "erspan_index", "erspan_key", "mirror_interface", "fou_port", "tunnel_id", "peer_tunnel_id", "session_id", "peer_session_id", "encap", "udp_sport", "udp_dport", "role", "local_id", "remote_id", "psk", "spi", "peer_spi", "enc_key", "auth_key", "peer_enc_key", "peer_auth_key", "mtu"]) if (f.get(k) !== null && f.get(k) !== "") a[k] = ["mtu", "key", "vni", "port", "erspan_index", "erspan_key", "fou_port", "tunnel_id", "peer_tunnel_id", "session_id", "peer_session_id", "udp_sport", "udp_dport", "spi", "peer_spi"].includes(k) ? Number(f.get(k)) : f.get(k);
+    a.interface = String($('#nativeFields [name="interface"]').value || "tun1").trim();
+    if (autoMtu) a.mtu = autoMtu;
+    a.outer_local = f.get("outer_local") || hostA;
+    a.outer_peer = f.get("outer_peer") || hostB;
+    if (["gre", "gretap", "gre-fou"].includes(transport) && !a.key) a.key = window.crypto?.getRandomValues ? window.crypto.getRandomValues(new Uint32Array(1))[0] || 1 : Math.floor(Math.random() * 4294967295) + 1;
+    b = makePeerConfig(a, transport, direction);
+  } else {
+    const selectedCarrier = String(f.get("carrier") || "tun"), carrier = "tun", encapsulation = selectedCarrier === "tun" ? String(f.get("encapsulation") || "tcp") : "tcp", secretKind = carrier === "tun" && encapsulation === "ipx" ? "psk" : "token";
+    a.carrier = carrier;
+    a.encapsulation = encapsulation;
+    if (encapsulation !== "ipx") a.tun_carrier = selectedCarrier === "tun" ? "tcp" : selectedCarrier;
+    for (const k of ["tun_local", "tun_remote", "tun_name", "health_port", "local_ip", "peer_ip", "interface", "ipx_profile", "ports", "pool", "cert", "key", "ca", "sni", "edge", "source_bind"]) {
+      const value = f.get(k);
+      if (value !== null && value !== "") a[k] = k === "source_bind" ? String(value).split(",").map((x) => x.trim()).filter(Boolean) : ["health_port", "pool"].includes(k) ? Number(value) : String(value).trim();
+    }
+    if (encapsulation === "ipx" && f.get("spoof_enabled") === "on") {
+      const spoofA = String(f.get("spoof_source_a") || "").trim(), spoofB = String(f.get("spoof_source_b") || "").trim();
+      if (!spoofA && !spoofB) {
+        $("#tunnelError").textContent = "\u0628\u0631\u0627\u06CC \u0641\u0639\u0627\u0644\u200C\u06A9\u0631\u062F\u0646 \u062A\u063A\u06CC\u06CC\u0631 IP \u0645\u0628\u062F\u0623\u060C IP \u0633\u0627\u062E\u062A\u06AF\u06CC \u0633\u0631\u0648\u0631 A \u06CC\u0627 B \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646.";
+        return;
+      }
+      if (spoofA) a.spoof_source = spoofA;
+      if (spoofB) a.expected_peer_source = spoofB;
+    }
+    a.tun_mtu = Number(f.get("tun_mtu")) || (secretKind === "psk" ? 1320 : 1400);
+    a.accept_udp = selectedCarrier === "tcp" && f.get("accept_udp") === "on";
+    a.proxy_protocol = !["tun", "ws"].includes(selectedCarrier) && f.get("proxy_protocol") === "on";
+    if (editing) {
+      a.secret_managed = editingTunnel?.configs[0].secret_managed === true;
+      a.secret_file = editingTunnel?.configs[0].secret_file || `/etc/backhaul/secrets/${id}.${secretKind}`;
+    } else if (f.get("secret_file")) {
+      a.secret_file = String(f.get("secret_file")).trim();
+      a.secret_managed = false;
+    } else {
+      const bytes = new Uint8Array(32);
+      window.crypto.getRandomValues(bytes);
+      a.secret_file = `/etc/backhaul/secrets/${id}.${secretKind}`;
+      a.secret_managed = true;
+      sharedSecret = secretKind === "psk" ? btoa(String.fromCharCode(...bytes)) : [...bytes].map((x) => x.toString(16).padStart(2, "0")).join("");
+    }
+    const listen = String(f.get("endpoint") || "0.0.0.0:18443"), port = listen.slice(listen.lastIndexOf(":") + 1);
+    if (selectedCarrier !== "tun" && (!/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535)) {
+      if (direction === "reverse") {
+        $("#tunnelError").textContent = "\u067E\u0648\u0631\u062A \u0634\u0646\u0648\u062F \u0628\u0627\u06CC\u062F \u0628\u06CC\u0646 1 \u062A\u0627 65535 \u0628\u0627\u0634\u062F.";
+        return;
+      }
+    }
+    if (carrier === "tun" && encapsulation === "ipx" && (!validIPv4(a.local_ip) || !validIPv4(a.peer_ip))) {
+      $("#tunnelError").textContent = "IP \u0628\u06CC\u0631\u0648\u0646\u06CC \u0647\u0631 \u062F\u0648 \u0633\u0631\u0648\u0631 \u0631\u0627 \u0628\u0647\u200C\u0635\u0648\u0631\u062A IPv4 \u062E\u0627\u0644\u06CC \u0648\u0627\u0631\u062F \u06A9\u0646\u061B /CIDR \u0645\u062B\u0644 /24 \u0645\u062C\u0627\u0632 \u0646\u06CC\u0633\u062A.";
+      return;
+    }
+    const modeA = direction === "direct" ? "client" : "server", modeB = modeA === "client" ? "server" : "client";
+    a.mode = modeA;
+    b = makePeerConfig(a, transport, direction);
+    b.mode = modeB;
+    for (const cfg of [a, b]) {
+      if (cfg.mode === "server") {
+        delete cfg.ca;
+        delete cfg.sni;
+        delete cfg.edge;
+      } else {
+        delete cfg.cert;
+        delete cfg.key;
+        delete cfg.accept_udp;
+        delete cfg.proxy_protocol;
+        delete cfg.ports;
+      }
+    }
+    if (carrier === "tun" && encapsulation === "tcp") {
+      const baseHealth = Number(f.get("health_port")) || 19080;
+      a.health_port = editing && editingTunnel?.configs[0].health_port ? Number(editingTunnel.configs[0].health_port) : nextHealthPort(state.tunnels, serverA, baseHealth);
+      b.health_port = editing && editingTunnel?.configs[1].health_port ? Number(editingTunnel.configs[1].health_port) : nextHealthPort(state.tunnels, serverB, baseHealth);
+    }
+    if (selectedCarrier !== "tun") {
+      delete a.tun_local;
+      delete a.tun_remote;
+      delete b.tun_local;
+      delete b.tun_remote;
+      delete a.tun_name;
+      delete b.tun_name;
+      delete a.tun_mtu;
+      delete b.tun_mtu;
+      delete a.health_port;
+      delete b.health_port;
+      a.ports = modeA === "server" ? String(f.get("ports") || "") : "";
+      b.ports = modeB === "server" ? String(f.get("ports") || "") : "";
+    }
+    const peer = direction === "direct" ? hostB : hostA, formattedPeer = peer.includes(":") && !peer.startsWith("[") ? "[" + peer + "]" : peer;
+    a[modeA === "server" ? "listen" : "peer"] = modeA === "server" ? listen : `${formattedPeer}:${port}`;
+    b[modeB === "server" ? "listen" : "peer"] = modeB === "server" ? listen : `${formattedPeer}:${port}`;
+  }
+  if (native) {
+    const request = { action: editing ? "update" : "create", id, transport, server_a: serverA, server_b: serverB, config_a: a, config_b: b };
+    $("#tunnelError").textContent = "";
+    submit.disabled = true;
+    showTunnelProgress(editing ? "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC \u062F\u0648 \u0633\u0631\u0648\u0631 \u0648 \u062A\u062E\u0635\u06CC\u0635 \u0631\u0627\u0628\u0637 \u0648 IP \u0622\u0632\u0627\u062F \u0628\u0631\u0627\u06CC \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC\u2026" : "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC \u062F\u0648 \u0633\u0631\u0648\u0631 \u0648 \u062A\u062E\u0635\u06CC\u0635 \u0631\u0627\u0628\u0637 \u0648 IP \u0622\u0632\u0627\u062F\u2026");
+    try {
+      const result = await api("/api/v1/tunnels/native-pair", { method: "POST", body: JSON.stringify(request) });
+      showTunnelProgress("\u062A\u0648\u0646\u0644 \u0622\u0645\u0627\u062F\u0647 \u0634\u062F\u061B \u062F\u0631 \u062D\u0627\u0644 \u0633\u0646\u062C\u0634 \u0633\u0631\u0639\u062A \u062F\u0648\u0637\u0631\u0641\u0647\u2026");
+      const speed2 = await runTunnelSpeedtest(id, serverA, serverB);
+      hideTunnelProgress();
+      const udpNotice = transport === "l2tpv3" && result.udp_ports?.length ? ` \xB7 \u067E\u0648\u0631\u062A\u200C\u0647\u0627\u06CC UDP ${result.udp_ports.join(" \u0648 ")} \u0631\u0627 \u062F\u0631 \u0641\u0627\u06CC\u0631\u0648\u0627\u0644 \u062F\u0648 \u0633\u0631 \u0628\u0627\u0632 \u06A9\u0646` : "";
+      $("#tunnelError").className = "notice";
+      $("#tunnelError").textContent = `${editing ? "\u062A\u0648\u0646\u0644 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0634\u062F" : "\u062A\u0648\u0646\u0644 \u0633\u0627\u062E\u062A\u0647 \u0634\u062F"} \xB7 \u0631\u0627\u0628\u0637 ${result.interface || "\u2014"} \xB7 IP\u0647\u0627\u06CC \u062F\u0627\u062E\u0644\u06CC ${result.inner_local || "\u2014"} \u21C4 ${result.inner_peer || "\u2014"} \xB7 \u0648\u0636\u0639\u06CC\u062A \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A \u0628\u0631\u0631\u0633\u06CC \u0634\u062F${["vxlan", "geneve"].includes(transport) ? ` \xB7 VNI ${result.vni} \xB7 UDP ${result.port} \u0631\u0627 \u062F\u0631 \u0641\u0627\u06CC\u0631\u0648\u0627\u0644 \u062F\u0648 \u0633\u0631 \u0628\u0627\u0632 \u06A9\u0646` : ""}${udpNotice}${speedtestNotice(speed2)}.`;
+      await refreshAll();
+      submit.disabled = true;
+      submit.textContent = "\u0627\u0646\u062C\u0627\u0645 \u0634\u062F";
+    } catch (error) {
+      hideTunnelProgress();
+      $("#tunnelError").textContent = errorMessage(error);
+      submit.disabled = false;
+    }
+    return;
+  }
+  const rows = [{ server: serverA, data: a }, { server: serverB, data: b }], ordered = rows.sort((x, y) => (x.data.mode === "server" ? -1 : 1) - (y.data.mode === "server" ? -1 : 1));
+  $("#tunnelError").textContent = "";
+  submit.disabled = true;
+  showTunnelProgress(editing ? "\u062F\u0631 \u062D\u0627\u0644 \u067E\u0627\u06A9\u200C\u0633\u0627\u0632\u06CC \u06A9\u0627\u0645\u0644 \u062F\u0648 \u0633\u0645\u062A \u0648 \u0633\u0627\u062E\u062A \u062F\u0648\u0628\u0627\u0631\u0647\u0654 \u062A\u0648\u0646\u0644\u2026" : "\u062F\u0631 \u062D\u0627\u0644 \u0633\u0627\u062E\u062A \u062F\u0648 \u0633\u0645\u062A \u062A\u0648\u0646\u0644\u061B \u0628\u0631\u0631\u0633\u06CC \u0633\u0631\u0648\u06CC\u0633 \u062A\u0627 \u06F2\u06F0 \u062B\u0627\u0646\u06CC\u0647\u2026");
+  if (editing) {
+    try {
+      await api("/api/v1/tunnels/rebuild", { method: "POST", body: JSON.stringify({ id, operation: "update", servers: [serverA, serverB], configs: { [serverA]: a, [serverB]: b } }) });
+    } catch (error) {
+      hideTunnelProgress();
+      $("#tunnelError").textContent = errorMessage(error);
+      submit.disabled = false;
+      await refreshAll();
+      return;
+    }
+  } else {
+    const created = [], createdSecrets = [], attempted = [];
+    try {
+      const before = await Promise.all([serverA, serverB].map(async (server) => [server, await listEndpointTunnels(server)]));
+      const occupied = before.filter(([server, items]) => items.some((item) => item.id === id)).map(([server]) => server);
+      if (occupied.length) throw Error(`\u0634\u0646\u0627\u0633\u0647\u0654 ${id} \u0627\u0632 \u0642\u0628\u0644 \u0631\u0648\u06CC ${occupied.join(" \u0648 ")} \u0648\u062C\u0648\u062F \u062F\u0627\u0631\u062F\u061B \u0627\u0628\u062A\u062F\u0627 \u0647\u0645\u0627\u0646 \u062A\u0648\u0646\u0644 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06CC\u0627 \u062D\u0630\u0641 \u06A9\u0646.`);
+      if (!native && a.secret_managed) {
+        for (const server of [serverA, serverB]) {
+          await api(secretUrl(server), { method: "POST", body: JSON.stringify({ id, action: "create", kind: a.encapsulation === "ipx" ? "psk" : "token", value: sharedSecret }) });
+          createdSecrets.push({ server, kind: a.carrier === "tun" && a.encapsulation === "ipx" ? "psk" : "token" });
+        }
+      }
+      attempted.push(serverA, serverB);
+      const result = await api("/api/v1/tunnels/backhaul-pair", { method: "POST", body: JSON.stringify({ id, servers: [serverA, serverB], configs: { [serverA]: a, [serverB]: b } }) });
+      Object.assign(a, result.configs[serverA]);
+      Object.assign(b, result.configs[serverB]);
+      created.push(serverA, serverB);
+    } catch (error) {
+      showTunnelProgress("\u062E\u0637\u0627\u06CC \u067E\u0627\u0633\u062E \u062F\u0631\u06CC\u0627\u0641\u062A \u0634\u062F\u061B \u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC \u0648\u0636\u0639\u06CC\u062A \u0648\u0627\u0642\u0639\u06CC \u062F\u0648 \u0633\u0645\u062A \u062A\u0648\u0646\u0644\u2026");
+      const checks = await Promise.allSettled(attempted.map(async (server) => {
+        const items = await listEndpointTunnels(server), item = items.find((entry) => entry.id === id);
+        if (!item) return null;
+        const detailed = server === "local" ? await api(`/api/v1/tunnels/${encodeURIComponent(id)}`).catch(() => item) : item;
+        return { ...detailed, server_id: server };
+      }));
+      const observed = checks.flatMap((result) => result.status === "fulfilled" && result.value ? [result.value] : []);
+      const present = new Set(observed.map((item) => item.server_id));
+      const bothPresent = [serverA, serverB].every((server) => present.has(server));
+      const bothActive = bothPresent && [serverA, serverB].every((server) => observed.some((item) => item.server_id === server && activeTunnelOn(item)));
+      if (bothActive) {
+        hideTunnelProgress();
+        $("#tunnelError").className = "notice";
+        $("#tunnelError").textContent = `\u062A\u0648\u0646\u0644 ${id} \u0631\u0648\u06CC \u0647\u0631 \u062F\u0648 \u0633\u0631\u0648\u0631 \u062B\u0628\u062A \u0648 \u0641\u0639\u0627\u0644 \u0627\u0633\u062A. \u06CC\u06A9 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062E\u0637\u0627 \u0628\u0631\u06AF\u0631\u062F\u0627\u0646\u062F\u060C \u0627\u0645\u0627 \u0648\u0636\u0639\u06CC\u062A \u0648\u0627\u0642\u0639\u06CC \u062F\u0648 \u0633\u0645\u062A \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F\u061B \u067E\u0646\u062C\u0631\u0647 \u0631\u0627 \u062E\u0648\u062F\u062A \u0628\u0628\u0646\u062F.`;
+        submit.disabled = true;
+        submit.textContent = "\u0633\u0627\u062E\u062A\u0647 \u0634\u062F";
+        await refreshAll();
+        return;
+      }
+      const cleanupTargets = [.../* @__PURE__ */ new Set([...created, ...observed.map((item) => item.server_id)])];
+      const rollback = await Promise.allSettled(cleanupTargets.map((server) => api(endpointUrl(server, transport, id, "delete"), { method: "POST", body: "{}" }))), secretsRollback = await Promise.allSettled(createdSecrets.map(({ server, kind }) => api(secretUrl(server), { method: "POST", body: JSON.stringify({ id, action: "delete", kind }) }))), failed = rollback.some((x) => x.status === "rejected") || secretsRollback.some((x) => x.status === "rejected");
+      const cleanupMessage = !attempted.length ? " \xB7 \u0647\u06CC\u0686 \u062A\u063A\u06CC\u06CC\u0631\u06CC \u0631\u0648\u06CC \u0633\u0631\u0648\u0631\u0647\u0627 \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F. " : bothPresent ? " \xB7 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A \u062B\u0628\u062A \u0634\u062F\u0647 \u0628\u0648\u062F\u0646\u062F \u0648\u0644\u06CC \u062F\u0633\u062A\u200C\u06A9\u0645 \u06CC\u06A9 \u0633\u0631\u0648\u06CC\u0633 \u0641\u0639\u0627\u0644 \u06AF\u0632\u0627\u0631\u0634 \u0646\u0634\u062F. " : " \xB7 ";
+      hideTunnelProgress();
+      $("#tunnelError").textContent = errorMessage(error) + cleanupMessage + (failed ? "\u067E\u0627\u06A9\u200C\u0633\u0627\u0632\u06CC \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F\u061B \u0648\u0636\u0639\u06CC\u062A \u062F\u0648 \u0633\u0631\u0648\u0631 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646." : "\u067E\u0627\u06A9\u200C\u0633\u0627\u0632\u06CC \u0633\u0645\u062A\u200C\u0647\u0627\u06CC \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u0627\u0646\u062C\u0627\u0645 \u0634\u062F.");
+      submit.disabled = false;
+      await refreshAll();
+      return;
+    }
+  }
+  showTunnelProgress("\u062A\u0648\u0646\u0644 \u0622\u0645\u0627\u062F\u0647 \u0634\u062F\u061B \u062F\u0631 \u062D\u0627\u0644 \u0633\u0646\u062C\u0634 \u0633\u0631\u0639\u062A \u062F\u0648\u0637\u0631\u0641\u0647\u2026");
+  const speed = await runTunnelSpeedtest(id, serverA, serverB);
+  hideTunnelProgress();
+  $("#tunnelError").className = "notice";
+  $("#tunnelError").textContent = (editing ? "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u062A\u0648\u0646\u0644 \u0631\u0648\u06CC \u062F\u0648 \u0633\u0631\u0648\u0631 \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F. \u067E\u0646\u062C\u0631\u0647 \u0628\u0627\u0632 \u0645\u06CC\u200C\u0645\u0627\u0646\u062F\u061B \u0628\u0631\u0627\u06CC \u0628\u0633\u062A\u0646\u060C \u062E\u0648\u062F\u062A \xAB\u0628\u0633\u062A\u0646\xBB \u0631\u0627 \u0628\u0632\u0646." : `\u062A\u0648\u0646\u0644 ${id} \u0631\u0648\u06CC \u0647\u0631 \u062F\u0648 \u0633\u0631\u0648\u0631 \u0633\u0627\u062E\u062A\u0647 \u0648 \u0627\u062C\u0631\u0627 \u0634\u062F. \u067E\u0646\u062C\u0631\u0647 \u0628\u0627\u0632 \u0645\u06CC\u200C\u0645\u0627\u0646\u062F\u061B \u0628\u0631\u0627\u06CC \u0628\u0633\u062A\u0646\u060C \u062E\u0648\u062F\u062A \xAB\u0628\u0633\u062A\u0646\xBB \u0631\u0627 \u0628\u0632\u0646.`) + speedtestNotice(speed);
+  submit.disabled = true;
+  submit.textContent = "\u0627\u0646\u062C\u0627\u0645 \u0634\u062F";
+  await refreshAll();
+};
+var { loadAccounts } = createAccountsFeature(api, state);
+showLogin();
+var hash = location.hash.slice(1);
+if (labels[hash]) page(hash);
+api("/api/v1/auth/session").then(async (d) => {
+  if (d.ok) {
+    state.role = d.role;
+    state.username = d.username;
+    signed();
+    if (["mfa_setup", "mfa_verify"].includes(state.role)) {
+      page("security");
+      loadMfaSecurity();
+    } else {
+      try {
+        await window.avatunTheme?.load?.();
+      } catch (error) {
+        console.warn("theme load failed", error);
+      }
+      page(labels[hash] ? hash : "overview");
+      refreshAll();
+      void loadGithubSidebar();
+      if (state.role === "admin") void checkPanelGithubUpdate().catch((error) => renderGithubUpdate({ state: "error", current_version: panelVersion(), update_available: false, error: errorMessage(error) }));
+    }
+  }
+}).catch(() => {
+});
+setInterval(() => {
+  if (!$("#app").hidden && !["mfa_setup", "mfa_verify"].includes(state.role)) {
+    refreshAll();
+    if (state.role === "admin") loadGithubUpdate();
+  }
+}, 6e4);
+setInterval(() => {
+  if (!$("#app").hidden && !["mfa_setup", "mfa_verify"].includes(state.role)) refreshAll();
+}, 1e4);
+setInterval(() => {
+  if (!$("#app").hidden && !["mfa_setup", "mfa_verify"].includes(state.role)) refreshResources();
+}, 2e3);
+setInterval(() => {
+  if (!$("#app").hidden) refreshReportButtons();
+}, 2e3);
+setInterval(() => {
+  if (!$("#app").hidden) void loadGithubSidebar();
+}, 3e5);

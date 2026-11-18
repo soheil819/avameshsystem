@@ -16,7 +16,7 @@ from mesh_routing import routed_mesh_plan, routed_mesh_inventory_plan
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="alpha.17"
+APP_VERSION="beta.01"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -2951,6 +2951,26 @@ def server(host,port):
                 f=pathlib.Path(__file__).resolve().parents[1]/"web/index.html";return self.send(200,f.read_bytes(),"text/html; charset=utf-8")
             if route=="/assets/Yekan.woff2":
                 f=pathlib.Path(__file__).resolve().parents[1]/"web/assets/Yekan.woff2";return self.send(200,f.read_bytes(),"font/woff2")
+            if route=="/assets/ui-language.js":
+                f=pathlib.Path(__file__).resolve().parents[1]/"web/assets/ui-language.js"
+                if not f.is_file():return self.send(404,{"error":"Language asset is not installed"})
+                return self.send(200,f.read_bytes(),"text/javascript; charset=utf-8")
+            if route=="/assets/panel-theme.js":
+                f=pathlib.Path(__file__).resolve().parents[1]/"web/assets/panel-theme.js"
+                if not f.is_file():return self.send(404,{"error":"Panel asset is not installed"})
+                return self.send(200,f.read_bytes(),"text/javascript; charset=utf-8")
+            if route=="/assets/ui-locale.js":
+                f=pathlib.Path(__file__).resolve().parents[1]/"web/assets/ui-locale.js"
+                if not f.is_file():return self.send(404,{"error":"Panel asset is not installed"})
+                return self.send(200,f.read_bytes(),"text/javascript; charset=utf-8")
+            if route=="/assets/panel-app.js":
+                f=pathlib.Path(__file__).resolve().parents[1]/"web/assets/panel-app.js"
+                if not f.is_file():return self.send(404,{"error":"Panel asset is not installed"})
+                return self.send(200,f.read_bytes(),"text/javascript; charset=utf-8")
+            if route=="/assets/telegram-miniapp.js":
+                f=pathlib.Path(__file__).resolve().parents[1]/"web/assets/telegram-miniapp.js"
+                if not f.is_file():return self.send(404,{"error":"Telegram Mini App asset is not installed"})
+                return self.send(200,f.read_bytes(),"text/javascript; charset=utf-8")
             if route in ("/assets/avatun-logo.png",):
                 f=pathlib.Path(__file__).resolve().parents[1]/"web"/route.lstrip("/");return self.send(200,f.read_bytes(),"image/png")
             if route=="/assets/world_neon_4096x2048.svg":

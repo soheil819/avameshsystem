@@ -1,0 +1,20 @@
+{
+  "name": "avatun-ui",
+  "private": true,
+  "version": "0.0.0",
+  "scripts": {
+    "build:panel-theme": "esbuild web/src/panel/theme.ts --bundle --format=esm --target=es2020 --outfile=web/assets/panel-theme.js",
+    "build:ui-language": "esbuild web/src/shared/language/runtime.ts --bundle --format=esm --target=es2020 --outfile=web/assets/ui-language.js",
+    "build:panel-app": "esbuild web/src/panel/app.ts --bundle --format=esm --target=es2020 --outfile=web/assets/panel-app.js",
+    "build:ui-locale": "esbuild web/src/shared/locale-digits.ts --bundle --format=esm --target=es2020 --outfile=web/assets/ui-locale.js",
+    "build:telegram": "esbuild web/src/telegram/app.ts --bundle --format=esm --target=es2020 --outfile=web/assets/telegram-miniapp.js",
+    "build:ui": "npm run build:ui-language && npm run build:panel-theme && npm run build:ui-locale && npm run build:panel-app && npm run build:telegram",
+    "typecheck:ui": "tsc --noEmit",
+    "test:ui": "node scripts/test-ui.mjs",
+    "check:ui": "npm run typecheck:ui && npm run build:ui && npm run test:ui"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12",
+    "typescript": "^5.9.3"
+  }
+}

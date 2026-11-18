@@ -1,0 +1,41 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": [
+      "ES2020",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "include": [
+    "web/src/shared/**/*.ts",
+    "web/src/panel/app.ts",
+    "web/src/panel/theme.ts",
+    "web/src/panel/navigation.ts",
+    "web/src/panel/auth.ts",
+    "web/src/panel/palette-registry.ts",
+    "web/src/panel/github.ts",
+    "web/src/panel/telegram-settings.ts",
+    "web/src/panel/panel-tls.ts",
+    "web/src/panel/mfa.ts",
+    "web/src/panel/forward-model.ts",
+    "web/src/panel/forward-feature.ts",
+    "web/src/panel/accounts.ts",
+    "web/src/panel/proxy-features.ts",
+    "web/src/panel/server-update.ts",
+    "web/src/panel/tunnel-actions.ts",
+    "web/src/panel/tunnel-config.ts",
+    "web/src/panel/tunnel-presenters.ts",
+    "web/src/panel/server-management.ts",
+    "web/src/panel/server-rendering.ts",
+    "web/src/panel/resource-report.ts",
+    "web/src/panel/overview-globe.ts",
+    "web/src/panel/overview-resources.ts",
+    "web/src/telegram/**/*.ts"
+  ]
+}
