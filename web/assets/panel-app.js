@@ -1981,7 +1981,7 @@ function createOverviewGlobe(state2) {
       image.onerror = () => {
         overviewGlobeWebGL = { error: true };
       };
-      image.src = "/assets/world_neon_4096x2048.svg?v=beta.07";
+      image.src = "/assets/world_neon_4096x2048.svg?v=beta.08";
     } catch (error) {
       overviewGlobeWebGL = { error: true };
       console.warn("Globe texture unavailable:", error instanceof Error ? error.message : String(error));
@@ -2589,6 +2589,15 @@ async function refreshRoutedMeshStatus() {
     state.routedMesh = await api("/api/v1/mesh/routed-status", { method: "POST", body: "{}" });
     const status = state.routedMesh;
     if (!Array.isArray(status?.nodes)) throw Error(status?.error || "\u067E\u0627\u0633\u062E \u0648\u0636\u0639\u06CC\u062A Mesh \u0633\u0627\u062E\u062A\u0627\u0631 \u0645\u0639\u062A\u0628\u0631\u06CC \u0646\u062F\u0627\u0631\u062F.");
+    if (status.installed === false) {
+      if (output) {
+        output.className = "mesh-routed-result is-incomplete";
+        output.innerHTML = '<div class="mesh-routed-overview"><b>Mesh \u067E\u0627\u06A9 \u0634\u062F\u0647 \u0627\u0633\u062A</b><span>\u0647\u06CC\u0686 \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 Mesh \u0631\u0648\u06CC \u0633\u0631\u0648\u0631\u0647\u0627 \u0628\u0627\u0642\u06CC \u0646\u0645\u0627\u0646\u062F\u0647</span></div>';
+      }
+      renderMeshGraph();
+      if (state.page === "forwards") renderForwards();
+      return;
+    }
     const nodeCards = status.nodes.map((node) => `<div class="mesh-routed-node"><b>${escapeHtml(node.id)}</b><code>${escapeHtml(node.mesh_ip)}</code><span class="pill ${node.active ? "up" : "down"}">${node.active ? "\u0641\u0639\u0627\u0644" : "route \u0642\u0637\u0639"}</span></div>`).join(""), stale = status.stale_profiles?.length || 0, routeDrift = status.nodes.filter((node) => !node.configured).length, drift = stale ? `${stale} \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 \u0642\u062F\u06CC\u0645\u06CC \u0628\u0631\u0627\u06CC \u067E\u0627\u06A9\u0633\u0627\u0632\u06CC` : routeDrift ? `\u0645\u0633\u06CC\u0631\u0647\u0627\u06CC ${routeDrift} \u0633\u0631\u0648\u0631 \u0646\u06CC\u0627\u0632 \u0628\u0647 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u062F\u0627\u0631\u0646\u062F` : "";
     if (output) {
       output.className = `mesh-routed-result ${status.applied ? "is-ready" : "is-incomplete"}`;
@@ -3436,7 +3445,7 @@ function renderGraph(element14, w, h) {
 }
 var { runTunnelSpeedtest } = createTunnelActions(api, state, (id, source, target) => openTunnelEdit(id, source, target), () => refreshAll());
 function panelVersion() {
-  return state.serverStatus.find((x) => x.id === "local")?.app_version || "beta.07";
+  return state.serverStatus.find((x) => x.id === "local")?.app_version || "beta.08";
 }
 createProxyFeatures(api, () => refreshAll());
 var { openResourceReportDialog } = createResourceReport({

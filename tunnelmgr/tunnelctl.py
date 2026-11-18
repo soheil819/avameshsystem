@@ -19,10 +19,11 @@ from mesh_failover import MeshEventCoordinator
 from mesh_inventory import (LINK_POOL_CANDIDATES, MESH_POOL_CANDIDATES,
     choose_private_pool, filter_owned_mesh_resources, managed_mesh_resources)
 from mesh_cleanup import delete_mesh_profiles, supports_orphan_route_cleanup
+from mesh_status import empty_routed_mesh_status
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.07"
+APP_VERSION="beta.08"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -1152,6 +1153,10 @@ def _routed_mesh_ipsec_status():
         return server_id,states
     with ThreadPoolExecutor(max_workers=min(8,max(1,len(node_ids)))) as pool:
         states_by_node=dict(pool.map(inspect_node,node_ids))
+    if not any(states_by_node.values()):
+        result=empty_routed_mesh_status(plan)
+        with SHARED_MESH_STATUS_LOCK:SHARED_MESH_STATUS=dict(result)
+        return result
     existing={sid:{pid:entry['config'] for pid,entry in states.items() if entry.get('config')}
               for sid,states in states_by_node.items()}
     desired=desired_mesh_profiles(plan,existing)
@@ -1194,7 +1199,7 @@ def _routed_mesh_ipsec_status():
     connected_links=[row for row in links if next(item for item in plan['links'] if item['id']==row['id']).get('up')]
     applied=bool(plan.get('ready') and nodes and all(node['active'] for node in nodes) and
                  all(link['active'] for link in connected_links) and not stale)
-    result={'ok':True,'applied':applied,'ready':bool(plan.get('ready')),'nodes':nodes,'links':links,
+    result={'ok':True,'installed':True,'applied':applied,'ready':bool(plan.get('ready')),'nodes':nodes,'links':links,
             'node_count':len(nodes),'link_count':len(links),'active_link_count':sum(link['active'] for link in links),
             'route_count':routes,'address_pools':plan.get('address_pools',{}),'stale_profiles':stale,
             'warnings':plan.get('warnings',[]),'notices':plan.get('notices',[])}
