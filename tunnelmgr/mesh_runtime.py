@@ -1,0 +1,147 @@
+"""Privileged runtime operations for route-based IPsec and BIRD Mesh profiles."""
+from __future__ import annotations
+
+import json
+import ipaddress
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+
+
+def _run(command: list[str], *, timeout: int = 20, check: bool = True) -> subprocess.CompletedProcess[str]:
+    result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    if check and result.returncode:
+        raise RuntimeError((result.stderr or result.stdout).strip() or f"command failed: {command[0]}")
+    return result
+
+
+def _atomic_write(path: Path, content: str, mode: int = 0o600) -> None:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+        try:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+            os.fchmod(handle.fileno(), mode)
+            os.replace(handle.name, path)
+        finally:
+            Path(handle.name).unlink(missing_ok=True)
+
+
+def _verify_xfrm_interface(interface: str, if_id: int) -> None:
+    rows=json.loads(_run(["/usr/sbin/ip", "-json", "-details", "link", "show", "dev", interface]).stdout or "[]")
+    if not isinstance(rows,list) or len(rows)!=1:
+        raise RuntimeError(f"could not inspect XFRM interface {interface}")
+    info=rows[0].get("linkinfo",{})
+    value=(info.get("info_data") or {}).get("if_id")
+    try:observed=int(value,0) if isinstance(value,str) else int(value)
+    except (TypeError,ValueError):observed=None
+    if info.get("info_kind")!="xfrm" or observed!=if_id:
+        raise RuntimeError(f"interface {interface} is not the expected XFRM device (if_id {if_id})")
+
+
+def apply_ipsec_xfrm(profile: dict, up: bool, profile_name: str) -> None:
+    interface = profile["interface"]
+    if_id = int(profile["if_id"])
+    conf_path = Path("/etc/swanctl/conf.d") / f"tunnelmgr-{profile_name}.conf"
+    interface_path = Path("/sys/class/net") / interface
+    if not up:
+        _run(["/usr/sbin/swanctl", "--terminate", "--ike", profile["connection_name"]], check=False, timeout=12)
+        conf_path.unlink(missing_ok=True)
+        _run(["/usr/sbin/swanctl", "--load-all"], check=False, timeout=20)
+        if interface_path.exists():
+            _verify_xfrm_interface(interface,if_id)
+            _run(["/usr/sbin/ip", "link", "del", interface])
+        return
+
+    if interface_path.exists():
+        _verify_xfrm_interface(interface,if_id)
+    else:
+        _run(["/usr/sbin/ip", "link", "add", "name", interface, "type", "xfrm", "if_id", str(if_id)])
+    _run(["/usr/sbin/ip", "address", "replace", profile["inner_local"], "dev", interface])
+    _run(["/usr/sbin/ip", "link", "set", "dev", interface, "up"])
+    _atomic_write(conf_path, profile["swanctl_conf"])
+    _run(["/usr/bin/systemctl", "start", "strongswan.service"], check=False, timeout=30)
+    _run(["/usr/sbin/swanctl", "--load-all"], timeout=25)
+    _run(["/usr/sbin/swanctl", "--initiate", "--ike", profile["connection_name"],
+          "--child", profile["child_name"]], timeout=25)
+
+
+def apply_mesh_bgp(profile: dict, up: bool) -> None:
+    config = Path("/etc/tunnelmgr/mesh/bird.conf")
+    address = profile["mesh_ip"] + "/32"
+    service = "tunnelmgr-mesh-routing.service"
+    if not up:
+        _run(["/usr/bin/systemctl", "disable", "--now", service], check=False, timeout=30)
+        if not Path("/etc/tunnelmgr/network/rmesh-routes.json").is_file():
+            _run(["/usr/sbin/ip", "route", "del", profile["mesh_ip"] + "/32", "dev", "lo"], check=False)
+            _run(["/usr/sbin/ip", "address", "del", address, "dev", "lo"], check=False)
+        config.unlink(missing_ok=True)
+        return
+    legacy = _run(["/usr/bin/systemctl", "is-active", "--quiet", "bird.service"], check=False)
+    if legacy.returncode == 0:
+        raise RuntimeError("bird.service is already active; refusing to compete for routing state")
+    if not Path("/usr/sbin/bird").is_file():
+        raise RuntimeError("BIRD 2 is not installed; run the Mesh package installer first")
+    was_active = _run(["/usr/bin/systemctl", "is-active", service], check=False).returncode == 0
+    previous_config = config.read_text(encoding="utf-8") if config.is_file() else None
+    _atomic_write(config, profile["bird_conf"], 0o640)
+    try:
+        _run(["/usr/sbin/bird", "-p", "-c", str(config)], timeout=10)
+    except Exception:
+        if previous_config is None:config.unlink(missing_ok=True)
+        else:_atomic_write(config, previous_config, 0o640)
+        raise
+    _run(["/usr/sbin/ip", "address", "replace", address, "dev", "lo"])
+    _run(["/usr/sbin/ip", "route", "replace", profile["mesh_ip"] + "/32", "dev", "lo", "proto", "static", "scope", "host"])
+    _run(["/usr/bin/systemctl", "daemon-reload"], timeout=15)
+    _run(["/usr/bin/systemctl", "enable", service], timeout=15)
+    if was_active:
+        result=_run(["/usr/sbin/birdc", "-s", "/run/tunnelmgr-mesh-routing.ctl", "configure"], check=False, timeout=15)
+        if result.returncode:
+            if previous_config is not None:
+                _atomic_write(config, previous_config, 0o640)
+                _run(["/usr/sbin/birdc", "-s", "/run/tunnelmgr-mesh-routing.ctl", "configure"], check=False, timeout=15)
+            raise RuntimeError((result.stderr or result.stdout).strip() or "BIRD rejected the Mesh configuration reload")
+        return
+    _run(["/usr/bin/systemctl", "restart", service], timeout=25)
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        state = _run(["/usr/bin/systemctl", "is-active", service], check=False, timeout=5)
+        if state.returncode == 0:
+            return
+        time.sleep(0.2)
+    raise RuntimeError("BIRD Mesh routing service did not become active")
+
+
+def mesh_bgp_status() -> dict:
+    service = _run(["/usr/bin/systemctl", "is-active", "tunnelmgr-mesh-routing.service"], check=False)
+    if service.returncode:
+        return {"active": False, "peers": [], "route_count": 0, "output": service.stdout.strip()}
+    protocols = _run(["/usr/sbin/birdc", "-s", "/run/tunnelmgr-mesh-routing.ctl", "show", "protocols", "all"], check=False)
+    bfd = _run(["/usr/sbin/birdc", "-s", "/run/tunnelmgr-mesh-routing.ctl", "show", "bfd", "sessions"], check=False)
+    routes = _run(["/usr/sbin/ip", "-json", "route", "show", "proto", "bird"], check=False)
+    try:
+        route_rows = json.loads(routes.stdout or "[]")
+    except ValueError:
+        route_rows = []
+    output = protocols.stdout.strip()
+    peers = []
+    for line in output.splitlines():
+        fields = line.split()
+        if len(fields) >= 4 and fields[0].startswith("ava_mesh_peer_"):
+            peers.append({"name": fields[0], "state": fields[3]})
+    bfd_sessions=[]
+    for line in bfd.stdout.splitlines():
+        fields=line.split()
+        if len(fields)<3:continue
+        try:address=str(ipaddress.IPv4Address(fields[0]))
+        except ValueError:continue
+        state=next((token.lower() for token in fields[1:] if token.lower() in ('up','down','init')),'unknown')
+        bfd_sessions.append({'address':address,'state':state})
+    return {"active": True, "peers": peers, "bfd_sessions":bfd_sessions,
+            "bfd_up_count":sum(item['state']=='up' for item in bfd_sessions),
+            "route_count": len(route_rows),
+            "output": output, "bfd": bfd.stdout.strip()}

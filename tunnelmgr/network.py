@@ -8,6 +8,8 @@ import subprocess
 import sys
 import zlib
 
+from mesh_runtime import apply_ipsec_xfrm, apply_mesh_bgp
+
 def run(*args):
     result=subprocess.run(['/usr/sbin/ip', *args],capture_output=True,text=True)
     if result.returncode:
@@ -153,6 +155,13 @@ def private(net):
 
 def apply(profile, up, profile_name=None):
     kind=profile['kind']
+    if kind=='ipsec-xfrm':
+        if not profile.get('active') and up:return
+        apply_ipsec_xfrm(profile,up,profile_name)
+        return
+    if kind=='mesh-bgp':
+        apply_mesh_bgp(profile,up)
+        return
     if not up and kind in ('gre','ipip','gretap','geneve','vxlan','erspan','gre-fou','ipip-fou','sit-fou','l2tpv3','wireguard','openvpn','openconnect'):
         verify_tunnel_link(profile['interface'],kind)
     supported=('gre','gretap','geneve','vxlan','ipip','sit-6to4','sit-isatap','erspan','gre-fou','ipip-fou','sit-fou')
@@ -492,6 +501,7 @@ def apply(profile, up, profile_name=None):
         rpf_dir=pathlib.Path('/run/tunnelmgr-netstate/mesh-rp-filter')
         rpf_states=[]
         previous_forward=None
+        keep_mesh_ip=pathlib.Path('/etc/tunnelmgr/network/rmesh-bgp.json').is_file()
         if up:
             forward_state.parent.mkdir(mode=0o700,exist_ok=True)
             if not forward_state.exists():
@@ -522,11 +532,11 @@ def apply(profile, up, profile_name=None):
                     result=subprocess.run(['/usr/sbin/ip','route','del',prefix,'proto','186'],capture_output=True,text=True)
                     if result.returncode and not any(token in result.stderr.lower() for token in ('no such process','not found')):
                         raise RuntimeError(result.stderr.strip() or 'could not remove managed mesh route')
-            if not up:
+            if not up and not keep_mesh_ip:
                 result=subprocess.run(['/usr/sbin/ip','address','del',str(mesh_address)+'/32','dev','lo'],capture_output=True,text=True)
                 if result.returncode and not any(token in result.stderr.lower() for token in ('cannot assign requested address','does not exist','not found')):
                     raise RuntimeError(result.stderr.strip() or 'could not remove managed mesh address')
-            if not up and forward_state.exists():
+            if not up and forward_state.exists() and not keep_mesh_ip:
                 forward_knob.write_text(forward_state.read_text().strip());forward_state.unlink()
             if not up and rpf_dir.is_dir() and not any(rpf_dir.iterdir()):rpf_dir.rmdir()
         except Exception:

@@ -117,8 +117,12 @@ def _links(rows: object, nodes: dict[str, dict]) -> list[dict]:
         up = row.get("up", True)
         if type(up) is not bool:
             raise ValueError(f"link state for {ident} must be a boolean")
+        if_id = row.get("if_id")
+        if if_id is not None and (type(if_id) is not int or not 1 <= if_id <= 0xffffffff):
+            raise ValueError(f"link {ident} needs a nonzero 32-bit XFRM interface ID")
         result.append({"id": ident, "a": a, "b": b, "interfaces": interfaces,
-                       "locals": locals_, "peers": peers, "cost": cost, "up": up})
+                       "locals": locals_, "peers": peers, "cost": cost, "up": up,
+                       **({"if_id": if_id} if if_id is not None else {})})
     return result
 
 
@@ -186,7 +190,8 @@ def routed_mesh_plan(nodes: object, links: object, max_paths: int = 16) -> dict:
                      "cost": edge["cost"], "up": edge["up"],
                      "interfaces": edge["interfaces"],
                      "locals": {node: str(value) for node, value in edge["locals"].items()},
-                     "peers": {node: str(value) for node, value in edge["peers"].items()}}
+                     "peers": {node: str(value) for node, value in edge["peers"].items()},
+                     **({"if_id": edge["if_id"]} if "if_id" in edge else {})}
                     for edge in edge_list]
     for node in node_plans:
         node["ospf_config"] = render_ospf_config(node, planned_links)
@@ -238,9 +243,8 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
     """Build a plan from the panel's live server/tunnel inventory.
 
     This is deliberately a read-only planning step. Existing L3 tunnel peer
-    addresses become WireGuard *underlay endpoints*; new overlay addresses
-    are allocated from pools checked against every participating server's
-    current addresses and routes.
+    addresses become IPsec underlay endpoints; XFRM interface addresses are
+    allocated separately from the existing Mesh address pool.
     """
     if not isinstance(statuses, list) or not 2 <= len(statuses) <= 128:
         raise ValueError("inventory must contain 2..128 server status records")
@@ -275,8 +279,6 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
         snapshot = snapshots.get(ident)
         if not isinstance(snapshot, dict) or not isinstance(snapshot.get("networks"), list):
             raise ValueError(f"missing network snapshot for server {ident}")
-        if snapshot.get("udp_inventory_ok") is not True:
-            raise ValueError(f"UDP listener inventory is unavailable for server {ident}")
         for raw in snapshot["networks"]:
             try:
                 network = ipaddress.IPv4Network(raw, strict=False)
@@ -360,13 +362,10 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
     link_count = 1 << (31 - link_network.prefixlen)
     used_link_slots = set()
     used_link_ids = set()
-    used_udp_ports = {}
+    used_if_ids = set()
     used_interfaces = {}
     for sid, snapshot in snapshots.items():
         if sid not in server_ids:continue
-        values = snapshot.get("udp_ports")
-        if not isinstance(values, list):raise ValueError(f"UDP port inventory is unavailable for {sid}")
-        used_udp_ports[sid] = {int(port) for port in values if type(port) is int and 1 <= port <= 65535}
         interfaces=snapshot.get("interfaces")
         if not isinstance(interfaces,list):raise ValueError(f"interface inventory is unavailable for {sid}")
         used_interfaces[sid]=set(interfaces)
@@ -390,29 +389,21 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
         used_link_slots.add(slot)
         subnet = ipaddress.IPv4Network((int(link_network.network_address) + slot * 2, 31))
         suffix = format(zlib.crc32(tunnel_id.encode("utf-8")) & 0xffffff, "06x")
-        iface_name = "am" + suffix
+        if_id = int.from_bytes(hashlib.sha256(tunnel_id.encode("utf-8")).digest()[:4], "big") or 1
+        if if_id in used_if_ids:
+            raise ValueError("deterministic XFRM interface ID collision; rename a tunnel ID")
+        iface_name = "ipsec" + format(if_id, "x")
         if iface_name in used_link_ids:
-            raise ValueError("deterministic mesh interface name collision; rename a tunnel ID")
+            raise ValueError("deterministic XFRM interface name collision; rename a tunnel ID")
         if iface_name in used_interfaces[a] or iface_name in used_interfaces[b]:
-            raise ValueError(f"planned interface {iface_name} already exists; choose another tunnel ID or remove the conflicting interface")
+            raise ValueError(f"planned XFRM interface {iface_name} already exists; choose another tunnel ID or remove the conflicting interface")
         used_link_ids.add(iface_name)
+        used_if_ids.add(if_id)
         addresses = list(subnet)
         link_underlay = {}
         for node, endpoint in ((a, left), (b, right)):
-            # Stay outside Linux's common 32768-60999 ephemeral source range;
-            # still probe actual listeners before reserving each stable port.
-            port_range = range(61000, 62000)
-            port_count = len(port_range)
-            port_slot = zlib.crc32((tunnel_id + "|" + node).encode("utf-8")) % port_count
-            for _ in range(port_count):
-                candidate_port = port_range.start + port_slot
-                if candidate_port not in used_udp_ports[node]:break
-                port_slot = (port_slot + 1) % port_count
-            else:raise ValueError(f"no free routed-mesh UDP port is available on {node}")
-            used_udp_ports[node].add(candidate_port)
             link_underlay[node] = {"endpoint": endpoint["peer"], "source": endpoint["local"],
-                                   "tunnel_id": tunnel_id, "transport": endpoint["transport"],
-                                   "listen_port": candidate_port, "endpoint_port": candidate_port}
+                                   "tunnel_id": tunnel_id, "transport": endpoint["transport"]}
         is_up = bool(left["up"] and right["up"])
         if not is_up:
             blockers.append({"tunnel": tunnel_id, "reason": "tunnel is not both active and reachable; retained as a down edge"})
@@ -420,6 +411,7 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
             "interface_a": iface_name, "interface_b": iface_name,
             "local_a": str(addresses[0]), "peer_a": str(addresses[1]),
             "local_b": str(addresses[1]), "peer_b": str(addresses[0]),
+            "if_id": if_id,
             "cost": 100, "up": is_up,
             "underlay": link_underlay})
 

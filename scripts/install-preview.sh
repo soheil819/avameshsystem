@@ -95,6 +95,8 @@ else
 fi
 
 PACKAGES=""
+BIRD_WAS_PRESENT=0
+if command -v bird >/dev/null 2>&1; then BIRD_WAS_PRESENT=1; fi
 command -v curl >/dev/null 2>&1 || PACKAGES="$PACKAGES curl"
 command -v ip >/dev/null 2>&1 || PACKAGES="$PACKAGES iproute2"
 command -v haproxy >/dev/null 2>&1 || PACKAGES="$PACKAGES haproxy"
@@ -102,6 +104,7 @@ command -v wg >/dev/null 2>&1 || PACKAGES="$PACKAGES wireguard-tools"
 command -v openvpn >/dev/null 2>&1 || PACKAGES="$PACKAGES openvpn"
 command -v iperf3 >/dev/null 2>&1 || PACKAGES="$PACKAGES iperf3"
 command -v swanctl >/dev/null 2>&1 || PACKAGES="$PACKAGES strongswan-swanctl"
+command -v bird >/dev/null 2>&1 || PACKAGES="$PACKAGES bird2"
 CHARON_SYSTEMD_STATUS=$(dpkg-query -W -f='${Status}' charon-systemd 2>/dev/null || true)
 case "$CHARON_SYSTEMD_STATUS" in 'install ok installed') ;; *) PACKAGES="$PACKAGES charon-systemd" ;; esac
 # IKEv2 operations use swanctl's plugin loader as well as charon-systemd.
@@ -125,6 +128,14 @@ if [ -n "$PACKAGES" ] || [ -s "$ROOT/runtime/slave-package-lock.json" ]; then
         python3 "$ROOT/scripts/sync-dependencies.py" "$ROOT/runtime/slave-package-lock.json"
     fi
     if [ -n "$PACKAGES" ]; then DEBIAN_FRONTEND=noninteractive apt-get install -y $PACKAGES; fi
+fi
+if [ "$BIRD_WAS_PRESENT" -eq 0 ] && systemctl list-unit-files --no-legend 2>/dev/null | awk '$1 == "bird.service" { found=1 } END { exit !found }'; then
+    # BIRD was just installed for the isolated avaTUN instance. Its package
+    # unit must stay off so it cannot bind TCP/179 beside our own service.
+    systemctl disable --now bird.service >/dev/null 2>&1 || {
+        echo 'Could not disable the newly installed default BIRD unit; refusing to leave two routing daemons competing.' >&2
+        exit 1
+    }
 fi
 
 # On hosts where /usr/lib/ipsec is linked into another StrongSwan installation,
@@ -174,7 +185,7 @@ fi
 install -d -o root -g root -m 0755 /etc/modules-load.d
 modules_file=/etc/modules-load.d/avatun-tunnels.conf
 : > "$modules_file"
-for module in tun wireguard ip_gre ipip geneve vxlan sit fou l2tp_core l2tp_eth l2tp_ip xfrm_user esp4 esp6 xfrm4_tunnel xfrm6_tunnel; do
+for module in tun wireguard ip_gre ipip geneve vxlan sit fou l2tp_core l2tp_eth l2tp_ip xfrm_interface xfrm_user esp4 esp6 xfrm4_tunnel xfrm6_tunnel; do
     if modprobe --dry-run "$module" >/dev/null 2>&1; then
         printf '%s\n' "$module" >> "$modules_file"
         if ! modprobe "$module" >/dev/null 2>&1; then
@@ -201,6 +212,7 @@ install -d -o root -g tunnelmgr -m 0750 /etc/avatun
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/openconnect_runner.py" /opt/tunnelmgr/tunnelmgr/openconnect_runner.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/topology.py" /opt/tunnelmgr/tunnelmgr/topology.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/mesh_routing.py" /opt/tunnelmgr/tunnelmgr/mesh_routing.py
+install -o root -g root -m 0644 "$ROOT/tunnelmgr/mesh_ipsec.py" "$ROOT/tunnelmgr/mesh_bgp.py" "$ROOT/tunnelmgr/mesh_backend.py" "$ROOT/tunnelmgr/mesh_failover.py" "$ROOT/tunnelmgr/mesh_runtime.py" /opt/tunnelmgr/tunnelmgr/
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/tunnel_lifecycle.py" /opt/tunnelmgr/tunnelmgr/tunnel_lifecycle.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/privd.py" /opt/tunnelmgr/tunnelmgr/privd.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/haproxy_stats.py" /opt/tunnelmgr/tunnelmgr/haproxy_stats.py
@@ -238,7 +250,7 @@ fi
 install -d -o root -g root -m 0700 /etc/tunnelmgr/network
 # Paths listed in tunnelmgr-privd.service ReadWritePaths must exist before systemd starts it.
 install -d -o root -g root -m 0755 /etc/backhaul /var/lib/backhaul-manager /etc/swanctl/conf.d
-install -d -o root -g root -m 0755 /var/lib/letsencrypt /var/log/letsencrypt /var/cache/letsencrypt
+install -d -o root -g root -m 0755 /var/lib/letsencrypt /var/log/letsencrypt /var/cache/letsencrypt /etc/tunnelmgr/mesh
 install -m 0644 "$ROOT/tunnelmgr/network.py" /opt/tunnelmgr/tunnelmgr/
 install -m 0644 "$ROOT/tunnelmgr/xray_profiles.py" "$ROOT/tunnelmgr/xray_runtime.py" /opt/tunnelmgr/tunnelmgr/
 install -m 0755 "$ROOT/tunnelmgr/socks5_connect.py" /opt/tunnelmgr/tunnelmgr/socks5_connect.py
@@ -249,6 +261,7 @@ python3 /opt/tunnelmgr/scripts/install-xray-core.py "$ROOT/runtime"
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-xray.service" /etc/systemd/system/tunnelmgr-xray.service
 install -d -o tunnelmgr -g tunnelmgr -m 0700 /var/lib/tunnelmgr/xray /var/lib/tunnelmgr/proxy-lines
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-network@.service" /etc/systemd/system/
+install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-mesh-routing.service" /etc/systemd/system/
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-openvpn@.service" /etc/systemd/system/
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-ocserv@.service" "$ROOT/packaging/systemd/tunnelmgr-openconnect@.service" /etc/systemd/system/
 install -d -o root -g root -m 0700 /etc/tunnelmgr/openvpn

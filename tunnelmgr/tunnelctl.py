@@ -13,10 +13,13 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from topology import mesh_plan
 from mesh_routing import routed_mesh_plan, routed_mesh_inventory_plan
+from mesh_backend import desired_mesh_profiles, _link_profile_id
+from mesh_bgp import peer_protocol_name
+from mesh_failover import MeshEventCoordinator
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.01"
+APP_VERSION="beta.02"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -37,6 +40,7 @@ ROUTED_MESH_APPLY_LOCK=threading.Lock()
 SHARED_MESH_STATUS_LOCK=threading.Lock()
 SHARED_MESH_STATUS={}
 ROUTED_MESH_RECONCILE_INTERVAL=15
+MESH_EVENT_COORDINATOR=None
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
 
 def db():
@@ -938,6 +942,9 @@ def monitor_loop():
     global MONITOR_TUNNELS,MONITOR_SERVERS
     while True:
         try:
+            with MONITOR_LOCK:
+                previous_local=dict(MONITOR_TUNNELS)
+                previous_servers=[dict(row,tunnels=list(row.get('tunnels',[]))) for row in MONITOR_SERVERS]
             current=rows()
             for item in current:
                 try:item['traffic_raw']=tunnel_counter(item)
@@ -958,6 +965,23 @@ def monitor_loop():
             services=[subprocess.run(['/usr/bin/systemctl','is-active',u],capture_output=True,text=True).stdout.strip() for u in ('tunnelmgr.service','tunnelmgr-privd.service')]
             local_status={'id':'local','name':'سرور مرکزی','host':'سرور پنل','reachable':True,'services':services,'tunnels':[],'app_version':APP_VERSION}
             with MONITOR_LOCK:MONITOR_TUNNELS,MONITOR_SERVERS=local,[local_status,*remote]
+            if previous_servers:
+                old_ids={row.get('id') for row in previous_servers if row.get('id')!='local'}
+                new_ids={row.get('id') for row in remote}
+                if old_ids!=new_ids:queue_mesh_reconcile('server-inventory-changed',urgent=True)
+                old_health={(sid,tid):value for sid,values in [('local',previous_local)] for tid,value in values.items()}
+                for row in previous_servers:
+                    if row.get('id')=='local':continue
+                    for item in row.get('tunnels',[]):old_health[(row['id'],item.get('id'))]=item.get('health') or {}
+                new_health={( 'local',tid):value for tid,value in local.items()}
+                for row in remote:
+                    for item in row.get('tunnels',[]):new_health[(row['id'],item.get('id'))]=item.get('health') or {}
+                for key in set(old_health)|set(new_health):
+                    before=old_health.get(key,{});after=new_health.get(key,{})
+                    was_up=before.get('state')=='up' or before.get('reachable') is True
+                    is_up=after.get('state')=='up' or after.get('reachable') is True
+                    if was_up!=is_up:
+                        queue_mesh_reconcile('tunnel-health-changed:'+str(key[0])+':'+str(key[1]),urgent=not is_up)
         except Exception as e:print(f"monitor: {e}",file=sys.stderr,flush=True)
         time.sleep(10)
 
@@ -1037,7 +1061,7 @@ def routed_mesh_live_plan(data=None):
     with ThreadPoolExecutor(max_workers=min(8,max(1,len(remotes)))) as pool:
         results=list(pool.map(lambda status:(status['id'],server_remote(servers[status['id']],{'op':'network-info'})),remotes))
     snapshots.update(results)
-    # Our own deterministic `am*` WireGuard devices must not look like
+    # Our own deterministic XFRM/WireGuard devices must not look like
     # collisions when an already-applied mesh is previewed or reconciled.
     # Keep every unrelated interface in the collision check.
     mesh_profiles={}
@@ -1062,11 +1086,24 @@ def routed_mesh_live_plan(data=None):
                         result['networks'].add(str(ipaddress.IPv4Network(f'{host}/32')))
                     result['networks'].add(str(ipaddress.IPv4Interface(config['inner_local']).network))
                 except (KeyError,TypeError,ValueError):raise RuntimeError('An existing routed mesh WireGuard profile has an invalid address.')
+            elif config.get('kind')=='ipsec-xfrm' and config.get('interface'):
+                result['interfaces'].append(config['interface'])
+                try:
+                    local=ipaddress.IPv4Interface(config['inner_local'])
+                    peer=ipaddress.IPv4Interface(config['inner_peer'])
+                    result['networks'].add(str(local.network))
+                    result['networks'].update((str(ipaddress.IPv4Network(f'{local.ip}/32')),
+                                               str(ipaddress.IPv4Network(f'{peer.ip}/32'))))
+                except (KeyError,TypeError,ValueError):raise RuntimeError('An existing routed Mesh XFRM profile has an invalid address.')
             elif config.get('kind')=='routes':
                 try:
                     result['networks'].add(str(ipaddress.IPv4Network(str(config['mesh_ip'])+'/32')))
+                    result['networks'].add(str(ipaddress.IPv4Network(config['mesh_pool'],strict=True)))
                     result['networks'].update(str(ipaddress.IPv4Network(route['prefix'],strict=True)) for route in config['routes'])
                 except (KeyError,TypeError,ValueError):raise RuntimeError('An existing routed mesh route profile is invalid.')
+            elif config.get('kind')=='mesh-bgp':
+                try:result['networks'].add(str(ipaddress.IPv4Network(config['mesh_pool'],strict=True)))
+                except (KeyError,TypeError,ValueError):raise RuntimeError('An existing routed Mesh BGP profile has an invalid address pool.')
         return sid,result
     with ThreadPoolExecutor(max_workers=min(8,max(1,len(profile_requests)))) as pool:
         mesh_profiles=dict(pool.map(managed_mesh_interfaces,profile_requests))
@@ -1076,11 +1113,22 @@ def routed_mesh_live_plan(data=None):
         if isinstance(snapshot.get('interfaces'),list):
             snapshot['interfaces']=[name for name in snapshot['interfaces'] if name not in set(owned['interfaces'])]
         if isinstance(snapshot.get('networks'),list):
-            snapshot['networks']=[network for network in snapshot['networks'] if network not in owned['networks']]
+            owned_networks=[]
+            for value in owned['networks']:
+                try:owned_networks.append(ipaddress.IPv4Network(value,strict=False))
+                except (TypeError,ValueError):continue
+            kept=[]
+            for value in snapshot['networks']:
+                try:network=ipaddress.IPv4Network(value,strict=False)
+                except (TypeError,ValueError):kept.append(value);continue
+                if not any(network.overlaps(owned_network) for owned_network in owned_networks):kept.append(value)
+            snapshot['networks']=kept
         if isinstance(snapshot.get('udp_ports'),list):
             snapshot['udp_ports']=[port for port in snapshot['udp_ports'] if port not in owned['udp_ports']]
     return routed_mesh_inventory_plan(statuses,snapshots,
-        link_pool=data.get('link_pool','172.29.0.0/16'),
+        # Keep new XFRM addresses disjoint from the deployed WireGuard Mesh
+        # so the new peers can be staged and verified before traffic moves.
+        link_pool=data.get('link_pool','172.30.0.0/16'),
         mesh_pool=data.get('mesh_pool','10.253.0.0/16'),
         max_paths=data.get('max_paths',16))
 
@@ -1102,7 +1150,78 @@ def _routed_mesh_profile_action(server_id,servers,profile_id,action,config=None,
     if previous is not None:request['previous']=previous
     return _routed_mesh_profile_call(server_id,servers,request)
 
-def routed_mesh_status():
+def _routed_mesh_ipsec_status():
+    servers={item['id']:item for item in server_rows()}
+    plan=routed_mesh_live_plan()
+    node_ids={node['id'] for node in plan.get('nodes',[])}
+    if node_ids!={'local',*servers}:raise RuntimeError('Mesh status does not match the registered server inventory; refresh and retry.')
+    def inspect_node(server_id):
+        listed=_routed_mesh_profile_call(server_id,servers,{'op':'profile','group':'network','id':'inventory','action':'list'})
+        states={}
+        for profile_id in listed.get('items',[]):
+            if not profile_id.startswith('rmesh-'):continue
+            status=_routed_mesh_profile_call(server_id,servers,{'op':'profile','group':'network','id':profile_id,'action':'status'})
+            config=_routed_mesh_profile_call(server_id,servers,{'op':'profile','group':'network','id':profile_id,'action':'read'}).get('config')
+            output=status.get('output','')
+            bird=None
+            marker='MESH_BGP_STATUS='
+            if marker in output:
+                try:bird=json.loads(output.rsplit(marker,1)[1].strip())
+                except ValueError:bird=None
+            states[profile_id]={'active':'ActiveState=active' in output,'config':config,'bird':bird}
+        return server_id,states
+    with ThreadPoolExecutor(max_workers=min(8,max(1,len(node_ids)))) as pool:
+        states_by_node=dict(pool.map(inspect_node,node_ids))
+    existing={sid:{pid:entry['config'] for pid,entry in states.items() if entry.get('config')}
+              for sid,states in states_by_node.items()}
+    desired=desired_mesh_profiles(plan,existing)
+    node_plans={node['id']:node for node in plan['nodes']}
+    desired_ids={sid:set(configs) for sid,configs in desired.items()}
+    configured={sid:{pid:states_by_node[sid].get(pid,{}).get('config')==config
+                      for pid,config in configs.items()} for sid,configs in desired.items()}
+    def peer_up(server_id, local_ip, peer_ip):
+        bird=states_by_node.get(server_id,{}).get('rmesh-bgp',{}).get('bird') or {}
+        rows=desired[server_id]['rmesh-bgp']['peers']
+        rows=sorted(rows,key=lambda row:(int(ipaddress.IPv4Address(row['peer_ip'])),
+                                         int(ipaddress.IPv4Address(row['local_ip'])),row['interface']))
+        for row in rows:
+            if row['local_ip']==local_ip and row['peer_ip']==peer_ip:
+                return bool((bird.get('active') is True) and
+                    any(peer.get('name')==peer_protocol_name(row) and peer.get('state')=='up' for peer in bird.get('peers',[])) and
+                    any(session.get('address')==peer_ip and session.get('state')=='up' for session in bird.get('bfd_sessions',[])))
+        return False
+    nodes=[]
+    for sid,node in node_plans.items():
+        route_state=states_by_node.get(sid,{}).get('rmesh-routes',{})
+        bgp_state=states_by_node.get(sid,{}).get('rmesh-bgp',{}).get('bird') or {}
+        is_configured=all(configured[sid].values())
+        is_active=bool(route_state.get('active') and bgp_state.get('active') and is_configured)
+        nodes.append({'id':sid,'mesh_ip':node['mesh_ip'],'active':is_active,'configured':is_configured,
+                      'routes':int(bgp_state.get('route_count') or 0),
+                      'links':sum(sid in (link['a'],link['b']) for link in plan['links'])})
+    links=[]
+    for link in plan['links']:
+        pid=_link_profile_id(link['id'])
+        ends=(link['a'],link['b'])
+        is_configured=all(configured[sid].get(pid,False) for sid in ends)
+        active=bool(link.get('up') and is_configured and
+                    peer_up(link['a'],link['locals'][link['a']],link['locals'][link['b']]) and
+                    peer_up(link['b'],link['locals'][link['b']],link['locals'][link['a']]))
+        links.append({'id':link['id'],'a':link['a'],'b':link['b'],'active':active,
+                      'configured':is_configured,'interfaces':link['interfaces'],'locals':link['locals']})
+    stale=[{'server':sid,'id':pid} for sid,rows in states_by_node.items() for pid in rows if pid not in desired_ids[sid]]
+    routes=sum(node['routes'] for node in nodes)
+    connected_links=[row for row in links if next(item for item in plan['links'] if item['id']==row['id']).get('up')]
+    applied=bool(plan.get('ready') and nodes and all(node['active'] for node in nodes) and
+                 all(link['active'] for link in connected_links) and not stale)
+    result={'ok':True,'applied':applied,'ready':bool(plan.get('ready')),'nodes':nodes,'links':links,
+            'node_count':len(nodes),'link_count':len(links),'active_link_count':sum(link['active'] for link in links),
+            'route_count':routes,'address_pools':plan.get('address_pools',{}),'stale_profiles':stale,
+            'warnings':plan.get('warnings',[]),'notices':plan.get('notices',[])}
+    with SHARED_MESH_STATUS_LOCK:SHARED_MESH_STATUS=dict(result)
+    return result
+
+def _routed_mesh_wireguard_status_legacy():
     """Read installed routed-mesh links and route-profile state for the panel map."""
     servers={item['id']:item for item in server_rows()}
     plan=routed_mesh_live_plan()
@@ -1170,6 +1289,10 @@ def routed_mesh_status():
         'stale_profiles':stale_profiles,'warnings':plan.get('warnings',[]),'notices':plan.get('notices',[])}
     with SHARED_MESH_STATUS_LOCK:SHARED_MESH_STATUS=dict(result)
     return result
+
+def routed_mesh_status():
+    """Report live IPsec underlay, BFD/BGP adjacency, and installed routes."""
+    return _routed_mesh_ipsec_status()
 
 def shared_mesh_view_snapshot():
     """Build a secret-free display snapshot of the central Mesh topology."""
@@ -1306,13 +1429,157 @@ def mesh_view_sync_loop():
         time.sleep(15)
 
 def routed_mesh_apply(auto_reconcile=False):
-    """Install the WireGuard transport layer and managed multi-hop routes."""
+    """Install the IPsec/BGP Mesh transport and routing layers."""
     if not ROUTED_MESH_APPLY_LOCK.acquire(blocking=not auto_reconcile):
         raise RuntimeError('A routed Mesh apply is already in progress.')
     try:
-        return _routed_mesh_apply_locked(auto_reconcile=auto_reconcile)
+        return _routed_mesh_ipsec_apply_locked(auto_reconcile=auto_reconcile)
     finally:
         ROUTED_MESH_APPLY_LOCK.release()
+
+def _routed_mesh_ipsec_apply_locked(auto_reconcile=False):
+    servers={item['id']:item for item in server_rows()}
+    plan=routed_mesh_live_plan()
+    if not plan.get('ready'):
+        raise ValueError('IPsec/BGP Mesh needs a connected graph over the existing tunnel IPs before applying.')
+    node_ids={node['id'] for node in plan['nodes']}
+    all_servers={'local',*servers}
+    if node_ids!=all_servers:raise ValueError('The Mesh plan changed while inventory was loading; retry.')
+    upgraded=[]
+    if not auto_reconcile:
+        for sid,server in servers.items():
+            install_remote(server);upgraded.append(sid)
+        plan=routed_mesh_live_plan()
+        if not plan.get('ready') or {node['id'] for node in plan['nodes']}!=all_servers:
+            raise ValueError('The tunnel topology changed while Mesh runtime packages were being installed; retry.')
+
+    current={sid:{} for sid in all_servers}
+    active={sid:{} for sid in all_servers}
+    for sid in all_servers:
+        listed=_routed_mesh_profile_call(sid,servers,{'op':'profile','group':'network','id':'inventory','action':'list'})
+        for pid in listed.get('items',[]):
+            if not pid.startswith('rmesh-'):continue
+            config=_routed_mesh_profile_call(sid,servers,{'op':'profile','group':'network','id':pid,'action':'read'}).get('config')
+            status=_routed_mesh_profile_call(sid,servers,{'op':'profile','group':'network','id':pid,'action':'status'})
+            if config:
+                current[sid][pid]=config
+                active[sid][pid]='ActiveState=active' in status.get('output','')
+    desired=desired_mesh_profiles(plan,current)
+    # Automatic reconciliation is only allowed after an administrator has
+    # explicitly installed this backend at least once.
+    if auto_reconcile and not any('rmesh-bgp' in rows for rows in current.values()):
+        return {'ok':True,'skipped':True,'reason':'Mesh has not been initialized'}
+
+    changes=[];tracked_changes=set()
+    def ensure_profile(sid,pid,config,start):
+        old=current[sid].get(pid)
+        was_active=active[sid].get(pid,False)
+        change_key=(sid,pid)
+        if old!=config:
+            changes.append({'server':sid,'id':pid,'old':old,'active':was_active});tracked_changes.add(change_key)
+            seamless_bgp=bool(was_active and old and old.get('kind')=='mesh-bgp' and config.get('kind')=='mesh-bgp')
+            if was_active and not seamless_bgp:_routed_mesh_profile_action(sid,servers,pid,'stop')
+            if old:_routed_mesh_profile_action(sid,servers,pid,'update',config,old)
+            else:_routed_mesh_profile_action(sid,servers,pid,'create',config)
+            current[sid][pid]=config;active[sid][pid]=seamless_bgp
+        if start and not active[sid].get(pid,False):
+            if change_key not in tracked_changes:
+                changes.append({'server':sid,'id':pid,'old':current[sid].get(pid),'active':False});tracked_changes.add(change_key)
+            _routed_mesh_profile_action(sid,servers,pid,'start');active[sid][pid]=True
+        elif not start and active[sid].get(pid,False):
+            if change_key not in tracked_changes:
+                changes.append({'server':sid,'id':pid,'old':current[sid].get(pid),'active':True});tracked_changes.add(change_key)
+            _routed_mesh_profile_action(sid,servers,pid,'stop');active[sid][pid]=False
+
+    def read_bird(sid):
+        status=_routed_mesh_profile_call(sid,servers,{'op':'profile','group':'network','id':'rmesh-bgp','action':'status'})
+        marker='MESH_BGP_STATUS='
+        output=status.get('output','')
+        if marker not in output:return None
+        try:return json.loads(output.rsplit(marker,1)[1].strip())
+        except ValueError:return None
+
+    try:
+        # Bring up XFRM links first while the existing Mesh still forwards.
+        for sid in sorted(all_servers):
+            for pid,config in desired[sid].items():
+                if config['kind']=='ipsec-xfrm' and current[sid].get(pid)!=config:
+                    ensure_profile(sid,pid,config,False)
+        # Both peers now have their CHILD_SA definitions loaded before either
+        # side initiates, avoiding early IKE negotiation against an unprepared
+        # responder.
+        for sid in sorted(all_servers):
+            for pid,config in desired[sid].items():
+                if config['kind']=='ipsec-xfrm':ensure_profile(sid,pid,config,bool(config['active']))
+        # Install BIRD before replacing the old route profile. The old route
+        # profile retains the Mesh loopback address while BGP converges.
+        for sid in sorted(all_servers):
+            ensure_profile(sid,'rmesh-bgp',desired[sid]['rmesh-bgp'],True)
+        deadline=time.monotonic()+25
+        expected_peers={sid:len(desired[sid]['rmesh-bgp']['peers']) for sid in all_servers}
+        while time.monotonic()<deadline:
+            healthy=True
+            for sid in all_servers:
+                observed=read_bird(sid) or {}
+                peers=observed.get('peers',[])
+                if (not observed.get('active') or len(peers)!=expected_peers[sid] or
+                        any(peer.get('state')!='up' for peer in peers) or
+                        int(observed.get('bfd_up_count') or 0)!=expected_peers[sid]):
+                    healthy=False;break
+            if healthy:break
+            time.sleep(0.5)
+        else:
+            raise RuntimeError('BGP/BFD peers did not all establish over the tunnel inner IPs; old Mesh routes were kept.')
+
+        for sid in sorted(all_servers):
+            ensure_profile(sid,'rmesh-routes',desired[sid]['rmesh-routes'],True)
+        # Wait until BIRD has installed the other nodes' Mesh host routes.
+        deadline=time.monotonic()+15
+        while time.monotonic()<deadline:
+            if all(int((read_bird(sid) or {}).get('route_count') or 0)>=len(all_servers)-1 for sid in all_servers):break
+            time.sleep(0.5)
+        else:
+            raise RuntimeError('BGP sessions are up but Mesh routes did not appear in the kernel; deployment is rolled back.')
+
+        cleanup_warnings=[]
+        # Retire old WireGuard profiles only after the new routing plane is live.
+        for sid in sorted(all_servers):
+            for pid in sorted(set(current[sid])-set(desired[sid])):
+                try:
+                    _routed_mesh_profile_action(sid,servers,pid,'delete')
+                    current[sid].pop(pid,None);active[sid].pop(pid,None)
+                except Exception as error:
+                    cleanup_warnings.append({'server':sid,'profile':pid,'error':str(error)[-300:]})
+        status=routed_mesh_status()
+        if not status.get('applied') and not cleanup_warnings:
+            raise RuntimeError('The new Mesh services started but their live status check failed; review the per-node diagnostics.')
+        return {'ok':True,'ready':True,'backend':'ipsec-bgp-bfd','nodes':len(all_servers),
+                'links':len(plan['links']),'upgraded_servers':upgraded,'status':status,
+                'cleanup_warnings':cleanup_warnings}
+    except Exception:
+        # Roll back profile changes in reverse order. Because route profiles
+        # are changed last, the old WireGuard forwarding is restored first.
+        for change in reversed(changes):
+            sid,pid,old=change['server'],change['id'],change['old']
+            try:
+                state=_routed_mesh_profile_call(sid,servers,{'op':'profile','group':'network','id':pid,'action':'status'})
+                if 'ActiveState=active' in state.get('output',''):_routed_mesh_profile_action(sid,servers,pid,'stop')
+            except Exception:pass
+            try:
+                if old is None:_routed_mesh_profile_action(sid,servers,pid,'delete')
+                else:
+                    current_config=current[sid].get(pid)
+                    if current_config!=old:_routed_mesh_profile_action(sid,servers,pid,'update',old,current_config)
+                    if change['active']:_routed_mesh_profile_action(sid,servers,pid,'start')
+            except Exception as rollback_error:
+                print(f'Mesh rollback warning {sid}/{pid}: {rollback_error}',file=sys.stderr,flush=True)
+        raise
+
+def queue_mesh_reconcile(reason,urgent=False):
+    coordinator=MESH_EVENT_COORDINATOR
+    if coordinator is not None:
+        try:coordinator.notify(reason,urgent=urgent)
+        except Exception as error:print(f'Mesh event queue: {error}',file=sys.stderr,flush=True)
 
 def _routed_mesh_apply_locked(auto_reconcile=False):
     servers={item['id']:item for item in server_rows()}
@@ -1484,7 +1751,7 @@ def mesh_reconcile_loop():
             last_reconcile_attempt=time.monotonic()
             print(f'routed Mesh reconciliation: {error}',file=sys.stderr,flush=True)
 
-SLAVE_SYNC_PACKAGES=("ca-certificates","curl","python3","iproute2","haproxy","wireguard-tools","openvpn","iperf3","strongswan-swanctl","charon-systemd","libstrongswan-extra-plugins","libcharon-extra-plugins","openssl","certbot","kmod","qrencode","openssh-client","python3-cryptography")
+SLAVE_SYNC_PACKAGES=("ca-certificates","curl","python3","iproute2","haproxy","wireguard-tools","openvpn","iperf3","strongswan-swanctl","charon-systemd","libstrongswan-extra-plugins","libcharon-extra-plugins","bird2","openssl","certbot","kmod","qrencode","openssh-client","python3-cryptography")
 
 def slave_package_lock():
     lock={}
@@ -2848,6 +3115,7 @@ def update_server_host(server_id,new_host,new_user=None,new_proxy_id=None,passwo
     return {"ok":True,"server":server_id,"old_host":old_host,"host":new_host,"user":new_user,"proxy_server_id":new_proxy_id,'proxy_line_id':new_proxy_line_id,"location":new_location,"geoip":geoip_result,"geoip_error":geoip_error,"updated_tunnels":len({x[2] for x in endpoints}),"updated_endpoints":len(endpoints),"restarted_endpoints":len(endpoints),"unavailable_servers":[]}
 
 def server(host,port):
+    global MESH_EVENT_COORDINATOR
     try:ipaddress.ip_address(host)
     except ValueError as e:raise ValueError("bind host must be an IP address") from e
     class H(BaseHTTPRequestHandler):
@@ -3618,6 +3886,11 @@ def server(host,port):
             print("api:",message,file=sys.stderr)
     print(f"API on http://{host}:{port} and https://{host}:{port}; password authentication enabled",flush=True)
     db().close()
+    MESH_EVENT_COORDINATOR=MeshEventCoordinator(
+        lambda reasons:routed_mesh_apply(auto_reconcile=True),
+        debounce_seconds=0.25,max_batch_seconds=1.0,
+        on_error=lambda message:print(message,file=sys.stderr,flush=True))
+    MESH_EVENT_COORDINATOR.start()
     threading.Thread(target=geoip_monitor_loop,name="geoip-monitor",daemon=True).start()
     threading.Thread(target=monitor_loop,name="tunnel-health-monitor",daemon=True).start()
     threading.Thread(target=resource_monitor_loop,name="resource-monitor",daemon=True).start()

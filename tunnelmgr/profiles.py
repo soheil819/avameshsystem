@@ -11,6 +11,11 @@ import time
 
 from network import apply, iface, private, verify_tunnel_link, remove_managed_link
 from topology import mesh_plan
+from mesh_bgp import render_bird_config
+from mesh_ipsec import render_mesh_ipsec_profile
+from mesh_runtime import mesh_bgp_status
+
+NETWORK_KINDS=('gre','ipip','gretap','geneve','vxlan','sit-6to4','sit-isatap','erspan','gre-fou','ipip-fou','sit-fou','l2tpv3','ipsec-ikev2','ipsec-esp-udp','esp','wireguard','openvpn','openconnect','routes','ipsec-xfrm','mesh-bgp')
 
 def ensure_kernel_modules(cfg):
     kind=cfg.get('kind')
@@ -22,6 +27,7 @@ def ensure_kernel_modules(cfg):
         'sit-6to4':('sit',),'sit-isatap':('sit',),'sit-fou':('fou','sit'),
         'l2tpv3':('l2tp_core','l2tp_eth','l2tp_ip'),
         'ipsec-ikev2':('xfrm_user','esp4','esp6','xfrm4_tunnel','xfrm6_tunnel'),
+        'ipsec-xfrm':('xfrm_interface','xfrm_user','esp4','esp6','xfrm4_tunnel','xfrm6_tunnel'),
         'ipsec-esp-udp':('xfrm_user','esp4','esp6','xfrm4_tunnel','xfrm6_tunnel'),
         'esp':('xfrm_user','esp4','esp6','xfrm4_tunnel','xfrm6_tunnel'),
     }.get(kind,())
@@ -33,7 +39,7 @@ def ensure_kernel_modules(cfg):
 
 def routed_mesh_firewall(cfg, profile_id, enable):
     ufw='/usr/sbin/ufw'
-    manages_profile=(cfg.get('kind')=='wireguard' and profile_id.startswith('rmesh-')) or (cfg.get('kind')=='routes' and profile_id=='rmesh-routes')
+    manages_profile=(cfg.get('kind') in ('wireguard','ipsec-xfrm') and profile_id.startswith('rmesh-')) or (cfg.get('kind')=='routes' and profile_id=='rmesh-routes')
     if not manages_profile or not Path(ufw).is_file():return
     try:
         service=subprocess.run(['/usr/bin/systemctl','is-active','--quiet','ufw.service'],capture_output=True,timeout=2)
@@ -48,6 +54,15 @@ def routed_mesh_firewall(cfg, profile_id, enable):
     if cfg.get('kind')=='wireguard' and profile_id.startswith('rmesh-'):
         peer=ipaddress.IPv4Address(cfg['outer_peer']);port=int(cfg['listen_port'])
         rules.append((['allow','in','proto','udp','from',str(peer),'to','any','port',str(port)],False))
+    elif cfg.get('kind')=='ipsec-xfrm' and profile_id.startswith('rmesh-'):
+        peer=ipaddress.IPv4Address(cfg['remote_underlay'])
+        for port in (500,4500):
+            rules.append((['allow','in','proto','udp','from',str(peer),'to','any','port',str(port)],False))
+        peer_inner=ipaddress.IPv4Interface(cfg['inner_peer']).ip
+        incoming=iface(cfg['interface'])
+        rules.append((['allow','in','on',incoming,'proto','tcp','from',str(peer_inner),'to','any','port','179'],False))
+        for port in (3784,4784):
+            rules.append((['allow','in','on',incoming,'proto','udp','from',str(peer_inner),'to','any','port',str(port)],False))
     elif cfg.get('kind')=='routes' and profile_id=='rmesh-routes':
         mesh_pool=str(ipaddress.IPv4Network(cfg['mesh_pool'],strict=True))
         interfaces=[]
@@ -82,6 +97,27 @@ def validate(group, cfg):
             raise ValueError('Every node needs a reachable SSH endpoint')
         return
     kind=cfg.get('kind')
+    if kind=='ipsec-xfrm':
+        allowed={'kind','local_node','remote_node','connection_name','child_name','interface','if_id','local_underlay','remote_underlay','inner_local','inner_peer','psk','swanctl_conf','active'}
+        if set(cfg)!=allowed:raise ValueError('Invalid route-based Mesh IPsec profile properties')
+        if type(cfg['active']) is not bool:raise ValueError('Mesh IPsec active flag must be boolean')
+        rendered=render_mesh_ipsec_profile(local_node=cfg['local_node'],remote_node=cfg['remote_node'],
+            local_underlay=cfg['local_underlay'],remote_underlay=cfg['remote_underlay'],
+            local_inner=cfg['inner_local'],remote_inner=cfg['inner_peer'],
+            if_id=cfg['if_id'],psk=cfg['psk'])
+        if (rendered.interface_name!=cfg['interface'] or rendered.connection_name!=cfg['connection_name']
+                or rendered.child_name!=cfg['child_name'] or rendered.swanctl_conf!=cfg['swanctl_conf']):
+            raise ValueError('Mesh IPsec profile does not match its validated XFRM configuration')
+        return
+    if kind=='mesh-bgp':
+        allowed={'kind','mesh_ip','mesh_pool','asn','router_id','peers','bird_conf'}
+        if set(cfg)!=allowed:raise ValueError('Invalid Mesh BGP profile properties')
+        pool=ipaddress.IPv4Network(cfg['mesh_pool'],strict=True);private(pool)
+        mesh_ip=ipaddress.IPv4Address(cfg['mesh_ip'])
+        if mesh_ip not in pool:raise ValueError('Mesh IP must be within mesh_pool')
+        rendered=render_bird_config(cfg['asn'],cfg['router_id'],[str(pool)],cfg['peers'])
+        if rendered!=cfg['bird_conf']:raise ValueError('Mesh BGP configuration does not match the validated peer plan')
+        return
     if kind=='routes':
         if set(cfg)-{'kind','mesh_ip','mesh_pool','routes','requires'}:raise ValueError('Unexpected routed mesh property')
         try:
@@ -112,7 +148,7 @@ def validate(group, cfg):
                 iface(hop.get('interface'))
         requires=cfg.get('requires',[])
         if not isinstance(requires,list) or len(requires)>512 or any(not isinstance(x,str) or not re.fullmatch(r'rmesh-[a-z0-9][a-z0-9_-]{0,42}',x) for x in requires):
-            raise ValueError('requires must list managed routed-mesh WireGuard profile IDs')
+            raise ValueError('requires must list managed routed-mesh profiles')
         if len(requires)!=len(set(requires)):raise ValueError('required profiles must be unique')
         return
     if kind not in ('gre','gretap','geneve','vxlan','ipip','sit-6to4','sit-isatap','erspan','gre-fou','ipip-fou','sit-fou','l2tpv3','ipsec-ikev2','ipsec-esp-udp','esp','wireguard','openvpn','openconnect'):
@@ -232,16 +268,16 @@ def manage(req, ident):
     path = directory / (ident+'.json')
     action = req['action']
     if action == 'list':
-        return {'items': sorted(p.stem for p in directory.glob('*.json') if group=='mesh' or json.loads(p.read_text()).get('kind') in ('gre','ipip','gretap','geneve','vxlan','sit-6to4','sit-isatap','erspan','gre-fou','ipip-fou','sit-fou','l2tpv3','ipsec-ikev2','ipsec-esp-udp','esp','wireguard','openvpn','openconnect','routes'))}
+        return {'items': sorted(p.stem for p in directory.glob('*.json') if group=='mesh' or json.loads(p.read_text()).get('kind') in NETWORK_KINDS)}
     old = json.loads(path.read_text()) if path.exists() else None
-    if old and group=='network' and old.get('kind') not in ('gre','ipip','gretap','geneve','vxlan','sit-6to4','sit-isatap','erspan','gre-fou','ipip-fou','sit-fou','l2tpv3','ipsec-ikev2','ipsec-esp-udp','esp','wireguard','openvpn','openconnect','routes'):
+    if old and group=='network' and old.get('kind') not in NETWORK_KINDS:
         raise ValueError('Reserved network profile')
     if action=='read' and old is not None:
         return {'config':old}
     unit = f'tunnelmgr-{group}@{ident}.service'
     if action=='validate' and group=='network':
         cfg=req['config'];validate(group,cfg)
-        if cfg.get('kind') not in ('routes','ipsec-ikev2','ipsec-esp-udp','esp','sit-6to4','sit-isatap'):
+        if cfg.get('kind') not in ('routes','mesh-bgp','ipsec-xfrm','ipsec-ikev2','ipsec-esp-udp','esp','sit-6to4','sit-isatap'):
             device=Path('/sys/class/net')/cfg['interface']
             if device.exists():
                 if not old or old.get('interface')!=cfg['interface']:raise ValueError('The requested tunnel interface is already in use')
@@ -253,6 +289,21 @@ def manage(req, ident):
         if action=='create' and old is not None:raise ValueError('Profile already exists')
         if action=='update' and (old is None or req.get('previous') != old):raise ValueError('Reload the profile before editing')
         state=subprocess.check_output(['systemctl','show','-p','ActiveState','--value',unit],text=True).strip()
+        if (action=='update' and state=='active' and old.get('kind')=='mesh-bgp'
+                and cfg.get('kind')=='mesh-bgp'):
+            with tempfile.NamedTemporaryFile('w',dir=directory,delete=False) as f:
+                try:
+                    json.dump(cfg,f);f.flush();os.fsync(f.fileno());os.replace(f.name,path)
+                finally:Path(f.name).unlink(missing_ok=True)
+            try:apply(cfg,True,ident)
+            except Exception:
+                with tempfile.NamedTemporaryFile('w',dir=directory,delete=False) as f:
+                    try:json.dump(old,f);f.flush();os.fsync(f.fileno());os.replace(f.name,path)
+                    finally:Path(f.name).unlink(missing_ok=True)
+                try:apply(old,True,ident)
+                except Exception as rollback_error:raise RuntimeError(f'Mesh BGP update failed and rollback needs attention: {rollback_error}')
+                raise
+            return {'ok':True,'output':'BIRD Mesh config reloaded without stopping the routing daemon.'}
         if state not in ('inactive','failed'):raise ValueError('Stop the service or wait for deployment before editing')
         with tempfile.NamedTemporaryFile('w',dir=directory,delete=False) as f:
             try:
@@ -319,9 +370,12 @@ def manage(req, ident):
             # rolling back a valid tunnel on a short client-side timeout.
             return {'ok':True,'output':'Tunnel service start was accepted and is still activating.'}
         if action=='stop':routed_mesh_firewall(old,ident,False)
-        return {'ok':True,'output':result.stdout.strip()}
-    if old and group=='network' and action=='delete' and old.get('kind') in ('gre','ipip','gretap','geneve','vxlan','sit-6to4','sit-isatap','erspan','gre-fou','ipip-fou','sit-fou','l2tpv3','ipsec-ikev2','ipsec-esp-udp','esp','wireguard','openvpn','openconnect','routes'):
-        if old.get('kind') not in ('routes','ipsec-ikev2','ipsec-esp-udp','esp','sit-6to4','sit-isatap'):
+        output=result.stdout.strip()
+        if action=='status' and old.get('kind')=='mesh-bgp':
+            output+='\nMESH_BGP_STATUS='+json.dumps(mesh_bgp_status(),separators=(',',':'))
+        return {'ok':True,'output':output}
+    if old and group=='network' and action=='delete' and old.get('kind') in NETWORK_KINDS:
+        if old.get('kind') not in ('routes','ipsec-xfrm','mesh-bgp','ipsec-ikev2','ipsec-esp-udp','esp','sit-6to4','sit-isatap'):
             verify_tunnel_link(old['interface'],old['kind'])
         stopped=subprocess.run(['systemctl','disable','--now',unit],capture_output=True,text=True,timeout=45)
         if stopped.returncode:raise RuntimeError(stopped.stderr.strip() or 'Could not stop and disable '+unit)
@@ -329,7 +383,7 @@ def manage(req, ident):
         # ExecStop is skipped for inactive/failed oneshot units. Explicit cleanup
         # must run while the old JSON still exists, even if systemd did nothing.
         apply(old,False,ident)
-        if old.get('kind') not in ('ipsec-ikev2','ipsec-esp-udp','esp','sit-6to4','sit-isatap'):
+        if old.get('kind') not in ('ipsec-xfrm','mesh-bgp','ipsec-ikev2','ipsec-esp-udp','esp','sit-6to4','sit-isatap'):
             remove_managed_link(old['interface'],old['kind'])
         if old.get('kind') in ('ipsec-ikev2','ipsec-esp-udp'):
             safe=re.sub(r'[^a-zA-Z0-9_-]','_',old['interface'])
