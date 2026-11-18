@@ -14,6 +14,15 @@ def run(*args):
         detail=result.stderr.strip() or 'unknown kernel error'
         raise RuntimeError('ip '+ ' '.join(map(str,args)) + ' failed: ' + detail)
 
+def enable_ipv6_on_interface(name):
+    """Enable IPv6 only on a tunnel device when the host default disables it."""
+    setting=pathlib.Path('/proc/sys/net/ipv6/conf')/name/'disable_ipv6'
+    try:
+        if setting.read_text().strip()!='0':setting.write_text('0')
+        if setting.read_text().strip()!='0':raise OSError('kernel kept IPv6 disabled')
+    except OSError as error:
+        raise RuntimeError(f'IPv6 is unavailable on tunnel interface {name}: {error}') from error
+
 def run_tc(*args):
     result=subprocess.run(['/usr/sbin/tc', *args],capture_output=True,text=True)
     if result.returncode:
@@ -238,6 +247,7 @@ def apply(profile, up, profile_name=None):
                 raise
             return
         try:
+            if ip.ip_interface(address).version==6:enable_ipv6_on_interface(name)
             run('address','replace' if sit_shared else 'add',str(address),'dev',name)
             run('link','set',name,'mtu',str(int(profile.get('mtu',1400))),'up')
         except Exception:
