@@ -71,6 +71,12 @@ def routed_mesh_firewall(cfg, profile_id, enable):
             if saved.is_file():
                 interface=json.loads(saved.read_text()).get('interface')
                 if interface and interface not in interfaces:interfaces.append(iface(interface))
+        # The link configs may already be gone while route-profile cleanup is
+        # still pending. These state files are created only when Mesh disabled
+        # rp_filter on the corresponding link interface.
+        for state in Path('/run/tunnelmgr-netstate/mesh-rp-filter').glob('*.state'):
+            interface=iface(state.stem)
+            if interface not in interfaces:interfaces.append(interface)
         for incoming in interfaces:
             rules.append((['allow','in','on',incoming,'from',mesh_pool],False))
             for outgoing in interfaces:

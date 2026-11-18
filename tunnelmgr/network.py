@@ -10,6 +10,11 @@ import zlib
 
 from mesh_runtime import apply_ipsec_xfrm, apply_mesh_bgp
 
+NETWORK_PROFILE_DIR=pathlib.Path('/etc/tunnelmgr/network')
+MESH_RUNTIME_DIR=pathlib.Path('/run/tunnelmgr-netstate')
+IPV4_FORWARD_KNOB=pathlib.Path('/proc/sys/net/ipv4/ip_forward')
+IPV4_RPF_ROOT=pathlib.Path('/proc/sys/net/ipv4/conf')
+
 def run(*args):
     result=subprocess.run(['/usr/sbin/ip', *args],capture_output=True,text=True)
     if result.returncode:
@@ -496,9 +501,9 @@ def apply(profile, up, profile_name=None):
                 gw=ip.IPv4Address(hop['via']);private(ip.IPv4Network(f'{gw}/32'))
                 hops.extend(['nexthop','via',str(gw),'dev',iface(hop['interface'])])
             routes.append((str(net),hops))
-        forward_state=pathlib.Path('/run/tunnelmgr-netstate/mesh-ip-forward')
-        forward_knob=pathlib.Path('/proc/sys/net/ipv4/ip_forward')
-        rpf_dir=pathlib.Path('/run/tunnelmgr-netstate/mesh-rp-filter')
+        forward_state=MESH_RUNTIME_DIR/'mesh-ip-forward'
+        forward_knob=IPV4_FORWARD_KNOB
+        rpf_dir=MESH_RUNTIME_DIR/'mesh-rp-filter'
         rpf_states=[]
         previous_forward=None
         keep_mesh_ip=pathlib.Path('/etc/tunnelmgr/network/rmesh-bgp.json').is_file()
@@ -510,20 +515,16 @@ def apply(profile, up, profile_name=None):
             forward_knob.write_text('1')
         try:
             for dependency in profile.get('requires',[]):
-                saved_profile=json.loads(pathlib.Path('/etc/tunnelmgr/network',dependency+'.json').read_text())
+                if not up:continue
+                saved_profile=json.loads((NETWORK_PROFILE_DIR/(dependency+'.json')).read_text())
                 name=iface(saved_profile['interface'])
-                knob=pathlib.Path('/proc/sys/net/ipv4/conf',name,'rp_filter')
+                knob=IPV4_RPF_ROOT/name/'rp_filter'
                 state=rpf_dir/(name+'.state')
-                if up:
-                    rpf_dir.mkdir(mode=0o700,parents=True,exist_ok=True)
-                    if not state.exists():
-                        state.write_text(knob.read_text().strip())
-                        rpf_states.append((knob,state))
-                    knob.write_text('2')
-                elif state.exists():
+                rpf_dir.mkdir(mode=0o700,parents=True,exist_ok=True)
+                if not state.exists():
+                    state.write_text(knob.read_text().strip())
                     rpf_states.append((knob,state))
-                    knob.write_text(state.read_text().strip())
-                    state.unlink()
+                knob.write_text('2')
             if up:run('address','replace',str(mesh_address)+'/32','dev','lo')
             for prefix,hops in routes:
                 if up:
@@ -538,6 +539,15 @@ def apply(profile, up, profile_name=None):
                     raise RuntimeError(result.stderr.strip() or 'could not remove managed mesh address')
             if not up and forward_state.exists() and not keep_mesh_ip:
                 forward_knob.write_text(forward_state.read_text().strip());forward_state.unlink()
+            if not up and rpf_dir.is_dir():
+                # Link profiles can be removed before their stale route profile.
+                # Restore every Mesh-owned rp_filter value from runtime state,
+                # even when a profile named in `requires` is already gone.
+                for state in sorted(rpf_dir.glob('*.state')):
+                    name=iface(state.stem)
+                    knob=IPV4_RPF_ROOT/name/'rp_filter'
+                    if knob.exists():knob.write_text(state.read_text().strip())
+                    state.unlink(missing_ok=True)
             if not up and rpf_dir.is_dir() and not any(rpf_dir.iterdir()):rpf_dir.rmdir()
         except Exception:
             if not up:

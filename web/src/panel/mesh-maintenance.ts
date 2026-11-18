@@ -21,7 +21,7 @@ export function createMeshMaintenance({ api, getRole, refreshStatus }: MeshMaint
   deleteButton?.addEventListener('click', async () => {
     if (getRole() !== 'admin') return;
     const accepted = window.confirm(
-      'حذف کامل Mesh همهٔ پروفایل‌های BGP، مسیر، IPsec/XFRM و WireGuard قدیمی را از پنل و سرورهای ثبت‌شده پاک می‌کند. ارتباط‌هایی که به IPهای Mesh وابسته‌اند قطع می‌شوند؛ تونل‌های اصلی باقی می‌مانند. ادامه بدهم؟',
+      'حذف کامل Mesh پروفایل‌های BGP، مسیر، IPsec/XFRM و WireGuard قدیمی را از پنل و سرورهای ثبت‌شده پاک می‌کند. اگر route قدیمی به لینک حذف‌شده وابسته باشد، مدیر تونل همان سرور برای cleanup امن به‌روزرسانی می‌شود. ارتباط‌های وابسته به IPهای Mesh قطع می‌شوند؛ تونل‌های اصلی حذف نمی‌شوند. ادامه بدهم؟',
     );
     if (!accepted) return;
 
@@ -34,7 +34,7 @@ export function createMeshMaintenance({ api, getRole, refreshStatus }: MeshMaint
     try {
       const result = await api(
         '/api/v1/mesh/routed-delete', { method: 'POST', body: '{}' },
-      ) as { ok: boolean; node_count?: number; deleted_profiles?: Array<{ server: string; id: string }>; remaining_profiles?: Array<{ server: string; id: string }>; errors?: Array<{ server: string; id?: string; error: string }> };
+      ) as { ok: boolean; node_count?: number; upgraded_servers?: string[]; deleted_profiles?: Array<{ server: string; id: string }>; remaining_profiles?: Array<{ server: string; id: string }>; errors?: Array<{ server: string; id?: string; error: string }> };
       if (!result.ok) {
         const details = [...(result.errors || []), ...(result.remaining_profiles || []).map((item) => ({
           ...item, error: 'پروفایل هنوز باقی مانده است',
@@ -42,7 +42,8 @@ export function createMeshMaintenance({ api, getRole, refreshStatus }: MeshMaint
         throw new Error(details || 'پاک‌سازی Mesh کامل نشد؛ وضعیت سرورها را بررسی کن.');
       }
       const count = result.deleted_profiles?.length || 0;
-      output.textContent = `Mesh از ${result.node_count || 0} سرور پاک شد؛ ${count} پروفایل حذف شد. تونل‌های اصلی دست‌نخورده‌اند.`;
+      const upgrades = result.upgraded_servers?.length ? ` · مدیر تونل ${result.upgraded_servers.length} سرور همگام شد` : '';
+      output.textContent = `Mesh از ${result.node_count || 0} سرور پاک شد؛ ${count} پروفایل حذف شد${upgrades}. تونل‌های اصلی دست‌نخورده‌اند.`;
       await refreshStatus();
     } catch (error) {
       output.className = 'mesh-routed-result is-error';

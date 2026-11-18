@@ -1981,7 +1981,7 @@ function createOverviewGlobe(state2) {
       image.onerror = () => {
         overviewGlobeWebGL = { error: true };
       };
-      image.src = "/assets/world_neon_4096x2048.svg?v=beta.04";
+      image.src = "/assets/world_neon_4096x2048.svg?v=beta.05";
     } catch (error) {
       overviewGlobeWebGL = { error: true };
       console.warn("Globe texture unavailable:", error instanceof Error ? error.message : String(error));
@@ -2312,7 +2312,7 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus }) {
   deleteButton?.addEventListener("click", async () => {
     if (getRole() !== "admin") return;
     const accepted = window.confirm(
-      "\u062D\u0630\u0641 \u06A9\u0627\u0645\u0644 Mesh \u0647\u0645\u0647\u0654 \u067E\u0631\u0648\u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC BGP\u060C \u0645\u0633\u06CC\u0631\u060C IPsec/XFRM \u0648 WireGuard \u0642\u062F\u06CC\u0645\u06CC \u0631\u0627 \u0627\u0632 \u067E\u0646\u0644 \u0648 \u0633\u0631\u0648\u0631\u0647\u0627\u06CC \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u067E\u0627\u06A9 \u0645\u06CC\u200C\u06A9\u0646\u062F. \u0627\u0631\u062A\u0628\u0627\u0637\u200C\u0647\u0627\u06CC\u06CC \u06A9\u0647 \u0628\u0647 IP\u0647\u0627\u06CC Mesh \u0648\u0627\u0628\u0633\u062A\u0647\u200C\u0627\u0646\u062F \u0642\u0637\u0639 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F\u061B \u062A\u0648\u0646\u0644\u200C\u0647\u0627\u06CC \u0627\u0635\u0644\u06CC \u0628\u0627\u0642\u06CC \u0645\u06CC\u200C\u0645\u0627\u0646\u0646\u062F. \u0627\u062F\u0627\u0645\u0647 \u0628\u062F\u0647\u0645\u061F"
+      "\u062D\u0630\u0641 \u06A9\u0627\u0645\u0644 Mesh \u067E\u0631\u0648\u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC BGP\u060C \u0645\u0633\u06CC\u0631\u060C IPsec/XFRM \u0648 WireGuard \u0642\u062F\u06CC\u0645\u06CC \u0631\u0627 \u0627\u0632 \u067E\u0646\u0644 \u0648 \u0633\u0631\u0648\u0631\u0647\u0627\u06CC \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u067E\u0627\u06A9 \u0645\u06CC\u200C\u06A9\u0646\u062F. \u0627\u06AF\u0631 route \u0642\u062F\u06CC\u0645\u06CC \u0628\u0647 \u0644\u06CC\u0646\u06A9 \u062D\u0630\u0641\u200C\u0634\u062F\u0647 \u0648\u0627\u0628\u0633\u062A\u0647 \u0628\u0627\u0634\u062F\u060C \u0645\u062F\u06CC\u0631 \u062A\u0648\u0646\u0644 \u0647\u0645\u0627\u0646 \u0633\u0631\u0648\u0631 \u0628\u0631\u0627\u06CC cleanup \u0627\u0645\u0646 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F. \u0627\u0631\u062A\u0628\u0627\u0637\u200C\u0647\u0627\u06CC \u0648\u0627\u0628\u0633\u062A\u0647 \u0628\u0647 IP\u0647\u0627\u06CC Mesh \u0642\u0637\u0639 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F\u061B \u062A\u0648\u0646\u0644\u200C\u0647\u0627\u06CC \u0627\u0635\u0644\u06CC \u062D\u0630\u0641 \u0646\u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u0627\u062F\u0627\u0645\u0647 \u0628\u062F\u0647\u0645\u061F"
     );
     if (!accepted) return;
     if (!output || !deleteButton) return;
@@ -2334,7 +2334,8 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus }) {
         throw new Error(details || "\u067E\u0627\u06A9\u200C\u0633\u0627\u0632\u06CC Mesh \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F\u061B \u0648\u0636\u0639\u06CC\u062A \u0633\u0631\u0648\u0631\u0647\u0627 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646.");
       }
       const count = result.deleted_profiles?.length || 0;
-      output.textContent = `Mesh \u0627\u0632 ${result.node_count || 0} \u0633\u0631\u0648\u0631 \u067E\u0627\u06A9 \u0634\u062F\u061B ${count} \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 \u062D\u0630\u0641 \u0634\u062F. \u062A\u0648\u0646\u0644\u200C\u0647\u0627\u06CC \u0627\u0635\u0644\u06CC \u062F\u0633\u062A\u200C\u0646\u062E\u0648\u0631\u062F\u0647\u200C\u0627\u0646\u062F.`;
+      const upgrades = result.upgraded_servers?.length ? ` \xB7 \u0645\u062F\u06CC\u0631 \u062A\u0648\u0646\u0644 ${result.upgraded_servers.length} \u0633\u0631\u0648\u0631 \u0647\u0645\u06AF\u0627\u0645 \u0634\u062F` : "";
+      output.textContent = `Mesh \u0627\u0632 ${result.node_count || 0} \u0633\u0631\u0648\u0631 \u067E\u0627\u06A9 \u0634\u062F\u061B ${count} \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 \u062D\u0630\u0641 \u0634\u062F${upgrades}. \u062A\u0648\u0646\u0644\u200C\u0647\u0627\u06CC \u0627\u0635\u0644\u06CC \u062F\u0633\u062A\u200C\u0646\u062E\u0648\u0631\u062F\u0647\u200C\u0627\u0646\u062F.`;
       await refreshStatus();
     } catch (error) {
       output.className = "mesh-routed-result is-error";
@@ -3435,7 +3436,7 @@ function renderGraph(element14, w, h) {
 }
 var { runTunnelSpeedtest } = createTunnelActions(api, state, (id, source, target) => openTunnelEdit(id, source, target), () => refreshAll());
 function panelVersion() {
-  return state.serverStatus.find((x) => x.id === "local")?.app_version || "beta.04";
+  return state.serverStatus.find((x) => x.id === "local")?.app_version || "beta.05";
 }
 createProxyFeatures(api, () => refreshAll());
 var { openResourceReportDialog } = createResourceReport({

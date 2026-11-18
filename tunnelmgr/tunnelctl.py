@@ -22,7 +22,7 @@ from mesh_cleanup import delete_mesh_profiles
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.04"
+APP_VERSION="beta.05"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -1429,10 +1429,23 @@ def routed_mesh_delete():
             result=_routed_mesh_profile_call(server_id,servers,{
                 'op':'profile','group':'network','id':'inventory','action':'list'})
             return result.get('items',[])
+        # Old route profiles can outlive their link profiles. Update only those
+        # remote managers before deleting so their cleanup code can handle
+        # dangling `requires` entries and restore saved Mesh runtime state.
+        inventories={node:list_profiles(node) for node in nodes}
+        stale_dependency_nodes=[]
+        for node,profile_ids in inventories.items():
+            if 'rmesh-routes' not in profile_ids:continue
+            route=_routed_mesh_profile_call(node,servers,{
+                'op':'profile','group':'network','id':'rmesh-routes','action':'read'}).get('config') or {}
+            missing=set(route.get('requires',[]))-set(profile_ids)
+            if missing and node!='local':stale_dependency_nodes.append(node)
+        for node in stale_dependency_nodes:install_remote(servers[node])
         def delete_profile(server_id,profile_id):
             _routed_mesh_profile_action(server_id,servers,profile_id,'delete')
         result=delete_mesh_profiles(nodes,list_profiles,delete_profile)
         result['node_count']=len(nodes)
+        result['upgraded_servers']=stale_dependency_nodes
         return result
     finally:
         ROUTED_MESH_APPLY_LOCK.release()
