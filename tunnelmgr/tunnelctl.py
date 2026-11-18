@@ -18,11 +18,11 @@ from mesh_bgp import peer_protocol_name
 from mesh_failover import MeshEventCoordinator
 from mesh_inventory import (LINK_POOL_CANDIDATES, MESH_POOL_CANDIDATES,
     choose_private_pool, filter_owned_mesh_resources, managed_mesh_resources)
-from mesh_cleanup import delete_mesh_profiles
+from mesh_cleanup import delete_mesh_profiles, supports_orphan_route_cleanup
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.05"
+APP_VERSION="beta.06"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -1429,9 +1429,8 @@ def routed_mesh_delete():
             result=_routed_mesh_profile_call(server_id,servers,{
                 'op':'profile','group':'network','id':'inventory','action':'list'})
             return result.get('items',[])
-        # Old route profiles can outlive their link profiles. Update only those
-        # remote managers before deleting so their cleanup code can handle
-        # dangling `requires` entries and restore saved Mesh runtime state.
+        # Old route profiles can outlive their link profiles. Update older
+        # remote managers before deleting so they can clean dangling `requires`.
         inventories={node:list_profiles(node) for node in nodes}
         stale_dependency_nodes=[]
         for node,profile_ids in inventories.items():
@@ -1440,12 +1439,16 @@ def routed_mesh_delete():
                 'op':'profile','group':'network','id':'rmesh-routes','action':'read'}).get('config') or {}
             missing=set(route.get('requires',[]))-set(profile_ids)
             if missing and node!='local':stale_dependency_nodes.append(node)
-        for node in stale_dependency_nodes:install_remote(servers[node])
+        upgraded_servers=[]
+        for node in stale_dependency_nodes:
+            version=server_remote(servers[node],{'op':'list'}).get('app_version')
+            if not supports_orphan_route_cleanup(version):
+                install_remote(servers[node]);upgraded_servers.append(node)
         def delete_profile(server_id,profile_id):
             _routed_mesh_profile_action(server_id,servers,profile_id,'delete')
         result=delete_mesh_profiles(nodes,list_profiles,delete_profile)
         result['node_count']=len(nodes)
-        result['upgraded_servers']=stale_dependency_nodes
+        result['upgraded_servers']=upgraded_servers
         return result
     finally:
         ROUTED_MESH_APPLY_LOCK.release()

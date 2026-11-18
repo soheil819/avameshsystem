@@ -389,7 +389,7 @@ def manage(req, ident):
         # ExecStop is skipped for inactive/failed oneshot units. Explicit cleanup
         # must run while the old JSON still exists, even if systemd did nothing.
         apply(old,False,ident)
-        if old.get('kind') not in ('ipsec-xfrm','mesh-bgp','ipsec-ikev2','ipsec-esp-udp','esp','sit-6to4','sit-isatap'):
+        if old.get('kind') not in ('routes','ipsec-xfrm','mesh-bgp','ipsec-ikev2','ipsec-esp-udp','esp','sit-6to4','sit-isatap'):
             remove_managed_link(old['interface'],old['kind'])
         if old.get('kind') in ('ipsec-ikev2','ipsec-esp-udp'):
             safe=re.sub(r'[^a-zA-Z0-9_-]','_',old['interface'])

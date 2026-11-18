@@ -2,6 +2,24 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+import re
+
+
+_VERSION_PHASES = (
+    "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta",
+    "iota", "kappa", "lambda", "mu", "nu", "xi", "omicron", "pi", "rho",
+    "sigma", "tau", "upsilon", "phi", "chi", "psi", "omega",
+)
+
+
+def supports_orphan_route_cleanup(version: object) -> bool:
+    """Return whether a remote manager can safely delete routes with missing links."""
+    value = str(version or "")
+    phase = re.fullmatch(r"([a-z]+)\.(\d{2})", value)
+    if phase and phase.group(1) in _VERSION_PHASES:
+        return (_VERSION_PHASES.index(phase.group(1)), int(phase.group(2))) >= (1, 5)
+    stable = re.fullmatch(r"\d+(?:\.\d+){2,3}", value)
+    return bool(stable)
 
 
 def _mesh_profile_ids(profile_ids: Iterable[str]) -> list[str]:
