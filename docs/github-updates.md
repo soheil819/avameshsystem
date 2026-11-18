@@ -1,31 +1,13 @@
 # GitHub updates
 
-The installer enables a timer that checks the `main` branch of
-`soheil819/avameshsystem` every six hours. It compares the GitHub `APP_VERSION` with
-the installed version and stores the result in `/var/lib/tunnelmgr/github-update.json`.
+The private `soheil819/avameshsystem` repository is checked every six hours. The updater reads the `main` branch version, compares it with the installed version, and stores the result in `/var/lib/tunnelmgr/github-update.json`.
 
-Admins can check immediately and install an available version from **Settings →
-avaTUN update**. Telegram admins receive one notification for each new version;
-send `/update` to refresh the GitHub check, then confirm the installation.
-Installing downloads the archive attached to the matching GitHub release,
-fetches the attestation bundle from the public GitHub API, decompresses it, and
-verifies it offline with GitHub CLI (including the repository, release tag, and
-dedicated release workflow). This avoids requiring a GitHub login on the managed
-server. It checks the tag points
-to the current `main` commit, verifies the source version, and runs the
-repository's rollback-capable `scripts/update-release.sh`. Unsigned archives or
-archives from any other workflow are refused. A
-rollback snapshot is kept under `/var/backups/tunnelmgr`; the updater also snapshots
-and restores account MFA state and its encryption key before starting the new panel.
+Admins can check immediately and install an available version from **Settings → avaTUN update**. Telegram admins receive one notification for each new version; send `/update` to refresh the GitHub check, then confirm the installation.
 
-Publishing a release triggers `.github/workflows/release-assets.yml`. It builds
-the source archive from the release tag, creates a GitHub artifact attestation,
-and attaches the archive to that release. The updater requires GitHub CLI 2.102.0
-or newer and `python3-snappy`; the installer installs both from signed package
-repositories.
+The updater uses the GitHub token already connected in **Settings → GitHub**. The token is Fernet-encrypted under `/var/lib/tunnelmgr` and must have read-only Metadata, Contents, and Issues access to this repository. It reads the private branch and release metadata through the GitHub API, downloads the archive and detached signature from private release assets, verifies the signature against the pinned key in `/opt/tunnelmgr/packaging/avaTUN-release-allowed-signers`, then checks the source version and runs the rollback-capable `scripts/update-release.sh`. The GitHub bearer token is removed before a release asset redirect leaves `api.github.com`. If no token is connected, the updater reports that it must be connected in Settings; it does not fall back to anonymous access.
 
-Set `APP_VERSION` to the next Greek phase code, such as `alpha.07`, for each
-published change on the tracked branch. The updater orders `alpha`, `beta`, then
-the remaining Greek phase names; legacy numeric versions remain readable during
-the transition. Updates are offered only when the GitHub version is newer than
-the installed version.
+Publishing a release triggers `.github/workflows/release-assets.yml`. The workflow packages the tagged source and signs it with the repository secret `AVATUN_RELEASE_SIGNING_KEY`. The private signing key is stored only in GitHub Actions secrets; the corresponding public key is pinned in the repository and copied into the installation. The updater verifies the OpenSSH signature with the `avaTUN-release@avameshsystem` namespace. GitHub artifact attestations and GitHub CLI are not required.
+
+For a new installation from a private checkout, export a Fine-grained token with read-only Metadata, Contents, and Issues access, then run `sudo --preserve-env=GITHUB_TOKEN bash scripts/install-from-github.sh`. The installer verifies the detached signature before extracting and running the release archive.
+
+Set `APP_VERSION` to the next Greek phase code, such as `alpha.09`, for each published change on the tracked branch. The updater orders `alpha`, `beta`, then the remaining Greek phase names; legacy numeric versions remain readable during the transition. Updates are offered only when the GitHub version is newer than the installed version.

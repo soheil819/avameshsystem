@@ -115,12 +115,9 @@ command -v openssl >/dev/null 2>&1 || PACKAGES="$PACKAGES openssl"
 command -v certbot >/dev/null 2>&1 || PACKAGES="$PACKAGES certbot"
 command -v modprobe >/dev/null 2>&1 || PACKAGES="$PACKAGES kmod"
 command -v qrencode >/dev/null 2>&1 || PACKAGES="$PACKAGES qrencode"
-GH_VERSION=$(gh --version 2>/dev/null | sed -n '1s/^gh version \([0-9.]*\).*/\1/p' || true)
-if ! python3 -c 'import sys; p=tuple(map(int,sys.argv[1].split("."))); sys.exit(p < (2,102,0))' "$GH_VERSION" 2>/dev/null; then PACKAGES="$PACKAGES gh"; fi
+command -v ssh-keygen >/dev/null 2>&1 || PACKAGES="$PACKAGES openssh-client"
 PYTHON_CRYPTO_STATUS=$(dpkg-query -W -f='${Status}' python3-cryptography 2>/dev/null || true)
 case "$PYTHON_CRYPTO_STATUS" in 'install ok installed') ;; *) PACKAGES="$PACKAGES python3-cryptography" ;; esac
-PYTHON_SNAPPY_STATUS=$(dpkg-query -W -f='${Status}' python3-snappy 2>/dev/null || true)
-case "$PYTHON_SNAPPY_STATUS" in 'install ok installed') ;; *) PACKAGES="$PACKAGES python3-snappy" ;; esac
 if [ -n "$PACKAGES" ] || [ -s "$ROOT/runtime/slave-package-lock.json" ]; then
     command -v apt-get >/dev/null 2>&1 || { echo 'HAProxy, WireGuard, OpenVPN, OpenConnect and Certbot require a Debian/Ubuntu package manager' >&2; exit 1; }
     DEBIAN_FRONTEND=noninteractive apt-get update
@@ -191,7 +188,8 @@ chmod 0644 "$modules_file"
 getent passwd tunnelmgr >/dev/null 2>&1 || useradd --system --home-dir /var/lib/tunnelmgr --create-home --shell /usr/sbin/nologin tunnelmgr
 install -d -o root -g root -m 0755 /opt/tunnelmgr/tunnelmgr /opt/tunnelmgr/web /etc/systemd/system
 install -d -o root -g root -m 0755 /opt/tunnelmgr/web/assets
-install -d -o root -g root -m 0755 /opt/tunnelmgr/packaging/systemd
+install -d -o root -g root -m 0755 /opt/tunnelmgr/packaging/systemd /opt/tunnelmgr/packaging
+install -o root -g root -m 0644 "$ROOT/packaging/avaTUN-release-allowed-signers" /opt/tunnelmgr/packaging/avaTUN-release-allowed-signers
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/tunnelctl.py" /opt/tunnelmgr/tunnelmgr/tunnelctl.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/telegram_bot.py" /opt/tunnelmgr/tunnelmgr/telegram_bot.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/telegram_miniapp.py" /opt/tunnelmgr/tunnelmgr/telegram_miniapp.py

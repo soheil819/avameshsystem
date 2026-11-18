@@ -2,80 +2,52 @@
 set -euo pipefail
 
 REPOSITORY=soheil819/avameshsystem
-SIGNER_WORKFLOW=soheil819/avameshsystem/.github/workflows/release-assets.yml
-MIN_GH_VERSION=2.102.0
+SIGNER_IDENTITY=release@avameshsystem
+SIGNATURE_NAMESPACE=avaTUN-release@avameshsystem
+ALLOWED_SIGNER='release@avameshsystem ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINozjFsul9xmeh7IFwyXHUkaEGyjsJOFsAlDDCIsmQuR release@avameshsystem'
 
 if [[ "$(id -u)" -ne 0 ]]; then
-    echo 'Run as root, for example: curl -fsSL https://raw.githubusercontent.com/soheil819/avameshsystem/main/install.sh | sudo bash' >&2
+    echo 'Run as root with GITHUB_TOKEN set, for example: sudo GITHUB_TOKEN="$GITHUB_TOKEN" bash scripts/install-from-github.sh' >&2
     exit 1
 fi
-
-# The online entry point is intentionally self-bootstrapping. It only installs
-# verification prerequisites; the application is still taken from a published
-# release archive whose GitHub Actions attestation is checked below.
-if [[ ! -r /etc/os-release ]]; then
-    echo 'Could not identify this Linux distribution.' >&2
+if [[ -z "${GITHUB_TOKEN:-}" || "$GITHUB_TOKEN" =~ [[:space:]] ]]; then
+    echo 'GITHUB_TOKEN is required for the private repository; use a fine-grained token with read-only Metadata, Contents, and Issues access.' >&2
     exit 1
 fi
+if [[ ! -r /etc/os-release ]]; then echo 'Could not identify this Linux distribution.' >&2; exit 1; fi
 . /etc/os-release
-case "${ID:-}" in
-    debian|ubuntu|linuxmint|pop) ;;
-    *) echo 'The online installer supports Debian and Ubuntu (including compatible derivatives).' >&2; exit 1 ;;
-esac
+case "${ID:-}" in debian|ubuntu|linuxmint|pop) ;; *) echo 'The online installer supports Debian and Ubuntu (including compatible derivatives).' >&2; exit 1 ;; esac
 command -v apt-get >/dev/null 2>&1 || { echo 'apt-get is required for the online installer.' >&2; exit 1; }
 export DEBIAN_FRONTEND=noninteractive
-
-if ! command -v curl >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import snappy' 2>/dev/null; then
-    apt-get update
-    apt-get install -y ca-certificates curl python3 python3-snappy
-fi
-
-GH_VERSION=$(gh --version 2>/dev/null | sed -n '1s/^gh version \([0-9.]*\).*/\1/p' || true)
-if ! python3 - "$GH_VERSION" "$MIN_GH_VERSION" <<'PY'
-import sys
-try:
-    actual=tuple(map(int,sys.argv[1].split('.')))
-except (TypeError, ValueError):
-    raise SystemExit(1)
-required=tuple(map(int,sys.argv[2].split('.')))
-raise SystemExit(actual < required)
-PY
-then
-    install -d -m 0755 /etc/apt/keyrings
-    curl --fail --location --silent --show-error \
-        https://cli.github.com/packages/githubcli-archive-keyring.gpg \
-        -o /etc/apt/keyrings/githubcli-archive-keyring.gpg
-    chmod 0644 /etc/apt/keyrings/githubcli-archive-keyring.gpg
-    printf 'deb [arch=%s signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n' \
-        "$(dpkg --print-architecture)" > /etc/apt/sources.list.d/github-cli.list
-    apt-get update
-    apt-get install -y gh
-fi
-
-GH_VERSION=$(gh --version | sed -n '1s/^gh version \([0-9.]*\).*/\1/p')
-python3 - "$GH_VERSION" "$MIN_GH_VERSION" <<'PY'
-import sys
-actual=tuple(map(int,sys.argv[1].split('.')))
-required=tuple(map(int,sys.argv[2].split('.')))
-if actual < required:raise SystemExit('GitHub CLI 2.102.0 or newer is required to verify release attestations.')
-PY
+apt-get update
+apt-get install -y ca-certificates curl python3 openssh-client
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/avatun-install.XXXXXX")
-trap 'rm -rf "$WORK"' EXIT HUP INT TERM
+trap 'python3 -c "from pathlib import Path; import shutil; shutil.rmtree(Path(\"$WORK\"),ignore_errors=True)"' EXIT HUP INT TERM
 ARCHIVE="$WORK/avaTUN-release.tar.gz"
-BUNDLE="$WORK/attestations.jsonl"
+SIGNATURE="$WORK/avaTUN-release.tar.gz.sig"
 TAG_FILE="$WORK/tag"
-python3 - "$REPOSITORY" "$ARCHIVE" "$BUNDLE" "$TAG_FILE" <<'PY'
-import hashlib,json,sys,urllib.parse,urllib.request
-repo,archive,bundle_file,tag_file=sys.argv[1:]
+python3 - "$REPOSITORY" "$ARCHIVE" "$SIGNATURE" "$TAG_FILE" <<'PY'
+import json,sys,urllib.parse,urllib.request
+repo,archive,signature,tag_file=sys.argv[1:]
+token=__import__('os').environ['GITHUB_TOKEN']
 api='https://api.github.com/repos/'+repo
-headers={'Accept':'application/vnd.github+json','User-Agent':'avaTUN-installer','X-GitHub-Api-Version':'2026-03-10'}
+headers={'Accept':'application/vnd.github+json','Authorization':'Bearer '+token,'User-Agent':'avaTUN-installer','X-GitHub-Api-Version':'2026-03-10'}
+class Redirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,request,response,code,message,headers,new_url):
+        old=urllib.parse.urlsplit(request.full_url);new=urllib.parse.urlsplit(new_url);host=(new.hostname or '').lower()
+        if new.scheme!='https' or not (host in ('api.github.com','github.com') or host.endswith('.githubusercontent.com')) or new.username or new.password:
+            raise urllib.error.URLError('GitHub returned an untrusted download redirect.')
+        redirected=super().redirect_request(request,response,code,message,headers,new_url)
+        if redirected and old.hostname!=new.hostname:redirected.remove_header('Authorization')
+        return redirected
+http=urllib.request.build_opener(Redirect())
 def get(url,api_request=False):
-    request=urllib.request.Request(url,headers=headers if api_request else {'User-Agent':'avaTUN-installer'})
-    with urllib.request.urlopen(request,timeout=180) as response:return response.read()
-import re
+    request=urllib.request.Request(url,headers=headers if api_request else {'User-Agent':'avaTUN-installer','Accept':'application/octet-stream'})
+    with http.open(request,timeout=180) as response:return response.read()
 phases=('alpha','beta','gamma','delta','epsilon','zeta','eta','theta','iota','kappa','lambda','mu','nu','xi','omicron','pi','rho','sigma','tau','upsilon','phi','chi','psi','omega')
 def version_key(tag):
+    import re
     phase=re.fullmatch(r'([a-z]+)\.(\d{2})',tag)
     if phase and phase.group(1) in phases:return (1,phases.index(phase.group(1)),int(phase.group(2)))
     stable=re.fullmatch(r'(\d+(?:\.\d+){2,3})',tag)
@@ -84,45 +56,20 @@ def version_key(tag):
 releases=json.loads(get(api+'/releases?per_page=100',True))
 candidates=[item for item in releases if not item.get('draft') and version_key(item.get('tag_name','')) is not None]
 if not candidates:raise SystemExit('No published avaTUN release was found.')
-release=max(candidates,key=lambda item:version_key(item['tag_name']))
-tag=release.get('tag_name','')
-name='avaTUN-'+tag+'.tar.gz'
-assets={x.get('name'):x.get('browser_download_url') for x in release.get('assets',[])}
-url=assets.get(name,'')
-if urllib.parse.urlsplit(url).scheme!='https' or urllib.parse.urlsplit(url).hostname!='github.com':
-    raise SystemExit('Release archive is missing or has an unexpected download URL.')
-data=get(url)
-open(archive,'wb').write(data)
-digest=hashlib.sha256(data).hexdigest()
-metadata=json.loads(get(api+'/attestations/sha256:'+digest,True))
-entries=metadata.get('attestations',[])
-if not entries:raise SystemExit('GitHub returned no attestations for the release archive.')
-bundles=[]
-for entry in entries:
-    item=entry.get('bundle')
-    if item is None and entry.get('bundle_url'):
-        bundle_url=entry['bundle_url'];parsed=urllib.parse.urlsplit(bundle_url)
-        if parsed.scheme!='https' or not parsed.hostname or not parsed.hostname.endswith('.blob.core.windows.net') or parsed.username or parsed.password:
-            raise SystemExit('GitHub returned an invalid attestation bundle URL.')
-        try:
-            import snappy
-            item=json.loads(snappy.uncompress(get(bundle_url)))
-        except Exception as error:raise SystemExit('Could not download or decompress GitHub attestation: '+str(error))
-    if isinstance(item,dict):bundles.append(json.dumps(item,separators=(',',':')))
-if not bundles:raise SystemExit('GitHub returned no usable release attestation bundles.')
-open(bundle_file,'w').write('\n'.join(bundles)+'\n')
+release=max(candidates,key=lambda item:version_key(item['tag_name']));tag=release['tag_name']
+assets={item.get('name'):item.get('url') for item in release.get('assets',[])}
+urls=(assets.get('avaTUN-'+tag+'.tar.gz'),assets.get('avaTUN-'+tag+'.tar.gz.sig'))
+for url in urls:
+    parsed=urllib.parse.urlsplit(url or '')
+    if parsed.scheme!='https' or parsed.hostname!='api.github.com' or not parsed.path.startswith('/repos/'+repo+'/releases/assets/'):
+        raise SystemExit('The signed release archive is missing from the private GitHub release.')
+open(archive,'wb').write(get(urls[0]))
+open(signature,'wb').write(get(urls[1]))
 open(tag_file,'w').write(tag)
 PY
-TAG=$(cat "$TAG_FILE")
-gh attestation verify "$ARCHIVE" --repo "$REPOSITORY" \
-    --signer-workflow "$SIGNER_WORKFLOW" --source-ref "refs/tags/$TAG" --bundle "$BUNDLE"
-
+printf '%s\n' "$ALLOWED_SIGNER" > "$WORK/allowed-signers"
+ssh-keygen -Y verify -f "$WORK/allowed-signers" -I "$SIGNER_IDENTITY" -n "$SIGNATURE_NAMESPACE" -s "$SIGNATURE" < "$ARCHIVE"
 mkdir -p "$WORK/source"
 tar -xzf "$ARCHIVE" --strip-components=1 -C "$WORK/source"
 [[ -f "$WORK/source/install.sh" ]] || { echo 'Verified release archive is missing install.sh.' >&2; exit 1; }
-if [[ "$(id -u)" -eq 0 ]]; then
-    bash "$WORK/source/install.sh"
-else
-    command -v sudo >/dev/null 2>&1 || { echo 'Required command not found: sudo (run as root or install sudo).' >&2; exit 1; }
-    sudo bash "$WORK/source/install.sh"
-fi
+bash "$WORK/source/install.sh"

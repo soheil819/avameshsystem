@@ -118,7 +118,8 @@ def validate(group, cfg):
     if kind not in ('gre','gretap','geneve','vxlan','ipip','sit-6to4','sit-isatap','erspan','gre-fou','ipip-fou','sit-fou','l2tpv3','ipsec-ikev2','ipsec-esp-udp','esp','wireguard','openvpn','openconnect'):
         raise ValueError('Unsupported tunnel type')
     iface(cfg['interface'])
-    if kind in ('gre','ipip','gretap','gre-fou','ipip-fou','l2tpv3') and ('inner_local' not in cfg or 'inner_peer' not in cfg):
+    if kind in ('gre','ipip','gretap','gre-fou','ipip-fou','l2tpv3','sit-fou') and any(not cfg.get(key) for key in ('inner_local','inner_peer')):
+        if kind=='sit-fou':raise ValueError('SIT FoU به دو آدرس داخلی IPv6 نیاز دارد؛ دو آدرس متفاوت با یک پیشوند وارد کن.')
         raise ValueError('این نوع تونل به IP داخلی هر دو سمت نیاز دارد؛ برای نمونه 10.250.0.1/30 و 10.250.0.2/30 را وارد کن.')
     if kind=='openvpn':
         if cfg.get('role') not in ('server','client'):raise ValueError('OpenVPN role must be server or client')

@@ -1,4 +1,4 @@
-name: Build and attest release archive
+name: Build and sign release archive
 
 on:
   release:
@@ -26,29 +26,29 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      id-token: write
-      attestations: write
     steps:
       - name: Check out the released tag
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.release.tag_name }}
 
-      - name: Package source archive
+      - name: Package and sign source archive
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_SIGNING_KEY: ${{ secrets.AVATUN_RELEASE_SIGNING_KEY }}
         run: |
           set -euo pipefail
+          test -n "$RELEASE_SIGNING_KEY"
           mkdir -p dist
           git archive --format=tar.gz --prefix="avaTUN-${RELEASE_TAG}/" "$GITHUB_SHA" > "dist/avaTUN-${RELEASE_TAG}.tar.gz"
+          key="$RUNNER_TEMP/avatun-release-key"
+          umask 077
+          printf '%s\n' "$RELEASE_SIGNING_KEY" > "$key"
+          ssh-keygen -Y sign -f "$key" -n avaTUN-release@avameshsystem "dist/avaTUN-${RELEASE_TAG}.tar.gz"
+          rm -f "$key"
 
-      - name: Attest source archive
-        uses: actions/attest@v4
-        with:
-          subject-path: dist/avaTUN-${{ github.event.release.tag_name }}.tar.gz
-
-      - name: Attach archive to GitHub release
+      - name: Attach archive and signature to GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$RELEASE_TAG" "dist/avaTUN-${RELEASE_TAG}.tar.gz" --clobber
+        run: gh release upload "$RELEASE_TAG" "dist/avaTUN-${RELEASE_TAG}.tar.gz" "dist/avaTUN-${RELEASE_TAG}.tar.gz.sig" --clobber

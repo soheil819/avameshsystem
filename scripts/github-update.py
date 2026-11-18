@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check and install verified avaTUN updates from the project GitHub branch."""
 import argparse
-import hashlib
+import base64
 import json
 import os
 import pathlib
@@ -20,17 +20,47 @@ OWNER = 'soheil819'
 REPOSITORY = 'avameshsystem'
 REF = 'main'
 API = f'https://api.github.com/repos/{OWNER}/{REPOSITORY}'
-RAW = f'https://raw.githubusercontent.com/{OWNER}/{REPOSITORY}'
 STATUS = pathlib.Path('/var/lib/tunnelmgr/github-update.json')
-ATTESTATION_CACHE = pathlib.Path('/var/lib/tunnelmgr/attestations')
 INSTALLED_APP = pathlib.Path('/opt/tunnelmgr/tunnelmgr/tunnelctl.py')
+TOKEN_FILE = pathlib.Path('/var/lib/tunnelmgr/github-dashboard-token.enc')
+TOKEN_KEY = pathlib.Path('/var/lib/tunnelmgr/mfa.key')
+ALLOWED_SIGNERS = pathlib.Path('/opt/tunnelmgr/packaging/avaTUN-release-allowed-signers')
 USER_AGENT = 'avaTUN-update-checker'
 VERSION_PHASES = ('alpha','beta','gamma','delta','epsilon','zeta','eta','theta','iota','kappa',
                   'lambda','mu','nu','xi','omicron','pi','rho','sigma','tau','upsilon','phi','chi','psi','omega')
 VERSION_PATTERN = r'(?:\d+(?:\.\d+){2,3}|(?:'+'|'.join(VERSION_PHASES)+r')\.\d{2})'
 VERSION_RE = re.compile(r'^APP_VERSION\s*=\s*[\'\"]('+VERSION_PATTERN+r')[\'\"]', re.M)
-SIGNER_WORKFLOW = f'{OWNER}/{REPOSITORY}/.github/workflows/release-assets.yml'
-MIN_GH_VERSION = (2, 102, 0)
+SIGNER_IDENTITY = 'release@avameshsystem'
+SIGNATURE_NAMESPACE = 'avaTUN-release@avameshsystem'
+
+
+def github_token():
+    if not TOKEN_FILE.is_file() or not TOKEN_KEY.is_file():
+        raise RuntimeError('Connect a read-only token for the private avameshsystem repository in Settings → GitHub before checking updates.')
+    try:
+        from cryptography.fernet import Fernet
+        token=Fernet(TOKEN_KEY.read_bytes()).decrypt(TOKEN_FILE.read_text().strip().encode()).decode().strip()
+    except Exception as error:
+        raise RuntimeError('The saved GitHub token could not be decrypted; reconnect it in Settings → GitHub.') from error
+    if not token:
+        raise RuntimeError('Connect a read-only token for the private avameshsystem repository in Settings → GitHub before checking updates.')
+    return token
+
+
+class GitHubRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, response, code, message, headers, new_url):
+        old=urllib.parse.urlsplit(request.full_url);new=urllib.parse.urlsplit(new_url)
+        host=(new.hostname or '').lower()
+        trusted=host in ('api.github.com','github.com') or host.endswith('.githubusercontent.com')
+        if new.scheme!='https' or not trusted or new.username or new.password:
+            raise urllib.error.URLError('GitHub returned an untrusted release download redirect.')
+        redirected=super().redirect_request(request,response,code,message,headers,new_url)
+        if redirected and old.hostname!=new.hostname:
+            redirected.remove_header('Authorization')
+        return redirected
+
+
+HTTP=urllib.request.build_opener(GitHubRedirectHandler())
 
 
 def version_tuple(value):
@@ -47,8 +77,9 @@ def request(url, accept='application/vnd.github+json', timeout=20):
     headers={'Accept': accept, 'User-Agent': USER_AGENT}
     if urllib.parse.urlsplit(url).hostname=='api.github.com':
         headers['X-GitHub-Api-Version']='2026-03-10'
+        headers['Authorization']='Bearer '+github_token()
     req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=timeout) as response:
+    with HTTP.open(req, timeout=timeout) as response:
         return response.read()
 
 
@@ -76,7 +107,10 @@ def remote_release():
     commit = commit_data.get('sha', '')
     if not re.fullmatch(r'[0-9a-f]{40}', commit):
         raise ValueError('GitHub returned an invalid commit ID.')
-    source = request(f'{RAW}/{commit}/tunnelmgr/tunnelctl.py', 'text/plain').decode()
+    content=json.loads(request(f'{API}/contents/tunnelmgr/tunnelctl.py?ref={urllib.parse.quote(commit,safe="")}'))
+    if content.get('encoding')!='base64' or not isinstance(content.get('content'),str):
+        raise ValueError('GitHub did not return the private source file in an expected format.')
+    source = base64.b64decode(''.join(content['content'].split()),validate=True).decode()
     match = VERSION_RE.search(source)
     if not match:
         raise ValueError('GitHub branch does not contain a readable avaTUN version.')
@@ -97,62 +131,27 @@ def release_archive(version, expected_commit):
     release = json.loads(request(f'{API}/releases/tags/{urllib.parse.quote(version, safe="")}'))
     if release.get('draft') or release.get('tag_name') != version:
         raise ValueError('A published GitHub release is not available for this version.')
-    assets = {asset.get('name'): asset.get('browser_download_url') for asset in release.get('assets', [])}
+    assets = {asset.get('name'): asset.get('url') for asset in release.get('assets', [])}
     archive_url = assets.get(f'avaTUN-{version}.tar.gz')
-    if not archive_url or not archive_url.startswith('https://github.com/'):
-        raise ValueError('The signed GitHub release archive is not available yet.')
-    return archive_url
+    signature_url = assets.get(f'avaTUN-{version}.tar.gz.sig')
+    for asset_url in (archive_url,signature_url):
+        parsed=urllib.parse.urlsplit(asset_url or '')
+        if parsed.scheme!='https' or parsed.hostname!='api.github.com' or not parsed.path.startswith(f'/repos/{OWNER}/{REPOSITORY}/releases/assets/'):
+            raise ValueError('The signed private GitHub release files are not available yet.')
+    return archive_url,signature_url
 
 
-def verify_release_archive(archive, version):
-    gh = shutil.which('gh')
-    if not gh:
-        raise RuntimeError('GitHub CLI is required to verify the release attestation.')
-    version_text = subprocess.run([gh, '--version'], capture_output=True, text=True, timeout=15)
-    match = re.search(r'gh version (\d+)\.(\d+)\.(\d+)', version_text.stdout)
-    if not match or tuple(map(int, match.groups())) < MIN_GH_VERSION:
-        raise RuntimeError('GitHub CLI 2.102.0 or newer is required to verify release attestations.')
-    digest=hashlib.sha256()
-    with archive.open('rb') as stream:
-        for chunk in iter(lambda:stream.read(1024*1024),b''):digest.update(chunk)
-    cached_bundle = ATTESTATION_CACHE / f'{digest.hexdigest()}.jsonl'
-    try:
-        metadata=json.loads(request(f'{API}/attestations/sha256:{digest.hexdigest()}'))
-    except urllib.error.HTTPError as error:
-        if not is_github_rate_limit(error) or not cached_bundle.is_file():
-            raise
-        bundles = [line for line in cached_bundle.read_text().splitlines() if line.strip()]
-        if not bundles or any(not isinstance(json.loads(line), dict) for line in bundles):
-            raise RuntimeError('Cached release attestations are invalid.') from error
-    else:
-        entries=metadata.get('attestations',[])
-        if not isinstance(entries,list) or not entries:
-            raise RuntimeError('GitHub returned no attestations for the release archive.')
-        bundles=[]
-        for entry in entries:
-            bundle=entry.get('bundle')
-            if bundle is None and entry.get('bundle_url'):
-                parsed=urllib.parse.urlsplit(entry['bundle_url'])
-                if parsed.scheme!='https' or not parsed.hostname or not parsed.hostname.endswith('.blob.core.windows.net') or parsed.username or parsed.password:
-                    raise RuntimeError('GitHub returned an invalid attestation bundle URL.')
-                try:
-                    import snappy
-                    bundle=json.loads(snappy.uncompress(request(entry['bundle_url'],'application/octet-stream',60)))
-                except Exception as error:
-                    raise RuntimeError('Could not download or decompress the GitHub attestation bundle.') from error
-            if isinstance(bundle,dict):bundles.append(json.dumps(bundle,separators=(',',':')))
-    if not bundles:
-        raise RuntimeError('GitHub returned no usable release attestation bundles.')
-    bundle_path=archive.with_name(archive.name+'.attestations.jsonl')
-    bundle_path.write_text('\n'.join(bundles)+'\n')
-    result = subprocess.run([gh, 'attestation', 'verify', str(archive), '--repo',
-                             f'{OWNER}/{REPOSITORY}', '--signer-workflow', SIGNER_WORKFLOW,
-                             '--source-ref', f'refs/tags/{version}', '--bundle',str(bundle_path)],
-                            capture_output=True, text=True, timeout=180)
-    bundle_path.unlink(missing_ok=True)
+def verify_release_archive(archive, signature):
+    if not ALLOWED_SIGNERS.is_file():
+        raise RuntimeError('The pinned avaTUN release signing key is missing; update the panel installation first.')
+    verifier=shutil.which('ssh-keygen')
+    if not verifier:
+        raise RuntimeError('OpenSSH ssh-keygen is required to verify the release signature.')
+    result=subprocess.run([verifier,'-Y','verify','-f',str(ALLOWED_SIGNERS),'-I',SIGNER_IDENTITY,
+                          '-n',SIGNATURE_NAMESPACE,'-s',str(signature)],
+                         input=archive.read_bytes(),capture_output=True,text=False,timeout=30)
     if result.returncode:
-        detail=(result.stderr or result.stdout or 'GitHub artifact attestation verification failed.')[-900:]
-        raise RuntimeError('Release attestation verification failed: '+detail)
+        raise RuntimeError('Release signature verification failed; the archive was not installed.')
 
 
 def read_status():
@@ -195,6 +194,7 @@ def cached_release_after_rate_limit(previous, current, error):
         checked_at = float(previous.get('checked_at', 0))
         commit = previous.get('latest_commit', '')
         archive = previous.get('archive_url', '')
+        signature = previous.get('signature_url', '')
         commit_url = previous.get('commit_url', '')
         update_available = previous.get('update_available') is True
         version_is_usable = (
@@ -210,7 +210,12 @@ def cached_release_after_rate_limit(previous, current, error):
             and time.time() - checked_at <= 6 * 60 * 60
             and re.fullmatch(r'[0-9a-f]{40}', commit)
             and commit_url == f'https://github.com/{OWNER}/{REPOSITORY}/commit/{commit}'
-            and (not update_available or archive == f'https://github.com/{OWNER}/{REPOSITORY}/releases/download/{latest}/avaTUN-{latest}.tar.gz')
+            and (not update_available or (
+                urllib.parse.urlsplit(archive).hostname=='api.github.com'
+                and urllib.parse.urlsplit(signature).hostname=='api.github.com'
+                and urllib.parse.urlsplit(archive).path.startswith(f'/repos/{OWNER}/{REPOSITORY}/releases/assets/')
+                and urllib.parse.urlsplit(signature).path.startswith(f'/repos/{OWNER}/{REPOSITORY}/releases/assets/')
+            ))
         )
     except (TypeError, ValueError):
         valid = False
@@ -230,12 +235,13 @@ def check(save=True):
     try:
         commit, latest = remote_release()
         newer = version_tuple(latest) > version_tuple(current)
-        archive_url = release_archive(latest, commit) if newer else None
+        archive_url,signature_url = release_archive(latest, commit) if newer else (None,None)
         status = {
             'repository': f'{OWNER}/{REPOSITORY}', 'ref': REF,
             'current_version': current, 'latest_version': latest,
             'latest_commit': commit,
             'archive_url': archive_url,
+            'signature_url': signature_url,
             'commit_url': f'https://github.com/{OWNER}/{REPOSITORY}/commit/{commit}',
             'update_available': newer,
             'state': 'available' if newer else 'current',
@@ -287,7 +293,9 @@ def install():
             work = pathlib.Path(tmp)
             archive = work / 'source.tar.gz'
             archive.write_bytes(request(status['archive_url'], 'application/octet-stream', timeout=180))
-            verify_release_archive(archive, status['latest_version'])
+            signature = work / 'source.tar.gz.sig'
+            signature.write_bytes(request(status['signature_url'], 'application/octet-stream', timeout=60))
+            verify_release_archive(archive, signature)
             extract = work / 'source'
             extract.mkdir(mode=0o700)
             safe_extract(archive, extract)

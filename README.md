@@ -1,43 +1,33 @@
 # avaTUN | tunnel manager web panel
 
-**مدیریت تونل‌ها و سرورها از یک پنل وب، همراه با نقشهٔ Mesh و ربات تلگرام. نسخهٔ فعلی alpha.08.**
+**مدیریت تونل‌ها و سرورها از یک پنل وب، همراه با نقشهٔ Mesh و ربات تلگرام. نسخهٔ فعلی alpha.09.**
 
 avaTUN پنلی برای نصب و مدیریت تونل‌های لینوکس است. سرورها را با SSH اضافه کنید، تونل‌های دوطرفه بسازید، وضعیت و منابع را ببینید و مسیرهای TCP را با HAProxy مدیریت کنید.
 
 ## نصب سریع
 
-روی Debian یا Ubuntu فقط این دستور را اجرا کنید؛ پیش‌نیازها خودکار نصب می‌شوند:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/soheil819/avameshsystem/main/install.sh | sudo bash
-```
-
-این ورودی جدیدترین ریلیز سازگار با نسخه‌بندی پروژه را از API عمومی GitHub می‌گیرد و قبل از اجرا، attestation امضاشدهٔ GitHub Actions را بررسی می‌کند. برای نصب دستی از checkout محلی نیز می‌توانید این مسیر را اجرا کنید:
+مخزن خصوصی است؛ checkout را با دسترسی GitHub خود بگیرید، سپس روی Debian یا Ubuntu نصب را اجرا کنید:
 
 ```sh
 git clone https://github.com/soheil819/avameshsystem.git
-cd avaTUN
-sudo bash scripts/install-from-github.sh
+cd avameshsystem
+export GITHUB_TOKEN=توکن_فقط‌خواندنی
+sudo --preserve-env=GITHUB_TOKEN bash scripts/install-from-github.sh
 ```
 
-اسکریپت آغاز نصب، فایل ریلیز را تا پیش از تأیید attestation امضاشدهٔ GitHub Actions اجرا نمی‌کند. سپس پیش‌نیازها را نصب می‌کند و نشانی پنل و اطلاعات ورود اولیه را در ترمینال نشان می‌دهد. در صورت نبود Swap، فایل Swap پایدار ۵۱۲ مگابایتی ساخته می‌شود. پورت پیش‌فرض پنل ۸۷۶۵ است.
+توکن Fine-grained باید فقط دسترسی **Metadata: Read-only**، **Contents: Read-only** و **Issues: Read-only** به همین مخزن داشته باشد. نصب‌کننده فایل ریلیز را با کلید SSH ثابت‌شده در سورس بررسی می‌کند و تا پیش از تأیید امضای مستقل اجرا نمی‌کند. سپس پیش‌نیازها را نصب می‌کند و نشانی پنل و اطلاعات ورود اولیه را در ترمینال نشان می‌دهد. در صورت نبود Swap، فایل Swap پایدار ۵۱۲ مگابایتی ساخته می‌شود. پورت پیش‌فرض پنل ۸۷۶۵ است.
 
-نسخهٔ فعلی avaTUN برابر alpha.08 است؛ شماره‌های نسخه از این مرحله با نام فازهای حرفی و شمارهٔ دور دنبال می‌شوند. حجم دریافتی، ارسالی و مجموع تبادل هر تونل و هر پورت HA در پنل و Telegram Mini App نمایش داده می‌شود. HTTPS به‌صورت پیش‌فرض با گواهی خودامضا فعال است؛ برای حذف هشدار مرورگر، از تنظیمات پنل گواهی معتبر دامنه نصب کنید.
+نسخهٔ فعلی avaTUN برابر alpha.09 است؛ شماره‌های نسخه از این مرحله با نام فازهای حرفی و شمارهٔ دور دنبال می‌شوند. حجم دریافتی، ارسالی و مجموع تبادل هر تونل و هر پورت HA در پنل و Telegram Mini App نمایش داده می‌شود. HTTPS به‌صورت پیش‌فرض با گواهی خودامضا فعال است؛ برای حذف هشدار مرورگر، از تنظیمات پنل گواهی معتبر دامنه نصب کنید.
 
 ### English
 
-avaTUN is a Linux tunnel and server management dashboard with a Mesh map, live resource monitoring, HAProxy TCP forwarding, and an optional Telegram bot. On Debian or Ubuntu, use the one-command installer below; it bootstraps its verification prerequisites and verifies the GitHub Actions attestation before installation:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/soheil819/avameshsystem/main/install.sh | sudo bash
-```
-
-For a manual checkout-based install:
+avaTUN is a Linux tunnel and server management dashboard with a Mesh map, live resource monitoring, HAProxy TCP forwarding, and an optional Telegram bot. The repository is private. Clone it with GitHub access, then install on Debian or Ubuntu with a Fine-grained token that has read-only Metadata, Contents, and Issues access to this repository:
 
 ```sh
 git clone https://github.com/soheil819/avameshsystem.git
-cd avaTUN
-sudo bash scripts/install-from-github.sh
+cd avameshsystem
+export GITHUB_TOKEN=read_only_repository_token
+sudo --preserve-env=GITHUB_TOKEN bash scripts/install-from-github.sh
 ```
 
 The installer prints the panel URL and initial login credentials in the terminal. Test on non-production servers before operational use.
