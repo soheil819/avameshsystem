@@ -13,11 +13,11 @@ _VERSION_PHASES = (
 
 
 def supports_orphan_route_cleanup(version: object) -> bool:
-    """Return whether a remote manager can safely delete routes with missing links."""
+    """Return whether a remote manager can safely delete orphaned Mesh routes."""
     value = str(version or "")
     phase = re.fullmatch(r"([a-z]+)\.(\d{2})", value)
     if phase and phase.group(1) in _VERSION_PHASES:
-        return (_VERSION_PHASES.index(phase.group(1)), int(phase.group(2))) >= (1, 5)
+        return (_VERSION_PHASES.index(phase.group(1)), int(phase.group(2))) >= (1, 6)
     stable = re.fullmatch(r"\d+(?:\.\d+){2,3}", value)
     return bool(stable)
 

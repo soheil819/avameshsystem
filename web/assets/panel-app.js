@@ -1981,7 +1981,7 @@ function createOverviewGlobe(state2) {
       image.onerror = () => {
         overviewGlobeWebGL = { error: true };
       };
-      image.src = "/assets/world_neon_4096x2048.svg?v=beta.06";
+      image.src = "/assets/world_neon_4096x2048.svg?v=beta.07";
     } catch (error) {
       overviewGlobeWebGL = { error: true };
       console.warn("Globe texture unavailable:", error instanceof Error ? error.message : String(error));
@@ -3436,7 +3436,7 @@ function renderGraph(element14, w, h) {
 }
 var { runTunnelSpeedtest } = createTunnelActions(api, state, (id, source, target) => openTunnelEdit(id, source, target), () => refreshAll());
 function panelVersion() {
-  return state.serverStatus.find((x) => x.id === "local")?.app_version || "beta.06";
+  return state.serverStatus.find((x) => x.id === "local")?.app_version || "beta.07";
 }
 createProxyFeatures(api, () => refreshAll());
 var { openResourceReportDialog } = createResourceReport({
