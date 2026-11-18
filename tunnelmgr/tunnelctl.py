@@ -22,7 +22,7 @@ from mesh_cleanup import delete_mesh_profiles
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.03"
+APP_VERSION="beta.04"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -39,7 +39,7 @@ FORWARD_LOCK=threading.Lock()
 PROXY_LOCK=threading.RLock()
 NATIVE_PAIR_LOCK=threading.RLock()
 SPEEDTEST_LOCK=threading.Lock()
-ROUTED_MESH_APPLY_LOCK=threading.Lock()
+ROUTED_MESH_APPLY_LOCK=threading.RLock()
 SHARED_MESH_STATUS_LOCK=threading.Lock()
 SHARED_MESH_STATUS={}
 ROUTED_MESH_RECONCILE_INTERVAL=15
@@ -1037,6 +1037,11 @@ def server_remote(server,payload):
     return result
 
 def routed_mesh_live_plan(data=None):
+    """Serialize read-only Mesh planning against apply, reconcile, and delete."""
+    with ROUTED_MESH_APPLY_LOCK:
+        return _routed_mesh_live_plan_locked(data)
+
+def _routed_mesh_live_plan_locked(data=None):
     """Create a read-only routed-mesh plan from the latest server inventory."""
     data=data or {}
     if not isinstance(data,dict) or set(data)-{'link_pool','mesh_pool','max_paths'}:
@@ -1072,13 +1077,17 @@ def routed_mesh_live_plan(data=None):
     def managed_mesh_interfaces(entry):
         sid,server=entry
         request={'op':'profile','group':'network','id':'inventory','action':'list'}
-        listed=privileged(request,timeout=30) if sid=='local' else server_remote(server,{'op':'mesh-profile','request':request})
-        if listed.get('error') or not isinstance(listed.get('items'),list):raise RuntimeError('Could not safely inspect existing routed mesh profiles.')
+        try:listed=privileged(request,timeout=30) if sid=='local' else server_remote(server,{'op':'mesh-profile','request':request})
+        except Exception as error:raise RuntimeError(f'Could not list routed Mesh profiles on {sid}: {error}') from error
+        if listed.get('error') or not isinstance(listed.get('items'),list):
+            raise RuntimeError(f'Could not safely inspect routed Mesh profile inventory on {sid}: {listed.get("error") or "invalid inventory response"}')
         profile_configs={}
         for profile_id in listed.get('items',[]):
             if not profile_id.startswith('rmesh-'):continue
-            item=privileged({'op':'profile','group':'network','id':profile_id,'action':'read'},timeout=30) if sid=='local' else server_remote(server,{'op':'mesh-profile','request':{'op':'profile','group':'network','id':profile_id,'action':'read'}})
-            if item.get('error'):raise RuntimeError('Could not safely inspect an existing routed mesh profile.')
+            request={'op':'profile','group':'network','id':profile_id,'action':'read'}
+            try:item=privileged(request,timeout=30) if sid=='local' else server_remote(server,{'op':'mesh-profile','request':request})
+            except Exception as error:raise RuntimeError(f'Could not read routed Mesh profile {sid}/{profile_id}: {error}') from error
+            if item.get('error'):raise RuntimeError(f'Could not safely inspect routed Mesh profile {sid}/{profile_id}: {item["error"]}')
             config=item.get('config') or {}
             profile_configs[profile_id]=config
         return sid,managed_mesh_resources(profile_configs)
@@ -1263,7 +1272,8 @@ def _routed_mesh_wireguard_status_legacy():
 
 def routed_mesh_status():
     """Report live IPsec underlay, BFD/BGP adjacency, and installed routes."""
-    return _routed_mesh_ipsec_status()
+    with ROUTED_MESH_APPLY_LOCK:
+        return _routed_mesh_ipsec_status()
 
 def shared_mesh_view_snapshot():
     """Build a secret-free display snapshot of the central Mesh topology."""
