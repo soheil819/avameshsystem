@@ -420,7 +420,7 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
     plan["address_pools"] = {name: str(pool) for name, pool in pools.items()}
     plan["warnings"] = blockers
     plan["notices"] = [{"tunnel": ident, "profile": profile, "servers": sorted(nodes),
-                        "reason": f"Backhaul IPX profile {profile} does not carry UDP packets required by WireGuard; this link was skipped."}
+                       "reason": f"Backhaul IPX profile {profile} cannot carry the UDP packets required by IPsec/IKEv2; this link was skipped."}
                        for ident, profiles in sorted(excluded_ipx.items())
                        for profile, nodes in sorted(profiles.items())]
     plan["eligible_tunnel_count"] = len(links)
