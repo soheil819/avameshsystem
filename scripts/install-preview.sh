@@ -212,7 +212,7 @@ install -d -o root -g tunnelmgr -m 0750 /etc/avatun
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/openconnect_runner.py" /opt/tunnelmgr/tunnelmgr/openconnect_runner.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/topology.py" /opt/tunnelmgr/tunnelmgr/topology.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/mesh_routing.py" /opt/tunnelmgr/tunnelmgr/mesh_routing.py
-install -o root -g root -m 0644 "$ROOT/tunnelmgr/mesh_ipsec.py" "$ROOT/tunnelmgr/mesh_bgp.py" "$ROOT/tunnelmgr/mesh_backend.py" "$ROOT/tunnelmgr/mesh_failover.py" "$ROOT/tunnelmgr/mesh_runtime.py" "$ROOT/tunnelmgr/mesh_inventory.py" "$ROOT/tunnelmgr/mesh_cleanup.py" "$ROOT/tunnelmgr/mesh_status.py" /opt/tunnelmgr/tunnelmgr/
+install -o root -g root -m 0644 "$ROOT/tunnelmgr/mesh_ipsec.py" "$ROOT/tunnelmgr/mesh_bgp.py" "$ROOT/tunnelmgr/mesh_backend.py" "$ROOT/tunnelmgr/mesh_failover.py" "$ROOT/tunnelmgr/mesh_runtime.py" "$ROOT/tunnelmgr/mesh_inventory.py" "$ROOT/tunnelmgr/mesh_cleanup.py" "$ROOT/tunnelmgr/mesh_status.py" "$ROOT/tunnelmgr/mesh_operation.py" /opt/tunnelmgr/tunnelmgr/
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/tunnel_lifecycle.py" /opt/tunnelmgr/tunnelmgr/tunnel_lifecycle.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/privd.py" /opt/tunnelmgr/tunnelmgr/privd.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/haproxy_stats.py" /opt/tunnelmgr/tunnelmgr/haproxy_stats.py

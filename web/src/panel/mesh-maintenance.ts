@@ -18,6 +18,51 @@ export function createMeshMaintenance({ api, getRole, refreshStatus }: MeshMaint
     if (deleteButton) deleteButton.hidden = !canManage;
   }
 
+  applyButton?.addEventListener('click', async () => {
+    if (getRole() !== 'admin' || !output || !applyButton) return;
+    if (!window.confirm(
+      'اعمال Mesh روی همهٔ سرورهای ثبت‌شده پروفایل IPsec و BGP را به‌روزرسانی می‌کند و ممکن است مسیرهای فعلی لحظه‌ای جابه‌جا شوند. ادامه بدهم؟',
+    )) return;
+
+    const controls = [applyButton, deleteButton, planButton].filter(
+      (button): button is HTMLButtonElement => Boolean(button),
+    );
+    controls.forEach((button) => { button.disabled = true; });
+    output.className = 'mesh-routed-result';
+    output.textContent = 'درخواست ثبت شد؛ نصب و همگام‌سازی Mesh در پس‌زمینه ادامه دارد…';
+    try {
+      await api('/api/v1/mesh/routed-apply', { method: 'POST', body: '{}' });
+      let failures = 0;
+      while (true) {
+        await new Promise((resolve) => window.setTimeout(resolve, 2500));
+        try {
+          const operation = await api('/api/v1/mesh/routed-apply-status', {
+            method: 'POST', body: '{}',
+          }) as { state: string; result?: { nodes?: number; links?: number; warnings?: unknown[] }; error?: string };
+          failures = 0;
+          if (operation.state === 'completed') {
+            const result = operation.result || {};
+            const warningCount = result.warnings?.length || 0;
+            output.textContent = `Mesh روی ${result.nodes || 0} سرور و ${result.links || 0} لینک اعمال شد${warningCount ? `؛ ${warningCount} مورد نیازمند بررسی است` : '؛ همه‌چیز کامل شد'}.`;
+            await refreshStatus();
+            break;
+          }
+          if (operation.state === 'failed') throw new Error(operation.error || 'اعمال Mesh ناموفق بود.');
+          output.textContent = 'Mesh در پس‌زمینه در حال اعمال است؛ می‌توانی همین صفحه را باز بگذاری تا نتیجه نمایش داده شود…';
+        } catch (error) {
+          if (error instanceof Error && !/NetworkError|fetch|network/i.test(error.message)) throw error;
+          failures += 1;
+          if (failures >= 12) throw new Error('اتصال برای پیگیری وضعیت پایدار نیست؛ اجرای Mesh ممکن است همچنان در پس‌زمینه ادامه داشته باشد. صفحه را بازخوانی کن تا وضعیت دوباره خوانده شود.');
+        }
+      }
+    } catch (error) {
+      output.className = 'mesh-routed-result is-error';
+      output.textContent = `اعمال Mesh کامل نشد: ${error instanceof Error ? error.message : String(error)}`;
+    } finally {
+      controls.forEach((button) => { button.disabled = false; });
+    }
+  });
+
   deleteButton?.addEventListener('click', async () => {
     if (getRole() !== 'admin') return;
     const accepted = window.confirm(

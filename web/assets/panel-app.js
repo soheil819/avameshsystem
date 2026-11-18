@@ -2309,6 +2309,54 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus }) {
     if (applyButton) applyButton.hidden = !canManage;
     if (deleteButton) deleteButton.hidden = !canManage;
   }
+  applyButton?.addEventListener("click", async () => {
+    if (getRole() !== "admin" || !output || !applyButton) return;
+    if (!window.confirm(
+      "\u0627\u0639\u0645\u0627\u0644 Mesh \u0631\u0648\u06CC \u0647\u0645\u0647\u0654 \u0633\u0631\u0648\u0631\u0647\u0627\u06CC \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 IPsec \u0648 BGP \u0631\u0627 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0645\u06CC\u200C\u06A9\u0646\u062F \u0648 \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u0641\u0639\u0644\u06CC \u0644\u062D\u0638\u0647\u200C\u0627\u06CC \u062C\u0627\u0628\u0647\u200C\u062C\u0627 \u0634\u0648\u0646\u062F. \u0627\u062F\u0627\u0645\u0647 \u0628\u062F\u0647\u0645\u061F"
+    )) return;
+    const controls = [applyButton, deleteButton, planButton].filter(
+      (button) => Boolean(button)
+    );
+    controls.forEach((button) => {
+      button.disabled = true;
+    });
+    output.className = "mesh-routed-result";
+    output.textContent = "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062B\u0628\u062A \u0634\u062F\u061B \u0646\u0635\u0628 \u0648 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC Mesh \u062F\u0631 \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647 \u0627\u062F\u0627\u0645\u0647 \u062F\u0627\u0631\u062F\u2026";
+    try {
+      await api2("/api/v1/mesh/routed-apply", { method: "POST", body: "{}" });
+      let failures = 0;
+      while (true) {
+        await new Promise((resolve) => window.setTimeout(resolve, 2500));
+        try {
+          const operation = await api2("/api/v1/mesh/routed-apply-status", {
+            method: "POST",
+            body: "{}"
+          });
+          failures = 0;
+          if (operation.state === "completed") {
+            const result = operation.result || {};
+            const warningCount = result.warnings?.length || 0;
+            output.textContent = `Mesh \u0631\u0648\u06CC ${result.nodes || 0} \u0633\u0631\u0648\u0631 \u0648 ${result.links || 0} \u0644\u06CC\u0646\u06A9 \u0627\u0639\u0645\u0627\u0644 \u0634\u062F${warningCount ? `\u061B ${warningCount} \u0645\u0648\u0631\u062F \u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0628\u0631\u0631\u0633\u06CC \u0627\u0633\u062A` : "\u061B \u0647\u0645\u0647\u200C\u0686\u06CC\u0632 \u06A9\u0627\u0645\u0644 \u0634\u062F"}.`;
+            await refreshStatus();
+            break;
+          }
+          if (operation.state === "failed") throw new Error(operation.error || "\u0627\u0639\u0645\u0627\u0644 Mesh \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
+          output.textContent = "Mesh \u062F\u0631 \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647 \u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u0645\u0627\u0644 \u0627\u0633\u062A\u061B \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC \u0647\u0645\u06CC\u0646 \u0635\u0641\u062D\u0647 \u0631\u0627 \u0628\u0627\u0632 \u0628\u06AF\u0630\u0627\u0631\u06CC \u062A\u0627 \u0646\u062A\u06CC\u062C\u0647 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0634\u0648\u062F\u2026";
+        } catch (error) {
+          if (error instanceof Error && !/NetworkError|fetch|network/i.test(error.message)) throw error;
+          failures += 1;
+          if (failures >= 12) throw new Error("\u0627\u062A\u0635\u0627\u0644 \u0628\u0631\u0627\u06CC \u067E\u06CC\u06AF\u06CC\u0631\u06CC \u0648\u0636\u0639\u06CC\u062A \u067E\u0627\u06CC\u062F\u0627\u0631 \u0646\u06CC\u0633\u062A\u061B \u0627\u062C\u0631\u0627\u06CC Mesh \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u0647\u0645\u0686\u0646\u0627\u0646 \u062F\u0631 \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647 \u0627\u062F\u0627\u0645\u0647 \u062F\u0627\u0634\u062A\u0647 \u0628\u0627\u0634\u062F. \u0635\u0641\u062D\u0647 \u0631\u0627 \u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC \u06A9\u0646 \u062A\u0627 \u0648\u0636\u0639\u06CC\u062A \u062F\u0648\u0628\u0627\u0631\u0647 \u062E\u0648\u0627\u0646\u062F\u0647 \u0634\u0648\u062F.");
+        }
+      }
+    } catch (error) {
+      output.className = "mesh-routed-result is-error";
+      output.textContent = `\u0627\u0639\u0645\u0627\u0644 Mesh \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F: ${error instanceof Error ? error.message : String(error)}`;
+    } finally {
+      controls.forEach((button) => {
+        button.disabled = false;
+      });
+    }
+  });
   deleteButton?.addEventListener("click", async () => {
     if (getRole() !== "admin") return;
     const accepted = window.confirm(
@@ -2620,22 +2668,6 @@ async function refreshRoutedMeshStatus() {
 }
 var meshMaintenance = createMeshMaintenance({ api, getRole: () => state.role, refreshStatus: () => refreshRoutedMeshStatus() });
 $("#meshRoutedStatus").onclick = refreshRoutedMeshStatus;
-$("#meshRoutedApply").onclick = async () => {
-  if (!window.confirm("\u0627\u0639\u0645\u0627\u0644 Mesh \u0631\u0648\u06CC \u0647\u0645\u0647\u0654 \u0633\u0631\u0648\u0631\u0647\u0627\u06CC \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 IPsec \u0648 BGP \u0631\u0627 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0645\u06CC\u200C\u06A9\u0646\u062F \u0648 \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u0641\u0639\u0644\u06CC \u0644\u062D\u0638\u0647\u200C\u0627\u06CC \u062C\u0627\u0628\u0647\u200C\u062C\u0627 \u0634\u0648\u0646\u062F. \u0627\u062F\u0627\u0645\u0647 \u0628\u062F\u0647\u0645\u061F")) return;
-  const button = $("#meshRoutedApply"), preview = $("#meshRoutedPlan"), output = $("#meshRoutedPlanResult");
-  button.disabled = true;
-  preview.disabled = true;
-  output.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0622\u0645\u0627\u062F\u0647\u200C\u0633\u0627\u0632\u06CC \u0633\u0631\u0648\u0631\u0647\u0627 \u0648 \u0633\u0627\u062E\u062A \u0631\u0627\u0628\u0637\u200C\u0647\u0627\u06CC Mesh\u061B \u0627\u06CC\u0646 \u06A9\u0627\u0631 \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u0686\u0646\u062F \u062F\u0642\u06CC\u0642\u0647 \u0637\u0648\u0644 \u0628\u06A9\u0634\u062F\u2026";
-  try {
-    await api("/api/v1/mesh/routed-apply", { method: "POST", body: "{}" });
-    await refreshRoutedMeshStatus();
-  } catch (error) {
-    output.textContent = `\u0627\u0639\u0645\u0627\u0644 Mesh \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F: ${errorMessage(error)}`;
-  } finally {
-    button.disabled = false;
-    preview.disabled = false;
-  }
-};
 var { renderForwards } = createForwardFeature({ state, api, refreshAll: () => refreshAll(), renderProxyLines: () => renderProxyLines(), tunnelType });
 async function refreshAll() {
   meshMaintenance.syncRole();

@@ -20,10 +20,11 @@ from mesh_inventory import (LINK_POOL_CANDIDATES, MESH_POOL_CANDIDATES,
     choose_private_pool, filter_owned_mesh_resources, managed_mesh_resources)
 from mesh_cleanup import delete_mesh_profiles, supports_orphan_route_cleanup
 from mesh_status import empty_routed_mesh_status
+from mesh_operation import MeshApplyOperation
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.11"
+APP_VERSION="beta.12"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -41,6 +42,7 @@ PROXY_LOCK=threading.RLock()
 NATIVE_PAIR_LOCK=threading.RLock()
 SPEEDTEST_LOCK=threading.Lock()
 ROUTED_MESH_APPLY_LOCK=threading.RLock()
+ROUTED_MESH_APPLY_OPERATION=MeshApplyOperation()
 SHARED_MESH_STATUS_LOCK=threading.Lock()
 SHARED_MESH_STATUS={}
 ROUTED_MESH_RECONCILE_INTERVAL=15
@@ -1420,6 +1422,15 @@ def routed_mesh_apply(auto_reconcile=False):
         raise RuntimeError('A routed Mesh apply is already in progress.')
     try:
         return _routed_mesh_ipsec_apply_locked(auto_reconcile=auto_reconcile)
+    finally:
+        ROUTED_MESH_APPLY_LOCK.release()
+
+def routed_mesh_apply_async_worker():
+    """Run an explicit apply only if no other Mesh operation owns the lock."""
+    if not ROUTED_MESH_APPLY_LOCK.acquire(blocking=False):
+        raise RuntimeError('Mesh is busy with another apply or status refresh; wait for it to finish, then retry.')
+    try:
+        return _routed_mesh_ipsec_apply_locked()
     finally:
         ROUTED_MESH_APPLY_LOCK.release()
 
@@ -3849,7 +3860,9 @@ def server(host,port):
                 if self.path=="/api/v1/mesh/routed-status":
                     return self.send(200,routed_mesh_status())
                 if self.path=="/api/v1/mesh/routed-apply":
-                    return self.send(200,routed_mesh_apply())
+                    return self.send(202,ROUTED_MESH_APPLY_OPERATION.start(routed_mesh_apply_async_worker))
+                if self.path=="/api/v1/mesh/routed-apply-status":
+                    return self.send(200,ROUTED_MESH_APPLY_OPERATION.status())
                 if self.path=="/api/v1/mesh/routed-delete":
                     result=routed_mesh_delete()
                     if not result.get('ok'):
