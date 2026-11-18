@@ -16,10 +16,13 @@ from mesh_routing import routed_mesh_plan, routed_mesh_inventory_plan
 from mesh_backend import desired_mesh_profiles, _link_profile_id
 from mesh_bgp import peer_protocol_name
 from mesh_failover import MeshEventCoordinator
+from mesh_inventory import (LINK_POOL_CANDIDATES, MESH_POOL_CANDIDATES,
+    choose_private_pool, filter_owned_mesh_resources, managed_mesh_resources)
+from mesh_cleanup import delete_mesh_profiles
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.02"
+APP_VERSION="beta.03"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -1071,65 +1074,33 @@ def routed_mesh_live_plan(data=None):
         request={'op':'profile','group':'network','id':'inventory','action':'list'}
         listed=privileged(request,timeout=30) if sid=='local' else server_remote(server,{'op':'mesh-profile','request':request})
         if listed.get('error') or not isinstance(listed.get('items'),list):raise RuntimeError('Could not safely inspect existing routed mesh profiles.')
-        result={'interfaces':[],'networks':set(),'udp_ports':set()}
+        profile_configs={}
         for profile_id in listed.get('items',[]):
             if not profile_id.startswith('rmesh-'):continue
             item=privileged({'op':'profile','group':'network','id':profile_id,'action':'read'},timeout=30) if sid=='local' else server_remote(server,{'op':'mesh-profile','request':{'op':'profile','group':'network','id':profile_id,'action':'read'}})
             if item.get('error'):raise RuntimeError('Could not safely inspect an existing routed mesh profile.')
             config=item.get('config') or {}
-            if config.get('kind')=='wireguard' and config.get('interface'):
-                result['interfaces'].append(config['interface'])
-                result['udp_ports'].add(int(config['listen_port']))
-                try:
-                    for field in ('inner_local','inner_peer'):
-                        host=ipaddress.IPv4Interface(config[field]).ip
-                        result['networks'].add(str(ipaddress.IPv4Network(f'{host}/32')))
-                    result['networks'].add(str(ipaddress.IPv4Interface(config['inner_local']).network))
-                except (KeyError,TypeError,ValueError):raise RuntimeError('An existing routed mesh WireGuard profile has an invalid address.')
-            elif config.get('kind')=='ipsec-xfrm' and config.get('interface'):
-                result['interfaces'].append(config['interface'])
-                try:
-                    local=ipaddress.IPv4Interface(config['inner_local'])
-                    peer=ipaddress.IPv4Interface(config['inner_peer'])
-                    result['networks'].add(str(local.network))
-                    result['networks'].update((str(ipaddress.IPv4Network(f'{local.ip}/32')),
-                                               str(ipaddress.IPv4Network(f'{peer.ip}/32'))))
-                except (KeyError,TypeError,ValueError):raise RuntimeError('An existing routed Mesh XFRM profile has an invalid address.')
-            elif config.get('kind')=='routes':
-                try:
-                    result['networks'].add(str(ipaddress.IPv4Network(str(config['mesh_ip'])+'/32')))
-                    result['networks'].add(str(ipaddress.IPv4Network(config['mesh_pool'],strict=True)))
-                    result['networks'].update(str(ipaddress.IPv4Network(route['prefix'],strict=True)) for route in config['routes'])
-                except (KeyError,TypeError,ValueError):raise RuntimeError('An existing routed mesh route profile is invalid.')
-            elif config.get('kind')=='mesh-bgp':
-                try:result['networks'].add(str(ipaddress.IPv4Network(config['mesh_pool'],strict=True)))
-                except (KeyError,TypeError,ValueError):raise RuntimeError('An existing routed Mesh BGP profile has an invalid address pool.')
-        return sid,result
+            profile_configs[profile_id]=config
+        return sid,managed_mesh_resources(profile_configs)
     with ThreadPoolExecutor(max_workers=min(8,max(1,len(profile_requests)))) as pool:
         mesh_profiles=dict(pool.map(managed_mesh_interfaces,profile_requests))
     for sid,owned in mesh_profiles.items():
         if sid not in snapshots:continue
-        snapshot=snapshots[sid]
-        if isinstance(snapshot.get('interfaces'),list):
-            snapshot['interfaces']=[name for name in snapshot['interfaces'] if name not in set(owned['interfaces'])]
-        if isinstance(snapshot.get('networks'),list):
-            owned_networks=[]
-            for value in owned['networks']:
-                try:owned_networks.append(ipaddress.IPv4Network(value,strict=False))
-                except (TypeError,ValueError):continue
-            kept=[]
-            for value in snapshot['networks']:
-                try:network=ipaddress.IPv4Network(value,strict=False)
-                except (TypeError,ValueError):kept.append(value);continue
-                if not any(network.overlaps(owned_network) for owned_network in owned_networks):kept.append(value)
-            snapshot['networks']=kept
-        if isinstance(snapshot.get('udp_ports'),list):
-            snapshot['udp_ports']=[port for port in snapshot['udp_ports'] if port not in owned['udp_ports']]
+        snapshots[sid]=filter_owned_mesh_resources(snapshots[sid],owned)
+    resources=list(mesh_profiles.values())
+    current_link_pools=sorted({pool for row in resources for pool in row['link_pools']})
+    current_mesh_pools=sorted({pool for row in resources for pool in row['mesh_pools']})
+    mesh_pool=data.get('mesh_pool')
+    if mesh_pool is None:
+        mesh_pool=choose_private_pool(snapshots,preferred=current_mesh_pools,
+            candidates=MESH_POOL_CANDIDATES,unavailable=([data['link_pool']] if 'link_pool' in data else ()))
+    link_pool=data.get('link_pool')
+    if link_pool is None:
+        link_pool=choose_private_pool(snapshots,preferred=current_link_pools,
+            candidates=LINK_POOL_CANDIDATES,unavailable=(mesh_pool,))
     return routed_mesh_inventory_plan(statuses,snapshots,
-        # Keep new XFRM addresses disjoint from the deployed WireGuard Mesh
-        # so the new peers can be staged and verified before traffic moves.
-        link_pool=data.get('link_pool','172.30.0.0/16'),
-        mesh_pool=data.get('mesh_pool','10.253.0.0/16'),
+        link_pool=link_pool,
+        mesh_pool=mesh_pool,
         max_paths=data.get('max_paths',16))
 
 def _routed_mesh_profile_call(server_id,servers,request):
@@ -1434,6 +1405,25 @@ def routed_mesh_apply(auto_reconcile=False):
         raise RuntimeError('A routed Mesh apply is already in progress.')
     try:
         return _routed_mesh_ipsec_apply_locked(auto_reconcile=auto_reconcile)
+    finally:
+        ROUTED_MESH_APPLY_LOCK.release()
+
+def routed_mesh_delete():
+    """Remove every managed Mesh profile from the panel and registered nodes."""
+    if not ROUTED_MESH_APPLY_LOCK.acquire(blocking=False):
+        raise RuntimeError('A routed Mesh apply or delete is already in progress.')
+    try:
+        servers={item['id']:item for item in server_rows()}
+        nodes=('local',*sorted(servers))
+        def list_profiles(server_id):
+            result=_routed_mesh_profile_call(server_id,servers,{
+                'op':'profile','group':'network','id':'inventory','action':'list'})
+            return result.get('items',[])
+        def delete_profile(server_id,profile_id):
+            _routed_mesh_profile_action(server_id,servers,profile_id,'delete')
+        result=delete_mesh_profiles(nodes,list_profiles,delete_profile)
+        result['node_count']=len(nodes)
+        return result
     finally:
         ROUTED_MESH_APPLY_LOCK.release()
 
@@ -3829,6 +3819,15 @@ def server(host,port):
                     return self.send(200,routed_mesh_status())
                 if self.path=="/api/v1/mesh/routed-apply":
                     return self.send(200,routed_mesh_apply())
+                if self.path=="/api/v1/mesh/routed-delete":
+                    result=routed_mesh_delete()
+                    if not result.get('ok'):
+                        details=[f"{item.get('server','server')}/{item.get('id','')}: {item.get('error','cleanup failed')}"
+                            for item in result.get('errors',[])]
+                        details.extend(f"{item.get('server','server')}/{item.get('id','')}: profile remains"
+                            for item in result.get('remaining_profiles',[]))
+                        result['error']='Mesh cleanup was incomplete: '+'; '.join(details)[:900]
+                    return self.send(200 if result.get('ok') else 502,result)
                 match=re.fullmatch(r"/api/v1/mesh/(apply|status)/([a-z0-9][a-z0-9_-]{0,47})",self.path)
                 if match:
                     result=privileged({"op":"mesh-"+match[1],"id":match[2]})
