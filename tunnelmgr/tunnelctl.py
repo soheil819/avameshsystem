@@ -16,7 +16,7 @@ from mesh_routing import routed_mesh_plan, routed_mesh_inventory_plan
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="alpha.10"
+APP_VERSION="alpha.11"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -1363,6 +1363,8 @@ def install_remote(server):
     remote_scripts=("install-preview.sh","install-xray-core.py","mesh-deploy.py","mesh-worker.py","github-update.py","sync-dependencies.py","tunnelmgr")
     missing=[name for name in remote_scripts if not (root/"scripts"/name).is_file()]
     if missing:raise RuntimeError("Central panel is missing remote installer files: "+", ".join(missing)+". Update the central panel, then retry.")
+    allowed_signers=root/"packaging/avaTUN-release-allowed-signers"
+    if not allowed_signers.is_file():raise RuntimeError("Central panel is missing the pinned release signing key; update it before installing a managed server.")
     stats=privileged({'op':'haproxy-stats','id':'forwards','action':'read'})
     if not stats.get('ok'):raise RuntimeError(stats.get('error','Could not read HAProxy statistics configuration'))
     with tempfile.NamedTemporaryFile(suffix=".tgz") as bundle:
@@ -1377,6 +1379,7 @@ def install_remote(server):
             for folder in ("tunnelmgr","web","packaging/systemd","vendor/backhaul"):
                 for p in (root/folder).rglob("*"):
                     if p.is_file():tf.add(p,arcname=str(p.relative_to(root)))
+            tf.add(allowed_signers,arcname=str(allowed_signers.relative_to(root)))
             for name in remote_scripts:
                 p=root/"scripts"/name
                 tf.add(p,arcname=f"scripts/{name}")
