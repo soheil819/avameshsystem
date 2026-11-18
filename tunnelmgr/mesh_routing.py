@@ -308,7 +308,6 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
 
     endpoints = {}
     blockers = []
-    excluded_ipx = {}
     included_transports = {"backhaul", "gre", "gre-fou", "ipip", "ipip-fou", "sit-6to4",
                            "sit-isatap", "sit-fou", "l2tpv3", "ipsec-ikev2",
                            "ipsec-esp-udp", "esp", "wireguard", "openvpn", "openconnect"}
@@ -330,10 +329,6 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
             ident = item.get("id")
             if not isinstance(ident, str) or not NODE_ID.fullmatch(ident):
                 blockers.append({"server": sid, "tunnel": str(ident)[:64], "reason": "invalid or missing tunnel ID"})
-                continue
-            if (transport == "backhaul" and meta.get("encapsulation", "tcp") == "ipx"
-                    and meta.get("ipx_profile", "udp") != "udp"):
-                excluded_ipx.setdefault(ident, {}).setdefault(meta.get("ipx_profile", "unknown"), set()).add(sid)
                 continue
             local = (item.get("health") or {}).get("tun_local_ip") or meta.get("tun_local")
             peer = (item.get("health") or {}).get("tun_peer_ip") or meta.get("tun_remote")
@@ -419,10 +414,6 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
     plan["source"] = "live-inventory"
     plan["address_pools"] = {name: str(pool) for name, pool in pools.items()}
     plan["warnings"] = blockers
-    plan["notices"] = [{"tunnel": ident, "profile": profile, "servers": sorted(nodes),
-                       "reason": f"Backhaul IPX profile {profile} cannot carry the UDP packets required by IPsec/IKEv2; this link was skipped."}
-                       for ident, profiles in sorted(excluded_ipx.items())
-                       for profile, nodes in sorted(profiles.items())]
     plan["eligible_tunnel_count"] = len(links)
     underlay_by_id={link["id"]:link["underlay"] for link in links}
     for link in plan["links"]:link["underlay"]=underlay_by_id[link["id"]]
