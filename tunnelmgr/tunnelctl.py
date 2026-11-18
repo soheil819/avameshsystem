@@ -3,7 +3,7 @@
 from __future__ import annotations
 import hashlib
 import base64, hmac, struct
-import argparse, getpass, ipaddress, json, os, pathlib, re, secrets, shlex, shutil, sqlite3, subprocess, sys, time
+import argparse, getpass, ipaddress, json, math, os, pathlib, re, secrets, shlex, shutil, sqlite3, subprocess, sys, time
 import unicodedata
 import tarfile, tempfile
 import platform
@@ -16,7 +16,7 @@ from mesh_routing import routed_mesh_plan, routed_mesh_inventory_plan
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="alpha.12"
+APP_VERSION="alpha.14"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -34,6 +34,8 @@ PROXY_LOCK=threading.RLock()
 NATIVE_PAIR_LOCK=threading.RLock()
 SPEEDTEST_LOCK=threading.Lock()
 ROUTED_MESH_APPLY_LOCK=threading.Lock()
+SHARED_MESH_STATUS_LOCK=threading.Lock()
+SHARED_MESH_STATUS={}
 ROUTED_MESH_RECONCILE_INTERVAL=15
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
 
@@ -996,7 +998,7 @@ def server_remote(server,payload):
     code=code.replace(needle,replacement,1)
     code=code.replace("out={'items':out,'services':services}","out={'items':out,'services':services,'forward_counters':t.privileged({'op':'haproxy','id':'forwards','action':'status'}).get('forwards',{}),'app_version':getattr(t,'APP_VERSION','نامشخص')}",1)
     nl=chr(10)
-    route_ops="elif op=='mesh-keygen':"+nl+" private=subprocess.run(['/usr/bin/wg','genkey'],capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" public=subprocess.run(['/usr/bin/wg','pubkey'],input=private+'\\n',capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" out={'private_key':private,'public_key':public}"+nl+"elif op=='mesh-profile':"+nl+" request=d.get('request',{})"+nl+" profile_id=str(request.get('id',''));action=request.get('action')"+nl+" allowed=profile_id=='inventory' and action=='list' or profile_id.startswith('rmesh-') and action in ('read','status','create','update','start','stop','delete')"+nl+" if request.get('op')!='profile' or request.get('group')!='network' or not allowed:raise ValueError('invalid routed mesh profile request')"+nl+" out=t.privileged(request)"+nl+"elif op=='network-info':"+nl+" out=t.network_snapshot()"
+    route_ops="elif op=='mesh-keygen':"+nl+" private=subprocess.run(['/usr/bin/wg','genkey'],capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" public=subprocess.run(['/usr/bin/wg','pubkey'],input=private+'\\n',capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" out={'private_key':private,'public_key':public}"+nl+"elif op=='mesh-profile':"+nl+" request=d.get('request',{})"+nl+" profile_id=str(request.get('id',''));action=request.get('action')"+nl+" allowed=profile_id=='inventory' and action=='list' or profile_id.startswith('rmesh-') and action in ('read','status','create','update','start','stop','delete')"+nl+" if request.get('op')!='profile' or request.get('group')!='network' or not allowed:raise ValueError('invalid routed mesh profile request')"+nl+" out=t.privileged(request)"+nl+"elif op=='mesh-view-store':"+nl+" snapshot=d.get('snapshot')"+nl+" if not isinstance(snapshot,dict) or snapshot.get('schema')!=1 or snapshot.get('source')!='central' or not isinstance(snapshot.get('nodes'),list) or not isinstance(snapshot.get('links'),list):raise ValueError('invalid shared Mesh view')"+nl+" raw=json.dumps(snapshot,ensure_ascii=False,separators=(',',':'))"+nl+" if len(raw.encode('utf-8'))>1000000:raise ValueError('shared Mesh view is too large')"+nl+" dest=pathlib.Path('/var/lib/tunnelmgr/shared-mesh-view.json');dest.parent.mkdir(mode=0o700,parents=True,exist_ok=True)"+nl+" tmp=dest.with_name(dest.name+'.tmp');tmp.write_text(raw,encoding='utf-8');os.chmod(tmp,0o600);os.replace(tmp,dest)"+nl+" out={'ok':True}"+nl+"elif op=='network-info':"+nl+" out=t.network_snapshot()"
     code=code.replace("elif op=='network-info':"+nl+" out=t.network_snapshot()",route_ops,1)
     guarded_code="import json\ntry:\n exec(compile("+repr(code)+", '<tunnelmgr-remote>', 'exec'))\nexcept Exception as exc:\n print(json.dumps({'error':str(exc)},ensure_ascii=False))"
     remote="runuser -u tunnelmgr -- env TUNNELMGR_HOME=/var/lib/tunnelmgr /usr/bin/python3 -c "+shlex.quote(guarded_code)
@@ -1162,10 +1164,146 @@ def routed_mesh_status():
     route_count=sum(node['routes'] for node in nodes)
     applied=bool(plan.get('ready') and nodes and all(node['active'] and node['configured'] for node in nodes)
         and links and all(link['active'] and link['configured'] for link in links) and not stale_profiles)
-    return {'ok':True,'applied':applied,'ready':bool(plan.get('ready')),'nodes':nodes,'links':links,
+    result={'ok':True,'applied':applied,'ready':bool(plan.get('ready')),'nodes':nodes,'links':links,
         'node_count':len(nodes),'link_count':len(links),'active_link_count':sum(link['active'] for link in links),
         'route_count':route_count,'address_pools':plan.get('address_pools',{}),
         'stale_profiles':stale_profiles,'warnings':plan.get('warnings',[]),'notices':plan.get('notices',[])}
+    with SHARED_MESH_STATUS_LOCK:SHARED_MESH_STATUS=dict(result)
+    return result
+
+def shared_mesh_view_snapshot():
+    """Build a secret-free display snapshot of the central Mesh topology."""
+    layout=load_mesh_layout()
+    servers={item['id']:item for item in server_rows()}
+    with MONITOR_LOCK:
+        statuses=[dict(item,tunnels=list(item.get('tunnels',[]))) for item in MONITOR_SERVERS]
+        local_health=dict(MONITOR_TUNNELS)
+    with SHARED_MESH_STATUS_LOCK:mesh_status=dict(SHARED_MESH_STATUS)
+    status_by_id={item.get('id'):item for item in statuses}
+    mesh_nodes={item.get('id'):item for item in mesh_status.get('nodes',[]) if isinstance(item,dict)}
+    nodes=[{'id':'local','name':'سرور مرکزی','host':'سرور پنل','location':'abroad','reachable':True,
+            'mesh_ip':mesh_nodes.get('local',{}).get('mesh_ip'),'active':mesh_nodes.get('local',{}).get('active'),
+            'configured':mesh_nodes.get('local',{}).get('configured')}]
+    for ident,server in sorted(servers.items()):
+        monitored=status_by_id.get(ident,{})
+        mesh_node=mesh_nodes.get(ident,{})
+        nodes.append({'id':ident,'name':ident,'host':server.get('host',''),'location':server.get('location','abroad'),
+            'reachable':monitored.get('reachable'),'mesh_ip':mesh_node.get('mesh_ip'),
+            'active':mesh_node.get('active'),'configured':mesh_node.get('configured')})
+    known={node['id'] for node in nodes}
+    host_to_id={str(node.get('host','')).strip().lower():node['id'] for node in nodes if node.get('host')}
+    all_tunnels=[dict(item,server_id='local',health=local_health.get(item.get('id'),{})) for item in rows()]
+    for status in statuses:
+        if status.get('id')=='local':continue
+        all_tunnels.extend(dict(item,server_id=str(status.get('id')),health=item.get('health') or {})
+                           for item in status.get('tunnels',[]) if isinstance(item,dict))
+    by_tunnel={}
+    for tunnel in all_tunnels:by_tunnel.setdefault(str(tunnel.get('id','')),[]).append(tunnel)
+    groups={}
+    def add_link(a,b,kind,active):
+        if a==b or a not in known or b not in known:return
+        a,b=sorted((a,b));key=(a,b)
+        group=groups.setdefault(key,{'id':'pair:'+a+':'+b,'a':a,'b':b,'tunnel_count':0,'mesh_count':0,'active_count':0})
+        group[kind+'_count']+=1
+        if active:group['active_count']+=1
+    for ident,items in by_tunnel.items():
+        if not ident:continue
+        endpoints=list({str(item.get('server_id') or 'local'):item for item in items}.values())
+        active=any((item.get('health') or {}).get('state')=='up' for item in items)
+        if len(endpoints)>1:
+            source=str(endpoints[0].get('server_id') or 'local')
+            for endpoint in endpoints[1:]:add_link(source,str(endpoint.get('server_id') or 'local'),'tunnel',active)
+        elif endpoints:
+            item=endpoints[0];source=str(item.get('server_id') or 'local');meta=item.get('metadata') or {}
+            peer=str(meta.get('outer_peer') or meta.get('peer') or '').strip().lower()
+            if peer.startswith('[') and ']:' in peer:peer=peer[1:peer.index(']')]
+            elif peer.count(':')==1:peer=peer.rsplit(':',1)[0]
+            target=host_to_id.get(peer)
+            if target:add_link(source,target,'tunnel',active)
+    for link in mesh_status.get('links',[]):
+        if isinstance(link,dict) and link.get('a') in known and link.get('b') in known:
+            add_link(link['a'],link['b'],'mesh',link.get('active') is True)
+    links=[]
+    for group in sorted(groups.values(),key=lambda item:(item['a'],item['b'])):
+        group['count']=group['tunnel_count']+group['mesh_count']
+        group['active']=group['active_count']==group['count']
+        links.append(group)
+    tunnel_count=sum(link['tunnel_count'] for link in links)
+    mesh_link_count=sum(link['mesh_count'] for link in links)
+    display_tunnels=[]
+    for tunnel in all_tunnels:
+        metadata=tunnel.get('metadata') or {}
+        display_tunnels.append({'id':str(tunnel.get('id','')),'server_id':str(tunnel.get('server_id') or 'local'),
+            'metadata':{key:metadata[key] for key in ('peer','outer_peer') if isinstance(metadata,dict) and metadata.get(key)},
+            'health':{'state':(tunnel.get('health') or {}).get('state','unknown')}})
+    display_mesh_nodes=[{'id':item.get('id'),'mesh_ip':item.get('mesh_ip')} for item in mesh_nodes.values()]
+    display_mesh_links=[{key:item.get(key) for key in ('id','a','b','active','locals')}
+                        for item in mesh_status.get('links',[]) if isinstance(item,dict)]
+    return {'schema':1,'source':'central','generated_at':int(time.time()),'applied':bool(mesh_status.get('applied')),
+        'ready':bool(mesh_status.get('ready')),'node_count':len(nodes),'link_count':tunnel_count+mesh_link_count,
+        'link_pair_count':len(links),'tunnel_count':tunnel_count,'mesh_link_count':mesh_link_count,
+        'active_link_count':sum(link['active_count'] for link in links),
+        'route_count':int(mesh_status.get('route_count') or 0),'nodes':nodes,'links':links,'positions':layout['positions'],
+        'tunnels':display_tunnels,'mesh_nodes':display_mesh_nodes,'mesh_links':display_mesh_links}
+
+def load_mesh_layout():
+    path=BASE/'mesh-layout.json'
+    try:
+        value=json.loads(path.read_text())
+        if not isinstance(value,dict) or value.get('schema')!=1 or not isinstance(value.get('positions'),dict):return {'schema':1,'positions':{}}
+        positions={}
+        for ident,point in value['positions'].items():
+            if not isinstance(ident,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,80}',ident) or not isinstance(point,dict):continue
+            try:x=float(point.get('x'));y=float(point.get('y'))
+            except (TypeError,ValueError):continue
+            if not math.isfinite(x) or not math.isfinite(y) or not 0<=x<=1520 or not 0<=y<=5000:continue
+            positions[ident]={'x':x,'y':y}
+        return {'schema':1,'positions':positions,'updated_at':int(value.get('updated_at') or 0)}
+    except (OSError,ValueError,TypeError,json.JSONDecodeError):return {'schema':1,'positions':{}}
+
+def store_mesh_layout(data):
+    positions=data.get('positions') if isinstance(data,dict) else None
+    if not isinstance(positions,dict) or len(positions)>128:raise ValueError('invalid Mesh layout positions')
+    clean={}
+    for ident,point in positions.items():
+        if not isinstance(ident,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,80}',ident) or not isinstance(point,dict):raise ValueError('invalid Mesh layout entry')
+        try:x=float(point.get('x'));y=float(point.get('y'))
+        except (TypeError,ValueError):raise ValueError('invalid Mesh layout coordinates')
+        if not math.isfinite(x) or not math.isfinite(y) or not 0<=x<=1520 or not 0<=y<=5000:raise ValueError('Mesh layout coordinates are out of range')
+        clean[ident]={'x':round(x,2),'y':round(y,2)}
+    payload={'schema':1,'positions':clean,'updated_at':int(time.time())}
+    raw=json.dumps(payload,separators=(',',':'))
+    if len(raw)>32000:raise ValueError('Mesh layout is too large')
+    BASE.mkdir(mode=0o700,parents=True,exist_ok=True)
+    path=BASE/'mesh-layout.json';tmp=path.with_name(path.name+'.tmp')
+    tmp.write_text(raw,encoding='utf-8');os.chmod(tmp,0o600);os.replace(tmp,path)
+    return payload
+
+def mesh_view_sync_loop():
+    """Push changed, read-only topology snapshots to all registered servers."""
+    sent={}
+    while True:
+        try:
+            snapshot=shared_mesh_view_snapshot()
+            fingerprint=json.dumps({key:value for key,value in snapshot.items() if key!='generated_at'},sort_keys=True,separators=(',',':'))
+            now=time.monotonic()
+            servers=server_rows()
+            def sync(server):
+                previous=sent.get(server['id'])
+                if previous and previous[0]==fingerprint and now-previous[1]<300:return server['id'],None
+                try:server_remote(server,{'op':'mesh-view-store','snapshot':snapshot})
+                except Exception as error:return server['id'],str(error)[-250:]
+                sent[server['id']]=(fingerprint,now)
+                return server['id'],None
+            with ThreadPoolExecutor(max_workers=min(8,max(1,len(servers)))) as pool:
+                results=list(pool.map(sync,servers))
+            for ident,error in results:
+                if error:print(f'shared Mesh view sync to {ident}: {error}',file=sys.stderr,flush=True)
+        except Exception as error:
+            print(f'shared Mesh view sync: {error}',file=sys.stderr,flush=True)
+        registered={server['id'] for server in server_rows()}
+        for stale in set(sent)-registered:sent.pop(stale,None)
+        time.sleep(15)
 
 def routed_mesh_apply(auto_reconcile=False):
     """Install the WireGuard transport layer and managed multi-hop routes."""
@@ -2903,6 +3041,25 @@ def server(host,port):
             if route=="/api/v1/servers/status":
                 with MONITOR_LOCK:statuses=[dict(item,tunnels=attach_speedtests(item.get("tunnels",[]))) for item in MONITOR_SERVERS]
                 return self.send(200,{"items":statuses})
+            if route=="/api/v1/mesh/layout":
+                if server_rows():return self.send(200,load_mesh_layout())
+                shared_path=BASE/"shared-mesh-view.json"
+                try:
+                    snapshot=json.loads(shared_path.read_text())
+                    positions=snapshot.get('positions',{}) if isinstance(snapshot,dict) and snapshot.get('schema')==1 else {}
+                    return self.send(200,{'schema':1,'positions':positions,'updated_at':int(snapshot.get('generated_at') or 0)})
+                except (OSError,ValueError,TypeError,json.JSONDecodeError):return self.send(200,{'schema':1,'positions':{}})
+            if route=="/api/v1/mesh/shared-view":
+                # The central panel owns the interactive topology. Only a
+                # managed slave should replace its local map with this view.
+                if server_rows():return self.send(200,{'available':False,'reason':'central'})
+                path=BASE/"shared-mesh-view.json"
+                if not path.is_file():return self.send(200,{'available':False})
+                try:
+                    snapshot=json.loads(path.read_text())
+                    if not isinstance(snapshot,dict) or snapshot.get('schema')!=1 or snapshot.get('source')!='central':raise ValueError('invalid shared Mesh view file')
+                    return self.send(200,{'available':True,'snapshot':snapshot})
+                except (OSError,ValueError,json.JSONDecodeError) as error:return self.send(500,{'error':str(error)[:200]})
             if route=="/api/v1/servers/resources":
                 settings=resource_report_settings()
                 metrics=resource_report_metrics()
@@ -3015,6 +3172,11 @@ def server(host,port):
             if not role:return self.send(401,{"error":"unauthorized"})
             if role in ('mfa_setup','mfa_verify') and self.path!='/api/v1/auth/mfa' and not (role=='mfa_setup' and self.path=='/api/v1/settings/panel-tls'):
                 return self.send(403,{'error':'Complete multi-factor authentication before using the panel'})
+            if self.path=="/api/v1/mesh/layout":
+                if role not in ('admin','operator'):return self.send(403,{'error':'insufficient permissions'})
+                if not server_rows():return self.send(403,{'error':'Mesh layout is managed by the central panel'})
+                try:return self.send(200,store_mesh_layout(self.body()))
+                except (OSError,ValueError,TypeError) as error:return self.send(400,{'error':str(error)[:180]})
             if self.path=="/api/v1/auth/mfa":
                 try:
                     if not isinstance(self.connection,ssl.SSLSocket):return self.send(400,{'error':'برای فعال‌سازی یا مدیریت TOTP باید پنل را با HTTPS باز کنی.'})
@@ -3440,6 +3602,7 @@ def server(host,port):
     threading.Thread(target=monitor_loop,name="tunnel-health-monitor",daemon=True).start()
     threading.Thread(target=resource_monitor_loop,name="resource-monitor",daemon=True).start()
     threading.Thread(target=mesh_reconcile_loop,name="mesh-auto-reconcile",daemon=True).start()
+    threading.Thread(target=mesh_view_sync_loop,name="mesh-view-sync",daemon=True).start()
     ThreadingHTTPServer((host,port),H).serve_forever()
 
 def main():
