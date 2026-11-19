@@ -13,7 +13,7 @@ from network import apply, iface, private, verify_tunnel_link, remove_managed_li
 from topology import mesh_plan
 from mesh_bgp import render_bird_config
 from mesh_ipsec import render_mesh_ipsec_profile
-from mesh_runtime import mesh_bgp_status
+from mesh_runtime import mesh_bgp_status, prepare_ipsec_xfrm
 
 NETWORK_KINDS=('gre','ipip','gretap','geneve','vxlan','sit-6to4','sit-isatap','erspan','gre-fou','ipip-fou','sit-fou','l2tpv3','ipsec-ikev2','ipsec-esp-udp','esp','wireguard','openvpn','openconnect','routes','ipsec-xfrm','mesh-bgp')
 
@@ -278,6 +278,12 @@ def manage(req, ident):
     old = json.loads(path.read_text()) if path.exists() else None
     if old and group=='network' and old.get('kind') not in NETWORK_KINDS:
         raise ValueError('Reserved network profile')
+    if action=='prepare':
+        if group!='network' or not old or old.get('kind')!='ipsec-xfrm':
+            raise ValueError('Only an existing Mesh IPsec profile can be prepared')
+        validate(group,old)
+        prepare_ipsec_xfrm(old,ident)
+        return {'ok':True,'output':'Mesh IPsec config loaded; initiation is deferred until both peers are prepared.'}
     if action=='read' and old is not None:
         return {'config':old}
     unit = f'tunnelmgr-{group}@{ident}.service'

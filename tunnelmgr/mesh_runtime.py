@@ -42,6 +42,14 @@ def _verify_xfrm_interface(interface: str, if_id: int) -> None:
         raise RuntimeError(f"interface {interface} is not the expected XFRM device (if_id {if_id})")
 
 
+def prepare_ipsec_xfrm(profile: dict, profile_name: str) -> None:
+    """Load an inactive Mesh peer config before either endpoint negotiates."""
+    conf_path = Path("/etc/swanctl/conf.d") / f"tunnelmgr-{profile_name}.conf"
+    _atomic_write(conf_path, profile["swanctl_conf"])
+    _run(["/usr/bin/systemctl", "start", "strongswan.service"], check=False, timeout=30)
+    _run(["/usr/sbin/swanctl", "--load-all"], timeout=25)
+
+
 def apply_ipsec_xfrm(profile: dict, up: bool, profile_name: str) -> None:
     interface = profile["interface"]
     if_id = int(profile["if_id"])
@@ -62,9 +70,7 @@ def apply_ipsec_xfrm(profile: dict, up: bool, profile_name: str) -> None:
         _run(["/usr/sbin/ip", "link", "add", "name", interface, "type", "xfrm", "if_id", str(if_id)])
     _run(["/usr/sbin/ip", "address", "replace", profile["inner_local"], "dev", interface])
     _run(["/usr/sbin/ip", "link", "set", "dev", interface, "up"])
-    _atomic_write(conf_path, profile["swanctl_conf"])
-    _run(["/usr/bin/systemctl", "start", "strongswan.service"], check=False, timeout=30)
-    _run(["/usr/sbin/swanctl", "--load-all"], timeout=25)
+    prepare_ipsec_xfrm(profile, profile_name)
     _run(["/usr/sbin/swanctl", "--initiate", "--ike", profile["connection_name"],
           "--child", profile["child_name"]], timeout=25)
 

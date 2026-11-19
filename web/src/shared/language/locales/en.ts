@@ -28,6 +28,8 @@ const en: LocaleDefinition = {
     'mesh.apply.phase.read_profiles': 'Reading network profiles from {server}',
     'mesh.apply.phase.prepare_ipsec': 'Creating and preparing IPsec tunnels',
     'mesh.apply.phase.prepare_ipsec_server': 'Preparing IPsec links on {server}',
+    'mesh.apply.phase.load_ipsec_peers': 'Loading IPsec configurations on both tunnel endpoints',
+    'mesh.apply.phase.load_ipsec_peers_server': 'Loading IPsec configurations on {server}',
     'mesh.apply.phase.activate_ipsec': 'Activating IPsec links on both tunnel endpoints',
     'mesh.apply.phase.start_bgp': 'Starting BGP and BFD on the servers',
     'mesh.apply.phase.start_bgp_server': 'Starting BGP/BFD on {server}',

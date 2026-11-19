@@ -217,7 +217,7 @@ def render_mesh_ipsec_profile(
                 esp_proposals = aes256-sha256
                 if_id_in = {if_id}
                 if_id_out = {if_id}
-                start_action = start
+                start_action = none
                 dpd_action = restart
             }}
         }}

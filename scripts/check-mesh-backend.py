@@ -59,6 +59,7 @@ def check():
                 assert config['local_underlay'] in ('10.20.0.1','10.20.0.2','10.20.1.1','10.20.1.2')
                 assert config['remote_underlay'] in ('10.20.0.1','10.20.0.2','10.20.1.1','10.20.1.2')
                 assert 'if_id_in = '+str(config['if_id']) in config['swanctl_conf']
+                assert 'start_action = none' in config['swanctl_conf']
                 assert len(config['psk'])==66
                 validate('network',config)
     assert len({desired['local'][pid]['psk'] for pid in desired['local'] if pid.startswith('rmesh-ipsec-')})==1
