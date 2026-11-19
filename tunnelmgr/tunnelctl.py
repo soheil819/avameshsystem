@@ -20,13 +20,14 @@ from mesh_failover import (MeshEventCoordinator, healthy_mesh_links,
 from mesh_inventory import (LINK_POOL_CANDIDATES, MESH_POOL_CANDIDATES,
     choose_private_pool, filter_owned_mesh_resources, managed_mesh_resources)
 from mesh_cleanup import delete_mesh_profiles, supports_orphan_route_cleanup
+from mesh_version import needs_update as mesh_manager_needs_update
 from mesh_status import empty_routed_mesh_status
 from mesh_operation import MeshApplyOperation
 from mesh_diagnostics import verification_failures
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.21"
+APP_VERSION="beta.22"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -1510,12 +1511,15 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
     upgraded=[]
     if not auto_reconcile:
         for sid,server in servers.items():
-            report(f'mesh.apply.phase.sync_server:{sid}')
-            install_remote(server);upgraded.append(sid)
-        report('mesh.apply.phase.recheck_topology')
-        plan=routed_mesh_live_plan()
-        if not plan.get('ready') or {node['id'] for node in plan['nodes']}!=all_servers:
-            raise ValueError('The tunnel topology changed while Mesh runtime packages were being installed; retry.')
+            version=server_remote(server,{'op':'list'}).get('app_version')
+            if mesh_manager_needs_update(version,APP_VERSION):
+                report(f'mesh.apply.phase.sync_server:{sid}')
+                install_remote(server);upgraded.append(sid)
+        if upgraded:
+            report('mesh.apply.phase.recheck_topology')
+            plan=routed_mesh_live_plan()
+            if not plan.get('ready') or {node['id'] for node in plan['nodes']}!=all_servers:
+                raise ValueError('The tunnel topology changed while Mesh runtime packages were being installed; retry.')
 
     current={sid:{} for sid in all_servers}
     active={sid:{} for sid in all_servers}

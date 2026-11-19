@@ -4,6 +4,7 @@ from profiles import manage
 from network import verify_tunnel_link, remove_managed_link
 import tomllib
 import tempfile
+import fcntl
 from haproxy_stats import append_block as append_stats, without_block as without_stats, settings as stats_settings, PORT as STATS_PORT
 import base64, http.client, ipaddress, json, os, pwd, re, shutil, socket, struct, subprocess, time, sqlite3, csv, secrets
 from pathlib import Path
@@ -24,6 +25,7 @@ def integer(value,low,high,label):
 
 HAPROXY_MARKER_START='# BEGIN TUNNELMGR FORWARDS'
 HAPROXY_MARKER_END='# END TUNNELMGR FORWARDS'
+HAPROXY_CONFIG_LOCK=Path('/run/lock/tunnelmgr-haproxy-config.lock')
 
 def haproxy_without_managed_block(text):
     start=text.find(HAPROXY_MARKER_START);end=text.find(HAPROXY_MARKER_END)
@@ -34,8 +36,12 @@ def haproxy_without_managed_block(text):
     return (text[:start].rstrip()+('\n' if text[:start].strip() else '')+text[end:].lstrip())
 
 def haproxy_commit(candidate,previous,active):
-    cfg=Path('/etc/haproxy/haproxy.cfg');tmp=cfg.with_name('.haproxy.cfg.avatun.tmp')
-    tmp.write_text(candidate);tmp.chmod(0o644)
+    cfg=Path('/etc/haproxy/haproxy.cfg')
+    fd,tmp_name=tempfile.mkstemp(prefix='.haproxy.cfg.avatun.',dir=str(cfg.parent))
+    tmp=Path(tmp_name)
+    with os.fdopen(fd,'w') as stream:
+        stream.write(candidate);stream.flush();os.fsync(stream.fileno())
+    tmp.chmod(0o644)
     try:
         check=subprocess.run(['/usr/sbin/haproxy','-c','-f',str(tmp)],capture_output=True,text=True,timeout=20)
         if check.returncode:raise ValueError((check.stdout+check.stderr)[-1800:])
@@ -45,8 +51,10 @@ def haproxy_commit(candidate,previous,active):
         action='reload' if active else 'start'
         result=subprocess.run(['/usr/bin/systemctl',action,'haproxy.service'],capture_output=True,text=True,timeout=25)
         if result.returncode:
-            restore=cfg.with_name('.haproxy.cfg.avatun.restore')
-            restore.write_bytes(previous);restore.chmod(0o644);os.replace(restore,cfg)
+            fd,restore_name=tempfile.mkstemp(prefix='.haproxy.cfg.avatun.restore.',dir=str(cfg.parent))
+            with os.fdopen(fd,'wb') as stream:
+                stream.write(previous);stream.flush();os.fsync(stream.fileno())
+            restore=Path(restore_name);restore.chmod(0o644);os.replace(restore,cfg)
             subprocess.run(['/usr/bin/systemctl',action,'haproxy.service'],capture_output=True,text=True,timeout=25)
             raise RuntimeError((result.stdout+result.stderr)[-1500:])
     finally:tmp.unlink(missing_ok=True)
@@ -193,6 +201,16 @@ def preserve_backhaul_secret(ident):
     return {'ok':True,'secret_file':str(path)}
 
 def haproxy_apply(req):
+    action=req.get('action','status')
+    if action=='status':return _haproxy_apply(req)
+    fd=os.open(HAPROXY_CONFIG_LOCK,os.O_CREAT|os.O_RDWR,0o600)
+    try:
+        fcntl.flock(fd,fcntl.LOCK_EX)
+        return _haproxy_apply(req)
+    finally:
+        fcntl.flock(fd,fcntl.LOCK_UN);os.close(fd)
+
+def _haproxy_apply(req):
     action=req.get('action','status')
     if action=='status':
         p=subprocess.run(['/usr/bin/systemctl','is-active','haproxy.service'],capture_output=True,text=True,timeout=8)

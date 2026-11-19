@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check managed HAProxy stats/exporter without using host configuration."""
 import pathlib,sys,tempfile,types,unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/'tunnelmgr'))
 import haproxy_stats as stats
@@ -13,8 +14,9 @@ class StatsChecks(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory();self.root=pathlib.Path(self.tmp.name)
         self.settings=self.root/'haproxy-stats.json'
         self.patch=patch.object(stats,'SETTINGS',self.settings);self.patch.start()
+        self.lock_patch=patch.object(privd,'HAPROXY_CONFIG_LOCK',self.root/'haproxy-config.lock');self.lock_patch.start()
 
-    def tearDown(self):self.patch.stop();self.tmp.cleanup()
+    def tearDown(self):self.lock_patch.stop();self.patch.stop();self.tmp.cleanup()
 
     def test_contains_all_requested_statistics_and_exporter_options(self):
         text=stats.append_block('global\n  daemon\n')
@@ -61,6 +63,23 @@ class StatsChecks(unittest.TestCase):
             privd.haproxy_apply({'action':'ensure-stats'})
         text=commit.call_args.args[0]
         self.assertIn('frontend tm_fwd_test',text);self.assertIn('frontend haproxy_stats',text)
+
+    def test_concurrent_stats_updates_are_serialized_and_use_distinct_temp_files(self):
+        original=('global\n  daemon\nfrontend user_owned\n  bind 127.0.0.1:9011\n'
+                  '# BEGIN TUNNELMGR FORWARDS\nfrontend tm_fwd_saved\n  bind :2053\n'
+                  '# END TUNNELMGR FORWARDS\n')
+        cfg=self.root/'haproxy.cfg';cfg.write_text(original)
+        path=lambda value:cfg if str(value)=='/etc/haproxy/haproxy.cfg' else pathlib.Path(value)
+        success=types.SimpleNamespace(returncode=0,stdout='',stderr='')
+        with patch.object(privd,'Path',side_effect=path),patch.object(privd.subprocess,'run',return_value=success):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results=list(pool.map(lambda _:privd.haproxy_apply({'action':'ensure-stats'}),range(2)))
+        self.assertTrue(all(result['ok'] for result in results))
+        text=cfg.read_text()
+        self.assertEqual(1,text.count('frontend haproxy_stats'))
+        self.assertIn('frontend user_owned',text)
+        self.assertIn('frontend tm_fwd_saved',text)
+        self.assertEqual([],list(self.root.glob('.haproxy.cfg.avatun.*')))
 
 
 if __name__=='__main__':unittest.main(verbosity=2)
