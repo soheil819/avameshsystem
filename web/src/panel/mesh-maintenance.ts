@@ -16,9 +16,11 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
   const output = document.querySelector<HTMLElement>('#meshRoutedPlanResult');
 
   function phaseLabel(phase: string): string {
-    const separator = phase.indexOf(':');
-    const key = separator < 0 ? phase : phase.slice(0, separator);
-    const server = separator < 0 ? undefined : phase.slice(separator + 1);
+    const [key, ...values] = phase.split(':');
+    if (key === 'mesh.apply.phase.activate_ipsec_link') {
+      return t(key, { server: values[0] || '', link: values.slice(1).join(':') });
+    }
+    const server = values.join(':');
     return t(key, server ? { server } : undefined);
   }
 
@@ -39,7 +41,7 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
     );
     controls.forEach((button) => { button.disabled = true; });
     output.className = 'mesh-routed-result';
-    output.textContent = 'درخواست ثبت شد؛ نصب و همگام‌سازی Mesh در پس‌زمینه ادامه دارد…';
+    output.textContent = t('mesh.apply.started');
     try {
       await api('/api/v1/mesh/routed-apply', { method: 'POST', body: '{}' });
       let failures = 0;

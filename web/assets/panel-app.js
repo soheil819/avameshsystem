@@ -2317,9 +2317,11 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
   const planButton = document.querySelector("#meshRoutedPlan");
   const output = document.querySelector("#meshRoutedPlanResult");
   function phaseLabel(phase) {
-    const separator = phase.indexOf(":");
-    const key = separator < 0 ? phase : phase.slice(0, separator);
-    const server = separator < 0 ? void 0 : phase.slice(separator + 1);
+    const [key, ...values] = phase.split(":");
+    if (key === "mesh.apply.phase.activate_ipsec_link") {
+      return t(key, { server: values[0] || "", link: values.slice(1).join(":") });
+    }
+    const server = values.join(":");
     return t(key, server ? { server } : void 0);
   }
   function syncRole() {
@@ -2339,7 +2341,7 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
       button.disabled = true;
     });
     output.className = "mesh-routed-result";
-    output.textContent = "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062B\u0628\u062A \u0634\u062F\u061B \u0646\u0635\u0628 \u0648 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC Mesh \u062F\u0631 \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647 \u0627\u062F\u0627\u0645\u0647 \u062F\u0627\u0631\u062F\u2026";
+    output.textContent = t("mesh.apply.started");
     try {
       await api2("/api/v1/mesh/routed-apply", { method: "POST", body: "{}" });
       let failures = 0;

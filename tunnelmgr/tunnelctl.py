@@ -24,7 +24,7 @@ from mesh_operation import MeshApplyOperation
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.16"
+APP_VERSION="beta.17"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -1563,7 +1563,9 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
         report('mesh.apply.phase.activate_ipsec')
         for sid in sorted(all_servers):
             for pid,config in desired[sid].items():
-                if config['kind']=='ipsec-xfrm':ensure_profile(sid,pid,config,bool(config['active']))
+                if config['kind']=='ipsec-xfrm':
+                    report(f'mesh.apply.phase.activate_ipsec_link:{sid}:{pid}')
+                    ensure_profile(sid,pid,config,bool(config['active']))
         # Install BIRD before replacing the old route profile. The old route
         # profile retains the Mesh loopback address while BGP converges.
         report('mesh.apply.phase.start_bgp')
