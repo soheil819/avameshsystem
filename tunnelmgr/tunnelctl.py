@@ -27,7 +27,7 @@ from mesh_diagnostics import verification_failures
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.22"
+APP_VERSION="beta.23"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -1204,7 +1204,10 @@ def _routed_mesh_ipsec_status():
         route_state=states_by_node.get(sid,{}).get('rmesh-routes',{})
         bgp_state=states_by_node.get(sid,{}).get('rmesh-bgp',{}).get('bird') or {}
         is_configured=all(configured[sid].values())
-        is_active=bool(route_state.get('active') and bgp_state.get('active') and is_configured)
+        # A node stays active when a redundant XFRM edge is unavailable. The
+        # edge's own health/configuration is reported on the link row; treating
+        # that one edge as a node-wide outage would defeat Mesh failover.
+        is_active=bool(route_state.get('active') and bgp_state.get('active'))
         nodes.append({'id':sid,'mesh_ip':node['mesh_ip'],'active':is_active,'configured':is_configured,
                       'routes':int(bgp_state.get('route_count') or 0),
                       'links':sum(sid in (link['a'],link['b']) for link in plan['links'])})
@@ -1678,6 +1681,7 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
         status=routed_mesh_status()
         if not status.get('applied') and not cleanup_warnings:
             failures=verification_failures(status)
+            if not failures:failures=['live Mesh health requirements were not satisfied']
             print('Mesh final verification failed: '+json.dumps({'failures':failures,'nodes':status.get('nodes',[]),'links':status.get('links',[]),'stale_profiles':status.get('stale_profiles',[])},ensure_ascii=False),file=sys.stderr,flush=True)
             raise RuntimeError('Mesh final verification failed: '+'; '.join(failures)[:1000])
         return {'ok':True,'ready':True,'backend':'ipsec-bgp-bfd','nodes':len(all_servers),
