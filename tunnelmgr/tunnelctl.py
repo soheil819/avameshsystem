@@ -24,7 +24,7 @@ from mesh_operation import MeshApplyOperation
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.12"
+APP_VERSION="beta.13"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -1425,12 +1425,12 @@ def routed_mesh_apply(auto_reconcile=False):
     finally:
         ROUTED_MESH_APPLY_LOCK.release()
 
-def routed_mesh_apply_async_worker():
+def routed_mesh_apply_async_worker(report_progress):
     """Run an explicit apply only if no other Mesh operation owns the lock."""
     if not ROUTED_MESH_APPLY_LOCK.acquire(blocking=False):
         raise RuntimeError('Mesh is busy with another apply or status refresh; wait for it to finish, then retry.')
     try:
-        return _routed_mesh_ipsec_apply_locked()
+        return _routed_mesh_ipsec_apply_locked(progress=report_progress)
     finally:
         ROUTED_MESH_APPLY_LOCK.release()
 
@@ -1469,8 +1469,13 @@ def routed_mesh_delete():
     finally:
         ROUTED_MESH_APPLY_LOCK.release()
 
-def _routed_mesh_ipsec_apply_locked(auto_reconcile=False):
+def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
+    def report(phase):
+        if progress is not None:
+            progress(phase)
+
     servers={item['id']:item for item in server_rows()}
+    report('mesh.apply.phase.check_topology')
     plan=routed_mesh_live_plan()
     if not plan.get('ready'):
         raise ValueError('IPsec/BGP Mesh needs a connected graph over the existing tunnel IPs before applying.')
@@ -1480,7 +1485,9 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False):
     upgraded=[]
     if not auto_reconcile:
         for sid,server in servers.items():
+            report(f'mesh.apply.phase.sync_server:{sid}')
             install_remote(server);upgraded.append(sid)
+        report('mesh.apply.phase.recheck_topology')
         plan=routed_mesh_live_plan()
         if not plan.get('ready') or {node['id'] for node in plan['nodes']}!=all_servers:
             raise ValueError('The tunnel topology changed while Mesh runtime packages were being installed; retry.')
@@ -1488,6 +1495,7 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False):
     current={sid:{} for sid in all_servers}
     active={sid:{} for sid in all_servers}
     for sid in all_servers:
+        report(f'mesh.apply.phase.read_profiles:{sid}')
         listed=_routed_mesh_profile_call(sid,servers,{'op':'profile','group':'network','id':'inventory','action':'list'})
         for pid in listed.get('items',[]):
             if not pid.startswith('rmesh-'):continue
@@ -1533,22 +1541,28 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False):
 
     try:
         # Bring up XFRM links first while the existing Mesh still forwards.
+        report('mesh.apply.phase.prepare_ipsec')
         for sid in sorted(all_servers):
+            report(f'mesh.apply.phase.prepare_ipsec_server:{sid}')
             for pid,config in desired[sid].items():
                 if config['kind']=='ipsec-xfrm' and current[sid].get(pid)!=config:
                     ensure_profile(sid,pid,config,False)
         # Both peers now have their CHILD_SA definitions loaded before either
         # side initiates, avoiding early IKE negotiation against an unprepared
         # responder.
+        report('mesh.apply.phase.activate_ipsec')
         for sid in sorted(all_servers):
             for pid,config in desired[sid].items():
                 if config['kind']=='ipsec-xfrm':ensure_profile(sid,pid,config,bool(config['active']))
         # Install BIRD before replacing the old route profile. The old route
         # profile retains the Mesh loopback address while BGP converges.
+        report('mesh.apply.phase.start_bgp')
         for sid in sorted(all_servers):
+            report(f'mesh.apply.phase.start_bgp_server:{sid}')
             ensure_profile(sid,'rmesh-bgp',desired[sid]['rmesh-bgp'],True)
         deadline=time.monotonic()+25
         expected_peers={sid:len(desired[sid]['rmesh-bgp']['peers']) for sid in all_servers}
+        report('mesh.apply.phase.wait_bgp')
         while time.monotonic()<deadline:
             healthy=True
             for sid in all_servers:
@@ -1563,10 +1577,13 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False):
         else:
             raise RuntimeError('BGP/BFD peers did not all establish over the tunnel inner IPs; old Mesh routes were kept.')
 
+        report('mesh.apply.phase.apply_routes')
         for sid in sorted(all_servers):
+            report(f'mesh.apply.phase.apply_routes_server:{sid}')
             ensure_profile(sid,'rmesh-routes',desired[sid]['rmesh-routes'],True)
         # Wait until BIRD has installed the other nodes' Mesh host routes.
         deadline=time.monotonic()+15
+        report('mesh.apply.phase.verify_routes')
         while time.monotonic()<deadline:
             if all(int((read_bird(sid) or {}).get('route_count') or 0)>=len(all_servers)-1 for sid in all_servers):break
             time.sleep(0.5)
@@ -1575,6 +1592,7 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False):
 
         cleanup_warnings=[]
         # Retire old WireGuard profiles only after the new routing plane is live.
+        report('mesh.apply.phase.cleanup_old')
         for sid in sorted(all_servers):
             for pid in sorted(set(current[sid])-set(desired[sid])):
                 try:
@@ -1582,6 +1600,7 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False):
                     current[sid].pop(pid,None);active[sid].pop(pid,None)
                 except Exception as error:
                     cleanup_warnings.append({'server':sid,'profile':pid,'error':str(error)[-300:]})
+        report('mesh.apply.phase.final_check')
         status=routed_mesh_status()
         if not status.get('applied') and not cleanup_warnings:
             raise RuntimeError('The new Mesh services started but their live status check failed; review the per-node diagnostics.')

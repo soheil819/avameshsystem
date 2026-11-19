@@ -4,13 +4,21 @@ type MeshMaintenanceDependencies = {
   api: ApiClient;
   getRole: () => string;
   refreshStatus: () => Promise<void>;
+  t: (key: string, values?: Record<string, string | number>) => string;
 };
 
-export function createMeshMaintenance({ api, getRole, refreshStatus }: MeshMaintenanceDependencies) {
+export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMaintenanceDependencies) {
   const applyButton = document.querySelector<HTMLButtonElement>('#meshRoutedApply');
   const deleteButton = document.querySelector<HTMLButtonElement>('#meshRoutedDelete');
   const planButton = document.querySelector<HTMLButtonElement>('#meshRoutedPlan');
   const output = document.querySelector<HTMLElement>('#meshRoutedPlanResult');
+
+  function phaseLabel(phase: string): string {
+    const separator = phase.indexOf(':');
+    const key = separator < 0 ? phase : phase.slice(0, separator);
+    const server = separator < 0 ? undefined : phase.slice(separator + 1);
+    return t(key, server ? { server } : undefined);
+  }
 
   function syncRole(): void {
     const canManage = getRole() === 'admin';
@@ -38,7 +46,7 @@ export function createMeshMaintenance({ api, getRole, refreshStatus }: MeshMaint
         try {
           const operation = await api('/api/v1/mesh/routed-apply-status', {
             method: 'POST', body: '{}',
-          }) as { state: string; result?: { nodes?: number; links?: number; warnings?: unknown[] }; error?: string };
+          }) as { state: string; phase?: string; result?: { nodes?: number; links?: number; warnings?: unknown[] }; error?: string };
           failures = 0;
           if (operation.state === 'completed') {
             const result = operation.result || {};
@@ -48,7 +56,12 @@ export function createMeshMaintenance({ api, getRole, refreshStatus }: MeshMaint
             break;
           }
           if (operation.state === 'failed') throw new Error(operation.error || 'اعمال Mesh ناموفق بود.');
-          output.textContent = 'Mesh در پس‌زمینه در حال اعمال است؛ می‌توانی همین صفحه را باز بگذاری تا نتیجه نمایش داده شود…';
+          if (operation.state === 'idle') {
+            throw new Error(t('mesh.apply.lost'));
+          }
+          output.textContent = t('mesh.apply.progress', {
+            phase: operation.phase ? phaseLabel(operation.phase) : phaseLabel('mesh.apply.phase.starting'),
+          });
         } catch (error) {
           if (error instanceof Error && !/NetworkError|fetch|network/i.test(error.message)) throw error;
           failures += 1;

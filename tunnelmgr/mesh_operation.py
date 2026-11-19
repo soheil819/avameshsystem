@@ -6,6 +6,9 @@ import time
 import uuid
 from typing import Any, Callable
 
+ProgressReporter = Callable[[str], None]
+MeshApplyWorker = Callable[[ProgressReporter], dict[str, Any]]
+
 
 class MeshApplyOperation:
     """Run Mesh apply work outside the HTTP request and expose its outcome."""
@@ -13,16 +16,20 @@ class MeshApplyOperation:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._state: dict[str, Any] = {"state": "idle"}
+        self._thread: threading.Thread | None = None
 
-    def start(self, worker: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    def start(self, worker: MeshApplyWorker) -> dict[str, Any]:
         with self._lock:
             if self._state.get("state") in ("queued", "running"):
                 return dict(self._state)
             job_id = uuid.uuid4().hex
+            now = int(time.time())
             self._state = {
                 "id": job_id,
                 "state": "queued",
-                "started_at": int(time.time()),
+                "phase": "mesh.apply.phase.queued",
+                "started_at": now,
+                "updated_at": now,
                 "completed_at": None,
                 "result": None,
                 "error": None,
@@ -33,31 +40,65 @@ class MeshApplyOperation:
                 name="routed-mesh-apply",
                 daemon=True,
             )
-            thread.start()
+            self._thread = thread
+            try:
+                thread.start()
+            except BaseException as exc:
+                self._state.update(
+                    state="failed",
+                    phase="mesh.apply.phase.launch_failed",
+                    error=f"{type(exc).__name__}: {exc}"[:1200],
+                    completed_at=int(time.time()),
+                    updated_at=int(time.time()),
+                )
             return dict(self._state)
 
     def status(self) -> dict[str, Any]:
         with self._lock:
+            if (
+                self._state.get("state") in ("queued", "running")
+                and self._thread is not None
+                and not self._thread.is_alive()
+            ):
+                now = int(time.time())
+                self._state.update(
+                    state="failed",
+                    phase="mesh.apply.phase.worker_stopped",
+                    error="Mesh apply worker exited before reporting a result.",
+                    completed_at=now,
+                    updated_at=now,
+                )
             return dict(self._state)
 
-    def _run(self, job_id: str, worker: Callable[[], dict[str, Any]]) -> None:
+    def _report_progress(self, job_id: str, phase: str) -> None:
+        with self._lock:
+            if self._state.get("id") != job_id or self._state.get("state") not in ("queued", "running"):
+                return
+            now = int(time.time())
+            self._state.update(phase=str(phase)[:240], updated_at=now)
+
+    def _run(self, job_id: str, worker: MeshApplyWorker) -> None:
         with self._lock:
             if self._state.get("id") != job_id:
                 return
-            self._state["state"] = "running"
+            now = int(time.time())
+            self._state.update(state="running", phase="mesh.apply.phase.starting", updated_at=now)
         try:
-            result = worker()
+            result = worker(lambda phase: self._report_progress(job_id, phase))
             state = "completed"
             error = None
-        except Exception as exc:
+        except BaseException as exc:
             result = None
             state = "failed"
-            error = str(exc)[:1200]
+            error = f"{type(exc).__name__}: {exc}"[:1200]
         with self._lock:
             if self._state.get("id") == job_id:
+                now = int(time.time())
                 self._state.update(
                     state=state,
                     result=result,
                     error=error,
-                    completed_at=int(time.time()),
+                    phase="mesh.apply.phase.completed" if state == "completed" else "mesh.apply.phase.failed",
+                    updated_at=now,
+                    completed_at=now,
                 )

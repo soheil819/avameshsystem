@@ -2299,11 +2299,17 @@ function createOverviewResources({ state: state2, getPositions }) {
 }
 
 // web/src/panel/mesh-maintenance.ts
-function createMeshMaintenance({ api: api2, getRole, refreshStatus }) {
+function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
   const applyButton = document.querySelector("#meshRoutedApply");
   const deleteButton = document.querySelector("#meshRoutedDelete");
   const planButton = document.querySelector("#meshRoutedPlan");
   const output = document.querySelector("#meshRoutedPlanResult");
+  function phaseLabel(phase) {
+    const separator = phase.indexOf(":");
+    const key = separator < 0 ? phase : phase.slice(0, separator);
+    const server = separator < 0 ? void 0 : phase.slice(separator + 1);
+    return t(key, server ? { server } : void 0);
+  }
   function syncRole() {
     const canManage = getRole() === "admin";
     if (applyButton) applyButton.hidden = !canManage;
@@ -2341,7 +2347,12 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus }) {
             break;
           }
           if (operation.state === "failed") throw new Error(operation.error || "\u0627\u0639\u0645\u0627\u0644 Mesh \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
-          output.textContent = "Mesh \u062F\u0631 \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647 \u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u0645\u0627\u0644 \u0627\u0633\u062A\u061B \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC \u0647\u0645\u06CC\u0646 \u0635\u0641\u062D\u0647 \u0631\u0627 \u0628\u0627\u0632 \u0628\u06AF\u0630\u0627\u0631\u06CC \u062A\u0627 \u0646\u062A\u06CC\u062C\u0647 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0634\u0648\u062F\u2026";
+          if (operation.state === "idle") {
+            throw new Error(t("mesh.apply.lost"));
+          }
+          output.textContent = t("mesh.apply.progress", {
+            phase: operation.phase ? phaseLabel(operation.phase) : phaseLabel("mesh.apply.phase.starting")
+          });
         } catch (error) {
           if (error instanceof Error && !/NetworkError|fetch|network/i.test(error.message)) throw error;
           failures += 1;
@@ -2666,7 +2677,7 @@ async function refreshRoutedMeshStatus() {
     if (button) button.disabled = false;
   }
 }
-var meshMaintenance = createMeshMaintenance({ api, getRole: () => state.role, refreshStatus: () => refreshRoutedMeshStatus() });
+var meshMaintenance = createMeshMaintenance({ api, getRole: () => state.role, refreshStatus: () => refreshRoutedMeshStatus(), t: (key, values) => window.avatunLanguage?.t(key, values) || key });
 $("#meshRoutedStatus").onclick = refreshRoutedMeshStatus;
 var { renderForwards } = createForwardFeature({ state, api, refreshAll: () => refreshAll(), renderProxyLines: () => renderProxyLines(), tunnelType });
 async function refreshAll() {
@@ -3477,7 +3488,7 @@ function renderGraph(element14, w, h) {
 }
 var { runTunnelSpeedtest } = createTunnelActions(api, state, (id, source, target) => openTunnelEdit(id, source, target), () => refreshAll());
 function panelVersion() {
-  return state.serverStatus.find((x) => x.id === "local")?.app_version || "beta.11";
+  return state.serverStatus.find((x) => x.id === "local")?.app_version || "beta.13";
 }
 createProxyFeatures(api, () => refreshAll());
 var { openResourceReportDialog } = createResourceReport({
