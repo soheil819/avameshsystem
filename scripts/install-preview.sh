@@ -212,7 +212,7 @@ install -d -o root -g tunnelmgr -m 0750 /etc/avatun
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/openconnect_runner.py" /opt/tunnelmgr/tunnelmgr/openconnect_runner.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/topology.py" /opt/tunnelmgr/tunnelmgr/topology.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/mesh_routing.py" /opt/tunnelmgr/tunnelmgr/mesh_routing.py
-install -o root -g root -m 0644 "$ROOT/tunnelmgr/mesh_ipsec.py" "$ROOT/tunnelmgr/mesh_bgp.py" "$ROOT/tunnelmgr/mesh_backend.py" "$ROOT/tunnelmgr/mesh_failover.py" "$ROOT/tunnelmgr/mesh_runtime.py" "$ROOT/tunnelmgr/mesh_inventory.py" "$ROOT/tunnelmgr/mesh_cleanup.py" "$ROOT/tunnelmgr/mesh_status.py" "$ROOT/tunnelmgr/mesh_operation.py" "$ROOT/tunnelmgr/mesh_diagnostics.py" "$ROOT/tunnelmgr/mesh_version.py" /opt/tunnelmgr/tunnelmgr/
+install -o root -g root -m 0644 "$ROOT/tunnelmgr/mesh_ipsec.py" "$ROOT/tunnelmgr/mesh_bgp.py" "$ROOT/tunnelmgr/mesh_backend.py" "$ROOT/tunnelmgr/mesh_failover.py" "$ROOT/tunnelmgr/mesh_runtime.py" "$ROOT/tunnelmgr/mesh_inventory.py" "$ROOT/tunnelmgr/mesh_cleanup.py" "$ROOT/tunnelmgr/mesh_status.py" "$ROOT/tunnelmgr/mesh_operation.py" "$ROOT/tunnelmgr/mesh_diagnostics.py" "$ROOT/tunnelmgr/mesh_version.py" "$ROOT/tunnelmgr/mesh_systemd.py" /opt/tunnelmgr/tunnelmgr/
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/tunnel_lifecycle.py" /opt/tunnelmgr/tunnelmgr/tunnel_lifecycle.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/privd.py" /opt/tunnelmgr/tunnelmgr/privd.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/haproxy_stats.py" /opt/tunnelmgr/tunnelmgr/haproxy_stats.py
@@ -278,6 +278,12 @@ install -m 0644 "$ROOT/tunnelmgr/apply_profile.py" /opt/tunnelmgr/tunnelmgr/
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-mesh@.service" /etc/systemd/system/
 install -m 0644 "$ROOT/tunnelmgr/profiles.py" /opt/tunnelmgr/tunnelmgr/
 install -m 0644 "$ROOT/tunnelmgr/tls_manager.py" /opt/tunnelmgr/tunnelmgr/tls_manager.py
+PYTHONPATH=/opt/tunnelmgr/tunnelmgr python3 - <<'PY'
+from pathlib import Path
+from mesh_systemd import migrate_routes_unit_dropin
+migrate_routes_unit_dropin(
+    Path('/etc/systemd/system/tunnelmgr-network@rmesh-routes.service.d/mesh.conf'))
+PY
 systemctl daemon-reload
 if [ "${AVATUN_INSTALL_DEFER_START:-0}" = "1" ]; then
     systemctl enable tunnelmgr-privd.service tunnelmgr.service tunnelmgr-github-update-check.timer

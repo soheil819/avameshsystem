@@ -14,6 +14,7 @@ from topology import mesh_plan
 from mesh_bgp import render_bird_config
 from mesh_ipsec import render_mesh_ipsec_profile
 from mesh_runtime import mesh_bgp_status, prepare_ipsec_xfrm
+from mesh_systemd import routes_unit_dropin
 
 NETWORK_KINDS=('gre','ipip','gretap','geneve','vxlan','sit-6to4','sit-isatap','erspan','gre-fou','ipip-fou','sit-fou','l2tpv3','ipsec-ikev2','ipsec-esp-udp','esp','wireguard','openvpn','openconnect','routes','ipsec-xfrm','mesh-bgp')
 
@@ -325,8 +326,8 @@ def manage(req, ident):
         dropdir=Path('/etc/systemd/system')/(unit+'.d')
         if group=='network' and cfg.get('kind')=='routes' and cfg.get('requires'):
             dropdir.mkdir(mode=0o755,parents=True,exist_ok=True)
-            dependencies=' '.join('tunnelmgr-network@'+name+'.service' for name in cfg['requires'])
-            content='[Unit]\nRequires='+dependencies+'\nAfter='+dependencies+'\n'
+            # A failed/restarting edge must not stop the node's remaining Mesh routes.
+            content=routes_unit_dropin(cfg['requires'])
             with tempfile.NamedTemporaryFile('w',dir=dropdir,delete=False) as f:
                 try:f.write(content);f.flush();os.fsync(f.fileno());os.replace(f.name,dropdir/'mesh.conf')
                 finally:Path(f.name).unlink(missing_ok=True)
