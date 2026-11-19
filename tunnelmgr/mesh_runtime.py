@@ -42,6 +42,20 @@ def _verify_xfrm_interface(interface: str, if_id: int) -> None:
         raise RuntimeError(f"interface {interface} is not the expected XFRM device (if_id {if_id})")
 
 
+def _child_sa_is_installed(connection_name: str, child_name: str) -> bool:
+    """Check whether the first peer already installed this CHILD_SA here."""
+    output = _run(["/usr/sbin/swanctl", "--list-sas"], timeout=15).stdout
+    connection_prefix = f"{connection_name}: #"
+    child_prefix = f"  {child_name}: #"
+    connection_established = False
+    for line in output.splitlines():
+        if not line.startswith(" "):
+            connection_established = line.startswith(connection_prefix) and ", ESTABLISHED," in line
+        elif connection_established and line.startswith(child_prefix) and ", INSTALLED," in line:
+            return True
+    return False
+
+
 def prepare_ipsec_xfrm(profile: dict, profile_name: str) -> None:
     """Load an inactive Mesh peer config before either endpoint negotiates."""
     conf_path = Path("/etc/swanctl/conf.d") / f"tunnelmgr-{profile_name}.conf"
@@ -71,6 +85,11 @@ def apply_ipsec_xfrm(profile: dict, up: bool, profile_name: str) -> None:
     _run(["/usr/sbin/ip", "address", "replace", profile["inner_local"], "dev", interface])
     _run(["/usr/sbin/ip", "link", "set", "dev", interface, "up"])
     prepare_ipsec_xfrm(profile, profile_name)
+    # Initiating from the first peer installs the CHILD_SA on both endpoints.
+    # The second endpoint only needs its local XFRM interface; initiating again
+    # would make strongSwan reject the duplicate selectors.
+    if _child_sa_is_installed(profile["connection_name"], profile["child_name"]):
+        return
     _run(["/usr/sbin/swanctl", "--initiate", "--ike", profile["connection_name"],
           "--child", profile["child_name"]], timeout=25)
 
