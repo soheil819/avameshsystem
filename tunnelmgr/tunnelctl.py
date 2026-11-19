@@ -24,7 +24,7 @@ from mesh_operation import MeshApplyOperation
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.13"
+APP_VERSION="beta.14"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -1426,9 +1426,10 @@ def routed_mesh_apply(auto_reconcile=False):
         ROUTED_MESH_APPLY_LOCK.release()
 
 def routed_mesh_apply_async_worker(report_progress):
-    """Run an explicit apply only if no other Mesh operation owns the lock."""
-    if not ROUTED_MESH_APPLY_LOCK.acquire(blocking=False):
-        raise RuntimeError('Mesh is busy with another apply or status refresh; wait for it to finish, then retry.')
+    """Queue an explicit apply behind any in-flight Mesh read or reconcile."""
+    report_progress('mesh.apply.phase.waiting_for_lock')
+    if not ROUTED_MESH_APPLY_LOCK.acquire(timeout=240):
+        raise RuntimeError('Mesh remained busy for four minutes; refresh the Mesh state and retry.')
     try:
         return _routed_mesh_ipsec_apply_locked(progress=report_progress)
     finally:

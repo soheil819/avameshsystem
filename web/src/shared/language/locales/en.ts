@@ -16,6 +16,7 @@ const en: LocaleDefinition = {
     'mesh.apply.progress': 'Mesh apply is running in the background. Current step: {phase}. Keep this page open for the result…',
     'mesh.apply.lost': 'The operation state is missing on the server; its worker stopped. Refresh the page and retry after checking the Mesh state.',
     'mesh.apply.phase.queued': 'Queued',
+    'mesh.apply.phase.waiting_for_lock': 'Waiting for the Mesh status refresh or previous operation to finish',
     'mesh.apply.phase.starting': 'Starting',
     'mesh.apply.phase.launch_failed': 'Could not start the worker',
     'mesh.apply.phase.worker_stopped': 'Worker stopped',

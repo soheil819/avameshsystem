@@ -16,6 +16,7 @@ const fa: LocaleDefinition = {
     'mesh.apply.progress': 'اعمال Mesh در پس‌زمینه ادامه دارد. مرحلهٔ جاری: {phase}. برای دیدن نتیجه، همین صفحه را باز بگذار…',
     'mesh.apply.lost': 'وضعیت عملیات روی سرور موجود نیست؛ worker متوقف شده است. صفحه را تازه کن و پس از بررسی وضعیت دوباره تلاش کن.',
     'mesh.apply.phase.queued': 'در صف اجرا',
+    'mesh.apply.phase.waiting_for_lock': 'انتظار برای پایان خواندن وضعیت Mesh یا عملیات قبلی',
     'mesh.apply.phase.starting': 'شروع اجرا',
     'mesh.apply.phase.launch_failed': 'راه‌اندازی worker ناموفق بود',
     'mesh.apply.phase.worker_stopped': 'worker اجرا نمی‌شود',
