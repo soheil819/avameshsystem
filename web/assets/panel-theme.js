@@ -1,13 +1,25 @@
 // web/src/shared/api.ts
+var ApiNetworkError = class extends Error {
+  constructor(cause) {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    super(detail || "Network request failed");
+    this.name = "ApiNetworkError";
+  }
+};
 async function requestJson(path, options = {}, onHttpError) {
   const headers = new Headers({ "Content-Type": "application/json" });
   new Headers(options.headers).forEach((value, key) => headers.set(key, value));
-  const response = await fetch(path, {
-    credentials: "same-origin",
-    cache: "no-store",
-    ...options,
-    headers
-  });
+  let response;
+  try {
+    response = await fetch(path, {
+      credentials: "same-origin",
+      cache: "no-store",
+      ...options,
+      headers
+    });
+  } catch (error) {
+    throw new ApiNetworkError(error);
+  }
   let data = {};
   try {
     data = await response.json();

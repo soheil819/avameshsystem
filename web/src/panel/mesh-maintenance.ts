@@ -1,3 +1,5 @@
+import { ApiNetworkError } from '../shared/api';
+
 type ApiClient = (path: string, options?: RequestInit) => Promise<any>;
 
 type MeshMaintenanceDependencies = {
@@ -63,7 +65,7 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
             phase: operation.phase ? phaseLabel(operation.phase) : phaseLabel('mesh.apply.phase.starting'),
           });
         } catch (error) {
-          if (error instanceof Error && !/NetworkError|fetch|network/i.test(error.message)) throw error;
+          if (!(error instanceof ApiNetworkError)) throw error;
           failures += 1;
           if (failures >= 12) throw new Error('اتصال برای پیگیری وضعیت پایدار نیست؛ اجرای Mesh ممکن است همچنان در پس‌زمینه ادامه داشته باشد. صفحه را بازخوانی کن تا وضعیت دوباره خوانده شود.');
         }

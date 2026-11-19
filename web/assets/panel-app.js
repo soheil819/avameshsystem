@@ -235,15 +235,27 @@ function resourceMeter(icon, label, percentage, detail) {
 }
 
 // web/src/shared/api.ts
+var ApiNetworkError = class extends Error {
+  constructor(cause) {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    super(detail || "Network request failed");
+    this.name = "ApiNetworkError";
+  }
+};
 async function requestJson(path, options = {}, onHttpError) {
   const headers = new Headers({ "Content-Type": "application/json" });
   new Headers(options.headers).forEach((value, key) => headers.set(key, value));
-  const response = await fetch(path, {
-    credentials: "same-origin",
-    cache: "no-store",
-    ...options,
-    headers
-  });
+  let response;
+  try {
+    response = await fetch(path, {
+      credentials: "same-origin",
+      cache: "no-store",
+      ...options,
+      headers
+    });
+  } catch (error) {
+    throw new ApiNetworkError(error);
+  }
   let data = {};
   try {
     data = await response.json();
@@ -2354,7 +2366,7 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
             phase: operation.phase ? phaseLabel(operation.phase) : phaseLabel("mesh.apply.phase.starting")
           });
         } catch (error) {
-          if (error instanceof Error && !/NetworkError|fetch|network/i.test(error.message)) throw error;
+          if (!(error instanceof ApiNetworkError)) throw error;
           failures += 1;
           if (failures >= 12) throw new Error("\u0627\u062A\u0635\u0627\u0644 \u0628\u0631\u0627\u06CC \u067E\u06CC\u06AF\u06CC\u0631\u06CC \u0648\u0636\u0639\u06CC\u062A \u067E\u0627\u06CC\u062F\u0627\u0631 \u0646\u06CC\u0633\u062A\u061B \u0627\u062C\u0631\u0627\u06CC Mesh \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u0647\u0645\u0686\u0646\u0627\u0646 \u062F\u0631 \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647 \u0627\u062F\u0627\u0645\u0647 \u062F\u0627\u0634\u062A\u0647 \u0628\u0627\u0634\u062F. \u0635\u0641\u062D\u0647 \u0631\u0627 \u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC \u06A9\u0646 \u062A\u0627 \u0648\u0636\u0639\u06CC\u062A \u062F\u0648\u0628\u0627\u0631\u0647 \u062E\u0648\u0627\u0646\u062F\u0647 \u0634\u0648\u062F.");
         }
