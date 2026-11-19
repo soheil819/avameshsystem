@@ -15,16 +15,18 @@ from topology import mesh_plan
 from mesh_routing import routed_mesh_plan, routed_mesh_inventory_plan
 from mesh_backend import desired_mesh_profiles, _link_profile_id
 from mesh_bgp import peer_protocol_name
-from mesh_failover import MeshEventCoordinator
+from mesh_failover import (MeshEventCoordinator, healthy_mesh_links,
+    mesh_graph_connected)
 from mesh_inventory import (LINK_POOL_CANDIDATES, MESH_POOL_CANDIDATES,
     choose_private_pool, filter_owned_mesh_resources, managed_mesh_resources)
 from mesh_cleanup import delete_mesh_profiles, supports_orphan_route_cleanup
 from mesh_status import empty_routed_mesh_status
 from mesh_operation import MeshApplyOperation
+from mesh_diagnostics import verification_failures
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.19"
+APP_VERSION="beta.21"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -1161,6 +1163,25 @@ def _routed_mesh_ipsec_status():
         return result
     existing={sid:{pid:entry['config'] for pid,entry in states.items() if entry.get('config')}
               for sid,states in states_by_node.items()}
+    # A healthy underlay does not guarantee that its Mesh CHILD_SA is active.
+    # Treat a failed/inactive XFRM profile as a failed edge so status reflects
+    # the forwarding graph BIRD can actually use, not just the backhaul graph.
+    plan=dict(plan)
+    effective_links=[]
+    retryable_links=[]
+    for link in plan['links']:
+        profile_id=_link_profile_id(link['id'])
+        endpoints=(link['a'],link['b'])
+        ipsec_ready=all(
+            (states_by_node.get(sid,{}).get(profile_id,{}).get('config') or {}).get('active') is True
+            and states_by_node.get(sid,{}).get(profile_id,{}).get('active') is True
+            for sid in endpoints)
+        if link.get('up') and not ipsec_ready:
+            retryable_links.append(link['id'])
+        effective_links.append(dict(link,up=bool(link.get('up') and ipsec_ready)))
+    plan['links']=effective_links
+    possible_links={link['id'] for link in effective_links if link.get('up')}
+    plan['ready']=mesh_graph_connected(node_ids,effective_links,possible_links)
     desired=desired_mesh_profiles(plan,existing)
     node_plans={node['id']:node for node in plan['nodes']}
     desired_ids={sid:set(configs) for sid,configs in desired.items()}
@@ -1198,13 +1219,16 @@ def _routed_mesh_ipsec_status():
                       'configured':is_configured,'interfaces':link['interfaces'],'locals':link['locals']})
     stale=[{'server':sid,'id':pid} for sid,rows in states_by_node.items() for pid in rows if pid not in desired_ids[sid]]
     routes=sum(node['routes'] for node in nodes)
-    connected_links=[row for row in links if next(item for item in plan['links'] if item['id']==row['id']).get('up')]
+    observed={sid:(states.get('rmesh-bgp',{}).get('bird') or {})
+              for sid,states in states_by_node.items()}
+    healthy_links=healthy_mesh_links(node_ids,plan['links'],desired,observed)
     applied=bool(plan.get('ready') and nodes and all(node['active'] for node in nodes) and
-                 all(link['active'] for link in connected_links) and not stale)
+                 mesh_graph_connected(node_ids,plan['links'],healthy_links) and not stale)
     result={'ok':True,'installed':True,'applied':applied,'ready':bool(plan.get('ready')),'nodes':nodes,'links':links,
             'node_count':len(nodes),'link_count':len(links),'active_link_count':sum(link['active'] for link in links),
             'route_count':routes,'address_pools':plan.get('address_pools',{}),'stale_profiles':stale,
-            'warnings':plan.get('warnings',[]),'notices':plan.get('notices',[])}
+            'warnings':plan.get('warnings',[]),'notices':plan.get('notices',[]),
+            'retryable_links':retryable_links}
     with SHARED_MESH_STATUS_LOCK:SHARED_MESH_STATUS=dict(result)
     return result
 
@@ -1561,11 +1585,42 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
         # side initiates, avoiding early IKE negotiation against an unprepared
         # responder.
         report('mesh.apply.phase.activate_ipsec')
+        failed_links=set()
+        link_by_profile={_link_profile_id(link['id']):link for link in plan['links']}
         for sid in sorted(all_servers):
             for pid,config in desired[sid].items():
                 if config['kind']=='ipsec-xfrm':
+                    link=link_by_profile.get(pid)
+                    if link and link['id'] in failed_links:
+                        continue
                     report(f'mesh.apply.phase.activate_ipsec_link:{sid}:{pid}')
-                    ensure_profile(sid,pid,config,bool(config['active']))
+                    if not config['active']:
+                        ensure_profile(sid,pid,config,False)
+                        continue
+                    try:
+                        ensure_profile(sid,pid,config,True)
+                    except Exception as error:
+                        if link is None:
+                            raise
+                        failed_links.add(link['id'])
+                        print(f"Mesh link {link['id']} could not activate IPsec; checking alternate paths: {error}",
+                              file=sys.stderr,flush=True)
+                        for endpoint in (link['a'],link['b']):
+                            state=_routed_mesh_profile_call(endpoint,servers,{
+                                'op':'profile','group':'network','id':pid,'action':'status'})
+                            active[endpoint][pid]='ActiveState=active' in state.get('output','')
+                            inactive=dict(desired[endpoint][pid]);inactive['active']=False
+                            ensure_profile(endpoint,pid,inactive,False)
+                            desired[endpoint][pid]=inactive
+        if failed_links:
+            plan=dict(plan)
+            plan['links']=[dict(link,up=False) if link['id'] in failed_links else link
+                           for link in plan['links']]
+            possible_links={link['id'] for link in plan['links'] if link.get('up')}
+            plan['ready']=mesh_graph_connected(all_servers,plan['links'],possible_links)
+            if not plan['ready']:
+                raise RuntimeError('An IPsec link failed and the remaining healthy tunnel paths do not connect every Mesh node.')
+            desired=desired_mesh_profiles(plan,current)
         # Install BIRD before replacing the old route profile. The old route
         # profile retains the Mesh loopback address while BGP converges.
         report('mesh.apply.phase.start_bgp')
@@ -1576,18 +1631,21 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
         expected_peers={sid:len(desired[sid]['rmesh-bgp']['peers']) for sid in all_servers}
         report('mesh.apply.phase.wait_bgp')
         while time.monotonic()<deadline:
+            observed={}
             healthy=True
             for sid in all_servers:
-                observed=read_bird(sid) or {}
-                peers=observed.get('peers',[])
-                if (not observed.get('active') or len(peers)!=expected_peers[sid] or
-                        any(peer.get('state')!='up' for peer in peers) or
-                        int(observed.get('bfd_up_count') or 0)!=expected_peers[sid]):
+                node_status=read_bird(sid) or {}
+                observed[sid]=node_status
+                if (not node_status.get('active') or
+                        len(node_status.get('peers',[]))!=expected_peers[sid]):
                     healthy=False;break
+            if healthy:
+                active_links=healthy_mesh_links(all_servers,plan['links'],desired,observed)
+                healthy=mesh_graph_connected(all_servers,plan['links'],active_links)
             if healthy:break
             time.sleep(0.5)
         else:
-            raise RuntimeError('BGP/BFD peers did not all establish over the tunnel inner IPs; old Mesh routes were kept.')
+            raise RuntimeError('BGP/BFD did not establish a connected path across all Mesh nodes; old Mesh routes were kept.')
 
         report('mesh.apply.phase.apply_routes')
         for sid in sorted(all_servers):
@@ -1615,7 +1673,9 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
         report('mesh.apply.phase.final_check')
         status=routed_mesh_status()
         if not status.get('applied') and not cleanup_warnings:
-            raise RuntimeError('The new Mesh services started but their live status check failed; review the per-node diagnostics.')
+            failures=verification_failures(status)
+            print('Mesh final verification failed: '+json.dumps({'failures':failures,'nodes':status.get('nodes',[]),'links':status.get('links',[]),'stale_profiles':status.get('stale_profiles',[])},ensure_ascii=False),file=sys.stderr,flush=True)
+            raise RuntimeError('Mesh final verification failed: '+'; '.join(failures)[:1000])
         return {'ok':True,'ready':True,'backend':'ipsec-bgp-bfd','nodes':len(all_servers),
                 'links':len(plan['links']),'upgraded_servers':upgraded,'status':status,
                 'cleanup_warnings':cleanup_warnings}
@@ -1624,9 +1684,14 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
         # are changed last, the old WireGuard forwarding is restored first.
         for change in reversed(changes):
             sid,pid,old=change['server'],change['id'],change['old']
+            report(f'mesh.apply.phase.rollback:{sid}:{pid}')
             try:
                 state=_routed_mesh_profile_call(sid,servers,{'op':'profile','group':'network','id':pid,'action':'status'})
-                if 'ActiveState=active' in state.get('output',''):_routed_mesh_profile_action(sid,servers,pid,'stop')
+                # BIRD supports an in-place configure. Keep an existing routing
+                # daemon forwarding while restoring its previous peer set.
+                if ('ActiveState=active' in state.get('output','')
+                        and (pid!='rmesh-bgp' or old is None)):
+                    _routed_mesh_profile_action(sid,servers,pid,'stop')
             except Exception:pass
             try:
                 if old is None:_routed_mesh_profile_action(sid,servers,pid,'delete')
@@ -1799,7 +1864,7 @@ def mesh_reconcile_loop():
             # remains an explicit administrator action from the panel.
             if not any(node.get('active') for node in status.get('nodes',[])):
                 continue
-            if status.get('applied'):
+            if status.get('applied') and not status.get('retryable_links'):
                 continue
             print('routed Mesh drift detected; reconciling stable tunnel inventory',file=sys.stderr,flush=True)
             last_reconcile_attempt=time.monotonic()

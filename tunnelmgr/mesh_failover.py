@@ -1,15 +1,88 @@
-"""Event-driven mesh topology reconciliation.
+"""Mesh link-health evaluation and event-driven topology reconciliation.
 
-This module deliberately knows nothing about IPsec, BGP, systemd, or SSH. The
-controller supplies a reconciliation callback; tunnel lifecycle and health
-events only enqueue work here. That keeps event handling fast and prevents a
-slow network operation from blocking the tunnel/API request that triggered it.
+The health helpers consume normalized BGP/BFD observations and return usable
+links; they do not inspect hosts or change network state. The coordinator gets
+only a reconciliation callback, so slow network work stays off the tunnel/API
+request that triggered it.
 """
 from __future__ import annotations
 
 import threading
 import time
 from collections.abc import Callable
+
+from mesh_bgp import peer_protocol_name
+
+
+def healthy_mesh_links(node_ids: object, links: object, desired: object,
+                       observed: object) -> set[str]:
+    """Return links whose BGP and BFD sessions are up at both endpoints."""
+    if not isinstance(node_ids, (set, frozenset, tuple, list)):
+        raise ValueError("node_ids must be a collection")
+    if not isinstance(links, list) or not isinstance(desired, dict) or not isinstance(observed, dict):
+        raise ValueError("mesh link health inputs are invalid")
+    nodes = set(node_ids)
+    healthy: set[str] = set()
+
+    def endpoint_up(node_id: str, local_ip: str, peer_ip: str, interface: str) -> bool:
+        bird = observed.get(node_id)
+        if not isinstance(bird, dict) or bird.get("active") is not True:
+            return False
+        peers = desired.get(node_id, {}).get("rmesh-bgp", {}).get("peers", [])
+        peer = next((row for row in peers if row.get("local_ip") == local_ip
+                     and row.get("peer_ip") == peer_ip and row.get("interface") == interface), None)
+        if peer is None:
+            return False
+        protocol = peer_protocol_name(peer)
+        if not any(row.get("name") == protocol and row.get("state") == "up"
+                   for row in bird.get("peers", [])):
+            return False
+        return any(row.get("address") == peer_ip and row.get("state") == "up"
+                   for row in bird.get("bfd_sessions", []))
+
+    for link in links:
+        if not isinstance(link, dict) or link.get("up") is not True:
+            continue
+        ident, a, b = link.get("id"), link.get("a"), link.get("b")
+        locals_, interfaces = link.get("locals"), link.get("interfaces")
+        if (not isinstance(ident, str) or a not in nodes or b not in nodes
+                or not isinstance(locals_, dict) or not isinstance(interfaces, dict)):
+            continue
+        if (endpoint_up(a, str(locals_.get(a, "")), str(locals_.get(b, "")),
+                        str(interfaces.get(a, "")))
+                and endpoint_up(b, str(locals_.get(b, "")), str(locals_.get(a, "")),
+                                str(interfaces.get(b, "")))):
+            healthy.add(ident)
+    return healthy
+
+
+def mesh_graph_connected(node_ids: object, links: object, active_link_ids: object) -> bool:
+    """Check whether healthy Mesh links still connect every registered node."""
+    if not isinstance(node_ids, (set, frozenset, tuple, list)):
+        raise ValueError("node_ids must be a collection")
+    if not isinstance(links, list) or not isinstance(active_link_ids, (set, frozenset, tuple, list)):
+        raise ValueError("mesh graph inputs are invalid")
+    nodes = set(node_ids)
+    if not nodes:
+        return False
+    adjacency = {node: set() for node in nodes}
+    active = set(active_link_ids)
+    for link in links:
+        if not isinstance(link, dict) or link.get("id") not in active:
+            continue
+        a, b = link.get("a"), link.get("b")
+        if a in nodes and b in nodes and a != b:
+            adjacency[a].add(b)
+            adjacency[b].add(a)
+    seen = set()
+    pending = [next(iter(nodes))]
+    while pending:
+        node = pending.pop()
+        if node in seen:
+            continue
+        seen.add(node)
+        pending.extend(adjacency[node] - seen)
+    return seen == nodes
 
 
 class MeshEventCoordinator:
