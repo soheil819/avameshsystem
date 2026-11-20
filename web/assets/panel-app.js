@@ -2315,7 +2315,9 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
   const applyButton = document.querySelector("#meshRoutedApply");
   const deleteButton = document.querySelector("#meshRoutedDelete");
   const planButton = document.querySelector("#meshRoutedPlan");
+  const statusButton = document.querySelector("#meshRoutedStatus");
   const output = document.querySelector("#meshRoutedPlanResult");
+  let deleting = false;
   function phaseLabel(phase) {
     const [key, ...values] = phase.split(":");
     if (key === "mesh.apply.phase.activate_ipsec_link") {
@@ -2400,7 +2402,9 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
     );
     if (!accepted) return;
     if (!output || !deleteButton) return;
+    deleting = true;
     deleteButton.disabled = true;
+    if (statusButton) statusButton.disabled = true;
     if (applyButton) applyButton.disabled = true;
     if (planButton) planButton.disabled = true;
     output.className = "mesh-routed-result is-incomplete";
@@ -2452,13 +2456,15 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
       output.className = "mesh-routed-result is-error";
       output.textContent = `\u062D\u0630\u0641 Mesh \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F: ${error instanceof Error ? error.message : String(error)}`;
     } finally {
+      deleting = false;
       deleteButton.disabled = false;
+      if (statusButton) statusButton.disabled = false;
       if (applyButton) applyButton.disabled = false;
       if (planButton) planButton.disabled = false;
     }
   });
   syncRole();
-  return { syncRole };
+  return { syncRole, isDeleting: () => deleting };
 }
 
 // web/src/panel/mesh-status.ts
@@ -2746,7 +2752,7 @@ $("#meshRefresh").onclick = () => {
 $("#tunnelRefresh").onclick = refreshAll;
 var routedMeshCard = document.createElement("div");
 routedMeshCard.className = "card mesh-routed-card";
-routedMeshCard.innerHTML = '<div class="mesh-routed-head"><div class="mesh-routed-copy"><h2>\u0645\u0633\u06CC\u0631\u06CC\u0627\u0628\u06CC \u0628\u06CC\u0646 \u0633\u0631\u0648\u0631\u0647\u0627</h2><p>\u0645\u0633\u06CC\u0631\u0647\u0627\u06CC Mesh \u0631\u0648\u06CC \u062A\u0648\u0646\u0644\u200C\u0647\u0627\u06CC \u0641\u0639\u0627\u0644 \u0645\u0648\u062C\u0648\u062F \u0645\u062D\u0627\u0633\u0628\u0647 \u0648 \u0628\u0627 IPsec \u0648 BGP \u0627\u0639\u0645\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.</p></div><div class="mesh-routed-actions"><button class="ghost" id="meshRoutedStatus">\u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC Mesh</button><button class="ghost" id="meshRoutedPlan">\u0633\u0627\u062E\u062A \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0645\u0633\u06CC\u0631</button><button id="meshRoutedApply" hidden>\u0627\u0639\u0645\u0627\u0644 Mesh \u0631\u0648\u06CC \u0633\u0631\u0648\u0631\u0647\u0627</button><button class="danger" id="meshRoutedDelete" hidden>\u062D\u0630\u0641 \u06A9\u0627\u0645\u0644 Mesh</button></div></div><div id="meshRoutedPlanResult" class="mesh-routed-result" aria-live="polite">\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A Mesh\u2026</div>';
+routedMeshCard.innerHTML = '<div class="mesh-routed-head"><div class="mesh-routed-copy"><h2>\u0645\u0633\u06CC\u0631\u06CC\u0627\u0628\u06CC \u0628\u06CC\u0646 \u0633\u0631\u0648\u0631\u0647\u0627</h2><p>\u0645\u0633\u06CC\u0631\u0647\u0627\u06CC Mesh \u0631\u0648\u06CC \u062A\u0648\u0646\u0644\u200C\u0647\u0627\u06CC \u0641\u0639\u0627\u0644 \u0645\u0648\u062C\u0648\u062F \u0645\u062D\u0627\u0633\u0628\u0647 \u0648 \u0628\u0627 IPsec \u0648 BGP \u0627\u0639\u0645\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.</p></div><div class="mesh-routed-actions"><button class="ghost" id="meshRoutedStatus">\u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC Mesh</button><button class="ghost" id="meshRoutedPlan">\u0633\u0627\u062E\u062A \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0645\u0633\u06CC\u0631</button><button id="meshRoutedApply" hidden>\u0627\u0639\u0645\u0627\u0644 Mesh \u0631\u0648\u06CC \u0633\u0631\u0648\u0631\u0647\u0627</button><button class="danger" id="meshRoutedDelete" hidden>\u062D\u0630\u0641 \u06A9\u0627\u0645\u0644 Mesh</button></div></div><div id="meshRoutedPlanResult" class="mesh-routed-result">\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A Mesh\u2026</div>';
 var meshSection = document.querySelector('[data-page-view="mesh"] .mesh-redesign');
 if (meshSection) meshSection.insertBefore(routedMeshCard, meshSection.querySelector(".mesh-summary"));
 var meshLegendItem = document.createElement("span");
@@ -2780,15 +2786,20 @@ async function refreshRoutedMeshStatus(verifiedStatus) {
   const button = $("#meshRoutedStatus"), output = $("#meshRoutedPlanResult");
   state.routedMeshBusy = true;
   if (button) button.disabled = true;
-  if (!verifiedStatus && output) output.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u0644\u06CC\u0646\u06A9\u200C\u0647\u0627\u06CC Mesh \u0627\u0632 \u0633\u0631\u0648\u0631\u0647\u0627\u2026";
+  if (!verifiedStatus && output && !meshMaintenance.isDeleting()) output.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u0644\u06CC\u0646\u06A9\u200C\u0647\u0627\u06CC Mesh \u0627\u0632 \u0633\u0631\u0648\u0631\u0647\u0627\u2026";
+  let lastProgress = "", lastProgressAt = 0;
   try {
     const status = verifiedStatus || await readRoutedMeshStatus(api, (phase) => {
-      if (output) output.textContent = `\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u0632\u0646\u062F\u0647\u0654 Mesh: ${meshStatusPhaseLabel(phase)}\u2026`;
+      const now = Date.now();
+      if (!output || meshMaintenance.isDeleting() || phase === lastProgress || now - lastProgressAt < 1500) return;
+      lastProgress = phase;
+      lastProgressAt = now;
+      output.textContent = `\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u0632\u0646\u062F\u0647\u0654 Mesh: ${meshStatusPhaseLabel(phase)}\u2026`;
     });
     state.routedMesh = status;
     if (!Array.isArray(status?.nodes)) throw Error(status?.error || "\u067E\u0627\u0633\u062E \u0648\u0636\u0639\u06CC\u062A Mesh \u0633\u0627\u062E\u062A\u0627\u0631 \u0645\u0639\u062A\u0628\u0631\u06CC \u0646\u062F\u0627\u0631\u062F.");
     if (status.installed === false) {
-      if (output) {
+      if (output && !meshMaintenance.isDeleting()) {
         output.className = "mesh-routed-result is-incomplete";
         output.innerHTML = '<div class="mesh-routed-overview"><b>Mesh \u067E\u0627\u06A9 \u0634\u062F\u0647 \u0627\u0633\u062A</b><span>\u0647\u06CC\u0686 \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 Mesh \u0631\u0648\u06CC \u0633\u0631\u0648\u0631\u0647\u0627 \u0628\u0627\u0642\u06CC \u0646\u0645\u0627\u0646\u062F\u0647</span></div>';
       }
@@ -2797,7 +2808,7 @@ async function refreshRoutedMeshStatus(verifiedStatus) {
       return;
     }
     const nodeCards = status.nodes.map((node) => `<div class="mesh-routed-node"><b>${escapeHtml(node.id)}</b><code>${escapeHtml(node.mesh_ip)}</code><span class="pill ${node.active ? "up" : "down"}">${node.active ? "\u0641\u0639\u0627\u0644" : "route \u0642\u0637\u0639"}</span></div>`).join(""), stale = status.stale_profiles?.length || 0, routeDrift = status.nodes.filter((node) => !node.configured).length, drift = stale ? `${stale} \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 \u0642\u062F\u06CC\u0645\u06CC \u0628\u0631\u0627\u06CC \u067E\u0627\u06A9\u0633\u0627\u0632\u06CC` : routeDrift ? `\u0645\u0633\u06CC\u0631\u0647\u0627\u06CC ${routeDrift} \u0633\u0631\u0648\u0631 \u0646\u06CC\u0627\u0632 \u0628\u0647 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u062F\u0627\u0631\u0646\u062F` : "";
-    if (output) {
+    if (output && !meshMaintenance.isDeleting()) {
       output.className = `mesh-routed-result ${status.applied ? "is-ready" : "is-incomplete"}`;
       output.innerHTML = `<div class="mesh-routed-overview"><b>${status.applied ? "Mesh \u0641\u0639\u0627\u0644 \u0627\u0633\u062A" : "\u0648\u0636\u0639\u06CC\u062A Mesh \u0646\u0627\u0642\u0635 \u0627\u0633\u062A"}</b><span>${status.node_count} \u0633\u0631\u0648\u0631</span><span>${status.active_link_count} \u0627\u0632 ${status.link_count} \u0644\u06CC\u0646\u06A9 Mesh</span><span>${status.route_count} \u0645\u0633\u06CC\u0631</span>${drift ? `<span class="mesh-routed-drift">${escapeHtml(drift)}</span>` : ""}</div><div class="mesh-routed-nodes">${nodeCards}</div>`;
     }
@@ -2805,7 +2816,7 @@ async function refreshRoutedMeshStatus(verifiedStatus) {
     if (state.page === "forwards") renderForwards();
   } catch (error) {
     state.routedMesh = null;
-    if (output) {
+    if (output && !meshMaintenance.isDeleting()) {
       output.className = "mesh-routed-result is-error";
       output.textContent = `\u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A Mesh \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F: ${errorMessage(error)}`;
     }
@@ -3627,7 +3638,7 @@ function renderGraph(element14, w, h) {
 }
 var { runTunnelSpeedtest } = createTunnelActions(api, state, (id, source, target) => openTunnelEdit(id, source, target), () => refreshAll());
 function panelVersion() {
-  return state.serverStatus.find((x) => x.id === "local")?.app_version || "beta.31";
+  return state.serverStatus.find((x) => x.id === "local")?.app_version || "beta.32";
 }
 createProxyFeatures(api, () => refreshAll());
 var { openResourceReportDialog } = createResourceReport({

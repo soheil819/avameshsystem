@@ -402,7 +402,11 @@ def manage(req, ident):
     if old and group=='network' and action=='delete' and old.get('kind') in NETWORK_KINDS:
         if old.get('kind') not in ('routes','ipsec-xfrm','mesh-bgp','ipsec-ikev2','ipsec-esp-udp','esp','sit-6to4','sit-isatap'):
             verify_tunnel_link(old['interface'],old['kind'])
-        stopped=subprocess.run(['systemctl','disable','--now',unit],capture_output=True,text=True,timeout=45)
+        # XFRM teardown can spend 12s terminating the CHILD_SA, 20s reloading
+        # swanctl, and 20s removing the interface. Allow additional systemd
+        # scheduling and peer cleanup time instead of abandoning deletion early.
+        stop_timeout=120 if old.get('kind')=='ipsec-xfrm' else 45
+        stopped=subprocess.run(['systemctl','disable','--now',unit],capture_output=True,text=True,timeout=stop_timeout)
         if stopped.returncode:raise RuntimeError(stopped.stderr.strip() or 'Could not stop and disable '+unit)
         routed_mesh_firewall(old,ident,False)
         # ExecStop is skipped for inactive/failed oneshot units. Explicit cleanup

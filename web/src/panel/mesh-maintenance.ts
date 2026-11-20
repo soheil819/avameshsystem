@@ -14,7 +14,9 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
   const applyButton = document.querySelector<HTMLButtonElement>('#meshRoutedApply');
   const deleteButton = document.querySelector<HTMLButtonElement>('#meshRoutedDelete');
   const planButton = document.querySelector<HTMLButtonElement>('#meshRoutedPlan');
+  const statusButton = document.querySelector<HTMLButtonElement>('#meshRoutedStatus');
   const output = document.querySelector<HTMLElement>('#meshRoutedPlanResult');
+  let deleting = false;
 
   function phaseLabel(phase: string): string {
     const [key, ...values] = phase.split(':');
@@ -100,7 +102,9 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
     if (!accepted) return;
 
     if (!output || !deleteButton) return;
+    deleting = true;
     deleteButton.disabled = true;
+    if (statusButton) statusButton.disabled = true;
     if (applyButton) applyButton.disabled = true;
     if (planButton) planButton.disabled = true;
     output.className = 'mesh-routed-result is-incomplete';
@@ -149,12 +153,14 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
       output.className = 'mesh-routed-result is-error';
       output.textContent = `حذف Mesh کامل نشد: ${error instanceof Error ? error.message : String(error)}`;
     } finally {
+      deleting = false;
       deleteButton.disabled = false;
+      if (statusButton) statusButton.disabled = false;
       if (applyButton) applyButton.disabled = false;
       if (planButton) planButton.disabled = false;
     }
   });
 
   syncRole();
-  return { syncRole };
+  return { syncRole, isDeleting: () => deleting };
 }
