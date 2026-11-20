@@ -27,7 +27,7 @@ from mesh_diagnostics import verification_failures
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.25"
+APP_VERSION="beta.26"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -48,6 +48,10 @@ ROUTED_MESH_APPLY_LOCK=threading.RLock()
 ROUTED_MESH_APPLY_OPERATION=MeshApplyOperation()
 ROUTED_MESH_STATUS_OPERATION=MeshApplyOperation(
     name='routed-mesh-status',phase_prefix='mesh.status')
+ROUTED_MESH_PLAN_OPERATION=MeshApplyOperation(
+    name='routed-mesh-plan',phase_prefix='mesh.plan')
+ROUTED_MESH_DELETE_OPERATION=MeshApplyOperation(
+    name='routed-mesh-delete',phase_prefix='mesh.delete')
 SHARED_MESH_STATUS_LOCK=threading.Lock()
 SHARED_MESH_STATUS={}
 ROUTED_MESH_RECONCILE_INTERVAL=15
@@ -1044,13 +1048,17 @@ def server_remote(server,payload):
     if isinstance(result,dict) and result.get("error"):raise RuntimeError(result["error"])
     return result
 
-def routed_mesh_live_plan(data=None):
+def routed_mesh_live_plan(data=None,progress=None):
     """Serialize read-only Mesh planning against apply, reconcile, and delete."""
+    if progress is not None:progress('mesh.plan.phase.waiting_for_lock')
     with ROUTED_MESH_APPLY_LOCK:
-        return _routed_mesh_live_plan_locked(data)
+        return _routed_mesh_live_plan_locked(data,progress=progress)
 
-def _routed_mesh_live_plan_locked(data=None):
+def _routed_mesh_live_plan_locked(data=None,progress=None):
     """Create a read-only routed-mesh plan from the latest server inventory."""
+    def report(phase):
+        if progress is not None:progress(phase)
+
     data=data or {}
     if not isinstance(data,dict) or set(data)-{'link_pool','mesh_pool','max_paths'}:
         raise ValueError('Unexpected routed mesh inventory option')
@@ -1074,8 +1082,12 @@ def _routed_mesh_live_plan_locked(data=None):
         raise RuntimeError('Server tunnel inventory is still loading; retry shortly')
     snapshots={'local':network_snapshot()}
     remotes=[item for item in statuses if item.get('id')!='local']
+    report('mesh.plan.phase.read_network:local')
     with ThreadPoolExecutor(max_workers=min(8,max(1,len(remotes)))) as pool:
-        results=list(pool.map(lambda status:(status['id'],server_remote(servers[status['id']],{'op':'network-info'})),remotes))
+        def read_network(status):
+            report(f"mesh.plan.phase.read_network:{status['id']}")
+            return status['id'],server_remote(servers[status['id']],{'op':'network-info'})
+        results=list(pool.map(read_network,remotes))
     snapshots.update(results)
     # Our own deterministic XFRM/WireGuard devices must not look like
     # collisions when an already-applied mesh is previewed or reconciled.
@@ -1084,6 +1096,7 @@ def _routed_mesh_live_plan_locked(data=None):
     profile_requests=[('local',None)] + [(sid,server) for sid,server in servers.items()]
     def managed_mesh_interfaces(entry):
         sid,server=entry
+        report(f'mesh.plan.phase.list_profiles:{sid}')
         request={'op':'profile','group':'network','id':'inventory','action':'list'}
         try:listed=privileged(request,timeout=30) if sid=='local' else server_remote(server,{'op':'mesh-profile','request':request})
         except Exception as error:raise RuntimeError(f'Could not list routed Mesh profiles on {sid}: {error}') from error
@@ -1092,6 +1105,7 @@ def _routed_mesh_live_plan_locked(data=None):
         profile_configs={}
         for profile_id in listed.get('items',[]):
             if not profile_id.startswith('rmesh-'):continue
+            report(f'mesh.plan.phase.read_profile:{sid}:{profile_id}')
             request={'op':'profile','group':'network','id':profile_id,'action':'read'}
             try:item=privileged(request,timeout=30) if sid=='local' else server_remote(server,{'op':'mesh-profile','request':request})
             except Exception as error:raise RuntimeError(f'Could not read routed Mesh profile {sid}/{profile_id}: {error}') from error
@@ -1119,6 +1133,13 @@ def _routed_mesh_live_plan_locked(data=None):
         link_pool=link_pool,
         mesh_pool=mesh_pool,
         max_paths=data.get('max_paths',16))
+
+def routed_mesh_plan_async_worker(report_progress,data=None):
+    """Build a live inventory preview outside the HTTP request."""
+    report_progress('mesh.plan.phase.check_inventory')
+    result=routed_mesh_live_plan(data,progress=report_progress)
+    report_progress('mesh.plan.phase.completed')
+    return result
 
 def _routed_mesh_profile_call(server_id,servers,request):
     result=privileged(request,timeout=120) if server_id=='local' else server_remote(servers[server_id],{'op':'mesh-profile','request':request})
@@ -1479,14 +1500,19 @@ def routed_mesh_apply_async_worker(report_progress):
     finally:
         ROUTED_MESH_APPLY_LOCK.release()
 
-def routed_mesh_delete():
+def routed_mesh_delete(progress=None):
     """Remove every managed Mesh profile from the panel and registered nodes."""
-    if not ROUTED_MESH_APPLY_LOCK.acquire(blocking=False):
-        raise RuntimeError('A routed Mesh apply or delete is already in progress.')
+    def report(phase):
+        if progress is not None:progress(phase)
+
+    report('mesh.delete.phase.waiting_for_lock')
+    if not ROUTED_MESH_APPLY_LOCK.acquire(timeout=240):
+        raise RuntimeError('Mesh remained busy for four minutes; refresh the Mesh state and retry.')
     try:
         servers={item['id']:item for item in server_rows()}
         nodes=('local',*sorted(servers))
         def list_profiles(server_id):
+            report(f'mesh.delete.phase.list_profiles:{server_id}')
             result=_routed_mesh_profile_call(server_id,servers,{
                 'op':'profile','group':'network','id':'inventory','action':'list'})
             return result.get('items',[])
@@ -1496,23 +1522,32 @@ def routed_mesh_delete():
         stale_dependency_nodes=[]
         for node,profile_ids in inventories.items():
             if 'rmesh-routes' not in profile_ids:continue
+            report(f'mesh.delete.phase.inspect_routes:{node}')
             route=_routed_mesh_profile_call(node,servers,{
                 'op':'profile','group':'network','id':'rmesh-routes','action':'read'}).get('config') or {}
             missing=set(route.get('requires',[]))-set(profile_ids)
             if missing and node!='local':stale_dependency_nodes.append(node)
         upgraded_servers=[]
         for node in stale_dependency_nodes:
+            report(f'mesh.delete.phase.sync_server:{node}')
             version=server_remote(servers[node],{'op':'list'}).get('app_version')
             if not supports_orphan_route_cleanup(version):
                 install_remote(servers[node]);upgraded_servers.append(node)
         def delete_profile(server_id,profile_id):
             _routed_mesh_profile_action(server_id,servers,profile_id,'delete')
-        result=delete_mesh_profiles(nodes,list_profiles,delete_profile)
+        result=delete_mesh_profiles(nodes,list_profiles,delete_profile,progress=progress)
         result['node_count']=len(nodes)
         result['upgraded_servers']=upgraded_servers
         return result
     finally:
         ROUTED_MESH_APPLY_LOCK.release()
+
+def routed_mesh_delete_async_worker(report_progress):
+    """Remove Mesh profiles in a worker so slow remote cleanup cannot time out HTTP."""
+    report_progress('mesh.delete.phase.check_inventory')
+    result=routed_mesh_delete(progress=report_progress)
+    report_progress('mesh.delete.phase.completed')
+    return result
 
 def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
     def report(phase):
@@ -3935,7 +3970,7 @@ def server(host,port):
             operator_action=re.fullmatch(r"/api/v1/tunnels/[a-z0-9_-]+/(start|stop|restart|health|delete)",self.path)
             speedtest_action=re.fullmatch(r"/api/v1/tunnels/([a-z0-9_-]+)/speedtest",self.path)
             operator_create=self.path in ("/api/v1/tunnels/native","/api/v1/tunnels/native-pair","/api/v1/tunnels/backhaul-pair","/api/v1/tunnels/rebuild","/api/v1/tunnels/backhaul","/api/v1/tunnels/secrets","/api/v1/tunnels/wireguard-pair","/api/v1/tunnels/openvpn-pair","/api/v1/tunnels/mtu-probe") or bool(speedtest_action) or bool(re.fullmatch(r"/api/v1/servers/[a-z0-9][a-z0-9_-]{0,47}/tunnels/(native|backhaul)",self.path))
-            if role!="admin" and (self.path not in ("/api/v1/mesh/plan", "/api/v1/mesh/routed-plan", "/api/v1/mesh/routed-inventory-plan", "/api/v1/mesh/routed-status", "/api/v1/mesh/routed-status-operation") and not (role=="operator" and (operator_action or operator_create))):
+            if role!="admin" and (self.path not in ("/api/v1/mesh/plan", "/api/v1/mesh/routed-plan", "/api/v1/mesh/routed-inventory-plan", "/api/v1/mesh/routed-inventory-plan-operation", "/api/v1/mesh/routed-status", "/api/v1/mesh/routed-status-operation", "/api/v1/mesh/routed-delete-status") and not (role=="operator" and (operator_action or operator_create))):
                 return self.send(403,{"error":"insufficient permissions"})
             try:
                 if speedtest_action:
@@ -3976,7 +4011,11 @@ def server(host,port):
                 if self.path=="/api/v1/mesh/routed-plan":
                     return self.send(200,routed_mesh_plan(**self.body()))
                 if self.path=="/api/v1/mesh/routed-inventory-plan":
-                    return self.send(200,routed_mesh_live_plan(self.body()))
+                    data=self.body()
+                    return self.send(202,ROUTED_MESH_PLAN_OPERATION.start(
+                        lambda report_progress:routed_mesh_plan_async_worker(report_progress,data)))
+                if self.path=="/api/v1/mesh/routed-inventory-plan-operation":
+                    return self.send(200,ROUTED_MESH_PLAN_OPERATION.status())
                 if self.path=="/api/v1/mesh/routed-status":
                     return self.send(202,ROUTED_MESH_STATUS_OPERATION.start(routed_mesh_status_async_worker))
                 if self.path=="/api/v1/mesh/routed-status-operation":
@@ -3986,14 +4025,9 @@ def server(host,port):
                 if self.path=="/api/v1/mesh/routed-apply-status":
                     return self.send(200,ROUTED_MESH_APPLY_OPERATION.status())
                 if self.path=="/api/v1/mesh/routed-delete":
-                    result=routed_mesh_delete()
-                    if not result.get('ok'):
-                        details=[f"{item.get('server','server')}/{item.get('id','')}: {item.get('error','cleanup failed')}"
-                            for item in result.get('errors',[])]
-                        details.extend(f"{item.get('server','server')}/{item.get('id','')}: profile remains"
-                            for item in result.get('remaining_profiles',[]))
-                        result['error']='Mesh cleanup was incomplete: '+'; '.join(details)[:900]
-                    return self.send(200 if result.get('ok') else 502,result)
+                    return self.send(202,ROUTED_MESH_DELETE_OPERATION.start(routed_mesh_delete_async_worker))
+                if self.path=="/api/v1/mesh/routed-delete-status":
+                    return self.send(200,ROUTED_MESH_DELETE_OPERATION.status())
                 match=re.fullmatch(r"/api/v1/mesh/(apply|status)/([a-z0-9][a-z0-9_-]{0,47})",self.path)
                 if match:
                     result=privileged({"op":"mesh-"+match[1],"id":match[2]})

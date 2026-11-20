@@ -21,6 +21,9 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
     if (key === 'mesh.apply.phase.activate_ipsec_link') {
       return t(key, { server: values[0] || '', link: values.slice(1).join(':') });
     }
+    if (key === 'mesh.plan.phase.read_profile' || key === 'mesh.status.phase.read_profile' || key === 'mesh.delete.phase.delete_profile') {
+      return t(key, { server: values[0] || '', profile: values.slice(1).join(':') });
+    }
     const server = values.join(':');
     return t(key, server ? { server } : undefined);
   }
@@ -103,9 +106,35 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
     output.className = 'mesh-routed-result is-incomplete';
     output.textContent = 'در حال حذف مرحله‌ای Mesh از سرورها و پاک‌سازی مسیرها…';
     try {
-      const result = await api(
+      await api(
         '/api/v1/mesh/routed-delete', { method: 'POST', body: '{}' },
-      ) as { ok: boolean; node_count?: number; upgraded_servers?: string[]; deleted_profiles?: Array<{ server: string; id: string }>; remaining_profiles?: Array<{ server: string; id: string }>; errors?: Array<{ server: string; id?: string; error: string }> };
+      );
+      let failures = 0;
+      let result: { ok: boolean; node_count?: number; upgraded_servers?: string[]; deleted_profiles?: Array<{ server: string; id: string }>; remaining_profiles?: Array<{ server: string; id: string }>; errors?: Array<{ server: string; id?: string; error: string }> } | undefined;
+      while (!result) {
+        await new Promise((resolve) => window.setTimeout(resolve, 1500));
+        try {
+          const operation = await api(
+            '/api/v1/mesh/routed-delete-status', { method: 'POST', body: '{}' },
+          ) as { state: string; phase?: string; result?: typeof result; error?: string };
+          failures = 0;
+          if (operation.state === 'completed') {
+            result = operation.result;
+            if (!result) throw new Error('نتیجهٔ پاک‌سازی Mesh از پنل دریافت نشد.');
+            break;
+          }
+          if (operation.state === 'failed') throw new Error(operation.error || 'پاک‌سازی Mesh ناموفق بود.');
+          if (operation.state === 'idle') throw new Error('وضعیت پاک‌سازی Mesh در پنل موجود نیست.');
+          output.textContent = t('mesh.delete.progress', {
+            phase: operation.phase ? phaseLabel(operation.phase) : phaseLabel('mesh.delete.phase.starting'),
+          });
+        } catch (error) {
+          if (!(error instanceof ApiNetworkError)) throw error;
+          failures += 1;
+          if (failures >= 12) throw new Error('اتصال برای پیگیری پاک‌سازی Mesh پایدار نیست؛ عملیات ممکن است همچنان در پس‌زمینه ادامه داشته باشد.');
+        }
+      }
+      if (!result) throw new Error('نتیجهٔ پاک‌سازی Mesh از پنل دریافت نشد.');
       if (!result.ok) {
         const details = [...(result.errors || []), ...(result.remaining_profiles || []).map((item) => ({
           ...item, error: 'پروفایل هنوز باقی مانده است',

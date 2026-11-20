@@ -40,6 +40,7 @@ def delete_mesh_profiles(
     server_ids: Iterable[str],
     list_profiles: Callable[[str], Iterable[str]],
     delete_profile: Callable[[str, str], object],
+    progress: Callable[[str], None] | None = None,
 ) -> dict:
     """Delete Mesh profiles in global phases and verify no profile remains.
 
@@ -47,7 +48,14 @@ def delete_mesh_profiles(
     module. Failures are collected while cleanup continues on every node.
     """
     nodes = tuple(dict.fromkeys(server_ids))
-    initial = {node: _mesh_profile_ids(list_profiles(node)) for node in nodes}
+    def report(phase: str) -> None:
+        if progress is not None:
+            progress(phase)
+
+    initial = {}
+    for node in nodes:
+        report(f"mesh.delete.phase.list_profiles:{node}")
+        initial[node] = _mesh_profile_ids(list_profiles(node))
     deleted: list[dict[str, str]] = []
     errors: list[dict[str, str]] = []
     phases = cleanup_phases(profile for rows in initial.values() for profile in rows)
@@ -56,6 +64,7 @@ def delete_mesh_profiles(
             for profile in phase:
                 if profile not in initial[node]:
                     continue
+                report(f"mesh.delete.phase.delete_profile:{node}:{profile}")
                 try:
                     delete_profile(node, profile)
                     deleted.append({"server": node, "id": profile})
@@ -67,6 +76,7 @@ def delete_mesh_profiles(
     verify_errors: list[dict[str, str]] = []
     for node in nodes:
         try:
+            report(f"mesh.delete.phase.verify_server:{node}")
             remaining.extend({"server": node, "id": profile}
                              for profile in _mesh_profile_ids(list_profiles(node)))
         except Exception as error:
