@@ -56,6 +56,15 @@ def _child_sa_is_installed(connection_name: str, child_name: str) -> bool:
     return False
 
 
+def mesh_ipsec_status(profile: dict) -> dict[str, bool]:
+    """Report the negotiated Mesh CHILD_SA, not just an active systemd unit."""
+    return {
+        "child_sa_installed": _child_sa_is_installed(
+            str(profile.get("connection_name", "")), str(profile.get("child_name", ""))
+        ),
+    }
+
+
 def prepare_ipsec_xfrm(profile: dict, profile_name: str) -> None:
     """Load an inactive Mesh peer config before either endpoint negotiates."""
     conf_path = Path("/etc/swanctl/conf.d") / f"tunnelmgr-{profile_name}.conf"

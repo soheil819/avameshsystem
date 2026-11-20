@@ -13,7 +13,7 @@ from network import apply, iface, private, verify_tunnel_link, remove_managed_li
 from topology import mesh_plan
 from mesh_bgp import render_bird_config
 from mesh_ipsec import render_mesh_ipsec_profile
-from mesh_runtime import mesh_bgp_status, prepare_ipsec_xfrm
+from mesh_runtime import mesh_bgp_status, mesh_ipsec_status, prepare_ipsec_xfrm
 from mesh_systemd import routes_unit_dropin
 
 NETWORK_KINDS=('gre','ipip','gretap','geneve','vxlan','sit-6to4','sit-isatap','erspan','gre-fou','ipip-fou','sit-fou','l2tpv3','ipsec-ikev2','ipsec-esp-udp','esp','wireguard','openvpn','openconnect','routes','ipsec-xfrm','mesh-bgp')
@@ -340,6 +340,15 @@ def manage(req, ident):
         if action in ('start','restart'):ensure_kernel_modules(old)
         if action=='start':
             routed_mesh_firewall(old,ident,True)
+            state=subprocess.run(['/usr/bin/systemctl','show','-p','ActiveState','--value',unit],capture_output=True,text=True,timeout=8).stdout.strip()
+            if old.get('kind')=='ipsec-xfrm' and state=='active':
+                # A oneshot unit may remain active after strongSwan has lost its
+                # CHILD_SA. systemctl start would then be a no-op, so reconcile
+                # the actual SA directly before reporting the profile active.
+                if mesh_ipsec_status(old).get('child_sa_installed'):
+                    return {'ok':True,'output':'Mesh IPsec CHILD_SA is already installed.'}
+                apply(old,True,ident)
+                return {'ok':True,'output':'Mesh IPsec CHILD_SA initiation was retried.'}
             enabled=subprocess.run(['systemctl','enable',unit],capture_output=True,text=True,timeout=15)
             if enabled.returncode:
                 routed_mesh_firewall(old,ident,False)
@@ -384,6 +393,8 @@ def manage(req, ident):
             return {'ok':True,'output':'Tunnel service start was accepted and is still activating.'}
         if action=='stop':routed_mesh_firewall(old,ident,False)
         output=result.stdout.strip()
+        if action=='status' and old.get('kind')=='ipsec-xfrm':
+            output+='\nMESH_IPSEC_STATUS='+json.dumps(mesh_ipsec_status(old),separators=(',',':'))
         if action=='status' and old.get('kind')=='mesh-bgp':
             output+='\nMESH_BGP_STATUS='+json.dumps(mesh_bgp_status(),separators=(',',':'))
         return {'ok':True,'output':output}

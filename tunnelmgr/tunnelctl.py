@@ -27,7 +27,7 @@ from mesh_diagnostics import verification_failures
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.28"
+APP_VERSION="beta.29"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -1178,12 +1178,22 @@ def _routed_mesh_ipsec_status(progress=None):
             status=_routed_mesh_profile_call(server_id,servers,{'op':'profile','group':'network','id':profile_id,'action':'status'})
             config=_routed_mesh_profile_call(server_id,servers,{'op':'profile','group':'network','id':profile_id,'action':'read'}).get('config')
             output=status.get('output','')
+            unit_active='ActiveState=active' in output
+            ipsec_marker='MESH_IPSEC_STATUS='
+            ipsec_state=None
+            if ipsec_marker in output:
+                try:ipsec_state=json.loads(output.rsplit(ipsec_marker,1)[1].strip())
+                except ValueError:ipsec_state=None
+            active=unit_active
+            if isinstance(config,dict) and config.get('kind')=='ipsec-xfrm':
+                active=bool(unit_active and ipsec_state and ipsec_state.get('child_sa_installed') is True)
             bird=None
             marker='MESH_BGP_STATUS='
             if marker in output:
                 try:bird=json.loads(output.rsplit(marker,1)[1].strip())
                 except ValueError:bird=None
-            states[profile_id]={'active':'ActiveState=active' in output,'config':config,'bird':bird}
+            states[profile_id]={'active':active,'unit_active':unit_active,
+                                'ipsec':ipsec_state,'config':config,'bird':bird}
         return server_id,states
     with ThreadPoolExecutor(max_workers=min(8,max(1,len(node_ids)))) as pool:
         states_by_node=dict(pool.map(inspect_node,node_ids))
@@ -1586,7 +1596,14 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
             status=_routed_mesh_profile_call(sid,servers,{'op':'profile','group':'network','id':pid,'action':'status'})
             if config:
                 current[sid][pid]=config
-                active[sid][pid]='ActiveState=active' in status.get('output','')
+                output=status.get('output','')
+                is_active='ActiveState=active' in output
+                if config.get('kind')=='ipsec-xfrm':
+                    marker='MESH_IPSEC_STATUS='
+                    try:ipsec_state=json.loads(output.rsplit(marker,1)[1].strip()) if marker in output else {}
+                    except ValueError:ipsec_state={}
+                    is_active=bool(is_active and ipsec_state.get('child_sa_installed') is True)
+                active[sid][pid]=is_active
     desired=desired_mesh_profiles(plan,current)
     # Automatic reconciliation is only allowed after an administrator has
     # explicitly installed this backend at least once.
