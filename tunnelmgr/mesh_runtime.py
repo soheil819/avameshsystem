@@ -99,6 +99,12 @@ def apply_ipsec_xfrm(profile: dict, up: bool, profile_name: str) -> None:
     # would make strongSwan reject the duplicate selectors.
     if _child_sa_is_installed(profile["connection_name"], profile["child_name"]):
         return
+    # IKEv2 underlays reuse their public IKE endpoints for the separate Mesh
+    # IKE_SA.  Both daemons may otherwise retry the same identity pair at once
+    # after a restart; keep the non-initiating endpoint passive and let the
+    # deterministic peer establish the CHILD_SA on both ends.
+    if profile.get("initiator") is False:
+        return
     _run(["/usr/sbin/swanctl", "--initiate", "--ike", profile["connection_name"],
           "--child", profile["child_name"]], timeout=25)
 

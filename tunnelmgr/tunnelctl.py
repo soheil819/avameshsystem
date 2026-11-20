@@ -27,7 +27,7 @@ from mesh_diagnostics import verification_failures
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.29"
+APP_VERSION="beta.30"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -1354,6 +1354,9 @@ def routed_mesh_status_async_worker(report_progress):
     """Refresh live Mesh state in a worker so slow SSH reads cannot hold HTTP open."""
     report_progress('mesh.status.phase.check_topology')
     result=routed_mesh_status(progress=report_progress)
+    if not isinstance(result,dict) or not isinstance(result.get('nodes'),list):
+        keys=','.join(sorted(result)) if isinstance(result,dict) else type(result).__name__
+        raise RuntimeError(f'پاسخ داخلی وضعیت Mesh معتبر نیست؛ فیلدها: {keys}')
     report_progress('mesh.status.phase.completed')
     return result
 

@@ -117,6 +117,13 @@ def desired_mesh_profiles(plan: Mapping[str, object], existing: Mapping[str, Map
                 "swanctl_conf": rendered.swanctl_conf,
                 "active": active,
             }
+            # When the Mesh IKE_SA itself uses the public endpoints of an
+            # IKEv2 underlay, avoid both peers initiating the same SA at once.
+            # The sorted first node is the sole initiator; the other endpoint
+            # loads the responder config and waits for that negotiation.
+            if (local_underlay.get("transport") == "ipsec-ikev2"
+                    or underlay[remote_id].get("transport") == "ipsec-ikev2"):
+                desired[local_id][profile_id]["initiator"] = local_id < remote_id
         if active:
             peers[a].append({"asn": asns[b], "local_ip": str(link["locals"][a]),
                              "peer_ip": str(link["locals"][b]), "interface": link["interfaces"][a]})
