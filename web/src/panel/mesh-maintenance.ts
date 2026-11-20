@@ -1,11 +1,12 @@
 import { ApiNetworkError } from '../shared/api';
+import type { RoutedMeshStatus } from './mesh-status';
 
 type ApiClient = (path: string, options?: RequestInit) => Promise<any>;
 
 type MeshMaintenanceDependencies = {
   api: ApiClient;
   getRole: () => string;
-  refreshStatus: () => Promise<void>;
+  refreshStatus: (status?: RoutedMeshStatus) => Promise<void>;
   t: (key: string, values?: Record<string, string | number>) => string;
 };
 
@@ -50,13 +51,21 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
         try {
           const operation = await api('/api/v1/mesh/routed-apply-status', {
             method: 'POST', body: '{}',
-          }) as { state: string; phase?: string; result?: { nodes?: number; links?: number; warnings?: unknown[] }; error?: string };
+          }) as { state: string; phase?: string; result?: { nodes?: number; links?: number; status?: RoutedMeshStatus; cleanup_warnings?: unknown[] }; error?: string };
           failures = 0;
           if (operation.state === 'completed') {
             const result = operation.result || {};
-            const warningCount = result.warnings?.length || 0;
-            output.textContent = `Mesh روی ${result.nodes || 0} سرور و ${result.links || 0} لینک اعمال شد${warningCount ? `؛ ${warningCount} مورد نیازمند بررسی است` : '؛ همه‌چیز کامل شد'}.`;
-            await refreshStatus();
+            const cleanupWarningCount = result.cleanup_warnings?.length || 0;
+            await refreshStatus(result.status);
+            const verified = result.status?.applied === true;
+            const summary = document.createElement('p');
+            summary.textContent = `Mesh روی ${result.nodes || 0} سرور و ${result.links || 0} لینک اعمال شد${verified && cleanupWarningCount === 0 ? '؛ تأیید نهایی موفق بود' : `؛ وضعیت کامل تأیید نشد${cleanupWarningCount ? ` و ${cleanupWarningCount} مورد پاک‌سازی باقی مانده` : ''}`}.`;
+            if (verified && cleanupWarningCount === 0) {
+              output.prepend(summary);
+            } else {
+              output.className = 'mesh-routed-result is-incomplete';
+              output.prepend(summary);
+            }
             break;
           }
           if (operation.state === 'failed') throw new Error(operation.error || 'اعمال Mesh ناموفق بود.');

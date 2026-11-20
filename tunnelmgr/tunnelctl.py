@@ -27,7 +27,7 @@ from mesh_diagnostics import verification_failures
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.24"
+APP_VERSION="beta.25"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -46,6 +46,8 @@ NATIVE_PAIR_LOCK=threading.RLock()
 SPEEDTEST_LOCK=threading.Lock()
 ROUTED_MESH_APPLY_LOCK=threading.RLock()
 ROUTED_MESH_APPLY_OPERATION=MeshApplyOperation()
+ROUTED_MESH_STATUS_OPERATION=MeshApplyOperation(
+    name='routed-mesh-status',phase_prefix='mesh.status')
 SHARED_MESH_STATUS_LOCK=threading.Lock()
 SHARED_MESH_STATUS={}
 ROUTED_MESH_RECONCILE_INTERVAL=15
@@ -1136,16 +1138,22 @@ def _routed_mesh_profile_action(server_id,servers,profile_id,action,config=None,
     if previous is not None:request['previous']=previous
     return _routed_mesh_profile_call(server_id,servers,request)
 
-def _routed_mesh_ipsec_status():
+def _routed_mesh_ipsec_status(progress=None):
+    def report(phase):
+        if progress is not None:progress(phase)
+
     servers={item['id']:item for item in server_rows()}
+    report('mesh.status.phase.check_topology')
     plan=routed_mesh_live_plan()
     node_ids={node['id'] for node in plan.get('nodes',[])}
     if node_ids!={'local',*servers}:raise RuntimeError('Mesh status does not match the registered server inventory; refresh and retry.')
     def inspect_node(server_id):
+        report(f'mesh.status.phase.list_profiles:{server_id}')
         listed=_routed_mesh_profile_call(server_id,servers,{'op':'profile','group':'network','id':'inventory','action':'list'})
         states={}
         for profile_id in listed.get('items',[]):
             if not profile_id.startswith('rmesh-'):continue
+            report(f'mesh.status.phase.read_profile:{server_id}:{profile_id}')
             status=_routed_mesh_profile_call(server_id,servers,{'op':'profile','group':'network','id':profile_id,'action':'status'})
             config=_routed_mesh_profile_call(server_id,servers,{'op':'profile','group':'network','id':profile_id,'action':'read'}).get('config')
             output=status.get('output','')
@@ -1305,10 +1313,18 @@ def _routed_mesh_wireguard_status_legacy():
     with SHARED_MESH_STATUS_LOCK:SHARED_MESH_STATUS=dict(result)
     return result
 
-def routed_mesh_status():
+def routed_mesh_status(progress=None):
     """Report live IPsec underlay, BFD/BGP adjacency, and installed routes."""
+    if progress is not None:progress('mesh.status.phase.waiting_for_lock')
     with ROUTED_MESH_APPLY_LOCK:
-        return _routed_mesh_ipsec_status()
+        return _routed_mesh_ipsec_status(progress=progress)
+
+def routed_mesh_status_async_worker(report_progress):
+    """Refresh live Mesh state in a worker so slow SSH reads cannot hold HTTP open."""
+    report_progress('mesh.status.phase.check_topology')
+    result=routed_mesh_status(progress=report_progress)
+    report_progress('mesh.status.phase.completed')
+    return result
 
 def shared_mesh_view_snapshot():
     """Build a secret-free display snapshot of the central Mesh topology."""
@@ -3919,7 +3935,7 @@ def server(host,port):
             operator_action=re.fullmatch(r"/api/v1/tunnels/[a-z0-9_-]+/(start|stop|restart|health|delete)",self.path)
             speedtest_action=re.fullmatch(r"/api/v1/tunnels/([a-z0-9_-]+)/speedtest",self.path)
             operator_create=self.path in ("/api/v1/tunnels/native","/api/v1/tunnels/native-pair","/api/v1/tunnels/backhaul-pair","/api/v1/tunnels/rebuild","/api/v1/tunnels/backhaul","/api/v1/tunnels/secrets","/api/v1/tunnels/wireguard-pair","/api/v1/tunnels/openvpn-pair","/api/v1/tunnels/mtu-probe") or bool(speedtest_action) or bool(re.fullmatch(r"/api/v1/servers/[a-z0-9][a-z0-9_-]{0,47}/tunnels/(native|backhaul)",self.path))
-            if role!="admin" and (self.path not in ("/api/v1/mesh/plan", "/api/v1/mesh/routed-plan", "/api/v1/mesh/routed-inventory-plan", "/api/v1/mesh/routed-status") and not (role=="operator" and (operator_action or operator_create))):
+            if role!="admin" and (self.path not in ("/api/v1/mesh/plan", "/api/v1/mesh/routed-plan", "/api/v1/mesh/routed-inventory-plan", "/api/v1/mesh/routed-status", "/api/v1/mesh/routed-status-operation") and not (role=="operator" and (operator_action or operator_create))):
                 return self.send(403,{"error":"insufficient permissions"})
             try:
                 if speedtest_action:
@@ -3962,7 +3978,9 @@ def server(host,port):
                 if self.path=="/api/v1/mesh/routed-inventory-plan":
                     return self.send(200,routed_mesh_live_plan(self.body()))
                 if self.path=="/api/v1/mesh/routed-status":
-                    return self.send(200,routed_mesh_status())
+                    return self.send(202,ROUTED_MESH_STATUS_OPERATION.start(routed_mesh_status_async_worker))
+                if self.path=="/api/v1/mesh/routed-status-operation":
+                    return self.send(200,ROUTED_MESH_STATUS_OPERATION.status())
                 if self.path=="/api/v1/mesh/routed-apply":
                     return self.send(202,ROUTED_MESH_APPLY_OPERATION.start(routed_mesh_apply_async_worker))
                 if self.path=="/api/v1/mesh/routed-apply-status":

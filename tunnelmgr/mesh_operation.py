@@ -11,12 +11,14 @@ MeshApplyWorker = Callable[[ProgressReporter], dict[str, Any]]
 
 
 class MeshApplyOperation:
-    """Run Mesh apply work outside the HTTP request and expose its outcome."""
+    """Run long routed-Mesh work outside the HTTP request and expose its outcome."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, name: str = "routed-mesh-apply", phase_prefix: str = "mesh.apply") -> None:
         self._lock = threading.Lock()
         self._state: dict[str, Any] = {"state": "idle"}
         self._thread: threading.Thread | None = None
+        self._name = name
+        self._phase_prefix = phase_prefix
 
     def start(self, worker: MeshApplyWorker) -> dict[str, Any]:
         with self._lock:
@@ -27,7 +29,7 @@ class MeshApplyOperation:
             self._state = {
                 "id": job_id,
                 "state": "queued",
-                "phase": "mesh.apply.phase.queued",
+                "phase": f"{self._phase_prefix}.phase.queued",
                 "started_at": now,
                 "updated_at": now,
                 "completed_at": None,
@@ -37,7 +39,7 @@ class MeshApplyOperation:
             thread = threading.Thread(
                 target=self._run,
                 args=(job_id, worker),
-                name="routed-mesh-apply",
+                name=self._name,
                 daemon=True,
             )
             self._thread = thread
@@ -46,7 +48,7 @@ class MeshApplyOperation:
             except BaseException as exc:
                 self._state.update(
                     state="failed",
-                    phase="mesh.apply.phase.launch_failed",
+                    phase=f"{self._phase_prefix}.phase.launch_failed",
                     error=f"{type(exc).__name__}: {exc}"[:1200],
                     completed_at=int(time.time()),
                     updated_at=int(time.time()),
@@ -63,8 +65,8 @@ class MeshApplyOperation:
                 now = int(time.time())
                 self._state.update(
                     state="failed",
-                    phase="mesh.apply.phase.worker_stopped",
-                    error="Mesh apply worker exited before reporting a result.",
+                    phase=f"{self._phase_prefix}.phase.worker_stopped",
+                    error="Mesh worker exited before reporting a result.",
                     completed_at=now,
                     updated_at=now,
                 )
@@ -82,7 +84,7 @@ class MeshApplyOperation:
             if self._state.get("id") != job_id:
                 return
             now = int(time.time())
-            self._state.update(state="running", phase="mesh.apply.phase.starting", updated_at=now)
+            self._state.update(state="running", phase=f"{self._phase_prefix}.phase.starting", updated_at=now)
         try:
             result = worker(lambda phase: self._report_progress(job_id, phase))
             state = "completed"
@@ -98,7 +100,7 @@ class MeshApplyOperation:
                     state=state,
                     result=result,
                     error=error,
-                    phase="mesh.apply.phase.completed" if state == "completed" else "mesh.apply.phase.failed",
+                    phase=f"{self._phase_prefix}.phase.completed" if state == "completed" else f"{self._phase_prefix}.phase.failed",
                     updated_at=now,
                     completed_at=now,
                 )
