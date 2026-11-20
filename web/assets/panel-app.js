@@ -2321,6 +2321,9 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
     if (key === "mesh.apply.phase.activate_ipsec_link") {
       return t(key, { server: values[0] || "", link: values.slice(1).join(":") });
     }
+    if (key === "mesh.plan.phase.read_profile" || key === "mesh.status.phase.read_profile" || key === "mesh.delete.phase.delete_profile") {
+      return t(key, { server: values[0] || "", profile: values.slice(1).join(":") });
+    }
     const server = values.join(":");
     return t(key, server ? { server } : void 0);
   }
@@ -2355,9 +2358,17 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
           failures = 0;
           if (operation.state === "completed") {
             const result = operation.result || {};
-            const warningCount = result.warnings?.length || 0;
-            output.textContent = `Mesh \u0631\u0648\u06CC ${result.nodes || 0} \u0633\u0631\u0648\u0631 \u0648 ${result.links || 0} \u0644\u06CC\u0646\u06A9 \u0627\u0639\u0645\u0627\u0644 \u0634\u062F${warningCount ? `\u061B ${warningCount} \u0645\u0648\u0631\u062F \u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0628\u0631\u0631\u0633\u06CC \u0627\u0633\u062A` : "\u061B \u0647\u0645\u0647\u200C\u0686\u06CC\u0632 \u06A9\u0627\u0645\u0644 \u0634\u062F"}.`;
-            await refreshStatus();
+            const cleanupWarningCount = result.cleanup_warnings?.length || 0;
+            await refreshStatus(result.status);
+            const verified = result.status?.applied === true;
+            const summary = document.createElement("p");
+            summary.textContent = `Mesh \u0631\u0648\u06CC ${result.nodes || 0} \u0633\u0631\u0648\u0631 \u0648 ${result.links || 0} \u0644\u06CC\u0646\u06A9 \u0627\u0639\u0645\u0627\u0644 \u0634\u062F${verified && cleanupWarningCount === 0 ? "\u061B \u062A\u0623\u06CC\u06CC\u062F \u0646\u0647\u0627\u06CC\u06CC \u0645\u0648\u0641\u0642 \u0628\u0648\u062F" : `\u061B \u0648\u0636\u0639\u06CC\u062A \u06A9\u0627\u0645\u0644 \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F${cleanupWarningCount ? ` \u0648 ${cleanupWarningCount} \u0645\u0648\u0631\u062F \u067E\u0627\u06A9\u200C\u0633\u0627\u0632\u06CC \u0628\u0627\u0642\u06CC \u0645\u0627\u0646\u062F\u0647` : ""}`}.`;
+            if (verified && cleanupWarningCount === 0) {
+              output.prepend(summary);
+            } else {
+              output.className = "mesh-routed-result is-incomplete";
+              output.prepend(summary);
+            }
             break;
           }
           if (operation.state === "failed") throw new Error(operation.error || "\u0627\u0639\u0645\u0627\u0644 Mesh \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
@@ -2395,10 +2406,37 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
     output.className = "mesh-routed-result is-incomplete";
     output.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062D\u0630\u0641 \u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC Mesh \u0627\u0632 \u0633\u0631\u0648\u0631\u0647\u0627 \u0648 \u067E\u0627\u06A9\u200C\u0633\u0627\u0632\u06CC \u0645\u0633\u06CC\u0631\u0647\u0627\u2026";
     try {
-      const result = await api2(
+      await api2(
         "/api/v1/mesh/routed-delete",
         { method: "POST", body: "{}" }
       );
+      let failures = 0;
+      let result;
+      while (!result) {
+        await new Promise((resolve) => window.setTimeout(resolve, 1500));
+        try {
+          const operation = await api2(
+            "/api/v1/mesh/routed-delete-status",
+            { method: "POST", body: "{}" }
+          );
+          failures = 0;
+          if (operation.state === "completed") {
+            result = operation.result;
+            if (!result) throw new Error("\u0646\u062A\u06CC\u062C\u0647\u0654 \u067E\u0627\u06A9\u200C\u0633\u0627\u0632\u06CC Mesh \u0627\u0632 \u067E\u0646\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0646\u0634\u062F.");
+            break;
+          }
+          if (operation.state === "failed") throw new Error(operation.error || "\u067E\u0627\u06A9\u200C\u0633\u0627\u0632\u06CC Mesh \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
+          if (operation.state === "idle") throw new Error("\u0648\u0636\u0639\u06CC\u062A \u067E\u0627\u06A9\u200C\u0633\u0627\u0632\u06CC Mesh \u062F\u0631 \u067E\u0646\u0644 \u0645\u0648\u062C\u0648\u062F \u0646\u06CC\u0633\u062A.");
+          output.textContent = t("mesh.delete.progress", {
+            phase: operation.phase ? phaseLabel(operation.phase) : phaseLabel("mesh.delete.phase.starting")
+          });
+        } catch (error) {
+          if (!(error instanceof ApiNetworkError)) throw error;
+          failures += 1;
+          if (failures >= 12) throw new Error("\u0627\u062A\u0635\u0627\u0644 \u0628\u0631\u0627\u06CC \u067E\u06CC\u06AF\u06CC\u0631\u06CC \u067E\u0627\u06A9\u200C\u0633\u0627\u0632\u06CC Mesh \u067E\u0627\u06CC\u062F\u0627\u0631 \u0646\u06CC\u0633\u062A\u061B \u0639\u0645\u0644\u06CC\u0627\u062A \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u0647\u0645\u0686\u0646\u0627\u0646 \u062F\u0631 \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647 \u0627\u062F\u0627\u0645\u0647 \u062F\u0627\u0634\u062A\u0647 \u0628\u0627\u0634\u062F.");
+        }
+      }
+      if (!result) throw new Error("\u0646\u062A\u06CC\u062C\u0647\u0654 \u067E\u0627\u06A9\u200C\u0633\u0627\u0632\u06CC Mesh \u0627\u0632 \u067E\u0646\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0646\u0634\u062F.");
       if (!result.ok) {
         const details = [...result.errors || [], ...(result.remaining_profiles || []).map((item) => ({
           ...item,
@@ -2421,6 +2459,84 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
   });
   syncRole();
   return { syncRole };
+}
+
+// web/src/panel/mesh-status.ts
+var sleep = (milliseconds) => new Promise((resolve) => window.setTimeout(resolve, milliseconds));
+async function readRoutedMeshStatus(api2, onProgress) {
+  let operation = await api2("/api/v1/mesh/routed-status", {
+    method: "POST",
+    body: "{}"
+  });
+  let networkFailures = 0;
+  while (true) {
+    if (operation.state === "completed") {
+      if (!Array.isArray(operation.result?.nodes)) {
+        throw new Error("\u067E\u0627\u0633\u062E \u0648\u0636\u0639\u06CC\u062A Mesh \u0633\u0627\u062E\u062A\u0627\u0631 \u0645\u0639\u062A\u0628\u0631\u06CC \u0646\u062F\u0627\u0631\u062F.");
+      }
+      return operation.result;
+    }
+    if (operation.state === "failed") {
+      throw new Error(operation.error || "\u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u0632\u0646\u062F\u0647\u0654 Mesh \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
+    }
+    if (operation.state === "idle") {
+      throw new Error("\u0648\u0636\u0639\u06CC\u062A \u062E\u0648\u0627\u0646\u062F\u0646 Mesh \u0627\u0632 \u067E\u0646\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0646\u0634\u062F.");
+    }
+    onProgress(operation.phase);
+    await sleep(1500);
+    try {
+      operation = await api2("/api/v1/mesh/routed-status-operation", {
+        method: "POST",
+        body: "{}"
+      });
+      networkFailures = 0;
+    } catch (error) {
+      if (!(error instanceof ApiNetworkError)) throw error;
+      networkFailures += 1;
+      if (networkFailures >= 12) {
+        throw new Error("\u0627\u062A\u0635\u0627\u0644 \u0628\u0631\u0627\u06CC \u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u0632\u0646\u062F\u0647\u0654 Mesh \u067E\u0627\u06CC\u062F\u0627\u0631 \u0646\u06CC\u0633\u062A\u061B \u0639\u0645\u0644\u06CC\u0627\u062A \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647 \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u0647\u0646\u0648\u0632 \u0627\u062F\u0627\u0645\u0647 \u062F\u0627\u0634\u062A\u0647 \u0628\u0627\u0634\u062F.");
+      }
+    }
+  }
+}
+
+// web/src/panel/mesh-plan.ts
+var sleep2 = (milliseconds) => new Promise((resolve) => window.setTimeout(resolve, milliseconds));
+async function readRoutedMeshPlan(api2, onProgress) {
+  let operation = await api2("/api/v1/mesh/routed-inventory-plan", {
+    method: "POST",
+    body: "{}"
+  });
+  let networkFailures = 0;
+  while (true) {
+    if (operation.state === "completed") {
+      if (!Array.isArray(operation.result?.nodes) || !Array.isArray(operation.result?.disconnected)) {
+        throw new Error("\u067E\u0627\u0633\u062E \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 Mesh \u0633\u0627\u062E\u062A\u0627\u0631 \u0645\u0639\u062A\u0628\u0631\u06CC \u0646\u062F\u0627\u0631\u062F.");
+      }
+      return operation.result;
+    }
+    if (operation.state === "failed") {
+      throw new Error(operation.error || "\u0633\u0627\u062E\u062A \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 Mesh \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
+    }
+    if (operation.state === "idle") {
+      throw new Error("\u0648\u0636\u0639\u06CC\u062A \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 Mesh \u0627\u0632 \u067E\u0646\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0646\u0634\u062F.");
+    }
+    onProgress(operation.phase);
+    await sleep2(1500);
+    try {
+      operation = await api2("/api/v1/mesh/routed-inventory-plan-operation", {
+        method: "POST",
+        body: "{}"
+      });
+      networkFailures = 0;
+    } catch (error) {
+      if (!(error instanceof ApiNetworkError)) throw error;
+      networkFailures += 1;
+      if (networkFailures >= 12) {
+        throw new Error("\u0627\u062A\u0635\u0627\u0644 \u0628\u0631\u0627\u06CC \u062F\u0631\u06CC\u0627\u0641\u062A \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 Mesh \u067E\u0627\u06CC\u062F\u0627\u0631 \u0646\u06CC\u0633\u062A\u061B \u0639\u0645\u0644\u06CC\u0627\u062A \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647 \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u0647\u0646\u0648\u0632 \u0627\u062F\u0627\u0645\u0647 \u062F\u0627\u0634\u062A\u0647 \u0628\u0627\u0634\u062F.");
+      }
+    }
+  }
 }
 
 // web/src/panel/tunnel-config.ts
@@ -2641,7 +2757,9 @@ $("#meshRoutedPlan").onclick = async () => {
   button.disabled = true;
   output.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \u0648 \u0634\u0628\u06A9\u0647\u200C\u0647\u0627\u06CC \u0633\u0631\u0648\u0631\u0647\u0627\u2026";
   try {
-    const plan = await api("/api/v1/mesh/routed-inventory-plan", { method: "POST", body: "{}" });
+    const plan = await readRoutedMeshPlan(api, (phase) => {
+      output.textContent = `\u062F\u0631 \u062D\u0627\u0644 \u062A\u0647\u06CC\u0647\u0654 \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 Mesh: ${meshStatusPhaseLabel(phase)}\u2026`;
+    });
     const routes = plan.nodes.map((node) => `<details><summary><b>${escapeHtml(node.id)}</b> \xB7 ${node.routes.length} \u0645\u0633\u06CC\u0631 \xB7 mesh <code>${escapeHtml(node.mesh_ip)}</code></summary><ul>${node.routes.map((route) => `<li><code>${escapeHtml(route.prefix)}</code> \u2190 ${route.nexthops.map((hop) => `${escapeHtml(hop.via)} (${escapeHtml(hop.interface)})`).join("\u060C ")}</li>`).join("")}</ul></details>`).join("");
     const warnings = (plan.warnings || []).map((item) => `<li>${escapeHtml(item.server || item.tunnel || "\u0634\u0628\u06A9\u0647")}: ${escapeHtml(item.reason)}</li>`).join("");
     const notices = (plan.notices || []).map((item) => `<li>${escapeHtml(item.tunnel)} (${(item.servers || []).map(escapeHtml).join("\u060C ")}): ${escapeHtml(item.reason)}</li>`).join("");
@@ -2652,15 +2770,22 @@ $("#meshRoutedPlan").onclick = async () => {
     button.disabled = false;
   }
 };
-async function refreshRoutedMeshStatus() {
+function meshStatusPhaseLabel(phase) {
+  const [key, ...parts] = String(phase || "mesh.status.phase.check_topology").split(":");
+  return window.avatunLanguage?.t(key, { server: parts[0] || "", profile: parts.slice(1).join(":") }) || key;
+}
+async function refreshRoutedMeshStatus(verifiedStatus) {
+  while (verifiedStatus && state.routedMeshBusy) await new Promise((resolve) => window.setTimeout(resolve, 50));
   if (state.routedMeshBusy) return;
   const button = $("#meshRoutedStatus"), output = $("#meshRoutedPlanResult");
   state.routedMeshBusy = true;
   if (button) button.disabled = true;
-  if (!state.routedMesh && output) output.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u0644\u06CC\u0646\u06A9\u200C\u0647\u0627\u06CC Mesh \u0627\u0632 \u0633\u0631\u0648\u0631\u0647\u0627\u2026";
+  if (!verifiedStatus && output) output.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u0644\u06CC\u0646\u06A9\u200C\u0647\u0627\u06CC Mesh \u0627\u0632 \u0633\u0631\u0648\u0631\u0647\u0627\u2026";
   try {
-    state.routedMesh = await api("/api/v1/mesh/routed-status", { method: "POST", body: "{}" });
-    const status = state.routedMesh;
+    const status = verifiedStatus || await readRoutedMeshStatus(api, (phase) => {
+      if (output) output.textContent = `\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u0632\u0646\u062F\u0647\u0654 Mesh: ${meshStatusPhaseLabel(phase)}\u2026`;
+    });
+    state.routedMesh = status;
     if (!Array.isArray(status?.nodes)) throw Error(status?.error || "\u067E\u0627\u0633\u062E \u0648\u0636\u0639\u06CC\u062A Mesh \u0633\u0627\u062E\u062A\u0627\u0631 \u0645\u0639\u062A\u0628\u0631\u06CC \u0646\u062F\u0627\u0631\u062F.");
     if (status.installed === false) {
       if (output) {
@@ -2691,7 +2816,7 @@ async function refreshRoutedMeshStatus() {
     if (button) button.disabled = false;
   }
 }
-var meshMaintenance = createMeshMaintenance({ api, getRole: () => state.role, refreshStatus: () => refreshRoutedMeshStatus(), t: (key, values) => window.avatunLanguage?.t(key, values) || key });
+var meshMaintenance = createMeshMaintenance({ api, getRole: () => state.role, refreshStatus: (status) => refreshRoutedMeshStatus(status), t: (key, values) => window.avatunLanguage?.t(key, values) || key });
 $("#meshRoutedStatus").onclick = refreshRoutedMeshStatus;
 var { renderForwards } = createForwardFeature({ state, api, refreshAll: () => refreshAll(), renderProxyLines: () => renderProxyLines(), tunnelType });
 async function refreshAll() {
@@ -3502,7 +3627,7 @@ function renderGraph(element14, w, h) {
 }
 var { runTunnelSpeedtest } = createTunnelActions(api, state, (id, source, target) => openTunnelEdit(id, source, target), () => refreshAll());
 function panelVersion() {
-  return state.serverStatus.find((x) => x.id === "local")?.app_version || "beta.24";
+  return state.serverStatus.find((x) => x.id === "local")?.app_version || "beta.27";
 }
 createProxyFeatures(api, () => refreshAll());
 var { openResourceReportDialog } = createResourceReport({

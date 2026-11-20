@@ -32,6 +32,13 @@ jobs:
         with:
           ref: ${{ github.event.release.tag_name }}
 
+      - name: Verify committed UI bundles match sources
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build:ui
+          git diff --exit-code -- web/assets
+
       - name: Package and sign source archive
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
