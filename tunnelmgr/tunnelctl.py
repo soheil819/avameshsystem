@@ -27,7 +27,7 @@ from mesh_diagnostics import verification_failures
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.30"
+APP_VERSION="beta.31"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -54,6 +54,8 @@ ROUTED_MESH_DELETE_OPERATION=MeshApplyOperation(
     name='routed-mesh-delete',phase_prefix='mesh.delete')
 SHARED_MESH_STATUS_LOCK=threading.Lock()
 SHARED_MESH_STATUS={}
+SERVER_REMOTE_LOCKS={}
+SERVER_REMOTE_LOCKS_LOCK=threading.Lock()
 ROUTED_MESH_RECONCILE_INTERVAL=15
 MESH_EVENT_COORDINATOR=None
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
@@ -1041,8 +1043,21 @@ def server_remote(server,payload):
     code=code.replace("elif op=='network-info':"+nl+" out=t.network_snapshot()",route_ops,1)
     guarded_code="import json\ntry:\n exec(compile("+repr(code)+", '<tunnelmgr-remote>', 'exec'))\nexcept Exception as exc:\n print(json.dumps({'error':str(exc)},ensure_ascii=False))"
     remote="runuser -u tunnelmgr -- env TUNNELMGR_HOME=/var/lib/tunnelmgr /usr/bin/python3 -c "+shlex.quote(guarded_code)
-    proc=subprocess.run(ssh_argv(server)+[remote],input=json.dumps(payload),capture_output=True,text=True,timeout=180)
-    if proc.returncode:raise RuntimeError((proc.stderr or proc.stdout)[-1600:])
+    lock_key=(str(server.get('user','')),str(server.get('host','')))
+    with SERVER_REMOTE_LOCKS_LOCK:
+        remote_lock=SERVER_REMOTE_LOCKS.setdefault(lock_key,threading.Lock())
+    with remote_lock:
+        proc=None
+        for attempt in range(3):
+            proc=subprocess.run(ssh_argv(server)+[remote],input=json.dumps(payload),capture_output=True,text=True,timeout=180)
+            if not proc.returncode:break
+            detail=(proc.stderr or proc.stdout)[-1600:]
+            lowered=detail.lower()
+            retryable=(('kex_exchange_identification' in lowered or 'ssh_exchange_identification' in lowered)
+                       and ('connection reset by peer' in lowered or 'connection closed by remote host' in lowered))
+            if attempt==2 or not retryable:raise RuntimeError(detail)
+            time.sleep(1.5*(attempt+1))
+    if proc is None or proc.returncode:raise RuntimeError((proc.stderr or proc.stdout)[-1600:] if proc else 'SSH request did not run')
     try:result=json.loads(proc.stdout)
     except json.JSONDecodeError as e:raise RuntimeError("invalid response from remote tunnel manager") from e
     if isinstance(result,dict) and result.get("error"):raise RuntimeError(result["error"])
