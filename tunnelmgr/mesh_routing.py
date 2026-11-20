@@ -243,8 +243,10 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
     """Build a plan from the panel's live server/tunnel inventory.
 
     This is deliberately a read-only planning step. Existing L3 tunnel peer
-    addresses become IPsec underlay endpoints; XFRM interface addresses are
-    allocated separately from the existing Mesh address pool.
+    addresses become Mesh IKE endpoints. For an IKEv2 underlay, the configured
+    outer peer addresses are used for the separate Mesh IKE_SA because
+    strongSwan bypasses XFRM for its own IKE sockets. XFRM interface addresses
+    are allocated separately from the existing Mesh address pool.
     """
     if not isinstance(statuses, list) or not 2 <= len(statuses) <= 128:
         raise ValueError("inventory must contain 2..128 server status records")
@@ -347,9 +349,32 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
             health = item.get("health") or {}
             active = (item.get("live") or {}).get("active") is True
             reachable = health.get("reachable") is True
-            endpoints.setdefault(ident, []).append({"node": sid, "local": str(local_ip),
+            endpoint = {"node": sid, "local": str(local_ip),
                 "peer": str(peer_ip), "transport": transport,
-                "up": active and reachable, "active": active, "reachable": reachable})
+                "up": active and reachable, "active": active, "reachable": reachable}
+            if transport == "ipsec-ikev2":
+                # strongSwan excludes its own IKE UDP sockets from XFRM policy
+                # processing. A second IKE_SA addressed to the inner selectors
+                # therefore cannot be carried by this same IKEv2 tunnel. Use
+                # the base tunnel's already-working outer IKE endpoints for
+                # the separate Mesh IKE_SA, while leaving all base profiles
+                # and their selectors untouched.
+                try:
+                    ike_source = ipaddress.IPv4Address(str(meta.get("outer_local", "")))
+                    ike_endpoint = ipaddress.IPv4Address(str(meta.get("outer_peer", "")))
+                except (ipaddress.AddressValueError, TypeError):
+                    blockers.append({"server": sid, "tunnel": ident,
+                                     "reason": "IPsec IKEv2 underlay has no usable outer endpoints for Mesh IKE"})
+                    continue
+                if (ike_source.is_unspecified or ike_source.is_multicast
+                        or ike_endpoint.is_unspecified or ike_endpoint.is_multicast
+                        or ike_source == ike_endpoint):
+                    blockers.append({"server": sid, "tunnel": ident,
+                                     "reason": "IPsec IKEv2 underlay has invalid outer endpoints for Mesh IKE"})
+                    continue
+                endpoint["ike_source"] = str(ike_source)
+                endpoint["ike_endpoint"] = str(ike_endpoint)
+            endpoints.setdefault(ident, []).append(endpoint)
 
     links = []
     link_network = pools["link_pool"]
@@ -399,6 +424,9 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
         for node, endpoint in ((a, left), (b, right)):
             link_underlay[node] = {"endpoint": endpoint["peer"], "source": endpoint["local"],
                                    "tunnel_id": tunnel_id, "transport": endpoint["transport"]}
+            if endpoint["transport"] == "ipsec-ikev2":
+                link_underlay[node]["ike_source"] = endpoint["ike_source"]
+                link_underlay[node]["ike_endpoint"] = endpoint["ike_endpoint"]
         is_up = bool(left["up"] and right["up"])
         if not is_up:
             blockers.append({"tunnel": tunnel_id, "reason": "tunnel is not both active and reachable; retained as a down edge"})

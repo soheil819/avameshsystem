@@ -76,12 +76,25 @@ def desired_mesh_profiles(plan: Mapping[str, object], existing: Mapping[str, Map
         active = bool(link.get("up"))
         for local_id, remote_id in ((a, b), (b, a)):
             local_underlay = underlay[local_id]
-            remote_underlay = underlay[remote_id]
+            # IKE packets from strongSwan bypass XFRM by design. Starting a
+            # Mesh IKE_SA at the inner selectors of an IKEv2 underlay would
+            # therefore send its control traffic outside that tunnel and leave
+            # the Mesh link stuck in CONNECTING. Use the configured outer
+            # endpoints for this independent Mesh IKE_SA; the Mesh CHILD_SA
+            # still carries routed traffic over its dedicated XFRM interface.
+            if local_underlay.get("transport") == "ipsec-ikev2":
+                mesh_local_underlay = local_underlay.get("ike_source")
+                mesh_remote_underlay = local_underlay.get("ike_endpoint")
+                if not mesh_local_underlay or not mesh_remote_underlay:
+                    raise ValueError(f"IPsec IKEv2 link {ident} has no safe outer endpoints for Mesh IKE")
+            else:
+                mesh_local_underlay = local_underlay["source"]
+                mesh_remote_underlay = local_underlay["endpoint"]
             rendered = render_mesh_ipsec_profile(
                 local_node=local_id,
                 remote_node=remote_id,
-                local_underlay=str(local_underlay["source"]),
-                remote_underlay=str(local_underlay["endpoint"]),
+                local_underlay=str(mesh_local_underlay),
+                remote_underlay=str(mesh_remote_underlay),
                 local_inner=str(link["locals"][local_id]) + "/31",
                 remote_inner=str(link["locals"][remote_id]) + "/31",
                 if_id=if_id,
