@@ -1,5 +1,6 @@
-Warning: truncated output (original token count: 16935)
-Total output lines: 860
+## avaTUN beta.40
+
+- نصب‌کنندهٔ پنل حالا ماژول مسیر جایگزین SSH را هم کپی می‌کند؛ نبودن این فایل باعث بالا نیامدن سرویس و rollback به نسخهٔ قبلی می‌شد.
 
 ## avaTUN beta.39
 
@@ -207,7 +208,339 @@ Total output lines: 860
 ## avaTUN alpha.10 · IPv6 برای رابط SIT FoU
 
 - اگر میزبان IPv6 را به‌طور پیش‌فرض خاموش کرده باشد، هنگام ساخت تونل فقط IPv6 روی رابط مجازی IPv6‌دار فعال می‌شود؛ تنظیم سراسری سرور تغییر نمی‌کند.
-- اگر کر…6935 tokens truncated…N 0.2.9
+- اگر کرنل اجازهٔ IPv6 روی رابط را ندهد، خطای روشن‌تری از شکست مبهم `ip address add` نمایش داده می‌شود.
+
+## avaTUN alpha.09 · امضای مستقل ریلیز و خطای SIT FoU
+
+- آرشیوهای ریلیز با کلید SSH جداگانه امضا و پیش از نصب با کلید عمومی ثابت‌شده بررسی می‌شوند؛ وابستگی به GitHub artifact attestations حذف شد تا انتشار مخزن خصوصی ممکن باشد.
+- بررسی و دریافت به‌روزرسانی از GitHub خصوصی با توکن رمزگذاری‌شدهٔ پنل انجام می‌شود؛ توکن هنگام تغییر میزبان از درخواست دانلود آرشیو حذف می‌شود.
+- فرم SIT FoU وقتی IPv6 داخلی وارد نشده، پیام روشن می‌دهد؛ اعتبارسنجی پروفایل نیز به‌جای خطای مبهم `inner_local` علت را توضیح می‌دهد.
+
+## avaTUN alpha.08 · ویرایش درست رابط تونل Geneve
+
+- فرم ویرایش رابط را از بخش همان نوع تونل می‌خواند؛ فیلد هم‌نام Backhaul دیگر باعث ارسال رابط پیش‌فرض `tun1` برای Geneve نمی‌شود.
+
+## avaTUN alpha.07 · جداسازی کامل رنج تونل از Mesh
+
+- تخصیص آدرس تونل‌های جدید دیگر از `10.240.0.0/12` استفاده نمی‌کند؛ رنج‌های خودکار تونل از `172.30.0.0/15` و `192.168.240.0/20` هستند.
+- نمایش جزئیات تونل، آدرس سمت peer را از `tun_remote` سمت محلی می‌خواند تا هنگام قطع بودن health probe، IP دو سر اشتباهاً یکسان دیده نشود.
+
+## avaTUN alpha.06 · رزرو رنج Mesh
+
+- رنج ثبت‌شدهٔ Mesh در تخصیص خودکار آدرس تونل‌ها رزرو می‌شود؛ IPIP/GRE/Backhaul و تونل‌های مشابه نمی‌توانند از آن آدرس بگیرند.
+- ساخت یا ویرایش WireGuard، OpenVPN و OpenConnect با subnet هم‌پوشان با Mesh رد می‌شود و خطای روشن برمی‌گرداند.
+- فهرست پروفایل شبکه در پنل و سرورهای راه‌دور، رنج Mesh فعال را برای تخصیص ایمن تونل در اختیار قرار می‌دهد.
+
+## avaTUN alpha.05 · همگام‌سازی سریع‌تر Mesh
+
+- پایش توپولوژی Mesh هر ۱۵ ثانیه اجرا می‌شود و تغییر پایدار پس از دو مشاهده reconcile می‌شود؛ محدودیت ۵ دقیقه‌ای بین تلاش‌ها به backoff سی‌ثانیه‌ای برای خطاهای reconcile کاهش یافت.
+- وضعیت up/down هر لینک وارد اثرانگشت توپولوژی شد و قطع یک لینک دیگر مانع همگام‌سازی مسیرهای جایگزین نمی‌شود.
+- در مسیر خطای timeout بررسی UFW، نبود import `sys` می‌توانست reconcile را با `NameError` متوقف کند؛ مسیر خطا هم اصلاح شد تا محدودیت یا هنگ UFW پاک‌سازی Mesh را متوقف نکند.
+- بررسی firewall فقط وقتی اجرا می‌شود که سرویس UFW واقعاً active باشد؛ سرورهایی که UFW ندارند یا آن را غیرفعال کرده‌اند از timeoutهای تکراری `ufw status` عبور می‌کنند.
+
+## avaTUN alpha.04 · اتصال GitHub و دسترسی‌پذیری Mesh
+
+- اتصال مخزن خصوصی GitHub از تنظیمات پنل با Fine-grained token فقط‌خواندنی؛ توکن با Fernet رمزگذاری و در فایل خصوصی پنل نگهداری می‌شود.
+- ستاره‌های مخزن و Goalهای باز مبتنی بر GitHub Milestones در پایین منوی کناری با لینک مستقیم به GitHub نمایش داده می‌شوند؛ داده‌ها هر ۵ دقیقه تازه می‌شوند.
+- مدیریت Mesh بازطراحی شد: نقشهٔ مسیرهای گروه‌بندی‌شده، پنل جزئیات و ماتریس ارتباط‌ها در کنار SVGهای سرور پروژه.
+
+## avaTUN alpha.03 · پایداری حذف تونل و نمایش Mesh
+
+- چیدمان وضعیت Mesh به کارت‌های جداگانهٔ سرورها و خلاصهٔ شبکه تبدیل شد؛ نمایش پاسخ نامعتبر API نیز خطای روشن‌تری می‌دهد.
+- مقدار مسیر‌یاب IP پیش از بازسازی HAProxy مقداردهی می‌شود تا بررسی backendهای IPX به UnboundLocalError نرسد.
+- UFW فقط برای پروفایل‌های Mesh بررسی می‌شود؛ نبودن یا گیرکردن فرمان UFW عملیات حذف تونل‌های دیگر را متوقف نمی‌کند.
+
+## avaTUN alpha.02 · فوروارد به مقصدهای Mesh
+
+- HAProxy می‌تواند مقصد را با IP Mesh گره انتخابی بگیرد؛ سیستم route فعال را روی سرور شنونده بررسی می‌کند.
+- backendهای Mesh در فهرست پاک‌سازی تونل‌ها باقی می‌مانند و وضعیت سلامت HAProxy را مستقل از تونل‌ها نشان می‌دهند.
+
+## avaTUN alpha.01 · آغاز نسخه‌بندی فازی
+
+- نسخهٔ جاری پروژه از اینجا با قالب کد فاز و شمارهٔ دور ثبت می‌شود؛ این نخستین نسخه alpha.01 است.
+- پیش‌نمایش routed Mesh، پیاده‌سازی WireGuard زیرلایه، routeهای چندمسیره و محدودسازی firewall اضافه شد.
+- Backhaul IPX با profile نوع UDP می‌تواند زیرلایهٔ WireGuard باشد؛ profileهای دیگر که UDP را عبور نمی‌دهند فقط یک‌بار به‌صورت اطلاع‌رسانی کنار گذاشته می‌شوند.
+
+## avaTUN 2.0.0 · نسخهٔ پایدار
+
+- تثبیت avaTUN 2.0.0 به‌عنوان نسخهٔ پایدار پروژه.
+- حذف سکشن مسیریابی جفتی BGP/OSPF و API، پروفایل‌های FRR و وابستگی نصب آن؛ طراحی Mesh چندسروری برای بازطراحی آینده کنار گذاشته شده است.
+- حذف بررسی مخصوص route profile از اعتبارسنجی مقصدهای HAProxy؛ امکان استفاده از مسیرهای IP که سیستم‌عامل از قبل دارد حفظ شد.
+
+## avaTUN 1.0.0.13 · تأیید مستقیم نسخهٔ اسلیو
+
+- نتیجهٔ نصب موفق، نسخهٔ نصب‌شده را مستقیم به پنل برمی‌گرداند؛ رابط برای اعلام موفقیت به snapshot کش‌شدهٔ پایش وابسته نیست.
+
+## avaTUN 1.0.0.12 · اصلاح به‌روزرسانی اسلیو و نمایش پیشرفت
+
+- برای اسلیوهای دارای توزیع یا نسخهٔ Ubuntu/Debian متفاوت، نسخهٔ بسته‌ها از مخازن سازگار همان اسلیو انتخاب می‌شود؛ نسخهٔ مرکزی فقط روی همان انتشار سیستم‌عامل و در صورت موجودبودن در مخزن اعمال می‌شود.
+- نوار به‌روزرسانی اسلیو دیگر درصد حدسی نشان نمی‌دهد و خطای نصب حتی وقتی شمارهٔ نسخه از قبل برابر است، به‌عنوان موفقیت نمایش داده نمی‌شود.
+
+## avaTUN 1.0.0.11 · همگام‌سازی وابستگی‌های اسلیو
+
+- هنگام نصب یا به‌روزرسانی اسلیو، نسخهٔ بسته‌های Debian موردنیاز با سرور مرکزی مقایسه و در صورت دسترسی در مخازن اسلیو، نسخهٔ دقیق مرکزی نصب می‌شود؛ نسخهٔ ناموجود با خطای مشخص گزارش می‌شود.
+- تنظیمات `/etc/haproxy` پیش از همگام‌سازی HAProxy نسخهٔ پشتیبان می‌شود و پس از آن عیناً بازگردانده می‌شود.
+- Xray Core نسخهٔ avaTUN فقط در مسیر اختصاصی `/opt/tunnelmgr/bin/xray` همگام می‌شود؛ فایل‌ها و سرویس‌های Xray خارج از این مسیر دست‌نخورده می‌مانند.
+
+## avaTUN 1.0.0.10 · حذف secretهای Backhaul
+
+- هنگام حذف دائمی تونل Backhaul، فایل secret مدیریت‌شده (`token` یا `psk`) و نسخهٔ حفظ‌شدهٔ آن از `/etc/backhaul/secrets` نیز روی همان سرور پاک می‌شوند.
+- حذف از پنل، مسیر مدیریت اسلیو و ابزار استقرار به پاک‌سازی سمت سرور متصل شد؛ بازسازی یا به‌روزرسانی تونل secret را حفظ می‌کند.
+
+## avaTUN 1.0.0.9 · پاک‌سازی خودکار مسیرهای HAProxy
+
+- هنگام حذف تونل، مسیرهای وابسته از قوانین HAProxy همان سرور حذف می‌شوند؛ اگر قانون مسیر دیگری داشته باشد حفظ می‌شود و اگر خالی بماند خود قانون هم حذف می‌شود.
+- پیش از ذخیرهٔ قانون HAProxy، ارجاع‌های قدیمی به تونل‌های حذف‌شده پاک‌سازی می‌شوند تا ویرایش قانون‌های دیگر هم شکست نخورد.
+- در حالت Failover، اگر مسیر اصلی حذف شود، یک مسیر باقی‌مانده به‌عنوان اصلی ارتقا می‌یابد.
+
+## avaTUN 1.0.0.8 · بسته‌بندی اسلیوها
+
+- اسکریپت `tunnelmgr` در نصب مرکزی به مسیر اسکریپت‌های پنل کپی می‌شود تا در بستهٔ ارسالی برای اسلیوها نیز موجود باشد.
+
+## avaTUN 1.0.0.7 · تکمیل به‌روزرسانی اسلیوها
+
+- اسکریپت `tunnelmgr` به بستهٔ ارسالی از پنل مرکزی افزوده شد تا نصب روی اسلیوها بدون خطای `cannot stat` کامل شود.
+
+## avaTUN 1.0.0.6 · مدیریت حساب‌های پنل
+
+- فرمان `tunnelmgr` برای مدیریت حساب‌ها نصب می‌شود و به دیتابیس سرویس پنل وصل است.
+- ساخت دوبارهٔ نام کاربری موجود پیام راهنما می‌دهد؛ برای تغییر نقش از `account edit` و برای گذرواژه از `account password` استفاده کنید.
+- تغییر نقش و گذرواژه با `account edit NAME --role ROLE` و `--set-password` امکان‌پذیر است.
+- راهنمای ورود، فرمان کامل ساخت مدیر نخست را نمایش می‌دهد.
+
+## avaTUN 1.0.0.5 · نمایش حجم تبادل
+
+- نمایش حجم دریافتی، ارسالی و مجموع بایت‌های هر تونل در پنل و Telegram Mini App؛ شمارش از یک سمت تونل انجام می‌شود تا دو بار شمرده نشود.
+- نمایش حجم ورودی و خروجی برای هر قانون پورت HAProxy با استفاده از آمار listener همان پورت.
+- نگهداری جمع شمارنده‌ها در دیتابیس محلی و ادامهٔ شمارش پس از ری‌استارت سرویس یا صفرشدن شمارندهٔ خام.
+
+## avaTUN 1.0.0.4 · انتشار پایدار
+
+- انتخاب تصادفی پورت‌های UDP برای L2TPv3 و بررسی bind آزاد بودن هر پورت روی endpoint مربوطه از پنل مرکزی، پیش از ساخت تونل.
+
+## avaTUN 1.0.0.3 · انتشار پایدار
+
+- رفرش جداگانهٔ تنظیمات گزارش تلگرام برای به‌روزشدن سریع دکمه‌های سرورها.
+- فعال‌کردن HTTPS با گواهی خودامضا به‌صورت پیش‌فرض و هدایت HTTP به HTTPS.
+- نمایش پیوستهٔ وضعیت نصب به‌روزرسانی پنل و گزارش خطا یا پایان نصب.
+
+## avaTUN 1.0.0.2 · انتشار پایدار
+
+- افزودن نصب تک‌دستوری از GitHub با نصب خودکار پیش‌نیازهای راستی‌آزمایی و بررسی attestation ریلیز پیش از اجرا.
+- به‌روزرسانی شمارهٔ نسخهٔ پنل، ربات و Mini App به 1.0.0.2.
+
+## avaTUN 1.0.0.1 · انتشار پایدار
+
+- افزودن اسکریپت حذف avaTUN با تأیید صریح؛ سرویس‌ها و اینترفیس‌های مدیریت‌شدهٔ همین میزبان را متوقف می‌کند و بسته‌های مشترک، فایروال و سرویس‌های نامرتبط را حفظ می‌کند.
+- اصلاح تشخیص و مقایسهٔ نسخه‌های چهارقسمتی در به‌روزرسان خودکار.
+
+## avaTUN 0.2.49 · انتقال امنیت حساب به تنظیمات
+
+- قراردادن مدیریت MFA داخل صفحهٔ تنظیمات و حذف ورودی مستقل از منو؛ پیوند قدیمی `#security` نیز به تنظیمات هدایت می‌شود.
+
+## avaTUN 0.2.48 · اصلاح ردشدن کدهای MFA
+
+- اصلاح ترتیب آرگومان‌های اعتبارسنج TOTP؛ کدهای برنامه و عملیات کد بازیابی اکنون با آخرین گام مصرف‌شده مقایسه می‌شوند.
+
+## avaTUN 0.2.47 · حفظ وضعیت MFA در به‌روزرسانی پنل
+
+- ذخیرهٔ امن snapshot از secret رمز‌شدهٔ MFA، کلید رمزنگاری و کدهای بازیابی پیش از ارتقا؛ بازگردانی آن پیش از راه‌اندازی سرویس جدید.
+- اجرای نصب با سرویس پنل و ربات متوقف تا بازیابی وضعیت MFA کامل شود.
+- جلوگیری از ساخت کلید رمزنگاری جایگزین وقتی حساب MFA فعال دارد و کلید اصلی گم شده است.
+
+## avaTUN 0.2.46 · روشن‌کردن خطای کد TOTP و حفظ چالش ورود
+
+- تشخیص جداگانهٔ کد TOTP مصرف‌شده از کد نامعتبر.
+- نگه‌داشتن فرم و چالش ورود پس از خطای کد تا کاربر بتواند کد تازه را در همان ورود امتحان کند.
+
+## avaTUN 0.2.45 · دسترسی حساب ماشینی ربات تلگرام با MFA مدیرها
+
+- نگه‌داشتن الزام MFA برای مدیرهای انسانی و مجازکردن حساب اختصاصی `avatun-telegram` برای نشست‌های API ربات.
+- حساب ربات همچنان با گذرواژهٔ تصادفی و فهرست مجاز مدیران تلگرام محافظت می‌شود.
+
+## avaTUN 0.2.44 · اصلاح ورودی QR برنامهٔ احراز هویت
+
+- ارسال URI به ورودی استاندارد `qrencode`؛ گزینهٔ `--read-from` برای مسیر فایل است و `-` در آن به‌عنوان نام فایل تفسیر می‌شد.
+
+## avaTUN 0.2.43 · ورود دومرحله‌ای با برنامهٔ TOTP
+
+- افزودن ورود سازگار با Google Authenticator، QR راه‌اندازی و تأیید کد پیش از صدور نشست کامل.
+- اجباری‌کردن MFA برای مدیرها؛ امکان فعال‌سازی اختیاری برای کاربران دیگر.
+- افزودن کدهای بازیابی یک‌بارمصرف، چرخاندن کدها و بازنشانی مدیریتی MFA.
+- نگهداری رمز‌شدهٔ secretهای TOTP و افزودن `qrencode` و `python3-cryptography` به نصب‌کننده.
+- محدودکردن ورود و تنظیم MFA به HTTPS؛ مدیر تازه‌وارد می‌تواند ابتدا HTTPS پنل را تنظیم کند.
+
+## avaTUN 0.2.42 · تنظیم چیدمان گرهٔ پروکسی
+
+- کوچک‌تر کردن آیکون گیت‌وی و قراردادن نام، نشانی و شمار مسیرها بالای آن.
+
+## avaTUN 0.2.41 · هم‌اندازه‌کردن گرهٔ خط پروکسی با سرورها
+
+- بزرگ‌کردن گیت‌وی SVG در Mesh و نمایش نام و نشانی خط زیر آیکون، هم‌راستا با گره‌های سرور.
+
+## avaTUN 0.2.40 · آیکون خط پروکسی در Mesh
+
+- افزودن آیکون دروازهٔ ترافیک ارسالی به گرهٔ خط Xray روی نقشه.
+
+## avaTUN 0.2.39 · جابه‌جایی گره‌های پروکسی در نقشه Mesh
+
+- امکان جابه‌جایی گره‌های خط Xray با کشیدن روی نقشه و ذخیرهٔ جای آن‌ها.
+- بزرگ‌تر شدن بوم نقشهٔ Mesh و تنظیم بازهٔ جابه‌جایی متناسب با ابعاد جدید.
+
+## avaTUN 0.2.38 · نمایش خط‌های پروکسی در نقشه Mesh
+
+- نمایش همهٔ خط‌های Xray به‌صورت گره و مسیرهای فوروارد از هر سرور تا خط و مقصد در نقشه Mesh.
+- دریافت فورواردهای همهٔ سرورها برای ساخت توپولوژی کامل؛ کلیک روی مسیر پروکسی صفحهٔ خطوط پروکسی را باز می‌کند.
+
+## avaTUN 0.2.37 · نصب مستقل Xray و بررسی تداخل پورت
+
+- نصب Xray Core نسخهٔ ثابت با checksum در مسیر اختصاصی avaTUN؛ فایل‌ها و سرویس‌های Xray و x-ui موجود تغییر نمی‌کنند.
+- بسته‌بندی Core از سرور مرکزی هنگام به‌روزرسانی سرورهای مدیریت‌شده، برای نصب بدون نیاز به دسترسی GitHub از سرور مقصد.
+- رد کردن فوروارد در صورت اشغال بودن IP، پورت و پروتکل شنود و اعلام سرویس مالک؛ در rollback سرویس موجود دست‌نخورده می‌ماند.
+
+## avaTUN 0.2.36 · خط‌های خروجی Xray و مسیر SSH انتخابی
+
+- افزودن مدیریت لینک‌های VLESS، VMess و Trojan با نگهداری محرمانهٔ اطلاعات اتصال.
+- افزودن فوروارد TCP/UDP از طریق خط انتخابی روی سرور مرکزی یا هر سرور مدیریت‌شده.
+- امکان عبور SSH به سرورهای انتخابی از خط Xray؛ مسیر پیش‌فرض شبکه تغییر نمی‌کند.
+- افزودن سرویس Xray مدیریت‌شده با آزمون کانفیگ و بازگردانی در صورت خطای راه‌اندازی.
+- امکان شنود روی پورت‌های پایین ۱۰۲۴ با capability محدود به سرویس Xray فراهم شد.
+
+## avaTUN 0.2.35 · حفظ listener مشترک GRE-FoU
+
+- Keep a FoU UDP listener registered while another active tunnel profile on the same server still uses the same protocol and port.
+- Pass the profile identity through rollback cleanup so a failed start cannot remove another tunnel's shared listener.
+
+## avaTUN 0.2.34 · انتظار آماده‌شدن تونل پیش از تست سرعت
+
+- Wait for both tunnel peers to answer over their inner path before starting iperf3.
+- Retry transient zero-throughput and listener-start failures up to three times, cleaning up each temporary listener.
+
+## avaTUN 0.2.33 · سنجش و اعمال گروهی MTU
+
+- Wire the all-tunnels MTU button to a sequential per-tunnel probe and coordinated two-endpoint apply.
+- Show progress and a per-tunnel success or failure result; cap every applied automatic MTU at 1400.
+
+## avaTUN 0.2.32 · محدودیت MTU و آزمون سرعت
+
+- Cap automatically recommended tunnel MTU at 1400, even when path discovery reports a larger value.
+- Run iperf3 without omitting its first second, which returned zero throughput on the Finland → tofin-1 L2TPv3 path.
+
+## avaTUN 0.2.31 · پردازش پیام‌های webhook
+
+- Process webhook updates on the bot's main thread so its SQLite state is accessed safely.
+
+## avaTUN 0.2.30 · دریافت پیام با webhook
+
+- Use the domain entered in panel TLS settings to configure a secured Telegram webhook on port 8443. The bot switches automatically after the certificate is issued or renewed; before TLS is ready, polling remains active.
+
+## avaTUN 0.2.29 · تلاش دوبارهٔ ویجت
+
+- Remove the Telegram widget delivery cooldown so each `/start` retries widget delivery immediately.
+
+## avaTUN 0.2.28 · محافظت از پیام‌های ربات
+
+- Protect native Telegram bot messages from forwarding and saving, matching the existing widget protection.
+
+## avaTUN 0.2.27 · رنگ‌بندی گسترده‌تر تم‌ها
+
+- Extend the selected palette across the page background, navigation, cards, forms, notices, tables and mesh canvas.
+- Keep status colors and readable foreground text stable while tinting each section with the selected theme.
+- Use the Telegram HTML widget console for status and navigation screens, with native text fallback for unsupported chats.
+
+## avaTUN 0.2.26 · بازطراحی تم‌های رنگی
+
+- Replace the broad gradient theme override with eight restrained accent palettes; keep panel surfaces, navigation layout and neutral actions consistent.
+- Remove oversized palette glows, improve text contrast and migrate existing browser selections to the new palette set.
+
+## avaTUN 0.2.25 · beta19 · نخستین نسخهٔ آزمایش عملی
+
+- Add 12 selectable neon accent palettes to dashboard settings; the chosen palette is saved per browser and the default layout remains intact.
+- Carry forward the 0.2.24 IPsec peer-routing fix and the recent Backhaul, VXLAN/Geneve allocation, and mesh improvements into the practical test release.
+
+## avaTUN 0.2.24
+
+- Install and remove table 220 inner-peer routes for managed IPsec profiles so unbound traffic selects the tunnel source address and matches XFRM policies.
+- Verify the route fix with Finland↔Germany ESP-over-UDP and three successful pings in each direction.
+
+## avaTUN 0.2.23
+
+- Automatically allocate VXLAN/Geneve interfaces, conflict-free private /30 addresses, unique VNIs and UDP ports after inspecting both servers.
+- Include active network addresses, routes, interfaces, UDP listeners and saved network profiles in central collision checks.
+
+## avaTUN 0.2.22
+
+- Back up and detach managed Backhaul tunnel configs during core upgrades, then restore, validate and restart enabled tunnels transactionally.
+- Keep the existing core and manager in place until the replacement is verified; roll back the core and tunnel state if installation fails.
+
+## avaTUN 0.2.21
+
+- Apply neon colors and lighting while keeping the existing layout.
+
+## avaTUN 0.2.20
+
+- Add Mesh map zoom controls and subtle depth shading to tunnel paths.
+
+## avaTUN 0.2.19
+
+- Allow vertical as well as horizontal globe rotation; automatically place server labels to prevent overlaps.
+
+## avaTUN 0.2.18
+
+- Use the supplied equirectangular world map as the overview globe texture.
+
+## avaTUN 0.2.17
+
+- Add a GeoIP globe with server positions and tunnel routes to the overview.
+
+## 0.2.16 · beta17
+
+- Restore strongSwan table 220 routing during IPsec profile startup and bind speed tests to the actual inner source IP.
+- Allocate unique TUN names, private inner addresses and health ports for each Backhaul IPX pair.
+- Skip rollback deletion when a failed endpoint was never registered, preserving the original startup error.
+- Verified german-core to toger-1 IPsec ping and bidirectional iperf3, plus simultaneous Finland IPX links to tofin-1 and tofin-2.
+
+## 0.2.15 · beta16
+
+- Real TUN IP links over all Backhaul stream carriers, including TCPMux and TLS/WebSocket variants.
+- Central two-endpoint address/interface allocation, paired creation and legacy edit migration.
+- Complete reproducible offline core source, namespace ping and HAProxy forwarding checks.
+
+## avaTUN 0.2.14
+
+- Rebuild tunnel edits and restarts as one controller transaction: read and validate both endpoint configs, fully remove both managed endpoints, then create both from scratch with the responder first.
+- Explicitly stop/disable the tunnel service and clean leftover interfaces even for inactive/failed units; keep shared service templates and physical interfaces protected. Make L2TP cleanup idempotent and remove IPsec loopback addresses with their actual `/32` prefix.
+- Keep saved keys, shared secrets, interface names and internal addresses during restart. Retain interface/address values during native edits unless explicitly changed, and preserve paired WireGuard/OpenVPN credentials.
+- Save private recovery journals before teardown and restore both previous endpoint configs on failure. Report incomplete cleanup/rollback rather than silently treating it as success.
+- Route web, MTU edits, and Telegram restarts through the coordinated rebuild path for every supported tunnel transport.
+- Add HAProxy statistics on `0.0.0.0:18404/stats` and the built-in Prometheus exporter at `/metrics` to every managed HAProxy configuration, including stats-only servers. Keep authentication in private runtime configuration and transfer it to managed nodes during installation.
+
+## avaTUN 0.2.13
+
+- Make only the Telegram resources screen a live per-server card with CPU/RAM/disk/swap meters, upload/download rates, sample age, and 15-second refresh.
+- Use the dedicated resources HTML widget where permitted by Telegram. If widget delivery is rejected, refresh the native card automatically in the same message instead.
+- Add server paging, pause/resume, ten-minute live sessions, stable server selection, and cancellation on leaving resources. Persist widget query state and keep scoped resource cards restricted to their selected server.
+
+## avaTUN 0.2.12
+
+- Redesign the Telegram bot around native, single-message screens: a compact home, named server/tunnel selectors, scoped details, pagination, timestamps, and consistent back/home/refresh controls.
+- Add dedicated server selection for HAProxy, guided forms with cancellation and stale-step protection, escaped HTML display, and automatic conversion of decimal digits to ASCII.
+- Persist user-bound callback buttons across restarts and consume operational confirmations atomically. Run confirmed operations in background workers, report partial results, and never replay interrupted mutations.
+- Keep HTML widgets as an explicit experiment under settings instead of attempting them during normal navigation. Preserve monitoring, daily reports, GitHub update notifications, and viewer/admin authorization.
+
+## avaTUN 0.2.11
+
+- Replace the permanent global Telegram widget disable flag with a five-minute retry cooldown scoped to each bot token and private chat. Show the actual delivery rejection in the fallback menu and retain manual retry.
+- Send a fresh widget when its HTML layout changes, and check both HTML byte and compressed-size limits before delivery.
+- Consume fallback operation confirmations once; repair overview refresh and forward cancellation routes, and restore report navigation in the fallback menu.
+- Add regression coverage for widget delivery, cooldown expiry, user isolation, layout upgrades, and fallback confirmations. Telegram may still reject widget delivery with `INPUT_MEDIA_WIDGET_NOT_ALLOWED`; these changes do not grant Telegram-side permissions.
+
+## avaTUN 0.2.10
+
+- Gracefully handle Telegram rejecting HTML widgets for this bot and keep `/start` usable with an inline-keyboard interface.
+- Preserve server, tunnel, resource, forwarding, update, and confirmation flows in the fallback interface; allow an admin to retry widget delivery later.
+
+## avaTUN 0.2.9
 
 - Consolidate Telegram bot navigation into one interactive HTML widget message for overview, servers, tunnels, resources, forwards, reports, audit, and updates.
 - Add server-scoped tunnel and resource views, safer confirmation flows, and in-widget status refreshes.
