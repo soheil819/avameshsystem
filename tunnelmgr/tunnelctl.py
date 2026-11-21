@@ -27,7 +27,7 @@ from mesh_diagnostics import verification_failures
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.33"
+APP_VERSION="beta.34"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -1934,7 +1934,11 @@ def mesh_reconcile_loop():
         try:
             with MONITOR_LOCK:
                 monitored=list(MONITOR_SERVERS)
-            if not monitored:
+            # This controller loop is central-only. Slave tunnel managers
+            # monitor only their own local record and cannot build a two-node
+            # Mesh inventory; starting reconciliation there only emits a
+            # useless inventory error every scan interval.
+            if not monitored or not server_rows():
                 candidate=None;stable_scans=0
                 continue
             plan=routed_mesh_live_plan()

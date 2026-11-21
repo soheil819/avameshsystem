@@ -105,6 +105,13 @@ def apply_ipsec_xfrm(profile: dict, up: bool, profile_name: str) -> None:
     # deterministic peer establish the CHILD_SA on both ends.
     if profile.get("initiator") is False:
         return
+    # A previous attempt may have left an IKE_SA stuck in IKE_AUTH/CHILD_CREATE.
+    # Reissuing --initiate against that half-open SA only retransmits the same
+    # exchange; the responder can keep replying while this endpoint never
+    # installs the CHILD_SA.  The connection name is unique to this Mesh edge,
+    # so clear only its stale IKE state before retrying the negotiation.
+    _run(["/usr/sbin/swanctl", "--terminate", "--ike", profile["connection_name"]],
+         check=False, timeout=12)
     _run(["/usr/sbin/swanctl", "--initiate", "--ike", profile["connection_name"],
           "--child", profile["child_name"]], timeout=25)
 
