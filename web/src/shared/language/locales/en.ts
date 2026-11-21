@@ -26,6 +26,8 @@ const en: LocaleDefinition = {
     'mesh.apply.phase.check_topology': 'Checking tunnel health and Mesh topology',
     'mesh.apply.phase.sync_server': 'Syncing the tunnel manager on {server}',
     'mesh.apply.phase.recheck_topology': 'Rechecking topology after server sync',
+    'mesh.apply.phase.validate_profiles': 'Validating Mesh profiles on every server before applying changes',
+    'mesh.apply.phase.validate_profiles_server': 'Validating Mesh profiles on {server}',
     'mesh.apply.phase.read_profiles': 'Reading network profiles from {server}',
     'mesh.apply.phase.prepare_ipsec': 'Creating and preparing IPsec tunnels',
     'mesh.apply.phase.prepare_ipsec_server': 'Preparing IPsec links on {server}',

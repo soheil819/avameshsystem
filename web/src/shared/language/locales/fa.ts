@@ -26,6 +26,8 @@ const fa: LocaleDefinition = {
     'mesh.apply.phase.check_topology': 'بررسی سلامت تونل‌ها و توپولوژی Mesh',
     'mesh.apply.phase.sync_server': 'همگام‌سازی مدیر تونل روی {server}',
     'mesh.apply.phase.recheck_topology': 'بازبینی توپولوژی پس از همگام‌سازی سرورها',
+    'mesh.apply.phase.validate_profiles': 'اعتبارسنجی پروفایل‌های Mesh روی همهٔ سرورها پیش از اعمال تغییرات',
+    'mesh.apply.phase.validate_profiles_server': 'اعتبارسنجی پروفایل‌های Mesh روی {server}',
     'mesh.apply.phase.read_profiles': 'خواندن پروفایل‌های شبکه از {server}',
     'mesh.apply.phase.prepare_ipsec': 'ساخت و آماده‌سازی تونل‌های IPsec',
     'mesh.apply.phase.prepare_ipsec_server': 'آماده‌سازی لینک‌های IPsec روی {server}',
