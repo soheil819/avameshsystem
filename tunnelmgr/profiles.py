@@ -411,8 +411,24 @@ def manage(req, ident):
         # swanctl, and 20s removing the interface. Allow additional systemd
         # scheduling and peer cleanup time instead of abandoning deletion early.
         stop_timeout=120 if old.get('kind')=='ipsec-xfrm' else 45
-        stopped=subprocess.run(['systemctl','disable','--now',unit],capture_output=True,text=True,timeout=stop_timeout)
-        if stopped.returncode:raise RuntimeError(stopped.stderr.strip() or 'Could not stop and disable '+unit)
+        stop_error=None
+        try:
+            stopped=subprocess.run(['systemctl','disable','--now',unit],capture_output=True,text=True,timeout=stop_timeout)
+            if stopped.returncode:stop_error=stopped.stderr.strip() or 'Could not stop and disable '+unit
+        except subprocess.TimeoutExpired as error:
+            stop_error=str(error)
+        if stop_error:
+            interface=old.get('interface')
+            device_missing=bool(interface and not Path('/sys/class/net',interface).exists())
+            if not device_missing:raise RuntimeError(stop_error)
+            enabled=subprocess.run(['systemctl','is-enabled',unit],capture_output=True,text=True,timeout=8)
+            if enabled.returncode==0:
+                disabled=subprocess.run(['systemctl','disable',unit],capture_output=True,text=True,timeout=8)
+                if disabled.returncode:raise RuntimeError(disabled.stderr.strip() or stop_error)
+            elif enabled.stdout.strip() not in ('disabled','not-found','static','indirect','generated','transient'):
+                raise RuntimeError(stop_error)
+            # A stop can time out after systemd has already removed the link.
+            # Complete profile cleanup only when the managed interface is gone.
         routed_mesh_firewall(old,ident,False)
         # ExecStop is skipped for inactive/failed oneshot units. Explicit cleanup
         # must run while the old JSON still exists, even if systemd did nothing.

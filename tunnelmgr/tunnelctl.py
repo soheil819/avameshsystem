@@ -26,10 +26,11 @@ from mesh_apply_job import MeshApplyJob
 from mesh_operation import MeshApplyOperation
 from ssh_fallback import SSHFallbackRouter, payload_is_read_only, safe_to_retry_via_jump
 from mesh_diagnostics import verification_failures
+from forward_mesh import usable_mesh_nodes
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.43"
+APP_VERSION="beta.50"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -55,6 +56,13 @@ ROUTED_MESH_DELETE_OPERATION=MeshApplyOperation(
     name='routed-mesh-delete',phase_prefix='mesh.delete')
 SHARED_MESH_STATUS_LOCK=threading.Lock()
 SHARED_MESH_STATUS={}
+SHARED_MESH_STATUS_CHECKED_AT=0.0
+
+def cache_shared_mesh_status(result):
+    global SHARED_MESH_STATUS_CHECKED_AT
+    with SHARED_MESH_STATUS_LOCK:
+        SHARED_MESH_STATUS.clear();SHARED_MESH_STATUS.update(result)
+        SHARED_MESH_STATUS_CHECKED_AT=time.time()
 SERVER_REMOTE_LOCKS={}
 SERVER_REMOTE_LOCKS_LOCK=threading.Lock()
 SSH_FALLBACK_ROUTER=SSHFallbackRouter()
@@ -1305,8 +1313,7 @@ def _routed_mesh_ipsec_status(progress=None):
         states_by_node=dict(pool.map(inspect_node,node_ids))
     if not any(states_by_node.values()):
         result=empty_routed_mesh_status(plan)
-        with SHARED_MESH_STATUS_LOCK:
-            SHARED_MESH_STATUS.clear();SHARED_MESH_STATUS.update(result)
+        cache_shared_mesh_status(result)
         return result
     existing={sid:{pid:entry['config'] for pid,entry in states.items() if entry.get('config')}
               for sid,states in states_by_node.items()}
@@ -1381,8 +1388,7 @@ def _routed_mesh_ipsec_status(progress=None):
             'route_count':routes,'address_pools':plan.get('address_pools',{}),'stale_profiles':stale,
             'warnings':plan.get('warnings',[]),'notices':plan.get('notices',[]),
             'retryable_links':retryable_links}
-    with SHARED_MESH_STATUS_LOCK:
-        SHARED_MESH_STATUS.clear();SHARED_MESH_STATUS.update(result)
+    cache_shared_mesh_status(result)
     return result
 
 def _routed_mesh_wireguard_status_legacy():
@@ -1452,8 +1458,7 @@ def _routed_mesh_wireguard_status_legacy():
         'node_count':len(nodes),'link_count':len(links),'active_link_count':sum(link['active'] for link in links),
         'route_count':route_count,'address_pools':plan.get('address_pools',{}),
         'stale_profiles':stale_profiles,'warnings':plan.get('warnings',[]),'notices':plan.get('notices',[])}
-    with SHARED_MESH_STATUS_LOCK:
-        SHARED_MESH_STATUS.clear();SHARED_MESH_STATUS.update(result)
+    cache_shared_mesh_status(result)
     return result
 
 def routed_mesh_status(progress=None):
@@ -1621,9 +1626,7 @@ def mesh_apply_process(inventory,automatic,progress):
 
 def cache_apply_result(result):
     if isinstance(result.get('status'),dict):
-        with SHARED_MESH_STATUS_LOCK:
-            SHARED_MESH_STATUS.clear()
-            SHARED_MESH_STATUS.update(result['status'])
+        cache_shared_mesh_status(result['status'])
 
 ROUTED_MESH_APPLY_OPERATION=MeshApplyJob(
     ROUTED_MESH_APPLY_LOCK,mesh_apply_inventory,mesh_apply_process,cache_apply_result)
@@ -2060,6 +2063,17 @@ def mesh_reconcile_loop():
         except Exception as error:
             print(f'routed Mesh reconciliation: {error}',file=sys.stderr,flush=True)
 
+def mesh_status_warmup():
+    """Populate the cached Mesh status after a panel restart for fast consumers."""
+    time.sleep(15)
+    if not server_rows():return
+    try:
+        status=routed_mesh_status()
+        print(f"routed Mesh status cache warmed: {status.get('active_link_count',0)}/{status.get('link_count',0)} links",
+              file=sys.stderr,flush=True)
+    except Exception as error:
+        print(f'routed Mesh status warmup: {error}',file=sys.stderr,flush=True)
+
 SLAVE_SYNC_PACKAGES=("ca-certificates","curl","python3","iproute2","haproxy","wireguard-tools","openvpn","iperf3","strongswan-swanctl","charon-systemd","libstrongswan-extra-plugins","libcharon-extra-plugins","bird2","openssl","certbot","kmod","qrencode","openssh-client","python3-cryptography")
 
 def slave_package_lock():
@@ -2308,7 +2322,11 @@ def normalize_forward(data,server_id,allow_missing_backends=False):
         if not isinstance(entry,dict):raise ValueError("مسیر تونلی نامعتبر است")
         target_type=entry.get('target_type','tunnel')
         if target_type=='mesh':
-            if mesh_nodes is None:mesh_nodes={node['id']:node for node in routed_mesh_live_plan().get('nodes',[])}
+            if mesh_nodes is None:
+                with SHARED_MESH_STATUS_LOCK:
+                    cached_status=dict(SHARED_MESH_STATUS)
+                    checked_at=SHARED_MESH_STATUS_CHECKED_AT
+                mesh_nodes=usable_mesh_nodes(cached_status,checked_at)
             node_id=entry.get('node_id')
             if not isinstance(node_id,str) or not ID.fullmatch(node_id) or node_id==server_id:raise ValueError('گره مقصد Mesh نامعتبر است')
             node=mesh_nodes.get(node_id)
@@ -4238,6 +4256,7 @@ def server(host,port):
     threading.Thread(target=monitor_loop,name="tunnel-health-monitor",daemon=True).start()
     threading.Thread(target=resource_monitor_loop,name="resource-monitor",daemon=True).start()
     threading.Thread(target=mesh_reconcile_loop,name="mesh-auto-reconcile",daemon=True).start()
+    threading.Thread(target=mesh_status_warmup,name="mesh-status-warmup",daemon=True).start()
     threading.Thread(target=mesh_view_sync_loop,name="mesh-view-sync",daemon=True).start()
     ThreadingHTTPServer((host,port),H).serve_forever()
 

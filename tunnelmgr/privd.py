@@ -25,7 +25,7 @@ def integer(value,low,high,label):
 
 HAPROXY_MARKER_START='# BEGIN TUNNELMGR FORWARDS'
 HAPROXY_MARKER_END='# END TUNNELMGR FORWARDS'
-HAPROXY_CONFIG_LOCK=Path('/run/lock/tunnelmgr-haproxy-config.lock')
+HAPROXY_CONFIG_LOCK=Path('/run/tunnelmgr/haproxy-config.lock')
 
 def haproxy_without_managed_block(text):
     start=text.find(HAPROXY_MARKER_START);end=text.find(HAPROXY_MARKER_END)
@@ -37,24 +37,29 @@ def haproxy_without_managed_block(text):
 
 def haproxy_commit(candidate,previous,active):
     cfg=Path('/etc/haproxy/haproxy.cfg')
-    fd,tmp_name=tempfile.mkstemp(prefix='.haproxy.cfg.avatun.',dir=str(cfg.parent))
+    # Preserve custom HAProxy configuration and a possible user-managed symlink.
+    # Callers build candidate from the existing file, replacing only our markers.
+    target=cfg.resolve(strict=True) if cfg.is_symlink() else cfg
+    metadata=target.stat()
+    fd,tmp_name=tempfile.mkstemp(prefix='.haproxy.cfg.avatun.',dir=str(target.parent))
     tmp=Path(tmp_name)
     with os.fdopen(fd,'w') as stream:
         stream.write(candidate);stream.flush();os.fsync(stream.fileno())
-    tmp.chmod(0o644)
+    tmp.chmod(metadata.st_mode & 0o7777)
+    os.chown(tmp,metadata.st_uid,metadata.st_gid)
     try:
         check=subprocess.run(['/usr/sbin/haproxy','-c','-f',str(tmp)],capture_output=True,text=True,timeout=20)
         if check.returncode:raise ValueError((check.stdout+check.stderr)[-1800:])
         enable=subprocess.run(['/usr/bin/systemctl','enable','haproxy.service'],capture_output=True,text=True,timeout=10)
         if enable.returncode:raise RuntimeError((enable.stdout+enable.stderr)[-1200:])
-        os.replace(tmp,cfg)
+        os.replace(tmp,target)
         action='reload' if active else 'start'
         result=subprocess.run(['/usr/bin/systemctl',action,'haproxy.service'],capture_output=True,text=True,timeout=25)
         if result.returncode:
-            fd,restore_name=tempfile.mkstemp(prefix='.haproxy.cfg.avatun.restore.',dir=str(cfg.parent))
+            fd,restore_name=tempfile.mkstemp(prefix='.haproxy.cfg.avatun.restore.',dir=str(target.parent))
             with os.fdopen(fd,'wb') as stream:
                 stream.write(previous);stream.flush();os.fsync(stream.fileno())
-            restore=Path(restore_name);restore.chmod(0o644);os.replace(restore,cfg)
+            restore=Path(restore_name);restore.chmod(metadata.st_mode & 0o7777);os.chown(restore,metadata.st_uid,metadata.st_gid);os.replace(restore,target)
             subprocess.run(['/usr/bin/systemctl',action,'haproxy.service'],capture_output=True,text=True,timeout=25)
             raise RuntimeError((result.stdout+result.stderr)[-1500:])
     finally:tmp.unlink(missing_ok=True)
