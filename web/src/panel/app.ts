@@ -382,7 +382,7 @@ function renderGraph(element:Element|null,w:number,h:number):void{
  svg.innerHTML=body;
 }
 const { runTunnelSpeedtest } = createTunnelActions(api,state,(id:string,source:string,target:string)=>openTunnelEdit(id,source,target),()=>refreshAll());
-function panelVersion(){return state.serverStatus.find(x=>x.id==='local')?.app_version||'beta.41'}
+function panelVersion(){return state.serverStatus.find(x=>x.id==='local')?.app_version||'beta.42'}
 createProxyFeatures(api,()=>refreshAll());
 const { openResourceReportDialog } = createResourceReport({
  getSettings:(id)=>state.serverStatus.find(item=>item.id===id)||state.servers.find(item=>item.id===id),

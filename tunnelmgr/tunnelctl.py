@@ -28,7 +28,7 @@ from mesh_diagnostics import verification_failures
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.41"
+APP_VERSION="beta.42"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -1898,9 +1898,9 @@ def queue_mesh_reconcile(reason,urgent=False):
 
 def reconcile_mesh_after_topology_change(reasons):
     """Update an existing Mesh after a base tunnel is added or removed."""
-    status=routed_mesh_status()
-    if not status.get('installed'):
-        print('routed Mesh topology changed; no existing Mesh profiles to reconcile',file=sys.stderr,flush=True)
+    # Slave managers have only their local tunnel inventory and cannot
+    # reconcile the central multi-server Mesh.
+    if not server_rows():
         return
     result=routed_mesh_apply(auto_reconcile=True)
     print('routed Mesh topology reconciled after '+', '.join(reasons)+': '
@@ -2071,12 +2071,10 @@ def mesh_reconcile_loop():
                 continue
             print('routed Mesh drift detected; reconciling stable tunnel inventory',file=sys.stderr,flush=True)
             last_reconcile_attempt=time.monotonic()
-            result=routed_mesh_apply(auto_reconcile=True)
-            print('routed Mesh reconciliation complete: '
-                  f"{result.get('links',0)} links across {result.get('nodes',0)} nodes",file=sys.stderr,flush=True)
-            if result.get('cleanup_warnings'):
-                print(f"routed Mesh left {len(result['cleanup_warnings'])} stale profile(s) for retry",
-                      file=sys.stderr,flush=True)
+            # Funnel periodic drift detection through the same serialized
+            # worker as create/delete/health events; competing auto-applies
+            # used to hold the Mesh lock and starve one another.
+            queue_mesh_reconcile('stable-topology-drift')
             candidate=None;stable_scans=0
         except Exception as error:
             last_reconcile_attempt=time.monotonic()
@@ -4244,6 +4242,7 @@ def server(host,port):
     MESH_EVENT_COORDINATOR=MeshEventCoordinator(
         reconcile_mesh_after_topology_change,
         debounce_seconds=0.25,max_batch_seconds=1.0,
+        retry_seconds=(1.0,3.0,8.0,20.0,45.0,90.0),
         on_error=lambda message:print(message,file=sys.stderr,flush=True))
     MESH_EVENT_COORDINATOR.start()
     threading.Thread(target=geoip_monitor_loop,name="geoip-monitor",daemon=True).start()
