@@ -44,6 +44,10 @@ class SSHFallbackRouter:
         self._lock = threading.Lock()
         self._preferred: dict[str, str] = {}
 
+    def preferred(self, target_id: str) -> str | None:
+        with self._lock:
+            return self._preferred.get(target_id)
+
     def candidates(
         self,
         target_id: str,

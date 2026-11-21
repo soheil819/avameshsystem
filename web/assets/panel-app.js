@@ -2314,7 +2314,26 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
   const planButton = document.querySelector("#meshRoutedPlan");
   const statusButton = document.querySelector("#meshRoutedStatus");
   const output = document.querySelector("#meshRoutedPlanResult");
+  const jobButton = document.querySelector("#meshApplyJob");
   let deleting = false;
+  jobButton?.addEventListener("click", async () => {
+    if (!output || getRole() !== "admin") return;
+    try {
+      const job = await api2("/api/v1/mesh/routed-apply-status");
+      if (!["queued", "running"].includes(job.state)) {
+        output.textContent = job.error || (job.state === "completed" ? "\u0622\u062E\u0631\u06CC\u0646 \u0639\u0645\u0644\u06CC\u0627\u062A Mesh \u062A\u06A9\u0645\u06CC\u0644 \u0634\u062F." : "\u0639\u0645\u0644\u06CC\u0627\u062A \u0641\u0639\u0627\u0644\u06CC \u0648\u062C\u0648\u062F \u0646\u062F\u0627\u0631\u062F.");
+        return;
+      }
+      const detail = [job.owner, phaseLabel(job.phase), job.pid && "PID " + job.pid].filter(Boolean).join(" \xB7 ");
+      output.textContent = detail;
+      if (!job.cancel_requested && window.confirm(detail + "\n\u0644\u063A\u0648 \u0627\u06CC\u0646 \u0639\u0645\u0644\u06CC\u0627\u062A \u062F\u0631 \u0627\u0648\u0644\u06CC\u0646 \u0646\u0642\u0637\u0647\u0654 \u0627\u0645\u0646 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0634\u0648\u062F\u061F")) {
+        await api2("/api/v1/mesh/routed-apply-cancel", { method: "POST", body: JSON.stringify({ id: job.id }) });
+        output.textContent = "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0644\u063A\u0648 \u062B\u0628\u062A \u0634\u062F. \u0645\u0631\u062D\u0644\u0647\u0654 \u062C\u0627\u0631\u06CC \u06CC\u0627 \u0628\u0627\u0632\u06AF\u0631\u062F\u0627\u0646\u06CC \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u0632\u0645\u0627\u0646 \u0628\u0628\u0631\u062F.";
+      }
+    } catch (error) {
+      output.textContent = error instanceof Error ? error.message : String(error);
+    }
+  });
   function phaseLabel(phase) {
     const [key, ...values] = phase.split(":");
     if (key === "mesh.apply.phase.activate_ipsec_link") {
@@ -2328,6 +2347,7 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
   }
   function syncRole() {
     const canManage = getRole() === "admin";
+    if (jobButton) jobButton.hidden = !canManage;
     if (applyButton) applyButton.hidden = !canManage;
     if (deleteButton) deleteButton.hidden = !canManage;
   }
@@ -2345,14 +2365,14 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
     output.className = "mesh-routed-result";
     output.textContent = t("mesh.apply.started");
     try {
-      await api2("/api/v1/mesh/routed-apply", { method: "POST", body: "{}" });
+      const started = await api2("/api/v1/mesh/routed-apply", { method: "POST", body: "{}" });
       let failures = 0;
       while (true) {
         await new Promise((resolve) => window.setTimeout(resolve, 2500));
         try {
           const operation = await api2("/api/v1/mesh/routed-apply-status", {
             method: "POST",
-            body: "{}"
+            body: JSON.stringify({ id: started.id })
           });
           failures = 0;
           if (operation.state === "completed") {
@@ -2370,7 +2390,7 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
             }
             break;
           }
-          if (operation.state === "failed") throw new Error(operation.error || "\u0627\u0639\u0645\u0627\u0644 Mesh \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
+          if (["failed", "cancelled"].includes(operation.state)) throw new Error(operation.error || "\u0627\u0639\u0645\u0627\u0644 Mesh \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
           if (operation.state === "idle") {
             throw new Error(t("mesh.apply.lost"));
           }
@@ -2769,7 +2789,7 @@ $("#meshRefresh").onclick = () => {
 $("#tunnelRefresh").onclick = refreshAll;
 var routedMeshCard = document.createElement("div");
 routedMeshCard.className = "card mesh-routed-card";
-routedMeshCard.innerHTML = '<div class="mesh-routed-head"><div class="mesh-routed-copy"><h2>\u0645\u0633\u06CC\u0631\u06CC\u0627\u0628\u06CC \u0628\u06CC\u0646 \u0633\u0631\u0648\u0631\u0647\u0627</h2><p>\u0645\u0633\u06CC\u0631\u0647\u0627\u06CC Mesh \u0631\u0648\u06CC \u062A\u0648\u0646\u0644\u200C\u0647\u0627\u06CC \u0641\u0639\u0627\u0644 \u0645\u0648\u062C\u0648\u062F \u0645\u062D\u0627\u0633\u0628\u0647 \u0648 \u0628\u0627 IPsec \u0648 BGP \u0627\u0639\u0645\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.</p></div><div class="mesh-routed-actions"><button class="ghost" id="meshRoutedStatus">\u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC Mesh</button><button class="ghost" id="meshRoutedPlan">\u0633\u0627\u062E\u062A \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0645\u0633\u06CC\u0631</button><button id="meshRoutedApply" hidden>\u0627\u0639\u0645\u0627\u0644 Mesh \u0631\u0648\u06CC \u0633\u0631\u0648\u0631\u0647\u0627</button><button class="danger" id="meshRoutedDelete" hidden>\u062D\u0630\u0641 \u06A9\u0627\u0645\u0644 Mesh</button></div></div><div id="meshRoutedPlanResult" class="mesh-routed-result">\u0628\u0631\u0627\u06CC \u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u0632\u0646\u062F\u0647\u060C \xAB\u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC Mesh\xBB \u0631\u0627 \u0628\u0632\u0646. \u0622\u062E\u0631\u06CC\u0646 \u0648\u0636\u0639\u06CC\u062A \u0645\u0648\u0641\u0642 \u0627\u06CC\u0646 \u0645\u0631\u0648\u0631\u06AF\u0631 \u067E\u0633 \u0627\u0632 \u0628\u0627\u0632\u0634\u062F\u0646 \u0646\u0642\u0634\u0647 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.</div>';
+routedMeshCard.innerHTML = '<div class="mesh-routed-head"><div class="mesh-routed-copy"><h2>\u0645\u0633\u06CC\u0631\u06CC\u0627\u0628\u06CC \u0628\u06CC\u0646 \u0633\u0631\u0648\u0631\u0647\u0627</h2><p>\u0645\u0633\u06CC\u0631\u0647\u0627\u06CC Mesh \u0631\u0648\u06CC \u062A\u0648\u0646\u0644\u200C\u0647\u0627\u06CC \u0641\u0639\u0627\u0644 \u0645\u0648\u062C\u0648\u062F \u0645\u062D\u0627\u0633\u0628\u0647 \u0648 \u0628\u0627 IPsec \u0648 BGP \u0627\u0639\u0645\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.</p></div><div class="mesh-routed-actions"><button class="ghost" id="meshRoutedStatus">\u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC Mesh</button><button class="ghost" id="meshRoutedPlan">\u0633\u0627\u062E\u062A \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0645\u0633\u06CC\u0631</button><button id="meshRoutedApply" hidden>\u0627\u0639\u0645\u0627\u0644 Mesh \u0631\u0648\u06CC \u0633\u0631\u0648\u0631\u0647\u0627</button><button class="ghost" id="meshApplyJob" hidden>\u067E\u06CC\u06AF\u06CC\u0631\u06CC \u0639\u0645\u0644\u06CC\u0627\u062A Mesh</button><button class="danger" id="meshRoutedDelete" hidden>\u062D\u0630\u0641 \u06A9\u0627\u0645\u0644 Mesh</button></div></div><div id="meshRoutedPlanResult" class="mesh-routed-result">\u0628\u0631\u0627\u06CC \u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u0632\u0646\u062F\u0647\u060C \xAB\u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC Mesh\xBB \u0631\u0627 \u0628\u0632\u0646. \u0622\u062E\u0631\u06CC\u0646 \u0648\u0636\u0639\u06CC\u062A \u0645\u0648\u0641\u0642 \u0627\u06CC\u0646 \u0645\u0631\u0648\u0631\u06AF\u0631 \u067E\u0633 \u0627\u0632 \u0628\u0627\u0632\u0634\u062F\u0646 \u0646\u0642\u0634\u0647 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.</div>';
 var meshSection = document.querySelector('[data-page-view="mesh"] .mesh-redesign');
 if (meshSection) meshSection.insertBefore(routedMeshCard, meshSection.querySelector(".mesh-summary"));
 var meshLegendItem = document.createElement("span");
@@ -2841,7 +2861,7 @@ async function refreshRoutedMeshStatus(verifiedStatus, live = true) {
     const status = verifiedStatus || await readRoutedMeshStatus(api, (phase) => {
       const now = Date.now();
       if (!output || meshMaintenance.isDeleting() || phase === lastProgress || now - lastProgressAt < 1500) return;
-      lastProgress = phase;
+      lastProgress = phase || "";
       lastProgressAt = now;
       output.textContent = `\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u0632\u0646\u062F\u0647\u0654 Mesh: ${meshStatusPhaseLabel(phase)}\u2026`;
     });
@@ -2862,8 +2882,9 @@ async function refreshRoutedMeshStatus(verifiedStatus, live = true) {
   }
 }
 var meshMaintenance = createMeshMaintenance({ api, getRole: () => state.role, refreshStatus: (status) => refreshRoutedMeshStatus(status), t: (key, values) => window.avatunLanguage?.t(key, values) || key });
-$("#meshRoutedStatus").onclick = refreshRoutedMeshStatus;
-void refreshRoutedMeshStatus(state.routedMesh, false);
+$("#meshRoutedStatus").onclick = () => {
+  void refreshRoutedMeshStatus();
+};
 var { renderForwards } = createForwardFeature({ state, api, refreshAll: () => refreshAll(), renderProxyLines: () => renderProxyLines(), tunnelType });
 async function refreshAll() {
   meshMaintenance.syncRole();
@@ -2871,9 +2892,10 @@ async function refreshAll() {
   state.busy = true;
   $("#connection").textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC\u2026";
   try {
+    const mapOnly = state.page === "mesh";
     const proxyHost = $("#proxyForwardServer")?.value || "local";
-    const [t, s, ss, ff, pl, pf, mf, mv, ml] = await Promise.all([api("/api/v1/tunnels"), api("/api/v1/servers"), api("/api/v1/servers/status").catch(() => ({ items: [] })), state.role === "admin" ? api("/api/v1/forwards?server_id=" + encodeURIComponent($("#forwardServer")?.value || "local")).catch(() => ({ items: [], service: null })) : Promise.resolve({ items: [], service: null }), state.role === "admin" ? api("/api/v1/proxy-lines").catch(() => ({ items: [], service: null })) : Promise.resolve({ items: [], service: null }), state.role === "admin" ? api("/api/v1/proxy-forwards?server_id=" + encodeURIComponent(proxyHost)).catch(() => ({ items: [], service: null })) : Promise.resolve({ items: [], service: null }), state.role === "admin" ? api("/api/v1/proxy-forwards?server_id=all").catch(() => ({ items: [] })) : Promise.resolve({ items: [] }), api("/api/v1/mesh/shared-view").catch(() => ({ available: false })), api("/api/v1/mesh/layout").catch(() => null)]);
-    const local = await Promise.all(t.items.map(async (x) => {
+    const [t, s, ss, ff, pl, pf, mf, mv, ml] = await Promise.all([api(mapOnly ? "/api/v1/tunnels/snapshot" : "/api/v1/tunnels"), api("/api/v1/servers"), api("/api/v1/servers/status").catch(() => ({ items: [] })), !mapOnly && state.role === "admin" ? api("/api/v1/forwards?server_id=" + encodeURIComponent($("#forwardServer")?.value || "local")).catch(() => ({ items: [], service: null })) : Promise.resolve({ items: state.forwards, service: state.haproxy }), state.role === "admin" ? api(mapOnly ? "/api/v1/proxy-lines?view=map" : "/api/v1/proxy-lines").catch(() => ({ items: [], service: null })) : Promise.resolve({ items: [], service: null }), !mapOnly && state.role === "admin" ? api("/api/v1/proxy-forwards?server_id=" + encodeURIComponent(proxyHost)).catch(() => ({ items: [], service: null })) : Promise.resolve({ items: state.proxyForwards, service: state.proxyXrayStatus }), state.role === "admin" ? api("/api/v1/proxy-forwards?server_id=all").catch(() => ({ items: [] })) : Promise.resolve({ items: [] }), api("/api/v1/mesh/shared-view").catch(() => ({ available: false })), api("/api/v1/mesh/layout").catch(() => null)]);
+    const local = mapOnly ? [] : await Promise.all(t.items.map(async (x) => {
       try {
         return { ...await api("/api/v1/tunnels/" + encodeURIComponent(x.id)), server_id: "local" };
       } catch {
@@ -2881,7 +2903,7 @@ async function refreshAll() {
       }
     }));
     state.serverStatus = ss.items.map((x) => ({ ...x, resources: state.serverStatus.find((y) => y.id === x.id)?.resources }));
-    state.tunnels = [...local, ...ss.items.flatMap((x) => x.tunnels || [])];
+    state.tunnels = mapOnly ? t.items : [...local, ...ss.items.flatMap((x) => x.tunnels || [])];
     state.servers = s.items;
     state.forwards = ff.items || [];
     state.haproxy = ff.service || null;
@@ -2905,7 +2927,6 @@ async function refreshAll() {
       if (Object.keys(positions).length) meshPositions = { ...positions };
     }
     render();
-    if (!state.sharedMeshView && ml && !Object.keys(ml.positions || {}).length && ["admin", "operator"].includes(state.role)) void syncMeshLayout();
     void refreshLocalGeo();
     $("#connection").textContent = "\u25CF \u067E\u0627\u06CC\u0634 \u0641\u0639\u0627\u0644 \xB7 \u0647\u0631 \u06F1\u06F0 \u062B\u0627\u0646\u06CC\u0647";
     $("#globalError").textContent = "";
@@ -3673,7 +3694,7 @@ function renderGraph(element14, w, h) {
 }
 var { runTunnelSpeedtest } = createTunnelActions(api, state, (id, source, target) => openTunnelEdit(id, source, target), () => refreshAll());
 function panelVersion() {
-  return state.serverStatus.find((x) => x.id === "local")?.app_version || "beta.42";
+  return state.serverStatus.find((x) => x.id === "local")?.app_version || "beta.43";
 }
 createProxyFeatures(api, () => refreshAll());
 var { openResourceReportDialog } = createResourceReport({
@@ -4211,7 +4232,7 @@ api("/api/v1/auth/session").then(async (d) => {
     state.role = d.role;
     state.username = d.username;
     signed();
-    void refreshRoutedMeshStatus(state.routedMesh, false);
+    void refreshRoutedMeshStatus(state.routedMesh ?? void 0, false);
     if (["mfa_setup", "mfa_verify"].includes(state.role)) {
       page("security");
       loadMfaSecurity();

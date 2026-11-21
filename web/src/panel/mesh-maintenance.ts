@@ -16,7 +16,27 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
   const planButton = document.querySelector<HTMLButtonElement>('#meshRoutedPlan');
   const statusButton = document.querySelector<HTMLButtonElement>('#meshRoutedStatus');
   const output = document.querySelector<HTMLElement>('#meshRoutedPlanResult');
+  const jobButton = document.querySelector<HTMLButtonElement>('#meshApplyJob');
   let deleting = false;
+
+  jobButton?.addEventListener('click', async () => {
+    if (!output || getRole() !== 'admin') return;
+    try {
+      const job = await api('/api/v1/mesh/routed-apply-status');
+      if (!['queued', 'running'].includes(job.state)) {
+        output.textContent = job.error || (job.state === 'completed' ? 'آخرین عملیات Mesh تکمیل شد.' : 'عملیات فعالی وجود ندارد.');
+        return;
+      }
+      const detail = [job.owner, phaseLabel(job.phase), job.pid && 'PID ' + job.pid].filter(Boolean).join(' · ');
+      output.textContent = detail;
+      if (!job.cancel_requested && window.confirm(detail + '\nلغو این عملیات در اولین نقطهٔ امن درخواست شود؟')) {
+        await api('/api/v1/mesh/routed-apply-cancel', { method: 'POST', body: JSON.stringify({id: job.id}) });
+        output.textContent = 'درخواست لغو ثبت شد. مرحلهٔ جاری یا بازگردانی تغییرات ممکن است زمان ببرد.';
+      }
+    } catch (error) {
+      output.textContent = error instanceof Error ? error.message : String(error);
+    }
+  });
 
   function phaseLabel(phase: string): string {
     const [key, ...values] = phase.split(':');
@@ -32,6 +52,7 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
 
   function syncRole(): void {
     const canManage = getRole() === 'admin';
+    if (jobButton) jobButton.hidden = !canManage;
     if (applyButton) applyButton.hidden = !canManage;
     if (deleteButton) deleteButton.hidden = !canManage;
   }
@@ -49,13 +70,13 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
     output.className = 'mesh-routed-result';
     output.textContent = t('mesh.apply.started');
     try {
-      await api('/api/v1/mesh/routed-apply', { method: 'POST', body: '{}' });
+      const started = await api('/api/v1/mesh/routed-apply', { method: 'POST', body: '{}' });
       let failures = 0;
       while (true) {
         await new Promise((resolve) => window.setTimeout(resolve, 2500));
         try {
           const operation = await api('/api/v1/mesh/routed-apply-status', {
-            method: 'POST', body: '{}',
+            method: 'POST', body: JSON.stringify({id: started.id}),
           }) as { state: string; phase?: string; result?: { nodes?: number; links?: number; status?: RoutedMeshStatus; cleanup_warnings?: unknown[] }; error?: string };
           failures = 0;
           if (operation.state === 'completed') {
@@ -73,7 +94,7 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
             }
             break;
           }
-          if (operation.state === 'failed') throw new Error(operation.error || 'اعمال Mesh ناموفق بود.');
+          if (['failed', 'cancelled'].includes(operation.state)) throw new Error(operation.error || 'اعمال Mesh ناموفق بود.');
           if (operation.state === 'idle') {
             throw new Error(t('mesh.apply.lost'));
           }

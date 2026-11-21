@@ -22,13 +22,14 @@ from mesh_inventory import (LINK_POOL_CANDIDATES, MESH_POOL_CANDIDATES,
 from mesh_cleanup import delete_mesh_profiles, supports_orphan_route_cleanup
 from mesh_version import needs_update as mesh_manager_needs_update
 from mesh_status import empty_routed_mesh_status
+from mesh_apply_job import MeshApplyJob
 from mesh_operation import MeshApplyOperation
 from ssh_fallback import SSHFallbackRouter, payload_is_read_only, safe_to_retry_via_jump
 from mesh_diagnostics import verification_failures
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.42"
+APP_VERSION="beta.43"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -46,7 +47,6 @@ PROXY_LOCK=threading.RLock()
 NATIVE_PAIR_LOCK=threading.RLock()
 SPEEDTEST_LOCK=threading.Lock()
 ROUTED_MESH_APPLY_LOCK=threading.RLock()
-ROUTED_MESH_APPLY_OPERATION=MeshApplyOperation()
 ROUTED_MESH_STATUS_OPERATION=MeshApplyOperation(
     name='routed-mesh-status',phase_prefix='mesh.status')
 ROUTED_MESH_PLAN_OPERATION=MeshApplyOperation(
@@ -59,7 +59,6 @@ SERVER_REMOTE_LOCKS={}
 SERVER_REMOTE_LOCKS_LOCK=threading.Lock()
 SSH_FALLBACK_ROUTER=SSHFallbackRouter()
 ROUTED_MESH_LOCK_WAIT_SECONDS=60
-ROUTED_MESH_RECONCILE_INTERVAL=15
 MESH_EVENT_COORDINATOR=None
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
 
@@ -1067,8 +1066,15 @@ def server_remote(server,payload):
         read_only=payload_is_read_only(payload)
         direct_timeout=60 if read_only else 180
         attempts=[]
+        jump=None
+        if not read_only and not server.get('proxy_server_id') and not server.get('proxy_line_id'):
+            preferred=SSH_FALLBACK_ROUTER.preferred(str(server.get('id','')))
+            if preferred:
+                jump=next((row for row in server_rows() if row.get('id')==preferred
+                           and row.get('identity') and not row.get('proxy_server_id')
+                           and not row.get('proxy_line_id')),None)
         try:
-            proc=subprocess.run(ssh_argv(server)+[remote],input=json.dumps(payload),capture_output=True,
+            proc=subprocess.run(ssh_argv(server,jump_server=jump)+[remote],input=json.dumps(payload),capture_output=True,
                                 text=True,timeout=direct_timeout)
             if proc.returncode:
                 detail=(proc.stderr or proc.stdout)[-1600:]
@@ -1083,10 +1089,12 @@ def server_remote(server,payload):
             attempts.append(('direct',detail))
             direct_failed=safe_to_retry_via_jump(detail,payload,timed_out=True)
             proc=None
-        if attempts and direct_failed:
+        if attempts and jump:
+            SSH_FALLBACK_ROUTER.failed(str(server.get('id','')),jump['id'])
+        if read_only and attempts and direct_failed:
             with MONITOR_LOCK:
                 reachable_ids={row.get('id') for row in MONITOR_SERVERS if row.get('reachable') is True}
-            candidates=SSHFALLBACK_ROUTER.candidates(
+            candidates=SSH_FALLBACK_ROUTER.candidates(
                 str(server.get('id','')),server_rows(),reachable_ids)
             target_host=str(server.get('host','')).strip('[]')
             candidates=[candidate for candidate in candidates
@@ -1297,7 +1305,8 @@ def _routed_mesh_ipsec_status(progress=None):
         states_by_node=dict(pool.map(inspect_node,node_ids))
     if not any(states_by_node.values()):
         result=empty_routed_mesh_status(plan)
-        with SHARED_MESH_STATUS_LOCK:SHARED_MESH_STATUS=dict(result)
+        with SHARED_MESH_STATUS_LOCK:
+            SHARED_MESH_STATUS.clear();SHARED_MESH_STATUS.update(result)
         return result
     existing={sid:{pid:entry['config'] for pid,entry in states.items() if entry.get('config')}
               for sid,states in states_by_node.items()}
@@ -1372,7 +1381,8 @@ def _routed_mesh_ipsec_status(progress=None):
             'route_count':routes,'address_pools':plan.get('address_pools',{}),'stale_profiles':stale,
             'warnings':plan.get('warnings',[]),'notices':plan.get('notices',[]),
             'retryable_links':retryable_links}
-    with SHARED_MESH_STATUS_LOCK:SHARED_MESH_STATUS=dict(result)
+    with SHARED_MESH_STATUS_LOCK:
+        SHARED_MESH_STATUS.clear();SHARED_MESH_STATUS.update(result)
     return result
 
 def _routed_mesh_wireguard_status_legacy():
@@ -1442,7 +1452,8 @@ def _routed_mesh_wireguard_status_legacy():
         'node_count':len(nodes),'link_count':len(links),'active_link_count':sum(link['active'] for link in links),
         'route_count':route_count,'address_pools':plan.get('address_pools',{}),
         'stale_profiles':stale_profiles,'warnings':plan.get('warnings',[]),'notices':plan.get('notices',[])}
-    with SHARED_MESH_STATUS_LOCK:SHARED_MESH_STATUS=dict(result)
+    with SHARED_MESH_STATUS_LOCK:
+        SHARED_MESH_STATUS.clear();SHARED_MESH_STATUS.update(result)
     return result
 
 def routed_mesh_status(progress=None):
@@ -1599,24 +1610,23 @@ def mesh_view_sync_loop():
         for stale in set(sent)-registered:sent.pop(stale,None)
         time.sleep(15)
 
-def routed_mesh_apply(auto_reconcile=False):
-    """Install the IPsec/BGP Mesh transport and routing layers."""
-    if not ROUTED_MESH_APPLY_LOCK.acquire(blocking=not auto_reconcile):
-        raise RuntimeError('A routed Mesh apply is already in progress.')
-    try:
-        return _routed_mesh_ipsec_apply_locked(auto_reconcile=auto_reconcile)
-    finally:
-        ROUTED_MESH_APPLY_LOCK.release()
+def mesh_apply_inventory():
+    with MONITOR_LOCK:
+        return list(MONITOR_SERVERS),dict(MONITOR_TUNNELS)
 
-def routed_mesh_apply_async_worker(report_progress):
-    """Queue an explicit apply behind any in-flight Mesh read or reconcile."""
-    report_progress('mesh.apply.phase.waiting_for_lock')
-    if not ROUTED_MESH_APPLY_LOCK.acquire(timeout=240):
-        raise RuntimeError('Mesh remained busy for four minutes; refresh the Mesh state and retry.')
-    try:
-        return _routed_mesh_ipsec_apply_locked(progress=report_progress)
-    finally:
-        ROUTED_MESH_APPLY_LOCK.release()
+def mesh_apply_process(inventory,automatic,progress):
+    global MONITOR_SERVERS,MONITOR_TUNNELS
+    MONITOR_SERVERS,MONITOR_TUNNELS=inventory
+    return _routed_mesh_ipsec_apply_locked(auto_reconcile=automatic,progress=progress)
+
+def cache_apply_result(result):
+    if isinstance(result.get('status'),dict):
+        with SHARED_MESH_STATUS_LOCK:
+            SHARED_MESH_STATUS.clear()
+            SHARED_MESH_STATUS.update(result['status'])
+
+ROUTED_MESH_APPLY_OPERATION=MeshApplyJob(
+    ROUTED_MESH_APPLY_LOCK,mesh_apply_inventory,mesh_apply_process,cache_apply_result)
 
 def routed_mesh_delete(progress=None):
     """Remove every managed Mesh profile from the panel and registered nodes."""
@@ -1674,7 +1684,7 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
 
     servers={item['id']:item for item in server_rows()}
     report('mesh.apply.phase.check_topology')
-    plan=routed_mesh_live_plan()
+    plan=routed_mesh_live_plan(progress=report)
     if not plan.get('ready'):
         raise ValueError('IPsec/BGP Mesh needs a connected graph over the existing tunnel IPs before applying.')
     node_ids={node['id'] for node in plan['nodes']}
@@ -1689,7 +1699,7 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
                 install_remote(server);upgraded.append(sid)
         if upgraded:
             report('mesh.apply.phase.recheck_topology')
-            plan=routed_mesh_live_plan()
+            plan=routed_mesh_live_plan(progress=report)
             if not plan.get('ready') or {node['id'] for node in plan['nodes']}!=all_servers:
                 raise ValueError('The tunnel topology changed while Mesh runtime packages were being installed; retry.')
 
@@ -1857,7 +1867,7 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
                 except Exception as error:
                     cleanup_warnings.append({'server':sid,'profile':pid,'error':str(error)[-300:]})
         report('mesh.apply.phase.final_check')
-        status=routed_mesh_status()
+        status=routed_mesh_status(progress=report)
         if not status.get('applied') and not cleanup_warnings:
             failures=verification_failures(status)
             if not failures:failures=['live Mesh health requirements were not satisfied']
@@ -1902,7 +1912,10 @@ def reconcile_mesh_after_topology_change(reasons):
     # reconcile the central multi-server Mesh.
     if not server_rows():
         return
-    result=routed_mesh_apply(auto_reconcile=True)
+    operation=ROUTED_MESH_APPLY_OPERATION.start('reconcile: '+', '.join(reasons)[:320],automatic=True)
+    if operation['state']=='cancelled':return
+    if operation['state']!='completed':raise RuntimeError(operation['error'])
+    result=operation['result']
     print('routed Mesh topology reconciled after '+', '.join(reasons)+': '
           f"{result.get('links',0)} links across {result.get('nodes',0)} nodes",
           file=sys.stderr,flush=True)
@@ -2030,54 +2043,21 @@ def _routed_mesh_apply_locked(auto_reconcile=False):
         raise
 
 def mesh_reconcile_loop():
-    """Repair a previously deployed Mesh after stable tunnel inventory changes."""
-    candidate=None
-    stable_scans=0
-    last_reconcile_attempt=0.0
+    """Audit drift periodically. Inventory events schedule immediate repairs."""
     while True:
-        time.sleep(ROUTED_MESH_RECONCILE_INTERVAL)
+        time.sleep(300)
         try:
+            if not server_rows():continue
             with MONITOR_LOCK:
-                monitored=list(MONITOR_SERVERS)
-            # This controller loop is central-only. Slave tunnel managers
-            # monitor only their own local record and cannot build a two-node
-            # Mesh inventory; starting reconciliation there only emits a
-            # useless inventory error every scan interval.
-            if not monitored or not server_rows():
-                candidate=None;stable_scans=0
-                continue
-            plan=routed_mesh_live_plan()
-            # Wait when an outage makes the desired graph incomplete, while
-            # still reconciling a reachable graph with a failed redundant edge.
-            if not plan.get('ready') or not plan.get('links'):
-                candidate=None;stable_scans=0
-                continue
-            signature=json.dumps({
-                'nodes':[{key:node.get(key) for key in ('id','mesh_ip','routes')} for node in plan['nodes']],
-                'links':[{key:link.get(key) for key in ('id','a','b','interfaces','locals','underlay','up')} for link in plan['links']],
-            },sort_keys=True,separators=(',',':'))
-            if signature!=candidate:
-                candidate=signature;stable_scans=1
-                continue
-            stable_scans+=1
-            if stable_scans<2 or time.monotonic()-last_reconcile_attempt<30:
-                continue
+                if not MONITOR_SERVERS:continue
+            if ROUTED_MESH_APPLY_OPERATION.status()['state'] in ('running','queued'):continue
+            # A status read includes the current plan and installed profiles.
             status=routed_mesh_status()
-            # Auto-reconcile only an already-created Mesh. Initial creation
-            # remains an explicit administrator action from the panel.
-            if not any(node.get('active') for node in status.get('nodes',[])):
+            if not status.get('ready') or not any(node.get('active') for node in status.get('nodes',[])):
                 continue
-            if status.get('applied') and not status.get('retryable_links'):
-                continue
-            print('routed Mesh drift detected; reconciling stable tunnel inventory',file=sys.stderr,flush=True)
-            last_reconcile_attempt=time.monotonic()
-            # Funnel periodic drift detection through the same serialized
-            # worker as create/delete/health events; competing auto-applies
-            # used to hold the Mesh lock and starve one another.
-            queue_mesh_reconcile('stable-topology-drift')
-            candidate=None;stable_scans=0
+            if not status.get('applied') or status.get('retryable_links'):
+                queue_mesh_reconcile('stable-topology-drift')
         except Exception as error:
-            last_reconcile_attempt=time.monotonic()
             print(f'routed Mesh reconciliation: {error}',file=sys.stderr,flush=True)
 
 SLAVE_SYNC_PACKAGES=("ca-certificates","curl","python3","iproute2","haproxy","wireguard-tools","openvpn","iperf3","strongswan-swanctl","charon-systemd","libstrongswan-extra-plugins","libcharon-extra-plugins","bird2","openssl","certbot","kmod","qrencode","openssh-client","python3-cryptography")
@@ -3624,6 +3604,7 @@ def server(host,port):
                 return self.send(200,{"items":attach_forward_traffic(forward_rows()),"service":forward_service_status(server_id)})
             if route=="/api/v1/proxy-lines":
                 if role!="admin":return self.send(403,{"error":"admin role required"})
+                if request.query=='view=map':return self.send(200,{'items':proxy_line_summaries()})
                 try:return self.send(200,{'items':proxy_line_summaries(),'service':privileged({'op':'xray-config','id':'xray','action':'status'})})
                 except Exception as e:return self.send(502,{'error':str(e)})
             if route=="/api/v1/proxy-forwards":
@@ -3658,6 +3639,9 @@ def server(host,port):
             if route=="/api/v1/servers/status":
                 with MONITOR_LOCK:statuses=[dict(item,tunnels=attach_speedtests(item.get("tunnels",[]))) for item in MONITOR_SERVERS]
                 return self.send(200,{"items":statuses})
+            if route=="/api/v1/mesh/routed-apply-status":
+                if role!="admin":return self.send(403,{"error":"admin role required"})
+                return self.send(200,ROUTED_MESH_APPLY_OPERATION.status())
             if route=="/api/v1/mesh/layout":
                 if server_rows():return self.send(200,load_mesh_layout())
                 shared_path=BASE/"shared-mesh-view.json"
@@ -3994,7 +3978,9 @@ def server(host,port):
                 if not srv:return self.send(404,{"error":"server not found"})
                 try:
                     data=self.body();data["transport"]="backhaul" if remote_create[2]=="backhaul" else data.get("transport")
-                    result=server_remote(srv,{"op":"create","data":data});return self.send(201,result)
+                    result=server_remote(srv,{"op":"create","data":data})
+                    queue_mesh_reconcile('tunnel-created:'+srv['id']+':'+str(result.get('id',data.get('id',''))))
+                    return self.send(201,result)
                 except Exception as e:return self.send(400,{"error":str(e)})
             remote_op=re.fullmatch(r"/api/v1/servers/([a-z0-9][a-z0-9_-]{0,47})/tunnels/([a-z0-9_-]{1,48})/(start|stop|restart|health|delete)",self.path)
             if remote_op:
@@ -4006,6 +3992,7 @@ def server(host,port):
                         data=self.body();return self.send(200,rebuild_tunnel_pair(remote_op[2],data.get('servers')))
                     cleanup=remove_tunnel_from_forward_backends(remote_op[1],remote_op[2]) if remote_op[3]=='delete' else None
                     result=server_remote(srv,{"op":"operate","id":remote_op[2],"action":remote_op[3]})
+                    if remote_op[3]=="delete" and result.get("ok"):queue_mesh_reconcile("tunnel-deleted:"+srv["id"]+":"+remote_op[2])
                     if cleanup:result["ha_cleanup"]=cleanup
                     return self.send(200,result)
                 except Exception as e:return self.send(400,{"error":str(e)})
@@ -4163,9 +4150,11 @@ def server(host,port):
                 if self.path=="/api/v1/mesh/routed-status-operation":
                     return self.send(200,ROUTED_MESH_STATUS_OPERATION.status())
                 if self.path=="/api/v1/mesh/routed-apply":
-                    return self.send(202,ROUTED_MESH_APPLY_OPERATION.start(routed_mesh_apply_async_worker))
+                    return self.send(202,ROUTED_MESH_APPLY_OPERATION.start(self.session()["name"]))
+                if self.path=="/api/v1/mesh/routed-apply-cancel":
+                    return self.send(200,ROUTED_MESH_APPLY_OPERATION.cancel(self.body().get("id")))
                 if self.path=="/api/v1/mesh/routed-apply-status":
-                    return self.send(200,ROUTED_MESH_APPLY_OPERATION.status())
+                    return self.send(200,ROUTED_MESH_APPLY_OPERATION.status(self.body().get("id")))
                 if self.path=="/api/v1/mesh/routed-delete":
                     return self.send(202,ROUTED_MESH_DELETE_OPERATION.start(routed_mesh_delete_async_worker))
                 if self.path=="/api/v1/mesh/routed-delete-status":

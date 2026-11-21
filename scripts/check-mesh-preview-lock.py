@@ -15,7 +15,7 @@ calls = []
 original = tunnelctl._routed_mesh_live_plan_locked
 
 
-def blocking_plan(data=None):
+def blocking_plan(data=None, progress=None):
     calls.append(threading.get_ident())
     if len(calls) == 1:
         entered.set()
