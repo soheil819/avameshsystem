@@ -145,6 +145,7 @@ def render_mesh_ipsec_profile(
     remote_inner: str,
     if_id: int,
     psk: str,
+    force_udp_encapsulation: bool = True,
     existing_psks: Iterable[str] = (),
 ) -> MeshIpsecProfile:
     """Validate one endpoint of an IKEv2/XFRM Mesh link and render config.
@@ -177,6 +178,8 @@ def render_mesh_ipsec_profile(
 
     if type(if_id) is not int or not 1 <= if_id <= _MAX_IF_ID:
         raise MeshIpsecConfigError("if_id must be a nonzero unsigned 32-bit integer")
+    if type(force_udp_encapsulation) is not bool:
+        raise MeshIpsecConfigError("force_udp_encapsulation must be a boolean")
 
     psk = _normalize_psk(psk)
     used = _psk_collection(existing_psks, "existing_psks")
@@ -188,6 +191,7 @@ def render_mesh_ipsec_profile(
     )
     local_id = f"mesh-{local_node}.internal"
     remote_id = f"mesh-{remote_node}.internal"
+    encap = "        encap = yes\n" if force_udp_encapsulation else ""
 
     # 0/0 selectors are safe here because the CHILD_SA is bound to a nonzero
     # XFRM if_id. Only traffic routed through the matching XFRM interface uses
@@ -197,7 +201,7 @@ def render_mesh_ipsec_profile(
         version = 2
         local_addrs = {local_outer}
         remote_addrs = {remote_outer}
-        encap = yes
+{encap.rstrip()}
         proposals = aes256-sha256-modp2048
         mobike = no
         dpd_delay = 30s

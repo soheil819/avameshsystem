@@ -105,14 +105,16 @@ def validate(group, cfg):
         return
     kind=cfg.get('kind')
     if kind=='ipsec-xfrm':
-        allowed={'kind','local_node','remote_node','connection_name','child_name','interface','if_id','local_underlay','remote_underlay','inner_local','inner_peer','psk','swanctl_conf','active','initiator'}
-        if set(cfg)-allowed or allowed-{'initiator'}-set(cfg):raise ValueError('Invalid route-based Mesh IPsec profile properties')
+        allowed={'kind','local_node','remote_node','connection_name','child_name','interface','if_id','local_underlay','remote_underlay','inner_local','inner_peer','psk','swanctl_conf','active','initiator','force_udp_encapsulation'}
+        if set(cfg)-allowed or allowed-{'initiator','force_udp_encapsulation'}-set(cfg):raise ValueError('Invalid route-based Mesh IPsec profile properties')
         if type(cfg['active']) is not bool:raise ValueError('Mesh IPsec active flag must be boolean')
         if 'initiator' in cfg and type(cfg['initiator']) is not bool:raise ValueError('Mesh IPsec initiator flag must be boolean')
+        if 'force_udp_encapsulation' in cfg and type(cfg['force_udp_encapsulation']) is not bool:raise ValueError('Mesh IPsec UDP encapsulation flag must be boolean')
         rendered=render_mesh_ipsec_profile(local_node=cfg['local_node'],remote_node=cfg['remote_node'],
             local_underlay=cfg['local_underlay'],remote_underlay=cfg['remote_underlay'],
             local_inner=cfg['inner_local'],remote_inner=cfg['inner_peer'],
-            if_id=cfg['if_id'],psk=cfg['psk'])
+            if_id=cfg['if_id'],psk=cfg['psk'],
+            force_udp_encapsulation=cfg.get('force_udp_encapsulation',True))
         if (rendered.interface_name!=cfg['interface'] or rendered.connection_name!=cfg['connection_name']
                 or rendered.child_name!=cfg['child_name'] or rendered.swanctl_conf!=cfg['swanctl_conf']):
             raise ValueError('Mesh IPsec profile does not match its validated XFRM configuration')

@@ -37,8 +37,8 @@ def check():
         {'id':'local-finland','a':'local','b':'finland','if_id':1001,'up':True,
          'interfaces':{'local':'ipsec3e9','finland':'ipsec3e9'},
          'locals':{'local':'172.29.0.0','finland':'172.29.0.1'},
-         'underlay':{'local':{'source':'10.20.0.1','endpoint':'10.20.0.2'},
-                     'finland':{'source':'10.20.0.2','endpoint':'10.20.0.1'}}},
+         'underlay':{'local':{'source':'10.20.0.1','endpoint':'10.20.0.2','ike_source':'10.20.0.1','ike_endpoint':'10.20.0.2','transport':'ipsec-ikev2'},
+                     'finland':{'source':'10.20.0.2','endpoint':'10.20.0.1','ike_source':'10.20.0.2','ike_endpoint':'10.20.0.1','transport':'ipsec-ikev2'}}},
         {'id':'finland-german','a':'finland','b':'german','if_id':1002,'up':True,
          'interfaces':{'finland':'ipsec3ea','german':'ipsec3ea'},
          'locals':{'finland':'172.29.0.2','german':'172.29.0.3'},
@@ -61,6 +61,12 @@ def check():
                 assert 'if_id_in = '+str(config['if_id']) in config['swanctl_conf']
                 assert 'start_action = none' in config['swanctl_conf']
                 assert len(config['psk'])==66
+                if config['local_underlay'] in ('10.20.0.1','10.20.0.2'):
+                    assert config['force_udp_encapsulation'] is False
+                    assert 'encap = yes' not in config['swanctl_conf']
+                else:
+                    assert 'force_udp_encapsulation' not in config
+                    assert 'encap = yes' in config['swanctl_conf']
                 validate('network',config)
     assert len({desired['local'][pid]['psk'] for pid in desired['local'] if pid.startswith('rmesh-ipsec-')})==1
     reused=desired_mesh_profiles(plan,desired)

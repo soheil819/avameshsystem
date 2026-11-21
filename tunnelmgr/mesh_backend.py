@@ -99,9 +99,10 @@ def desired_mesh_profiles(plan: Mapping[str, object], existing: Mapping[str, Map
                 remote_inner=str(link["locals"][remote_id]) + "/31",
                 if_id=if_id,
                 psk=psk,
+                force_udp_encapsulation=local_underlay.get("transport") != "ipsec-ikev2",
                 existing_psks=(),
             )
-            desired[local_id][profile_id] = {
+            profile = {
                 "kind": "ipsec-xfrm",
                 "local_node": rendered.local_node,
                 "remote_node": rendered.remote_node,
@@ -117,6 +118,9 @@ def desired_mesh_profiles(plan: Mapping[str, object], existing: Mapping[str, Map
                 "swanctl_conf": rendered.swanctl_conf,
                 "active": active,
             }
+            if local_underlay.get("transport") == "ipsec-ikev2":
+                profile["force_udp_encapsulation"] = False
+            desired[local_id][profile_id] = profile
             # When the Mesh IKE_SA itself uses the public endpoints of an
             # IKEv2 underlay, avoid both peers initiating the same SA at once.
             # The sorted first node is the sole initiator; the other endpoint
