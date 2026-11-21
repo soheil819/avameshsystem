@@ -28,7 +28,7 @@ from mesh_diagnostics import verification_failures
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.38"
+APP_VERSION="beta.39"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -1400,7 +1400,8 @@ def _routed_mesh_wireguard_status_legacy():
         route_rows=[{'prefix':route['prefix'],'nexthops':[{'via':hop['via'],'interface':hop['interface']} for hop in route['nexthops']]}
                     for route in node['routes']]
         expected_route={'kind':'routes','mesh_ip':node['mesh_ip'],
-            'mesh_pool':plan['address_pools']['mesh_pool'],'routes':route_rows,'requires':requirements}
+            'mesh_pool':plan['address_pools']['mesh_pool'],'fallback_metric':256,
+            'routes':route_rows,'requires':requirements}
         entry=profile_states.get(server_id,{}).get('rmesh-routes',{})
         configured=entry.get('config')==expected_route
         active=entry.get('active',False) and configured
@@ -1881,6 +1882,17 @@ def queue_mesh_reconcile(reason,urgent=False):
         try:coordinator.notify(reason,urgent=urgent)
         except Exception as error:print(f'Mesh event queue: {error}',file=sys.stderr,flush=True)
 
+def reconcile_mesh_after_topology_change(reasons):
+    """Update an existing Mesh after a base tunnel is added or removed."""
+    status=routed_mesh_status()
+    if not status.get('installed'):
+        print('routed Mesh topology changed; no existing Mesh profiles to reconcile',file=sys.stderr,flush=True)
+        return
+    result=routed_mesh_apply(auto_reconcile=True)
+    print('routed Mesh topology reconciled after '+', '.join(reasons)+': '
+          f"{result.get('links',0)} links across {result.get('nodes',0)} nodes",
+          file=sys.stderr,flush=True)
+
 def _routed_mesh_apply_locked(auto_reconcile=False):
     servers={item['id']:item for item in server_rows()}
     initial_plan=routed_mesh_live_plan()
@@ -1946,7 +1958,8 @@ def _routed_mesh_apply_locked(auto_reconcile=False):
         for route in node['routes']:
             route_rows.append({'prefix':route['prefix'],'nexthops':[{'via':hop['via'],'interface':hop['interface']} for hop in route['nexthops']]})
         configs[sid][route_profile]={'kind':'routes','mesh_ip':node['mesh_ip'],
-            'mesh_pool':plan['address_pools']['mesh_pool'],'routes':route_rows,'requires':requirements}
+            'mesh_pool':plan['address_pools']['mesh_pool'],'fallback_metric':256,
+            'routes':route_rows,'requires':requirements}
 
     changes=[]
     def apply_config(sid,profile_id,config,start):
@@ -4162,16 +4175,27 @@ def server(host,port):
                 if self.path=="/api/v1/tunnels/mtu-probe":
                     data=self.body()
                     return self.send(200,recommended_tunnel_mtu(data.get("server_a"),data.get("server_b"),data.get("host_a"),data.get("host_b"),data.get("transport")))
-                if self.path=="/api/v1/tunnels/backhaul-pair":return self.send(201,create_backhaul_pair(self.body()))
-                if self.path=="/api/v1/tunnels/backhaul":return self.send(201,create_instance(self.body()))
+                if self.path=="/api/v1/tunnels/backhaul-pair":
+                    result=create_backhaul_pair(self.body());queue_mesh_reconcile('tunnel-created:'+str(result.get('id','backhaul')))
+                    return self.send(201,result)
+                if self.path=="/api/v1/tunnels/backhaul":
+                    result=create_instance(self.body());queue_mesh_reconcile('tunnel-created:'+str(result.get('id','backhaul')))
+                    return self.send(201,result)
                 if self.path=="/api/v1/tunnels/rebuild":
                     data=self.body()
                     return self.send(200,rebuild_tunnel_pair(data.get('id'),data.get('servers'),data.get('configs'),data.get('operation','restart')))
                 if self.path=="/api/v1/tunnels/native-pair":
-                    data=self.body();return self.send(200 if data.get("action")=="update" else 201,create_native_pair(data))
-                if self.path=="/api/v1/tunnels/native":return self.send(201,create_native(self.body()))
-                if self.path=="/api/v1/tunnels/wireguard-pair":return self.send(201,create_wireguard_pair(self.body()))
-                if self.path=="/api/v1/tunnels/openvpn-pair":return self.send(201,create_openvpn_pair(self.body()))
+                    data=self.body();result=create_native_pair(data);queue_mesh_reconcile('tunnel-changed:'+str(result.get('id','native')))
+                    return self.send(200 if data.get("action")=="update" else 201,result)
+                if self.path=="/api/v1/tunnels/native":
+                    result=create_native(self.body());queue_mesh_reconcile('tunnel-created:'+str(result.get('id','native')))
+                    return self.send(201,result)
+                if self.path=="/api/v1/tunnels/wireguard-pair":
+                    result=create_wireguard_pair(self.body());queue_mesh_reconcile('tunnel-created:'+str(result.get('id','wireguard')))
+                    return self.send(201,result)
+                if self.path=="/api/v1/tunnels/openvpn-pair":
+                    result=create_openvpn_pair(self.body());queue_mesh_reconcile('tunnel-created:'+str(result.get('id','openvpn')))
+                    return self.send(201,result)
                 if self.path=="/api/v1/tunnels/openconnect-pair":return self.send(410,{"error":"OpenConnect has been removed from tunnel creation"})
                 bits=self.path.strip("/").split("/")
                 if len(bits)==5 and bits[:3]==["api","v1","tunnels"] and bits[4] in ("start","stop","restart","health","delete"):
@@ -4192,6 +4216,7 @@ def server(host,port):
                     if not response.get("ok",op=="status"):return self.send(400,response)
                     if op=="delete":
                         with db() as c:c.execute("DELETE FROM tunnel_speedtests WHERE id=?",(ident,))
+                        queue_mesh_reconcile('tunnel-deleted:'+ident)
                     if cleanup:response["ha_cleanup"]=cleanup
                     return self.send(200,{"ok":True,"id":ident,"operation":op,**response})
                 return self.send(404,{"error":"not found"})
@@ -4203,7 +4228,7 @@ def server(host,port):
     print(f"API on http://{host}:{port} and https://{host}:{port}; password authentication enabled",flush=True)
     db().close()
     MESH_EVENT_COORDINATOR=MeshEventCoordinator(
-        lambda reasons:routed_mesh_apply(auto_reconcile=True),
+        reconcile_mesh_after_topology_change,
         debounce_seconds=0.25,max_batch_seconds=1.0,
         on_error=lambda message:print(message,file=sys.stderr,flush=True))
     MESH_EVENT_COORDINATOR.start()

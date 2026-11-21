@@ -528,7 +528,13 @@ def apply(profile, up, profile_name=None):
             if up:run('address','replace',str(mesh_address)+'/32','dev','lo')
             for prefix,hops in routes:
                 if up:
-                    run('route','replace',prefix,'proto','186','src',str(mesh_address),*hops)
+                    # Keep the static route only as a high-metric fallback.
+                    # BIRD must be able to replace it with a healthy BGP path.
+                    previous=subprocess.run(['/usr/sbin/ip','route','del',prefix,'proto','186'],capture_output=True,text=True)
+                    if previous.returncode and not any(token in previous.stderr.lower() for token in ('no such process','not found')):
+                        raise RuntimeError(previous.stderr.strip() or 'could not replace managed mesh fallback route')
+                    run('route','replace',prefix,'proto','186','metric',str(profile.get('fallback_metric',256)),
+                        'src',str(mesh_address),*hops)
                 else:
                     result=subprocess.run(['/usr/sbin/ip','route','del',prefix,'proto','186'],capture_output=True,text=True)
                     if result.returncode and not any(token in result.stderr.lower() for token in ('no such process','not found')):

@@ -182,6 +182,12 @@ def render_bird_config(
         "  reject;",
         "}",
         "",
+        "filter ava_mesh_kernel_import {",
+        "  if krt_source = 186 then reject;",
+        f"  if net ~ [ {patterns} ] then accept;",
+        "  reject;",
+        "}",
+        "",
     ]
     interfaces = sorted({str(peer["interface"]) for peer in peer_rows})
     if peer_rows:
@@ -208,7 +214,7 @@ def render_bird_config(
         "  merge paths on limit 16;",
         "  scan time 1;",
         "  ipv4 {",
-        "    import filter ava_mesh_import;",
+        "    import filter ava_mesh_kernel_import;",
         "    export filter ava_mesh_export;",
         "  };",
         "}",

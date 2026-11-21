@@ -63,9 +63,6 @@ export function createPageNavigator(state: NavigationState, actions: NavigationA
     if (subtitle) subtitle.textContent = subtitles[name];
     location.hash = name;
 
-    if ((name === 'mesh' || name === 'forwards') && !state.routedMesh && !state.routedMeshBusy) {
-      actions.refreshRoutedMeshStatus();
-    }
     if (name === 'overview') actions.renderOverviewGlobe();
     if (name !== 'settings') return;
 

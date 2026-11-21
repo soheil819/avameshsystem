@@ -129,7 +129,7 @@ def validate(group, cfg):
         if rendered!=cfg['bird_conf']:raise ValueError('Mesh BGP configuration does not match the validated peer plan')
         return
     if kind=='routes':
-        if set(cfg)-{'kind','mesh_ip','mesh_pool','routes','requires'}:raise ValueError('Unexpected routed mesh property')
+        if set(cfg)-{'kind','mesh_ip','mesh_pool','routes','requires','fallback_metric'}:raise ValueError('Unexpected routed mesh property')
         try:
             mesh_ip=ipaddress.IPv4Address(cfg.get('mesh_ip'))
             mesh_pool=ipaddress.IPv4Network(cfg.get('mesh_pool'),strict=True)
@@ -138,6 +138,9 @@ def validate(group, cfg):
         private(ipaddress.IPv4Network(f'{mesh_ip}/32'))
         private(mesh_pool)
         if mesh_ip not in mesh_pool:raise ValueError('mesh IP must be inside mesh_pool')
+        metric=cfg.get('fallback_metric',256)
+        if not isinstance(metric,int) or isinstance(metric,bool) or not 1<=metric<=4096:
+            raise ValueError('fallback_metric must be an integer from 1 to 4096')
         rows=cfg.get('routes')
         if not isinstance(rows,list) or len(rows)>4096:raise ValueError('routes must be a list of at most 4096 entries')
         seen=set()

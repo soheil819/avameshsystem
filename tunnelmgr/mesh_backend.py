@@ -168,6 +168,7 @@ def desired_mesh_profiles(plan: Mapping[str, object], existing: Mapping[str, Map
             "kind": "routes",
             "mesh_ip": mesh_ip,
             "mesh_pool": pool,
+            "fallback_metric": 256,
             "routes": route_rows,
             "requires": required,
         }
