@@ -208,6 +208,9 @@ def preserve_backhaul_secret(ident):
 def haproxy_apply(req):
     action=req.get('action','status')
     if action=='status':return _haproxy_apply(req)
+    HAPROXY_CONFIG_LOCK.parent.mkdir(mode=0o750,parents=True,exist_ok=True)
+    os.chmod(HAPROXY_CONFIG_LOCK.parent,0o750)
+    os.chown(HAPROXY_CONFIG_LOCK.parent,0,pwd.getpwnam('tunnelmgr').pw_gid)
     fd=os.open(HAPROXY_CONFIG_LOCK,os.O_CREAT|os.O_RDWR,0o600)
     try:
         fcntl.flock(fd,fcntl.LOCK_EX)
