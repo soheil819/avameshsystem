@@ -2463,6 +2463,11 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
       if (planButton) planButton.disabled = false;
     }
   });
+  output?.addEventListener("click", (event) => {
+    const target = event.target?.closest("[data-mesh-reapply]");
+    if (!target || getRole() !== "admin" || !applyButton || applyButton.disabled) return;
+    applyButton.click();
+  });
   syncRole();
   return { syncRole, isDeleting: () => deleting };
 }
@@ -2780,6 +2785,15 @@ function meshStatusPhaseLabel(phase) {
   const [key, ...parts] = String(phase || "mesh.status.phase.check_topology").split(":");
   return window.avatunLanguage?.t(key, { server: parts[0] || "", profile: parts.slice(1).join(":") }) || key;
 }
+function meshStatusRepairHtml(status) {
+  const ids = new Set(status.retryable_links || []), driftCount = status.nodes.filter((node) => node.configured === false).length, staleCount = status.stale_profiles?.length || 0;
+  if (!ids.size && !driftCount && !staleCount) return "";
+  const name = (id) => id === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : state.servers.find((server) => server.id === id)?.name || id;
+  const affected = (status.links || []).filter((link) => ids.has(link.id)).map((link) => `${name(link.a)} \u2194 ${name(link.b)}`).join("\u060C ");
+  const details = [driftCount ? `\u067E\u06CC\u06A9\u0631\u0628\u0646\u062F\u06CC Mesh \u0631\u0648\u06CC ${driftCount} \u0633\u0631\u0648\u0631 \u0628\u0627 \u0637\u0631\u062D \u0641\u0639\u0644\u06CC \u0647\u0645\u06AF\u0627\u0645 \u0646\u06CC\u0633\u062A` : "", affected ? `\u0646\u0634\u0633\u062A IPsec \u0644\u06CC\u0646\u06A9 ${escapeHtml(affected)} \u06A9\u0627\u0645\u0644 \u0646\u06CC\u0633\u062A` : ids.size ? `\u0646\u0634\u0633\u062A IPsec ${ids.size} \u0644\u06CC\u0646\u06A9 \u06A9\u0627\u0645\u0644 \u0646\u06CC\u0633\u062A` : "", staleCount ? `${staleCount} \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 \u0642\u062F\u06CC\u0645\u06CC \u0628\u0631\u0627\u06CC \u067E\u0627\u06A9\u0633\u0627\u0632\u06CC \u0628\u0627\u0642\u06CC \u0645\u0627\u0646\u062F\u0647` : ""].filter(Boolean).join(" \xB7 ");
+  const action = state.role === "admin" ? '<button type="button" class="ghost" data-mesh-reapply>\u0627\u0639\u0645\u0627\u0644 \u062F\u0648\u0628\u0627\u0631\u0647\u0654 Mesh \u0631\u0648\u06CC \u0647\u0645\u0647\u0654 \u0633\u0631\u0648\u0631\u0647\u0627</button>' : "<span>\u0628\u0631\u0627\u06CC \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u06CC\u0627 \u062A\u0631\u0645\u06CC\u0645\u060C \u0627\u0632 \u0645\u062F\u06CC\u0631 \u067E\u0646\u0644 \u0628\u062E\u0648\u0627\u0647 Mesh \u0631\u0627 \u062F\u0648\u0628\u0627\u0631\u0647 \u0627\u0639\u0645\u0627\u0644 \u06A9\u0646\u062F.</span>";
+  return `<div class="mesh-routed-issue"><span>${details}\u061B \u0627\u0639\u0645\u0627\u0644 \u062F\u0648\u0628\u0627\u0631\u0647\u0654 Mesh \u062A\u0644\u0627\u0634 \u0645\u06CC\u200C\u06A9\u0646\u062F \u0645\u0648\u0627\u0631\u062F \u0628\u0627\u0644\u0627 \u0631\u0627 \u0628\u0631\u0637\u0631\u0641 \u06A9\u0646\u062F.</span>${action}</div>`;
+}
 async function refreshRoutedMeshStatus(verifiedStatus) {
   while (verifiedStatus && state.routedMeshBusy) await new Promise((resolve) => window.setTimeout(resolve, 50));
   if (state.routedMeshBusy) return;
@@ -2807,10 +2821,10 @@ async function refreshRoutedMeshStatus(verifiedStatus) {
       if (state.page === "forwards") renderForwards();
       return;
     }
-    const nodeCards = status.nodes.map((node) => `<div class="mesh-routed-node"><b>${escapeHtml(node.id)}</b><code>${escapeHtml(node.mesh_ip)}</code><span class="pill ${node.active ? "up" : "down"}">${node.active ? "\u0641\u0639\u0627\u0644" : "route \u0642\u0637\u0639"}</span></div>`).join(""), stale = status.stale_profiles?.length || 0, routeDrift = status.nodes.filter((node) => !node.configured).length, drift = stale ? `${stale} \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 \u0642\u062F\u06CC\u0645\u06CC \u0628\u0631\u0627\u06CC \u067E\u0627\u06A9\u0633\u0627\u0632\u06CC` : routeDrift ? `\u0645\u0633\u06CC\u0631\u0647\u0627\u06CC ${routeDrift} \u0633\u0631\u0648\u0631 \u0646\u06CC\u0627\u0632 \u0628\u0647 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u062F\u0627\u0631\u0646\u062F` : "";
+    const nodeCards = status.nodes.map((node) => `<div class="mesh-routed-node"><b>${escapeHtml(node.id)}</b><code>${escapeHtml(node.mesh_ip)}</code><span class="pill ${node.active ? "up" : "down"}">${node.active ? "\u0641\u0639\u0627\u0644" : "route \u0642\u0637\u0639"}</span></div>`).join(""), stale = status.stale_profiles?.length || 0, routeDrift = status.nodes.filter((node) => !node.configured).length, drift = stale ? `${stale} \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 \u0642\u062F\u06CC\u0645\u06CC \u0628\u0631\u0627\u06CC \u067E\u0627\u06A9\u0633\u0627\u0632\u06CC` : routeDrift ? `\u067E\u06CC\u06A9\u0631\u0628\u0646\u062F\u06CC Mesh \u0631\u0648\u06CC ${routeDrift} \u0633\u0631\u0648\u0631 \u0628\u0627 \u0637\u0631\u062D \u0641\u0639\u0644\u06CC \u0647\u0645\u06AF\u0627\u0645 \u0646\u06CC\u0633\u062A` : "";
     if (output && !meshMaintenance.isDeleting()) {
       output.className = `mesh-routed-result ${status.applied ? "is-ready" : "is-incomplete"}`;
-      output.innerHTML = `<div class="mesh-routed-overview"><b>${status.applied ? "Mesh \u0641\u0639\u0627\u0644 \u0627\u0633\u062A" : "\u0648\u0636\u0639\u06CC\u062A Mesh \u0646\u0627\u0642\u0635 \u0627\u0633\u062A"}</b><span>${status.node_count} \u0633\u0631\u0648\u0631</span><span>${status.active_link_count} \u0627\u0632 ${status.link_count} \u0644\u06CC\u0646\u06A9 Mesh</span><span>${status.route_count} \u0645\u0633\u06CC\u0631</span>${drift ? `<span class="mesh-routed-drift">${escapeHtml(drift)}</span>` : ""}</div><div class="mesh-routed-nodes">${nodeCards}</div>`;
+      output.innerHTML = `<div class="mesh-routed-overview"><b>${status.applied ? "Mesh \u0641\u0639\u0627\u0644 \u0627\u0633\u062A" : "\u0648\u0636\u0639\u06CC\u062A Mesh \u0646\u0627\u0642\u0635 \u0627\u0633\u062A"}</b><span>${status.node_count} \u0633\u0631\u0648\u0631</span><span>${status.active_link_count} \u0627\u0632 ${status.link_count} \u0644\u06CC\u0646\u06A9 Mesh</span><span>${status.route_count} \u0645\u0633\u06CC\u0631</span>${drift ? `<span class="mesh-routed-drift">${escapeHtml(drift)}</span>` : ""}</div>${meshStatusRepairHtml(status)}<div class="mesh-routed-nodes">${nodeCards}</div>`;
     }
     renderMeshGraph();
     if (state.page === "forwards") renderForwards();
@@ -3638,7 +3652,7 @@ function renderGraph(element14, w, h) {
 }
 var { runTunnelSpeedtest } = createTunnelActions(api, state, (id, source, target) => openTunnelEdit(id, source, target), () => refreshAll());
 function panelVersion() {
-  return state.serverStatus.find((x) => x.id === "local")?.app_version || "beta.32";
+  return state.serverStatus.find((x) => x.id === "local")?.app_version || "beta.33";
 }
 createProxyFeatures(api, () => refreshAll());
 var { openResourceReportDialog } = createResourceReport({

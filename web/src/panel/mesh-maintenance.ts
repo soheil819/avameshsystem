@@ -161,6 +161,12 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
     }
   });
 
+  output?.addEventListener('click', (event) => {
+    const target = (event.target as Element | null)?.closest<HTMLButtonElement>('[data-mesh-reapply]');
+    if (!target || getRole() !== 'admin' || !applyButton || applyButton.disabled) return;
+    applyButton.click();
+  });
+
   syncRole();
   return { syncRole, isDeleting: () => deleting };
 }

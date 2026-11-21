@@ -4,6 +4,7 @@ export type RoutedMeshStatus = {
   nodes: Array<{ id: string; mesh_ip?: string; active?: boolean; configured?: boolean; routes?: number }>;
   links?: Array<{ id: string; a: string; b: string; active?: boolean }>;
   stale_profiles?: unknown[];
+  retryable_links?: string[];
   installed?: boolean;
   applied?: boolean;
   node_count?: number;
