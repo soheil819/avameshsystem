@@ -23,11 +23,12 @@ from mesh_cleanup import delete_mesh_profiles, supports_orphan_route_cleanup
 from mesh_version import needs_update as mesh_manager_needs_update
 from mesh_status import empty_routed_mesh_status
 from mesh_operation import MeshApplyOperation
+from ssh_fallback import SSHFallbackRouter, payload_is_read_only, safe_to_retry_via_jump
 from mesh_diagnostics import verification_failures
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.37"
+APP_VERSION="beta.38"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -56,6 +57,8 @@ SHARED_MESH_STATUS_LOCK=threading.Lock()
 SHARED_MESH_STATUS={}
 SERVER_REMOTE_LOCKS={}
 SERVER_REMOTE_LOCKS_LOCK=threading.Lock()
+SSH_FALLBACK_ROUTER=SSHFallbackRouter()
+ROUTED_MESH_LOCK_WAIT_SECONDS=60
 ROUTED_MESH_RECONCILE_INTERVAL=15
 MESH_EVENT_COORDINATOR=None
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
@@ -794,13 +797,13 @@ def recommended_tunnel_mtu(server_a,server_b,host_a,host_b,transport):
     if effective<min_mtu:raise ValueError(f"Measured path MTU is too small for {transport} after encapsulation overhead ({effective})")
     return {"mtu":min(1400,effective),"path_mtu_a":local_probe["mtu"],"path_mtu_b":peer_probe["mtu"],"overhead":overhead[transport],"method_a":local_probe.get("method"),"method_b":peer_probe.get("method")}
 
-def ssh_argv(server):
+def ssh_argv(server, *, jump_server=None, connect_timeout=12):
     try:ipaddress.ip_address(server["host"].strip("[]"));host=f'[{server["host"].strip("[]")}]' if ":" in server["host"] else server["host"]
     except ValueError:host=server["host"]
-    cmd=["ssh","-T","-o","StrictHostKeyChecking=no","-o","UserKnownHostsFile=/dev/null","-o","GlobalKnownHostsFile=/dev/null","-o","ConnectTimeout=12","-o","BatchMode=yes"]
+    cmd=["ssh","-T","-o","StrictHostKeyChecking=no","-o","UserKnownHostsFile=/dev/null","-o","GlobalKnownHostsFile=/dev/null","-o",f"ConnectTimeout={int(connect_timeout)}","-o","BatchMode=yes"]
     if server.get("identity"):cmd += ["-i",server["identity"],"-o","IdentitiesOnly=yes"]
-    proxy_id=server.get("proxy_server_id")
-    line_id=server.get("proxy_line_id") or ''
+    proxy_id=jump_server.get("id") if jump_server is not None else server.get("proxy_server_id")
+    line_id='' if jump_server is not None else (server.get("proxy_line_id") or '')
     if proxy_id and line_id:raise ValueError('choose either an SSH jump server or an Xray proxy line, not both')
     if line_id:
         line=proxy_line(line_id)
@@ -813,7 +816,7 @@ def ssh_argv(server):
         if proxy.get("proxy_server_id") or proxy.get('proxy_line_id'):raise ValueError("SSH proxy chains are limited to one hop")
         try:ipaddress.ip_address(proxy["host"].strip("[]"));proxy_host=f'[{proxy["host"].strip("[]")}]' if ":" in proxy["host"] else proxy["host"]
         except ValueError:proxy_host=proxy["host"]
-        jump=["ssh","-T","-o","StrictHostKeyChecking=no","-o","UserKnownHostsFile=/dev/null","-o","GlobalKnownHostsFile=/dev/null","-o","ConnectTimeout=12","-o","BatchMode=yes"]
+        jump=["ssh","-T","-o","StrictHostKeyChecking=no","-o","UserKnownHostsFile=/dev/null","-o","GlobalKnownHostsFile=/dev/null","-o",f"ConnectTimeout={int(connect_timeout)}","-o","BatchMode=yes"]
         if proxy.get("identity"):jump += ["-i",proxy["identity"],"-o","IdentitiesOnly=yes"]
         jump += ["-W","%h:%p",f'{proxy["user"]}@{proxy_host}']
         cmd += ["-o","ProxyCommand="+shlex.join(jump)]
@@ -1047,16 +1050,65 @@ def server_remote(server,payload):
     with SERVER_REMOTE_LOCKS_LOCK:
         remote_lock=SERVER_REMOTE_LOCKS.setdefault(lock_key,threading.Lock())
     with remote_lock:
-        proc=None
-        for attempt in range(3):
-            proc=subprocess.run(ssh_argv(server)+[remote],input=json.dumps(payload),capture_output=True,text=True,timeout=180)
-            if not proc.returncode:break
-            detail=(proc.stderr or proc.stdout)[-1600:]
-            lowered=detail.lower()
-            retryable=(('kex_exchange_identification' in lowered or 'ssh_exchange_identification' in lowered)
-                       and ('connection reset by peer' in lowered or 'connection closed by remote host' in lowered))
-            if attempt==2 or not retryable:raise RuntimeError(detail)
-            time.sleep(1.5*(attempt+1))
+        read_only=payload_is_read_only(payload)
+        direct_timeout=60 if read_only else 180
+        attempts=[]
+        try:
+            proc=subprocess.run(ssh_argv(server)+[remote],input=json.dumps(payload),capture_output=True,
+                                text=True,timeout=direct_timeout)
+            if proc.returncode:
+                detail=(proc.stderr or proc.stdout)[-1600:]
+                attempts.append(('direct',detail))
+                direct_failed=safe_to_retry_via_jump(detail,payload)
+            else:
+                attempts=[]
+        except subprocess.TimeoutExpired as error:
+            detail=(error.stderr or error.stdout or b'')
+            if isinstance(detail,bytes):detail=detail.decode(errors='replace')
+            detail=(str(detail)+' SSH request exceeded its time limit.')[-1600:]
+            attempts.append(('direct',detail))
+            direct_failed=safe_to_retry_via_jump(detail,payload,timed_out=True)
+            proc=None
+        if attempts and direct_failed:
+            with MONITOR_LOCK:
+                reachable_ids={row.get('id') for row in MONITOR_SERVERS if row.get('reachable') is True}
+            candidates=SSHFALLBACK_ROUTER.candidates(
+                str(server.get('id','')),server_rows(),reachable_ids)
+            target_host=str(server.get('host','')).strip('[]')
+            candidates=[candidate for candidate in candidates
+                        if str(candidate.get('host','')).strip('[]')!=target_host]
+            for jump_server in candidates[:2]:
+                print(f"SSH fallback for {server.get('id','unknown')} via {jump_server['id']}",
+                      file=sys.stderr,flush=True)
+                try:
+                    proc=subprocess.run(ssh_argv(server,jump_server=jump_server,connect_timeout=8)+[remote],
+                                        input=json.dumps(payload),capture_output=True,text=True,
+                                        timeout=45 if read_only else 180)
+                except subprocess.TimeoutExpired as error:
+                    detail=(error.stderr or error.stdout or b'')
+                    if isinstance(detail,bytes):detail=detail.decode(errors='replace')
+                    detail=(str(detail)+' SSH fallback request exceeded its time limit.')[-1600:]
+                    attempts.append((str(jump_server['id']),detail))
+                    SSH_FALLBACK_ROUTER.failed(str(server.get('id','')),str(jump_server['id']))
+                    if not safe_to_retry_via_jump(detail,payload,timed_out=True):raise RuntimeError(detail)
+                    continue
+                if proc.returncode:
+                    detail=(proc.stderr or proc.stdout)[-1600:]
+                    attempts.append((str(jump_server['id']),detail))
+                    SSH_FALLBACK_ROUTER.failed(str(server.get('id','')),str(jump_server['id']))
+                    if not safe_to_retry_via_jump(detail,payload):raise RuntimeError(detail)
+                    continue
+                SSH_FALLBACK_ROUTER.succeeded(str(server.get('id','')),str(jump_server['id']))
+                print(f"SSH fallback for {server.get('id','unknown')} succeeded via {jump_server['id']}",
+                      file=sys.stderr,flush=True)
+                break
+            else:
+                summary='; '.join(f'{route}: {detail}' for route,detail in attempts)[-1600:]
+                raise RuntimeError(f'SSH direct and registered jump routes failed: {summary}')
+        elif attempts:
+            raise RuntimeError(attempts[-1][1])
+        if proc is None:
+            raise RuntimeError(attempts[-1][1] if attempts else 'SSH request did not run')
     if proc is None or proc.returncode:raise RuntimeError((proc.stderr or proc.stdout)[-1600:] if proc else 'SSH request did not run')
     try:result=json.loads(proc.stdout)
     except json.JSONDecodeError as e:raise RuntimeError("invalid response from remote tunnel manager") from e
@@ -1066,8 +1118,12 @@ def server_remote(server,payload):
 def routed_mesh_live_plan(data=None,progress=None):
     """Serialize read-only Mesh planning against apply, reconcile, and delete."""
     if progress is not None:progress('mesh.plan.phase.waiting_for_lock')
-    with ROUTED_MESH_APPLY_LOCK:
+    if not ROUTED_MESH_APPLY_LOCK.acquire(timeout=ROUTED_MESH_LOCK_WAIT_SECONDS):
+        raise RuntimeError('Mesh is busy with another operation; wait for it to finish, then refresh.')
+    try:
         return _routed_mesh_live_plan_locked(data,progress=progress)
+    finally:
+        ROUTED_MESH_APPLY_LOCK.release()
 
 def _routed_mesh_live_plan_locked(data=None,progress=None):
     """Create a read-only routed-mesh plan from the latest server inventory."""
@@ -1377,8 +1433,12 @@ def _routed_mesh_wireguard_status_legacy():
 def routed_mesh_status(progress=None):
     """Report live IPsec underlay, BFD/BGP adjacency, and installed routes."""
     if progress is not None:progress('mesh.status.phase.waiting_for_lock')
-    with ROUTED_MESH_APPLY_LOCK:
+    if not ROUTED_MESH_APPLY_LOCK.acquire(timeout=ROUTED_MESH_LOCK_WAIT_SECONDS):
+        raise RuntimeError('Mesh is busy with another operation; live status read stopped after waiting one minute.')
+    try:
         return _routed_mesh_ipsec_status(progress=progress)
+    finally:
+        ROUTED_MESH_APPLY_LOCK.release()
 
 def routed_mesh_status_async_worker(report_progress):
     """Refresh live Mesh state in a worker so slow SSH reads cannot hold HTTP open."""
