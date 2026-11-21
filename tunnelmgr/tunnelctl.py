@@ -28,7 +28,7 @@ from mesh_diagnostics import verification_failures
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.40"
+APP_VERSION="beta.41"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -989,6 +989,20 @@ def monitor_loop():
                 old_ids={row.get('id') for row in previous_servers if row.get('id')!='local'}
                 new_ids={row.get('id') for row in remote}
                 if old_ids!=new_ids:queue_mesh_reconcile('server-inventory-changed',urgent=True)
+                old_tunnels={('local',tid) for tid in previous_local}
+                for row in previous_servers:
+                    if row.get('id')=='local':continue
+                    old_tunnels.update((row['id'],item.get('id')) for item in row.get('tunnels',[])
+                                       if isinstance(item,dict) and item.get('id'))
+                new_tunnels={('local',item['id']) for item in current if item.get('id')}
+                for row in remote:
+                    new_tunnels.update((row['id'],item.get('id')) for item in row.get('tunnels',[])
+                                       if isinstance(item,dict) and item.get('id'))
+                if all(row.get('reachable') is True for row in remote) and old_tunnels!=new_tunnels:
+                    # The create/delete API event may arrive before these
+                    # remote inventories refresh. Queue again once the
+                    # authoritative endpoint tunnel IDs have been observed.
+                    queue_mesh_reconcile('tunnel-inventory-changed')
                 old_health={(sid,tid):value for sid,values in [('local',previous_local)] for tid,value in values.items()}
                 for row in previous_servers:
                     if row.get('id')=='local':continue
