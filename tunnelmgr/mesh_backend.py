@@ -136,6 +136,16 @@ def desired_mesh_profiles(plan: Mapping[str, object], existing: Mapping[str, Map
 
     for node_id, node in nodes.items():
         mesh_ip = str(ipaddress.IPv4Address(node["mesh_ip"]))
+        route_rows = [
+            {
+                "prefix": route["prefix"],
+                "nexthops": [
+                    {"via": hop["via"], "interface": hop["interface"]}
+                    for hop in route["nexthops"]
+                ],
+            }
+            for route in node.get("routes", [])
+        ]
         peers[node_id].sort(key=lambda row: (int(ipaddress.IPv4Address(row["peer_ip"])),
                                              int(ipaddress.IPv4Address(row["local_ip"])),
                                              str(row["interface"])))
@@ -158,7 +168,7 @@ def desired_mesh_profiles(plan: Mapping[str, object], existing: Mapping[str, Map
             "kind": "routes",
             "mesh_ip": mesh_ip,
             "mesh_pool": pool,
-            "routes": [],
+            "routes": route_rows,
             "requires": required,
         }
     return desired

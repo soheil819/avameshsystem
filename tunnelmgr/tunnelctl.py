@@ -27,7 +27,7 @@ from mesh_diagnostics import verification_failures
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.36"
+APP_VERSION="beta.37"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -1293,7 +1293,9 @@ def _routed_mesh_ipsec_status(progress=None):
     observed={sid:(states.get('rmesh-bgp',{}).get('bird') or {})
               for sid,states in states_by_node.items()}
     healthy_links=healthy_mesh_links(node_ids,plan['links'],desired,observed)
-    applied=bool(plan.get('ready') and nodes and all(node['active'] for node in nodes) and
+    applied=bool(plan.get('ready') and nodes and
+                 all(node['active'] and node['configured'] for node in nodes) and
+                 all(link['configured'] for link in links) and
                  mesh_graph_connected(node_ids,plan['links'],healthy_links) and not stale)
     result={'ok':True,'installed':True,'applied':applied,'ready':bool(plan.get('ready')),'nodes':nodes,'links':links,
             'node_count':len(nodes),'link_count':len(links),'active_link_count':sum(link['active'] for link in links),
