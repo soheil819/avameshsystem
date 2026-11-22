@@ -30,7 +30,7 @@ from forward_mesh import mesh_address_nodes
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.61"
+APP_VERSION="beta.62"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -802,10 +802,20 @@ def recommended_tunnel_mtu(server_a,server_b,host_a,host_b,transport):
     if effective<min_mtu:raise ValueError(f"Measured path MTU is too small for {transport} after encapsulation overhead ({effective})")
     return {"mtu":min(1400,effective),"path_mtu_a":local_probe["mtu"],"path_mtu_b":peer_probe["mtu"],"overhead":overhead[transport],"method_a":local_probe.get("method"),"method_b":peer_probe.get("method")}
 
-def ssh_argv(server, *, jump_server=None, connect_timeout=12):
+def ssh_argv(server, *, jump_server=None, connect_timeout=12, multiplex=True):
     try:ipaddress.ip_address(server["host"].strip("[]"));host=f'[{server["host"].strip("[]")}]' if ":" in server["host"] else server["host"]
     except ValueError:host=server["host"]
     cmd=["ssh","-T","-o","StrictHostKeyChecking=no","-o","UserKnownHostsFile=/dev/null","-o","GlobalKnownHostsFile=/dev/null","-o",f"ConnectTimeout={int(connect_timeout)}","-o","BatchMode=yes"]
+    if multiplex:
+        control_dir=BASE/"ssh-control"
+        control_dir.mkdir(mode=0o700,parents=True,exist_ok=True)
+        os.chmod(control_dir,0o700)
+        route=jump_server.get("id","") if jump_server is not None else server.get("proxy_server_id","")
+        line=server.get("proxy_line_id","") if jump_server is None else ""
+        identity=server.get("identity","")
+        key="\0".join((str(server.get("user","")),str(server.get("host","")),str(identity),str(route),str(line)))
+        control_path=control_dir/hashlib.sha256(key.encode()).hexdigest()[:32]
+        cmd += ["-o","ControlMaster=auto","-o","ControlPersist=600","-o",f"ControlPath={control_path}"]
     if server.get("identity"):cmd += ["-i",server["identity"],"-o","IdentitiesOnly=yes"]
     proxy_id=jump_server.get("id") if jump_server is not None else server.get("proxy_server_id")
     line_id='' if jump_server is not None else (server.get("proxy_line_id") or '')
@@ -832,7 +842,7 @@ def password_ssh(server,remote,password):
     ask=askdir/"askpass"
     ask.write_text("#!/bin/sh\nprintf '%s\\n' \"$TUNNELMGR_SSH_PASSWORD\"\n");ask.chmod(0o700)
     env=os.environ.copy();env.update({"SSH_ASKPASS":str(ask),"SSH_ASKPASS_REQUIRE":"force","DISPLAY":"tunnelmgr:0","TUNNELMGR_SSH_PASSWORD":password})
-    argv=ssh_argv(server)
+    argv=ssh_argv(server,multiplex=False)
     batch=argv.index("BatchMode=yes") if "BatchMode=yes" in argv else -1
     if batch>=0:argv[batch-1:batch+1]=[]
     argv += ["-o","BatchMode=no","-o","PreferredAuthentications=password,keyboard-interactive","-o","PubkeyAuthentication=no",remote]
