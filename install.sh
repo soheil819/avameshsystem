@@ -30,8 +30,9 @@ command -v apt-get >/dev/null 2>&1 || { echo 'apt-get is required.' >&2; exit 1;
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
+apt-get upgrade -y
 apt-get install -y ca-certificates curl iproute2 openssl python3
-python3 -c 'import sys; sys.version_info >= (3,11) or sys.exit("avaTUN requires Python 3.11 or newer")'
+python3 -c 'import sys; sys.version_info >= (3,11) or sys.exit("avaTUN requires Python 3.11 or newer; the configured apt repositories still provide Python %s.%s" % sys.version_info[:2])'
 command -v systemctl >/dev/null 2>&1 || { echo 'systemd is required.' >&2; exit 1; }
 
 # Install files and dependencies, but keep the public API stopped until its

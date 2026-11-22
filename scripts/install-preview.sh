@@ -2,8 +2,13 @@
 set -eu
 [ "$(id -u)" -eq 0 ] || { echo 'Run as root' >&2; exit 1; }
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-command -v python3 >/dev/null
-python3 -c 'import sys; assert sys.version_info >= (3,11)'
+command -v apt-get >/dev/null 2>&1 || { echo 'apt-get is required to prepare this server.' >&2; exit 1; }
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get upgrade -y
+apt-get install -y python3
+command -v python3 >/dev/null 2>&1 || { echo 'Python 3 could not be installed from the configured apt repositories.' >&2; exit 1; }
+python3 -c 'import sys; sys.version_info >= (3,11) or sys.exit("avaTUN requires Python 3.11 or newer; the configured apt repositories still provide Python %s.%s" % sys.version_info[:2])'
 
 # The updater verifies release provenance with GitHub CLI. Install it from
 # GitHub's signed apt repository so old system packages cannot skip new checks.
