@@ -18,6 +18,8 @@ type AuthDependencies = {
   checkPanelGithubUpdate: () => Promise<any>;
   renderGithubUpdate: (data: any) => void;
   panelVersion: () => string;
+  onSigned?: () => void;
+  onLogout?: () => void;
 };
 
 function setHidden(selector: string, hidden: boolean): void {
@@ -39,8 +41,11 @@ export function createAuthentication({
   checkPanelGithubUpdate,
   renderGithubUpdate,
   panelVersion,
+  onSigned,
+  onLogout,
 }: AuthDependencies) {
   function showLogin(): void {
+    onLogout?.();
     setHidden('#app', true);
     setHidden('#loginView', false);
     state.mfaChallenge = null;
@@ -55,6 +60,7 @@ export function createAuthentication({
   function signed(): void {
     setHidden('#loginView', true);
     setHidden('#app', false);
+    onSigned?.();
   }
 
   async function finishAuthentication(data: Record<string, any>): Promise<void> {

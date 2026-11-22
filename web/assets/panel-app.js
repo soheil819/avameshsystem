@@ -79,9 +79,12 @@ function createAuthentication({
   loadGithubSidebar: loadGithubSidebar2,
   checkPanelGithubUpdate: checkPanelGithubUpdate2,
   renderGithubUpdate: renderGithubUpdate2,
-  panelVersion: panelVersion2
+  panelVersion: panelVersion2,
+  onSigned,
+  onLogout
 }) {
   function showLogin2() {
+    onLogout?.();
     setHidden("#app", true);
     setHidden("#loginView", false);
     state2.mfaChallenge = null;
@@ -95,6 +98,7 @@ function createAuthentication({
   function signed2() {
     setHidden("#loginView", true);
     setHidden("#app", false);
+    onSigned?.();
   }
   async function finishAuthentication2(data) {
     state2.username = data.username || state2.username;
@@ -2746,6 +2750,34 @@ var page = createPageNavigator(state, {
   }
 });
 var { renderServers } = createServerRenderer(state, () => panelVersion());
+var resourceEvents = null;
+function stopResourceEvents() {
+  resourceEvents?.close();
+  resourceEvents = null;
+}
+function applyResourceItems(items) {
+  const merged = new Map(state.serverStatus.map((status) => [status.id, status]));
+  for (const item of items || []) merged.set(item.id, { ...merged.get(item.id) || {}, ...item });
+  state.serverStatus = [...merged.values()];
+  if (!$("#app").hidden) renderOverviewResources();
+}
+function startResourceEvents() {
+  if (resourceEvents || ["mfa_setup", "mfa_verify"].includes(state.role)) return;
+  const stream = new EventSource("/api/v1/servers/resources/events");
+  resourceEvents = stream;
+  stream.addEventListener("resources", (event) => {
+    try {
+      const data = JSON.parse(event.data);
+      applyResourceItems(data.items || []);
+    } catch (error) {
+      console.warn("resource event was invalid", error);
+    }
+  });
+  stream.addEventListener("auth-expired", () => {
+    stopResourceEvents();
+    showLogin();
+  });
+}
 function api(path, options = {}) {
   return requestJson(path, options, (requestPath, status, payload) => {
     if (status === 401 && (requestPath !== "/api/v1/auth/mfa/verify" || payload.restart_login)) showLogin();
@@ -2776,7 +2808,9 @@ var { showLogin, signed, finishAuthentication } = createAuthentication({
   loadGithubSidebar,
   checkPanelGithubUpdate,
   renderGithubUpdate,
-  panelVersion
+  panelVersion,
+  onSigned: startResourceEvents,
+  onLogout: stopResourceEvents
 });
 $("#nav").onclick = (e) => {
   const b = e.target?.closest("[data-page]");
@@ -2932,7 +2966,7 @@ async function refreshAll() {
     }
     render();
     void refreshLocalGeo();
-    $("#connection").textContent = "\u25CF \u067E\u0627\u06CC\u0634 \u0641\u0639\u0627\u0644 \xB7 \u0647\u0631 \u06F1\u06F0 \u062B\u0627\u0646\u06CC\u0647";
+    $("#connection").textContent = "\u25CF \u067E\u0627\u06CC\u0634 \u0641\u0639\u0627\u0644 \xB7 \u0645\u0646\u0627\u0628\u0639 \u0632\u0646\u062F\u0647\u060C \u0648\u0636\u0639\u06CC\u062A \u062A\u0648\u0646\u0644 \u0647\u0631 \u06F1\u06F0 \u062B\u0627\u0646\u06CC\u0647";
     $("#globalError").textContent = "";
   } catch (e) {
     $("#connection").textContent = "\u25CF \u0627\u062A\u0635\u0627\u0644 \u0646\u0627\u0645\u0648\u0641\u0642";
@@ -2973,19 +3007,6 @@ async function refreshLocalGeo() {
     state.localGeoCheckedAt = Date.now();
   }
 }
-async function refreshResources() {
-  if ($("#app").hidden || state.resourceBusy) return;
-  state.resourceBusy = true;
-  try {
-    const d = await api("/api/v1/servers/resources"), merged = new Map(state.serverStatus.map((status) => [status.id, status]));
-    for (const item of d.items || []) merged.set(item.id, { ...merged.get(item.id) || {}, ...item });
-    state.serverStatus = [...merged.values()];
-    renderOverviewResources();
-  } catch {
-  } finally {
-    state.resourceBusy = false;
-  }
-}
 var { renderOverviewResources } = createOverviewResources({ state, getPositions: () => meshPositions });
 var { renderOverviewGlobe } = createOverviewGlobe(state);
 function renderProxyLines() {
@@ -3009,7 +3030,6 @@ function renderProxyLines() {
   }).join("") || '<tr><td colspan="6" class="empty">\u0641\u0648\u0631\u0648\u0627\u0631\u062F\u06CC \u0627\u0632 \u0627\u06CC\u0646 \u0646\u0648\u0639 \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</td></tr>';
 }
 function render() {
-  renderOverviewResources();
   const linkCount = new Set(state.tunnels.map((t) => t.id)).size, up = new Set(state.tunnels.filter((t) => t.health?.state === "up").map((t) => t.id)).size;
   $("#tunnelCount").textContent = linkCount;
   $("#tunnelUp").textContent = up;
@@ -4263,9 +4283,6 @@ setInterval(() => {
 setInterval(() => {
   if (!$("#app").hidden && !["mfa_setup", "mfa_verify"].includes(state.role)) refreshAll();
 }, 1e4);
-setInterval(() => {
-  if (!$("#app").hidden && !["mfa_setup", "mfa_verify"].includes(state.role)) refreshResources();
-}, 2e3);
 setInterval(() => {
   if (!$("#app").hidden) refreshReportButtons();
 }, 2e3);

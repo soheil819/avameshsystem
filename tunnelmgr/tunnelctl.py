@@ -30,7 +30,7 @@ from forward_mesh import mesh_address_nodes
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.62"
+APP_VERSION="beta.63"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -41,7 +41,7 @@ MANAGER=os.environ.get("BACKHAUL_MANAGER","backhaul-manager")
 ID=re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
 SESSIONS={}
 PENDING_LOGINS={}
-MONITOR_LOCK=threading.Lock();MONITOR_TUNNELS={};MONITOR_SERVERS=[];MONITOR_RESOURCES=[]
+MONITOR_LOCK=threading.Lock();MONITOR_RESOURCES_CONDITION=threading.Condition(MONITOR_LOCK);MONITOR_RESOURCES_REVISION=0;MONITOR_TUNNELS={};MONITOR_SERVERS=[];MONITOR_RESOURCES=[]
 GEOIP_CACHE={}
 FORWARD_LOCK=threading.Lock()
 PROXY_LOCK=threading.RLock()
@@ -63,6 +63,15 @@ def cache_shared_mesh_status(result):
 SERVER_REMOTE_LOCKS={}
 SERVER_REMOTE_LOCKS_LOCK=threading.Lock()
 SSH_FALLBACK_ROUTER=SSHFallbackRouter()
+
+def publish_monitor_resource(status):
+    global MONITOR_RESOURCES,MONITOR_RESOURCES_REVISION
+    with MONITOR_RESOURCES_CONDITION:
+        existing={item['id']:item for item in MONITOR_RESOURCES}
+        existing[status['id']]=status
+        MONITOR_RESOURCES=list(existing.values())
+        MONITOR_RESOURCES_REVISION+=1
+        MONITOR_RESOURCES_CONDITION.notify_all()
 ROUTED_MESH_LOCK_WAIT_SECONDS=60
 ROUTED_MESH_STATUS_LOCK_WAIT_SECONDS=240
 MESH_EVENT_COORDINATOR=None
@@ -1048,7 +1057,6 @@ def resource_monitor_loop():
                 MONITOR_RESOURCES=[item for item in MONITOR_RESOURCES if item.get('id')=='local' or item.get('id') in server_ids]
             current=[{'id':'local','name':'سرور مرکزی','host':'سرور پنل','reachable':True,'telegram_resources_enabled':report_settings.get('local',True),'telegram_resource_metrics':report_metrics.get('local',list(RESOURCE_REPORT_METRICS)),'resources':resource_snapshot()}]
             def publish_resource(status):
-                global MONITOR_RESOURCES
                 now=time.monotonic()
                 resources=status['resources'];prior=previous.get(status['id']);rx=resources.get('net_rx_bytes',0);tx=resources.get('net_tx_bytes',0)
                 elapsed=max(.001,now-prior[0]) if prior else 0
@@ -1059,13 +1067,9 @@ def resource_monitor_loop():
                     resources['upload_bytes_per_sec']=max(0,tx-prior[2])/elapsed
                 else:resources['download_bytes_per_sec']=resources['upload_bytes_per_sec']=0.0
                 previous[status['id']]=(now,rx,tx,resources['cpu_total_ticks'],resources['cpu_idle_ticks'])
-                with MONITOR_LOCK:
-                    existing={item['id']:item for item in MONITOR_RESOURCES}
-                    existing[status['id']]=status
-                    MONITOR_RESOURCES=list(existing.values())
+                publish_monitor_resource(status)
             publish_resource(current[0])
             def probe_resource(server):
-                global MONITOR_RESOURCES
                 status={'id':server['id'],'name':server['id'],'host':server['host'],
                         'telegram_resources_enabled':report_settings.get(server['id'],True),
                         'telegram_resource_metrics':report_metrics.get(server['id'],list(RESOURCE_REPORT_METRICS))}
@@ -1074,10 +1078,7 @@ def resource_monitor_loop():
                     publish_resource(status)
                 except Exception as error:
                     status.update({'reachable':False,'resources':None,'checked_at':int(time.time()),'error':str(error)[-500:]})
-                    with MONITOR_LOCK:
-                        existing={item['id']:item for item in MONITOR_RESOURCES}
-                        existing[status['id']]=status
-                        MONITOR_RESOURCES=list(existing.values())
+                    publish_monitor_resource(status)
             with ThreadPoolExecutor(max_workers=min(8,max(1,len(servers)))) as pool:
                 futures=[pool.submit(probe_resource,server) for server in servers]
                 for future in futures:future.result()
@@ -3684,6 +3685,25 @@ def server(host,port):
             if not role:return self.send(401,{"error":"sign in required"})
             if role in ('mfa_setup','mfa_verify') and route not in ('/api/v1/auth/mfa','/api/v1/settings/panel-tls'):
                 return self.send(403,{"error":"Complete multi-factor authentication before using the panel"})
+            if route=="/api/v1/servers/resources/events":
+                self.send_response(200);self.send_header('Content-Type','text/event-stream; charset=utf-8');self.send_header('Cache-Control','no-cache, no-store');self.send_header('Connection','keep-alive');self.send_header('X-Accel-Buffering','no')
+                if self.is_secure():self.send_header('Strict-Transport-Security','max-age=15552000')
+                self.end_headers();last_revision=-1
+                try:
+                    while True:
+                        if self.role() in (None,'mfa_setup','mfa_verify'):
+                            self.wfile.write(b'event: auth-expired\ndata: {}\n\n');self.wfile.flush();return
+                        with MONITOR_RESOURCES_CONDITION:
+                            if MONITOR_RESOURCES_REVISION==last_revision:
+                                MONITOR_RESOURCES_CONDITION.wait_for(lambda:MONITOR_RESOURCES_REVISION!=last_revision,timeout=15)
+                            revision=MONITOR_RESOURCES_REVISION
+                            resources=[dict(item) for item in MONITOR_RESOURCES]
+                        if revision==last_revision:self.wfile.write(b': keepalive\n\n')
+                        else:
+                            data=json.dumps({'revision':revision,'items':resources},ensure_ascii=False,separators=(',',':')).encode()
+                            self.wfile.write(b'event: resources\ndata: '+data+b'\n\n');last_revision=revision
+                        self.wfile.flush()
+                except (BrokenPipeError,ConnectionResetError,OSError):return
             if route=="/api/v1/auth/mfa":
                 session=self.session()
                 with db() as c:row=c.execute("SELECT role,totp_enabled,totp_pending,totp_pending_at FROM accounts WHERE name=?",(session['name'],)).fetchone()
