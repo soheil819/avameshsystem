@@ -20,7 +20,7 @@ type ResourceSnapshot = {
   upload_bytes_per_sec?: number;
   uptime_seconds?: number;
 };
-type ServerStatus = { id: string; host?: string; reachable?: boolean; resources?: ResourceSnapshot };
+type ServerStatus = { id: string; host?: string; reachable?: boolean; error?: string; resources?: ResourceSnapshot };
 type Server = { id: string; name?: string; host?: string };
 type TunnelStatus = { id: string; health?: { state?: string } };
 type Position = { x: number; y: number };
@@ -51,7 +51,9 @@ export function createOverviewResources({ state, getPositions }: Dependencies): 
     if (!box) return;
     const samples = state.serverStatus.filter((server) => server.resources);
     const checked = Math.max(0, ...samples.map((server) => Number(server.resources?.checked_at) || 0));
-    const online = state.serverStatus.filter((server) => server.reachable).length;
+    const now = Date.now() / 1000;
+    const isFresh = (server: ServerStatus): boolean => server.id === 'local' || Boolean(server.resources?.checked_at && now - server.resources.checked_at <= 20);
+    const online = state.serverStatus.filter((server) => server.reachable && isFresh(server)).length;
     const activeTunnels = new Set(state.tunnels.filter((tunnel) => tunnel.health?.state === 'up').map((tunnel) => tunnel.id)).size;
     const central = state.serverStatus.find((server) => server.id === 'local')?.resources;
     const download = element<HTMLElement>('#overviewDownload');
@@ -74,13 +76,17 @@ export function createOverviewResources({ state, getPositions }: Dependencies): 
     }
     box.innerHTML = items.map((server) => {
       const resource = server.resources;
+      const fresh = isFresh(server);
       const name = server.id === 'local' ? 'سرور مرکزی' : (state.servers.find((item) => item.id === server.id)?.name || server.id);
       const host = server.id === 'local' ? 'میزبان پنل' : (state.servers.find((item) => item.id === server.id)?.host || server.host || '');
-      const badge = server.reachable
+      const badge = server.reachable && fresh
         ? '<span class="pill resource-state up">آنلاین</span>'
-        : '<span class="pill resource-state down">قطع</span>';
+        : server.reachable === false
+          ? '<span class="pill resource-state down">قطع</span>'
+          : '<span class="pill resource-state warn">داده قدیمی</span>';
       const head = `<article class="resource-server"><div class="resource-server-head"><div class="resource-server-name"><span class="resource-server-icon">▣</span><div><strong>${escapeHtml(name)}</strong><small>${escapeHtml(host)}</small></div></div>${badge}</div>`;
-      if (!resource) return `${head}<div class="resource-empty">${server.reachable ? 'دادهٔ منابع هنوز دریافت نشده است' : 'برای دریافت منابع، اتصال سرور را بررسی کن.'}</div></article>`;
+      if (!resource) return `${head}<div class="resource-empty">${server.reachable === false ? `اتصال به سرور ناموفق بود${server.error ? ` · ${escapeHtml(server.error)}` : ''}` : 'دادهٔ منابع هنوز دریافت نشده است'}</div></article>`;
+      if (!fresh) return `${head}<div class="resource-empty">دادهٔ منابع تازه نیست؛ آخرین پاسخ ${resource.checked_at ? new Date(resource.checked_at * 1000).toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'نامشخص'} دریافت شد.</div></article>`;
       const swap = resource.swap_total_bytes
         ? resourceMeter('⇅', 'Swap', resource.swap_percent, `${formatBytes(resource.swap_used_bytes)} از ${formatBytes(resource.swap_total_bytes)}`)
         : resourceMeter('⇅', 'Swap', 0, 'روی این سرور فعال نیست');

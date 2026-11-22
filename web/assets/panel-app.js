@@ -2273,7 +2273,9 @@ function createOverviewResources({ state: state2, getPositions }) {
     if (!box) return;
     const samples = state2.serverStatus.filter((server) => server.resources);
     const checked = Math.max(0, ...samples.map((server) => Number(server.resources?.checked_at) || 0));
-    const online = state2.serverStatus.filter((server) => server.reachable).length;
+    const now = Date.now() / 1e3;
+    const isFresh = (server) => server.id === "local" || Boolean(server.resources?.checked_at && now - server.resources.checked_at <= 20);
+    const online = state2.serverStatus.filter((server) => server.reachable && isFresh(server)).length;
     const activeTunnels = new Set(state2.tunnels.filter((tunnel) => tunnel.health?.state === "up").map((tunnel) => tunnel.id)).size;
     const central = state2.serverStatus.find((server) => server.id === "local")?.resources;
     const download = element13("#overviewDownload");
@@ -2293,11 +2295,13 @@ function createOverviewResources({ state: state2, getPositions }) {
     }
     box.innerHTML = items.map((server) => {
       const resource = server.resources;
+      const fresh = isFresh(server);
       const name = server.id === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : state2.servers.find((item) => item.id === server.id)?.name || server.id;
       const host = server.id === "local" ? "\u0645\u06CC\u0632\u0628\u0627\u0646 \u067E\u0646\u0644" : state2.servers.find((item) => item.id === server.id)?.host || server.host || "";
-      const badge = server.reachable ? '<span class="pill resource-state up">\u0622\u0646\u0644\u0627\u06CC\u0646</span>' : '<span class="pill resource-state down">\u0642\u0637\u0639</span>';
+      const badge = server.reachable && fresh ? '<span class="pill resource-state up">\u0622\u0646\u0644\u0627\u06CC\u0646</span>' : server.reachable === false ? '<span class="pill resource-state down">\u0642\u0637\u0639</span>' : '<span class="pill resource-state warn">\u062F\u0627\u062F\u0647 \u0642\u062F\u06CC\u0645\u06CC</span>';
       const head = `<article class="resource-server"><div class="resource-server-head"><div class="resource-server-name"><span class="resource-server-icon">\u25A3</span><div><strong>${escapeHtml(name)}</strong><small>${escapeHtml(host)}</small></div></div>${badge}</div>`;
-      if (!resource) return `${head}<div class="resource-empty">${server.reachable ? "\u062F\u0627\u062F\u0647\u0654 \u0645\u0646\u0627\u0628\u0639 \u0647\u0646\u0648\u0632 \u062F\u0631\u06CC\u0627\u0641\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A" : "\u0628\u0631\u0627\u06CC \u062F\u0631\u06CC\u0627\u0641\u062A \u0645\u0646\u0627\u0628\u0639\u060C \u0627\u062A\u0635\u0627\u0644 \u0633\u0631\u0648\u0631 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646."}</div></article>`;
+      if (!resource) return `${head}<div class="resource-empty">${server.reachable === false ? `\u0627\u062A\u0635\u0627\u0644 \u0628\u0647 \u0633\u0631\u0648\u0631 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F${server.error ? ` \xB7 ${escapeHtml(server.error)}` : ""}` : "\u062F\u0627\u062F\u0647\u0654 \u0645\u0646\u0627\u0628\u0639 \u0647\u0646\u0648\u0632 \u062F\u0631\u06CC\u0627\u0641\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A"}</div></article>`;
+      if (!fresh) return `${head}<div class="resource-empty">\u062F\u0627\u062F\u0647\u0654 \u0645\u0646\u0627\u0628\u0639 \u062A\u0627\u0632\u0647 \u0646\u06CC\u0633\u062A\u061B \u0622\u062E\u0631\u06CC\u0646 \u067E\u0627\u0633\u062E ${resource.checked_at ? new Date(resource.checked_at * 1e3).toLocaleTimeString("fa-IR", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "\u0646\u0627\u0645\u0634\u062E\u0635"} \u062F\u0631\u06CC\u0627\u0641\u062A \u0634\u062F.</div></article>`;
       const swap = resource.swap_total_bytes ? resourceMeter("\u21C5", "Swap", resource.swap_percent, `${formatBytes(resource.swap_used_bytes)} \u0627\u0632 ${formatBytes(resource.swap_total_bytes)}`) : resourceMeter("\u21C5", "Swap", 0, "\u0631\u0648\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u0641\u0639\u0627\u0644 \u0646\u06CC\u0633\u062A");
       const interfaces = (resource.net_interfaces || []).join(", ") || "\u06A9\u0627\u0631\u062A \u0641\u06CC\u0632\u06CC\u06A9\u06CC \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F";
       const checkedAt = resource.checked_at ? new Date(resource.checked_at * 1e3).toLocaleTimeString("fa-IR", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";

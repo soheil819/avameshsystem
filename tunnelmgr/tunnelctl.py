@@ -30,7 +30,7 @@ from forward_mesh import mesh_address_nodes
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.58"
+APP_VERSION="beta.59"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -1033,12 +1033,12 @@ def resource_monitor_loop():
             report_settings=resource_report_settings()
             report_metrics=resource_report_metrics()
             servers=server_rows()
-            with ThreadPoolExecutor(max_workers=min(8,max(1,len(servers)))) as pool:
-                probes=list(pool.map(lambda server:(server,server_remote(server,{'op':'resources'})),servers))
+            with MONITOR_LOCK:
+                server_ids={server['id'] for server in servers}
+                MONITOR_RESOURCES=[item for item in MONITOR_RESOURCES if item.get('id')=='local' or item.get('id') in server_ids]
             current=[{'id':'local','name':'سرور مرکزی','host':'سرور پنل','reachable':True,'telegram_resources_enabled':report_settings.get('local',True),'telegram_resource_metrics':report_metrics.get('local',list(RESOURCE_REPORT_METRICS)),'resources':resource_snapshot()}]
-            current.extend({'id':server['id'],'name':server['id'],'host':server['host'],'reachable':True,'telegram_resources_enabled':report_settings.get(server['id'],True),'telegram_resource_metrics':report_metrics.get(server['id'],list(RESOURCE_REPORT_METRICS)),'resources':result} for server,result in probes)
-            now=time.monotonic()
-            for status in current:
+            def publish_resource(status):
+                now=time.monotonic()
                 resources=status['resources'];prior=previous.get(status['id']);rx=resources.get('net_rx_bytes',0);tx=resources.get('net_tx_bytes',0)
                 elapsed=max(.001,now-prior[0]) if prior else 0
                 if prior:
@@ -1048,7 +1048,27 @@ def resource_monitor_loop():
                     resources['upload_bytes_per_sec']=max(0,tx-prior[2])/elapsed
                 else:resources['download_bytes_per_sec']=resources['upload_bytes_per_sec']=0.0
                 previous[status['id']]=(now,rx,tx,resources['cpu_total_ticks'],resources['cpu_idle_ticks'])
-            with MONITOR_LOCK:MONITOR_RESOURCES=current
+                with MONITOR_LOCK:
+                    existing={item['id']:item for item in MONITOR_RESOURCES}
+                    existing[status['id']]=status
+                    MONITOR_RESOURCES=list(existing.values())
+            publish_resource(current[0])
+            def probe_resource(server):
+                status={'id':server['id'],'name':server['id'],'host':server['host'],
+                        'telegram_resources_enabled':report_settings.get(server['id'],True),
+                        'telegram_resource_metrics':report_metrics.get(server['id'],list(RESOURCE_REPORT_METRICS))}
+                try:
+                    status.update({'reachable':True,'resources':server_remote(server,{'op':'resources'})})
+                    publish_resource(status)
+                except Exception as error:
+                    status.update({'reachable':False,'resources':None,'checked_at':int(time.time()),'error':str(error)[-500:]})
+                    with MONITOR_LOCK:
+                        existing={item['id']:item for item in MONITOR_RESOURCES}
+                        existing[status['id']]=status
+                        MONITOR_RESOURCES=list(existing.values())
+            with ThreadPoolExecutor(max_workers=min(8,max(1,len(servers)))) as pool:
+                futures=[pool.submit(probe_resource,server) for server in servers]
+                for future in futures:future.result()
         except Exception as e:print(f"resource monitor: {e}",file=sys.stderr,flush=True)
         time.sleep(max(0.2,2.0-(time.monotonic()-started)))
 
@@ -1086,7 +1106,7 @@ def server_remote(server,payload):
         remote_lock=SERVER_REMOTE_LOCKS.setdefault(lock_key,threading.Lock())
     with remote_lock:
         read_only=payload_is_read_only(payload)
-        direct_timeout=(180 if payload.get('op')=='mesh-profile-snapshot' else 60) if read_only else 180
+        direct_timeout=(180 if payload.get('op')=='mesh-profile-snapshot' else (12 if payload.get('op')=='resources' else 60)) if read_only else 180
         attempts=[]
         jump=None
         if not read_only and not server.get('proxy_server_id') and not server.get('proxy_line_id'):
@@ -1127,7 +1147,7 @@ def server_remote(server,payload):
                 try:
                     proc=subprocess.run(ssh_argv(server,jump_server=jump_server,connect_timeout=8)+[remote],
                                         input=json.dumps(payload),capture_output=True,text=True,
-                                        timeout=45 if read_only else 180)
+                                        timeout=(15 if payload.get('op')=='resources' else 45) if read_only else 180)
                 except subprocess.TimeoutExpired as error:
                     detail=(error.stderr or error.stdout or b'')
                     if isinstance(detail,bytes):detail=detail.decode(errors='replace')
