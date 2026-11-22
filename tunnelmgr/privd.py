@@ -326,12 +326,9 @@ def _haproxy_apply(req):
                 if not isinstance(node,str) or not ID.fullmatch(node):raise ValueError('invalid Mesh node id in backend')
                 identity='mesh_'+node
                 if not address.is_private:raise ValueError('Mesh backend address must be private')
-                family='-6' if address.version==6 else '-4'
-                route=subprocess.run([ipbin,family,'-json','route','get',str(address)],capture_output=True,text=True,timeout=8)
-                if route.returncode:raise ValueError('Mesh backend has no installed route from this listener server')
-                try:routes=json.loads(route.stdout or '[]')
-                except ValueError as e:raise ValueError('could not verify Mesh backend route') from e
-                if not routes or not re.fullmatch(r'am[0-9a-f]{6}',routes[0].get('dev','')):raise ValueError('Mesh backend address must route through an active Mesh WireGuard interface')
+                # Mesh route health is runtime state, not a configuration prerequisite.
+                # HAProxy's server check marks an unreachable backend down and recovers
+                # it when IPsec/BGP restores a path, without rejecting other rules.
             elif target_type=='tunnel':
                 tunnel=backend.get('tunnel_id','')
                 if not isinstance(tunnel,str) or not ID.fullmatch(tunnel):raise ValueError('invalid tunnel id in backend')

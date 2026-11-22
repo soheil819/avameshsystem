@@ -1,3 +1,7 @@
+## avaTUN beta.54
+
+- اعتبارسنجی مقصد Mesh دیگر وجود route یا رابط WireGuard را پیش‌شرط اعمال HAProxy نمی‌داند؛ health-check خود HAProxy فقط backend قطع‌شده را down می‌کند.
+
 ## avaTUN beta.53
 
 - ساخت پورت‌فوروارد Mesh دیگر به سلامت کل Mesh یا وضعیت همهٔ لینک‌ها وابسته نیست؛ موقع اعمال فقط route مقصد از سرور شنونده بررسی می‌شود.
