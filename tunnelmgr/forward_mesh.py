@@ -1,32 +1,27 @@
-"""Fast validation helpers for HAProxy destinations on the routed Mesh."""
+"""Resolve Mesh target identities without gating forwarding on Mesh health."""
 from __future__ import annotations
 
-import time
+import ipaddress
 
 
-def usable_mesh_nodes(status: dict, checked_at: float, *, now: float | None = None,
-                      max_age: int = 120) -> dict[str, dict]:
-    """Return Mesh targets from a recent successful status snapshot."""
-    current = time.time() if now is None else now
-    if not checked_at or current - checked_at > max_age:
-        raise ValueError('وضعیت Mesh تازه نیست؛ ابتدا وضعیت Mesh را بازخوانی کن و دوباره تلاش کن')
-    if not isinstance(status, dict) or not status.get('ready') or not status.get('applied'):
-        raise ValueError('Mesh آماده یا متصل نیست؛ وضعیت Mesh را بررسی کن')
+def mesh_address_nodes(status: dict) -> dict[str, dict]:
+    """Map known node IDs to Mesh IPs; listener routing is checked separately."""
+    if not isinstance(status, dict):
+        raise ValueError('فهرست IPهای Mesh هنوز در دسترس نیست؛ وضعیت Mesh را یک بار بازخوانی کن')
     nodes = status.get('nodes')
     if not isinstance(nodes, list) or not nodes:
-        raise ValueError('فهرست گره‌های Mesh معتبر نیست؛ وضعیت Mesh را بازخوانی کن')
+        raise ValueError('فهرست IPهای Mesh هنوز در دسترس نیست؛ وضعیت Mesh را یک بار بازخوانی کن')
     result = {}
     for node in nodes:
         if not isinstance(node, dict):
             continue
         ident, address = node.get('id'), node.get('mesh_ip')
         try:
-            routes = int(node.get('routes') or 0)
+            mesh_ip = ipaddress.ip_address(address)
         except (TypeError, ValueError):
-            routes = 0
-        if (isinstance(ident, str) and isinstance(address, str) and routes > 0
-                and node.get('active') is True and node.get('configured') is True):
-            result[ident] = node
+            continue
+        if isinstance(ident, str) and mesh_ip.is_private:
+            result[ident] = {**node, 'mesh_ip': str(mesh_ip)}
     if not result:
-        raise ValueError('هیچ گرهٔ فعال و قابل‌دسترسی در Mesh پیدا نشد')
+        raise ValueError('فهرست IPهای خصوصی Mesh خالی است؛ وضعیت Mesh را یک بار بازخوانی کن')
     return result

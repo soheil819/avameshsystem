@@ -26,11 +26,11 @@ from mesh_apply_job import MeshApplyJob
 from mesh_operation import MeshApplyOperation
 from ssh_fallback import SSHFallbackRouter, payload_is_read_only, safe_to_retry_via_jump
 from mesh_diagnostics import verification_failures
-from forward_mesh import usable_mesh_nodes
+from forward_mesh import mesh_address_nodes
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.52"
+APP_VERSION="beta.53"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -56,13 +56,10 @@ ROUTED_MESH_DELETE_OPERATION=MeshApplyOperation(
     name='routed-mesh-delete',phase_prefix='mesh.delete')
 SHARED_MESH_STATUS_LOCK=threading.Lock()
 SHARED_MESH_STATUS={}
-SHARED_MESH_STATUS_CHECKED_AT=0.0
 
 def cache_shared_mesh_status(result):
-    global SHARED_MESH_STATUS_CHECKED_AT
     with SHARED_MESH_STATUS_LOCK:
         SHARED_MESH_STATUS.clear();SHARED_MESH_STATUS.update(result)
-        SHARED_MESH_STATUS_CHECKED_AT=time.time()
 SERVER_REMOTE_LOCKS={}
 SERVER_REMOTE_LOCKS_LOCK=threading.Lock()
 SSH_FALLBACK_ROUTER=SSHFallbackRouter()
@@ -2065,8 +2062,16 @@ def mesh_reconcile_loop():
 
 def mesh_status_warmup():
     """Populate the cached Mesh status after a panel restart for fast consumers."""
-    time.sleep(15)
-    if not server_rows():return
+    servers=server_rows()
+    if not servers:return
+    expected={'local',*(server['id'] for server in servers)}
+    for _ in range(12):
+        with MONITOR_LOCK:loaded={row.get('id') for row in MONITOR_SERVERS}
+        if expected.issubset(loaded):break
+        time.sleep(5)
+    else:
+        print('routed Mesh status warmup: server inventory did not finish loading',file=sys.stderr,flush=True)
+        return
     try:
         status=routed_mesh_status()
         print(f"routed Mesh status cache warmed: {status.get('active_link_count',0)}/{status.get('link_count',0)} links",
@@ -2325,8 +2330,7 @@ def normalize_forward(data,server_id,allow_missing_backends=False):
             if mesh_nodes is None:
                 with SHARED_MESH_STATUS_LOCK:
                     cached_status=dict(SHARED_MESH_STATUS)
-                    checked_at=SHARED_MESH_STATUS_CHECKED_AT
-                mesh_nodes=usable_mesh_nodes(cached_status,checked_at)
+                mesh_nodes=mesh_address_nodes(cached_status)
             node_id=entry.get('node_id')
             if not isinstance(node_id,str) or not ID.fullmatch(node_id) or node_id==server_id:raise ValueError('گره مقصد Mesh نامعتبر است')
             node=mesh_nodes.get(node_id)
