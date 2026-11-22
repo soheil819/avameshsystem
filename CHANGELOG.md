@@ -1,3 +1,6 @@
+## avaTUN beta.55
+- Mesh-status خواندن زنده تا چهار دقیقه برای قفل reconcile صبر می‌کند تا timeout یک‌دقیقه‌ای هنگام همگام‌سازی مسیرها باعث نمایش نقشهٔ قدیمی نشود.
+
 ## avaTUN beta.54
 
 - اعتبارسنجی مقصد Mesh دیگر وجود route یا رابط WireGuard را پیش‌شرط اعمال HAProxy نمی‌داند؛ health-check خود HAProxy فقط backend قطع‌شده را down می‌کند.

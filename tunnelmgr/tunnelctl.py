@@ -30,7 +30,7 @@ from forward_mesh import mesh_address_nodes
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.54"
+APP_VERSION="beta.55"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -64,6 +64,7 @@ SERVER_REMOTE_LOCKS={}
 SERVER_REMOTE_LOCKS_LOCK=threading.Lock()
 SSH_FALLBACK_ROUTER=SSHFallbackRouter()
 ROUTED_MESH_LOCK_WAIT_SECONDS=60
+ROUTED_MESH_STATUS_LOCK_WAIT_SECONDS=240
 MESH_EVENT_COORDINATOR=None
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
 
@@ -1461,8 +1462,8 @@ def _routed_mesh_wireguard_status_legacy():
 def routed_mesh_status(progress=None):
     """Report live IPsec underlay, BFD/BGP adjacency, and installed routes."""
     if progress is not None:progress('mesh.status.phase.waiting_for_lock')
-    if not ROUTED_MESH_APPLY_LOCK.acquire(timeout=ROUTED_MESH_LOCK_WAIT_SECONDS):
-        raise RuntimeError('Mesh is busy with another operation; live status read stopped after waiting one minute.')
+    if not ROUTED_MESH_APPLY_LOCK.acquire(timeout=ROUTED_MESH_STATUS_LOCK_WAIT_SECONDS):
+        raise RuntimeError('Mesh is busy with another operation; live status read stopped after waiting four minutes.')
     try:
         return _routed_mesh_ipsec_status(progress=progress)
     finally:
