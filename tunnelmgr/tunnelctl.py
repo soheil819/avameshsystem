@@ -30,7 +30,7 @@ from forward_mesh import mesh_address_nodes
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.55"
+APP_VERSION="beta.56"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -1614,8 +1614,32 @@ def mesh_view_sync_loop():
         time.sleep(15)
 
 def mesh_apply_inventory():
+    global MONITOR_TUNNELS,MONITOR_SERVERS
+    servers=server_rows()
+    current=rows()
+    with ThreadPoolExecutor(max_workers=min(8,max(1,len(current)))) as pool:
+        local_health=list(pool.map(tunnel_health,current))
+    for item,health in zip(current,local_health):item['health']=health
+    with ThreadPoolExecutor(max_workers=min(8,max(1,len(servers)))) as pool:
+        remote=list(pool.map(server_probe,servers))
+    probe_tunnel_links(current,remote,{server['id']:server for server in servers})
+    local={item['id']:item.get('health',{}) for item in current}
+    services=[subprocess.run(['/usr/bin/systemctl','is-active',unit],capture_output=True,text=True).stdout.strip()
+              for unit in ('tunnelmgr.service','tunnelmgr-privd.service')]
+    local_status={'id':'local','name':'سرور مرکزی','host':'سرور پنل','reachable':True,
+                  'services':services,'tunnels':[],'app_version':APP_VERSION}
+    refreshed=[local_status,*remote]
     with MONITOR_LOCK:
-        return list(MONITOR_SERVERS),dict(MONITOR_TUNNELS)
+        previous_ids={(row.get('id'),item.get('id')) for row in MONITOR_SERVERS
+                      for item in row.get('tunnels',[]) if isinstance(item,dict)}
+        current_ids={(row.get('id'),item.get('id')) for row in refreshed
+                     for item in row.get('tunnels',[]) if isinstance(item,dict)}
+        MONITOR_TUNNELS,MONITOR_SERVERS=local,refreshed
+        inventory=(list(MONITOR_SERVERS),dict(MONITOR_TUNNELS))
+    if previous_ids!=current_ids:
+        print(f'Mesh apply refreshed tunnel inventory: {len(current_ids)} endpoint records across {len(refreshed)} nodes',
+              file=sys.stderr,flush=True)
+    return inventory
 
 def mesh_apply_process(inventory,automatic,progress):
     global MONITOR_SERVERS,MONITOR_TUNNELS
@@ -2077,6 +2101,9 @@ def mesh_status_warmup():
         status=routed_mesh_status()
         print(f"routed Mesh status cache warmed: {status.get('active_link_count',0)}/{status.get('link_count',0)} links",
               file=sys.stderr,flush=True)
+        if status.get('installed') and status.get('ready') and (
+                not status.get('applied') or status.get('retryable_links')):
+            queue_mesh_reconcile('startup-mesh-drift')
     except Exception as error:
         print(f'routed Mesh status warmup: {error}',file=sys.stderr,flush=True)
 
