@@ -30,7 +30,7 @@ from forward_mesh import mesh_address_nodes
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.56"
+APP_VERSION="beta.57"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -1061,7 +1061,23 @@ def server_remote(server,payload):
     code=code.replace(needle,replacement,1)
     code=code.replace("out={'items':out,'services':services}","out={'items':out,'services':services,'forward_counters':t.privileged({'op':'haproxy','id':'forwards','action':'status'}).get('forwards',{}),'app_version':getattr(t,'APP_VERSION','نامشخص')}",1)
     nl=chr(10)
+    batch_ops=("elif op=='mesh-profile-snapshot':"+nl
+        +" listed=t.privileged({'op':'profile','group':'network','id':'inventory','action':'list'})"+nl
+        +" if listed.get('error') or not isinstance(listed.get('items'),list):raise RuntimeError('Could not safely inspect routed Mesh profile inventory')"+nl
+        +" items={}"+nl
+        +" for profile_id in listed['items']:"+nl
+        +"  if not isinstance(profile_id,str) or not profile_id.startswith('rmesh-'):continue"+nl
+        +"  config=t.privileged({'op':'profile','group':'network','id':profile_id,'action':'read'})"+nl
+        +"  if config.get('error') or not isinstance(config.get('config'),dict):raise RuntimeError('Could not safely read routed Mesh profile '+profile_id)"+nl
+        +"  entry={'config':config['config']}"+nl
+        +"  if d.get('include_status'):"+nl
+        +"   status=t.privileged({'op':'profile','group':'network','id':profile_id,'action':'status'})"+nl
+        +"   if status.get('error'):raise RuntimeError('Could not safely read routed Mesh status '+profile_id)"+nl
+        +"   entry['status']=status"+nl
+        +"  items[profile_id]=entry"+nl
+        +" out={'items':items}"+nl)
     route_ops="elif op=='mesh-keygen':"+nl+" private=subprocess.run(['/usr/bin/wg','genkey'],capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" public=subprocess.run(['/usr/bin/wg','pubkey'],input=private+'\\n',capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" out={'private_key':private,'public_key':public}"+nl+"elif op=='mesh-profile':"+nl+" request=d.get('request',{})"+nl+" profile_id=str(request.get('id',''));action=request.get('action')"+nl+" allowed=profile_id=='inventory' and action=='list' or profile_id.startswith('rmesh-') and action in ('read','status','validate','create','update','prepare','start','stop','delete')"+nl+" if request.get('op')!='profile' or request.get('group')!='network' or not allowed:raise ValueError('invalid routed mesh profile request')"+nl+" out=t.privileged(request)"+nl+"elif op=='mesh-view-store':"+nl+" snapshot=d.get('snapshot')"+nl+" if not isinstance(snapshot,dict) or snapshot.get('schema')!=1 or snapshot.get('source')!='central' or not isinstance(snapshot.get('nodes'),list) or not isinstance(snapshot.get('links'),list):raise ValueError('invalid shared Mesh view')"+nl+" raw=json.dumps(snapshot,ensure_ascii=False,separators=(',',':'))"+nl+" if len(raw.encode('utf-8'))>1000000:raise ValueError('shared Mesh view is too large')"+nl+" dest=pathlib.Path('/var/lib/tunnelmgr/shared-mesh-view.json');dest.parent.mkdir(mode=0o700,parents=True,exist_ok=True)"+nl+" tmp=dest.with_name(dest.name+'.tmp');tmp.write_text(raw,encoding='utf-8');os.chmod(tmp,0o600);os.replace(tmp,dest)"+nl+" out={'ok':True}"+nl+"elif op=='network-info':"+nl+" out=t.network_snapshot()"
+    route_ops=route_ops.replace("elif op=='mesh-profile':",batch_ops+"elif op=='mesh-profile':",1)
     code=code.replace("elif op=='network-info':"+nl+" out=t.network_snapshot()",route_ops,1)
     guarded_code="import json\ntry:\n exec(compile("+repr(code)+", '<tunnelmgr-remote>', 'exec'))\nexcept Exception as exc:\n print(json.dumps({'error':str(exc)},ensure_ascii=False))"
     remote="runuser -u tunnelmgr -- env TUNNELMGR_HOME=/var/lib/tunnelmgr /usr/bin/python3 -c "+shlex.quote(guarded_code)
@@ -1070,7 +1086,7 @@ def server_remote(server,payload):
         remote_lock=SERVER_REMOTE_LOCKS.setdefault(lock_key,threading.Lock())
     with remote_lock:
         read_only=payload_is_read_only(payload)
-        direct_timeout=60 if read_only else 180
+        direct_timeout=(180 if payload.get('op')=='mesh-profile-snapshot' else 60) if read_only else 180
         attempts=[]
         jump=None
         if not read_only and not server.get('proxy_server_id') and not server.get('proxy_line_id'):
@@ -1196,21 +1212,11 @@ def _routed_mesh_live_plan_locked(data=None,progress=None):
     def managed_mesh_interfaces(entry):
         sid,server=entry
         report(f'mesh.plan.phase.list_profiles:{sid}')
-        request={'op':'profile','group':'network','id':'inventory','action':'list'}
-        try:listed=privileged(request,timeout=30) if sid=='local' else server_remote(server,{'op':'mesh-profile','request':request})
-        except Exception as error:raise RuntimeError(f'Could not list routed Mesh profiles on {sid}: {error}') from error
-        if listed.get('error') or not isinstance(listed.get('items'),list):
-            raise RuntimeError(f'Could not safely inspect routed Mesh profile inventory on {sid}: {listed.get("error") or "invalid inventory response"}')
-        profile_configs={}
-        for profile_id in listed.get('items',[]):
-            if not profile_id.startswith('rmesh-'):continue
-            report(f'mesh.plan.phase.read_profile:{sid}:{profile_id}')
-            request={'op':'profile','group':'network','id':profile_id,'action':'read'}
-            try:item=privileged(request,timeout=30) if sid=='local' else server_remote(server,{'op':'mesh-profile','request':request})
-            except Exception as error:raise RuntimeError(f'Could not read routed Mesh profile {sid}/{profile_id}: {error}') from error
-            if item.get('error'):raise RuntimeError(f'Could not safely inspect routed Mesh profile {sid}/{profile_id}: {item["error"]}')
-            config=item.get('config') or {}
-            profile_configs[profile_id]=config
+        try:
+            profile_configs={profile_id:entry['config'] for profile_id,entry
+                in _routed_mesh_profile_snapshot(sid,servers).items()}
+        except Exception as error:
+            raise RuntimeError(f'Could not safely inspect routed Mesh profiles on {sid}: {error}') from error
         return sid,managed_mesh_resources(profile_configs)
     with ThreadPoolExecutor(max_workers=min(8,max(1,len(profile_requests)))) as pool:
         mesh_profiles=dict(pool.map(managed_mesh_interfaces,profile_requests))
@@ -1244,6 +1250,38 @@ def _routed_mesh_profile_call(server_id,servers,request):
     result=privileged(request,timeout=120) if server_id=='local' else server_remote(servers[server_id],{'op':'mesh-profile','request':request})
     if isinstance(result,dict) and result.get('error'):raise RuntimeError(result['error'])
     return result
+
+def _routed_mesh_profile_snapshot(server_id,servers,include_status=False):
+    """Read all managed Mesh configs (and optionally their status) in one SSH round trip."""
+    if server_id!='local':
+        result=server_remote(servers[server_id],{
+            'op':'mesh-profile-snapshot','include_status':bool(include_status)})
+    else:
+        listed=privileged({'op':'profile','group':'network','id':'inventory','action':'list'},timeout=30)
+        if listed.get('error') or not isinstance(listed.get('items'),list):
+            raise RuntimeError(listed.get('error') or 'invalid profile inventory response')
+        items={}
+        for profile_id in listed['items']:
+            if not isinstance(profile_id,str) or not profile_id.startswith('rmesh-'):continue
+            config=privileged({'op':'profile','group':'network','id':profile_id,'action':'read'},timeout=30)
+            if config.get('error') or not isinstance(config.get('config'),dict):
+                raise RuntimeError(config.get('error') or f'invalid profile config for {profile_id}')
+            entry={'config':config['config']}
+            if include_status:
+                status=privileged({'op':'profile','group':'network','id':profile_id,'action':'status'},timeout=30)
+                if status.get('error'):raise RuntimeError(status['error'])
+                entry['status']=status
+            items[profile_id]=entry
+        result={'items':items}
+    if not isinstance(result,dict) or not isinstance(result.get('items'),dict):
+        raise RuntimeError('invalid Mesh profile snapshot response')
+    for profile_id,entry in result['items'].items():
+        if (not isinstance(profile_id,str) or not profile_id.startswith('rmesh-')
+                or not isinstance(entry,dict) or not isinstance(entry.get('config'),dict)):
+            raise RuntimeError('invalid Mesh profile snapshot entry')
+        if include_status and not isinstance(entry.get('status'),dict):
+            raise RuntimeError(f'missing Mesh profile status for {profile_id}')
+    return result['items']
 
 def _routed_mesh_validate_profiles(servers,desired,progress=None):
     """Validate every generated profile on its target before changing live Mesh state."""
@@ -1282,13 +1320,11 @@ def _routed_mesh_ipsec_status(progress=None):
     if node_ids!={'local',*servers}:raise RuntimeError('Mesh status does not match the registered server inventory; refresh and retry.')
     def inspect_node(server_id):
         report(f'mesh.status.phase.list_profiles:{server_id}')
-        listed=_routed_mesh_profile_call(server_id,servers,{'op':'profile','group':'network','id':'inventory','action':'list'})
         states={}
-        for profile_id in listed.get('items',[]):
-            if not profile_id.startswith('rmesh-'):continue
+        profile_snapshot=_routed_mesh_profile_snapshot(server_id,servers,include_status=True)
+        for profile_id,entry in profile_snapshot.items():
             report(f'mesh.status.phase.read_profile:{server_id}:{profile_id}')
-            status=_routed_mesh_profile_call(server_id,servers,{'op':'profile','group':'network','id':profile_id,'action':'status'})
-            config=_routed_mesh_profile_call(server_id,servers,{'op':'profile','group':'network','id':profile_id,'action':'read'}).get('config')
+            status=entry['status'];config=entry['config']
             output=status.get('output','')
             unit_active='ActiveState=active' in output
             ipsec_marker='MESH_IPSEC_STATUS='
@@ -1732,11 +1768,9 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
     active={sid:{} for sid in all_servers}
     for sid in all_servers:
         report(f'mesh.apply.phase.read_profiles:{sid}')
-        listed=_routed_mesh_profile_call(sid,servers,{'op':'profile','group':'network','id':'inventory','action':'list'})
-        for pid in listed.get('items',[]):
-            if not pid.startswith('rmesh-'):continue
-            config=_routed_mesh_profile_call(sid,servers,{'op':'profile','group':'network','id':pid,'action':'read'}).get('config')
-            status=_routed_mesh_profile_call(sid,servers,{'op':'profile','group':'network','id':pid,'action':'status'})
+        profile_snapshot=_routed_mesh_profile_snapshot(sid,servers,include_status=True)
+        for pid,entry in profile_snapshot.items():
+            config=entry['config'];status=entry['status']
             if config:
                 current[sid][pid]=config
                 output=status.get('output','')
