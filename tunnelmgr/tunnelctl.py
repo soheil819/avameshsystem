@@ -30,7 +30,7 @@ from forward_mesh import mesh_address_nodes
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.59"
+APP_VERSION="beta.60"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -1038,6 +1038,7 @@ def resource_monitor_loop():
                 MONITOR_RESOURCES=[item for item in MONITOR_RESOURCES if item.get('id')=='local' or item.get('id') in server_ids]
             current=[{'id':'local','name':'سرور مرکزی','host':'سرور پنل','reachable':True,'telegram_resources_enabled':report_settings.get('local',True),'telegram_resource_metrics':report_metrics.get('local',list(RESOURCE_REPORT_METRICS)),'resources':resource_snapshot()}]
             def publish_resource(status):
+                global MONITOR_RESOURCES
                 now=time.monotonic()
                 resources=status['resources'];prior=previous.get(status['id']);rx=resources.get('net_rx_bytes',0);tx=resources.get('net_tx_bytes',0)
                 elapsed=max(.001,now-prior[0]) if prior else 0
@@ -1054,6 +1055,7 @@ def resource_monitor_loop():
                     MONITOR_RESOURCES=list(existing.values())
             publish_resource(current[0])
             def probe_resource(server):
+                global MONITOR_RESOURCES
                 status={'id':server['id'],'name':server['id'],'host':server['host'],
                         'telegram_resources_enabled':report_settings.get(server['id'],True),
                         'telegram_resource_metrics':report_metrics.get(server['id'],list(RESOURCE_REPORT_METRICS))}
