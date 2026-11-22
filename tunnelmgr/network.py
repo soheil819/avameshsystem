@@ -80,6 +80,26 @@ def other_fou_profile_active(kind, port, current=None):
         if state in ('active','activating','deactivating'):return True
     return False
 
+def fou_listener_exists(kind, port):
+    """Return whether the kernel already has the shared FoU listener."""
+    proto={'gre-fou':47,'ipip-fou':4,'sit-fou':41}[kind]
+    result=subprocess.run(['/usr/sbin/ip','fou','show'],capture_output=True,text=True,timeout=8)
+    if result.returncode:raise RuntimeError(result.stderr.strip() or 'Could not inspect FoU listeners')
+    for line in result.stdout.splitlines():
+        found_port=re.search(r'\bport\s+(\d+)\b',line)
+        found_proto=re.search(r'\bipproto\s+(\d+)\b',line)
+        if found_port and found_proto and int(found_port.group(1))==int(port) and int(found_proto.group(1))==proto:return True
+    return False
+
+def ensure_fou(kind, port):
+    """Register a FoU listener once, including across systemd restarts."""
+    if fou_listener_exists(kind,port):return
+    proto={'gre-fou':47,'ipip-fou':4,'sit-fou':41}[kind]
+    try:run('fou','add','port',str(int(port)),'ipproto',str(proto))
+    except RuntimeError:
+        # Concurrent starts may race to register the same shared listener.
+        if not fou_listener_exists(kind,port):raise
+
 def remove_fou(kind, port, profile_name=None):
     if other_fou_profile_active(kind,port,profile_name):return
     proto={'gre-fou':47,'ipip-fou':4,'sit-fou':41}[kind]
@@ -167,7 +187,7 @@ def apply(profile, up, profile_name=None):
     if kind=='mesh-bgp':
         apply_mesh_bgp(profile,up)
         return
-    if not up and kind in ('gre','ipip','gretap','geneve','vxlan','erspan','gre-fou','ipip-fou','sit-fou','l2tpv3','wireguard','openvpn','openconnect'):
+    if not up and kind in ('gre','ipip','gretap','geneve','vxlan','erspan','gre-fou','ipip-fou','sit-fou','l2tpv3','wireguard'):
         verify_tunnel_link(profile['interface'],kind)
     supported=('gre','gretap','geneve','vxlan','ipip','sit-6to4','sit-isatap','erspan','gre-fou','ipip-fou','sit-fou')
     if kind in supported:
@@ -224,7 +244,7 @@ def apply(profile, up, profile_name=None):
             if src==dst:raise ValueError('identical outer endpoints')
             if kind.endswith('-fou'):
                 proto={'gre-fou':47,'ipip-fou':4,'sit-fou':41}[kind]
-                run('fou','add','port',str(int(profile['fou_port'])),'ipproto',str(proto))
+                ensure_fou(kind,profile['fou_port'])
             if kind in ('ipip','ipip-fou','sit-fou'):
                 typ='ipip' if kind in ('ipip','ipip-fou') else 'sit'
                 cmd=['link','add',name,'type',typ,'remote',str(dst),'local',str(src)]
@@ -317,10 +337,16 @@ def apply(profile, up, profile_name=None):
             if ccd.is_dir():
                 import shutil
                 shutil.rmtree(ccd)
+            link=pathlib.Path('/sys/class/net',name)
+            if link.exists() and name!='lo' and not (link/'device').exists():
+                remove_managed_link(name,'openvpn')
             return
+        if pathlib.Path('/sys/class/net',name).exists():
+            verify_tunnel_link(name,'openvpn')
+            raise ValueError('The requested OpenVPN TUN interface is already in use')
         local=ip.IPv4Interface(profile['inner_local']).ip;peer=ip.IPv4Interface(profile['inner_peer']).ip
         role=profile['role'];cn=profile.get('peer_common_name','tunnelmgr-peer')
-        lines=['dev '+name,'proto udp','port '+str(int(profile['port'])),'topology p2p','tun-mtu '+str(int(profile.get('mtu',1400))),'persist-key','persist-tun','keepalive 10 60','verb 3','auth SHA256','data-ciphers AES-256-GCM:AES-128-GCM','tls-version-min 1.2','remote-cert-tls '+('client' if role=='server' else 'server'),'verify-x509-name '+profile['peer_common_name']+' name']
+        lines=['dev '+name,'dev-type tun','proto udp','port '+str(int(profile['port'])),'topology p2p','tun-mtu '+str(int(profile.get('mtu',1400))),'persist-key','persist-tun','keepalive 10 60','verb 3','auth SHA256','data-ciphers AES-256-GCM:AES-128-GCM','tls-version-min 1.2','remote-cert-tls '+('client' if role=='server' else 'server'),'verify-x509-name '+profile['peer_common_name']+' name']
         if role=='server':
             lines += ['mode server','tls-server','ifconfig '+str(local)+' '+str(peer),'push "topology p2p"','client-config-dir '+str(ccd)]
         else:
@@ -354,7 +380,13 @@ def apply(profile, up, profile_name=None):
             stop_tunnel_unit(unit)
             shutil.rmtree(base,ignore_errors=True)
             if profile['role']=='server':shutil.rmtree('/run/tunnelmgr-ocserv-'+ident,ignore_errors=True)
+            link=pathlib.Path('/sys/class/net',name)
+            if link.exists() and name!='lo' and not (link/'device').exists():
+                remove_managed_link(name,'openconnect')
             return
+        if pathlib.Path('/sys/class/net',name).exists():
+            verify_tunnel_link(name,'openconnect')
+            raise ValueError('The requested OpenConnect TUN interface is already in use')
         base.mkdir(mode=0o700,parents=True,exist_ok=True)
         def secure_write(path,value):
             fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)

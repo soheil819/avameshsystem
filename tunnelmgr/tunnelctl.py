@@ -7,6 +7,7 @@ import argparse, getpass, ipaddress, json, math, os, pathlib, re, secrets, shlex
 import unicodedata
 import tarfile, tempfile
 import platform
+import zlib
 import ssl, socket, urllib.request, urllib.parse, urllib.error, signal
 from concurrent.futures import ThreadPoolExecutor
 import threading
@@ -538,13 +539,17 @@ def ip_json(*args,attempts=3,timeout=8):
 def network_snapshot():
     addresses=ip_json('address','show')
     routes=ip_json('route','show','table','all')
-    interfaces=set();networks=set()
+    routes6=ip_json('-6','route','show','table','all')
+    interfaces=set();networks=set();ipv6_networks=set()
     for link in addresses:
         name=link.get('ifname')
         if name:interfaces.add(name)
         for address in link.get('addr_info',[]):
-            if address.get('family')!='inet' or not address.get('local'):continue
-            try:networks.add(str(ipaddress.ip_network(f"{address['local']}/{int(address['prefixlen'])}",strict=False)))
+            if not address.get('local'):continue
+            try:
+                network=ipaddress.ip_network(f"{address['local']}/{int(address['prefixlen'])}",strict=False)
+                if address.get('family')=='inet' and network.version==4:networks.add(str(network))
+                elif address.get('family')=='inet6' and network.version==6:ipv6_networks.add(str(network))
             except (KeyError,TypeError,ValueError):continue
     for route in routes:
         destination=route.get('dst')
@@ -553,6 +558,21 @@ def network_snapshot():
             net=ipaddress.ip_network(destination,strict=False)
             if net.version==4 and net.prefixlen>0:networks.add(str(net))
         except ValueError:continue
+    for route in routes6:
+        destination=route.get('dst')
+        if not destination or destination=='default':continue
+        try:
+            net=ipaddress.ip_network(destination,strict=False)
+            if net.version==6 and net.prefixlen>0:ipv6_networks.add(str(net))
+        except ValueError:continue
+    fou_listeners=[];fou_inventory_ok=True
+    try:
+        result=subprocess.run(['/usr/sbin/ip','fou','show'],capture_output=True,text=True,timeout=8)
+        if result.returncode:raise RuntimeError(result.stderr.strip() or 'could not inspect FoU listeners')
+        for line in result.stdout.splitlines():
+            port=re.search(r'\bport\s+(\d+)\b',line);proto=re.search(r'\bipproto\s+(\d+)\b',line)
+            if port and proto:fou_listeners.append({'port':int(port.group(1)),'ipproto':int(proto.group(1))})
+    except (OSError,subprocess.SubprocessError,RuntimeError):fou_inventory_ok=False
     tcp_ports=set();tcp_inventory_ok=True
     for filename in ('/proc/net/tcp','/proc/net/tcp6'):
         try:
@@ -573,7 +593,7 @@ def network_snapshot():
     try:
         ephemeral_low,ephemeral_high=map(int,pathlib.Path('/proc/sys/net/ipv4/ip_local_port_range').read_text().split())
     except (OSError,ValueError):udp_inventory_ok=False
-    return {'interfaces':sorted(interfaces),'networks':sorted(networks),'udp_ports':sorted(udp_ports),'tcp_ports':sorted(tcp_ports),'tcp_inventory_ok':tcp_inventory_ok,
+    return {'interfaces':sorted(interfaces),'networks':sorted(networks),'ipv6_networks':sorted(ipv6_networks),'udp_ports':sorted(udp_ports),'tcp_ports':sorted(tcp_ports),'tcp_inventory_ok':tcp_inventory_ok,'fou_listeners':fou_listeners,'fou_inventory_ok':fou_inventory_ok,
             'udp_ephemeral_range':[ephemeral_low,ephemeral_high],'udp_inventory_ok':udp_inventory_ok}
 
 def interface_ip_addresses(interface):
@@ -599,6 +619,11 @@ def tunnel_interface(item):
     # These transports install their inner address on loopback and have no
     # dedicated Linux link device to inspect or bind the probe to.
     if meta.get('transport') in ('ipsec-ikev2','ipsec-esp-udp','esp'):return None
+    if meta.get('transport') in ('sit-6to4','sit-isatap'):
+        outer_local=meta.get('outer_local');outer_peer=meta.get('outer_peer')
+        if outer_local and outer_peer:
+            pair='|'.join(sorted((str(outer_local),str(outer_peer))))
+            return 'sit'+format(zlib.crc32(pair.encode()),'08x')
     # Backhaul's `interface` option is an outer/IPX carrier setting; for its
     # virtual IP link the device is explicitly named by tun_name.
     if meta.get('manager')=='Backhaul':return meta.get('tun_name') if meta.get('carrier')=='tun' else None
@@ -615,10 +640,13 @@ def _interface_ip(item):
     addresses=item.get('interface_addresses')
     if addresses is None:addresses=item.get('tun_addresses')
     if addresses is None:addresses=interface_ip_addresses(name)
+    transport=meta.get('transport')
+    preferred_family='inet6' if transport in ('sit-isatap','sit-fou') else 'inet'
     for address in addresses:
+        if address.get('family')!=preferred_family:continue
         try:parsed=ipaddress.ip_address(address.get('local',''))
         except (AttributeError,TypeError,ValueError):continue
-        if parsed.version==4:return str(parsed)
+        if (preferred_family=='inet6' and parsed.version==6) or (preferred_family=='inet' and parsed.version==4):return str(parsed)
     return None
 
 def iperf3_server_start(address,port):
@@ -1087,8 +1115,8 @@ def resource_monitor_loop():
 
 def server_remote(server,payload):
     import inspect
-    code="import sys,json,subprocess,os,pathlib,shutil,time,ipaddress;sys.path.insert(0,'/opt/tunnelmgr/tunnelmgr');import tunnelctl as t;d=json.load(sys.stdin);op=d.get('op');out=None\nif op=='list':\n out=[]\n for x in t.rows():\n  try:\n   m=x['metadata'];native=m.get('native_profile');r=t.privileged({'op':'profile','group':'network','id':native,'action':'status'} if native else {'op':'status','id':x['id']});x['live']={'active':'ActiveState=active' in r.get('output','')} if native else r.get('status',{});ipsec=m.get('transport') in ('ipsec-ikev2','ipsec-esp-udp','esp');interface=m.get('tun_name') if m.get('manager')=='Backhaul' else (None if ipsec else (m.get('interface') or m.get('tun_name')));x['interface_addresses']=t.interface_ip_addresses(interface) if interface else [];x['tun_addresses']=x['interface_addresses'];x['health']={'state':'monitor-only','reachable':None,'checked_at':int(time.time()),'probe_error':'waiting for central TUN peer probe'} if m.get('carrier')=='tun' and m.get('encapsulation')=='ipx' else t.tunnel_health(x)\n  except Exception as e:x['live']={'active':False};x['health']={'state':'error','error':str(e)}\n  x['server_id']="+repr(server['id'])+";out.append(x)\n services=[subprocess.run(['/usr/bin/systemctl','is-active',u],capture_output=True,text=True).stdout.strip() for u in ('tunnelmgr.service','tunnelmgr-privd.service')];out={'items':out,'services':services}\nelif op=='probe':\n out=t.privileged({'op':'probe','id':d['id'],'peer':d['peer'],'interface':d.get('interface'),'local':d.get('local')})\nelif op=='resources':\n out=t.resource_snapshot()\nelif op=='network-info':\n out=t.network_snapshot()\nelif op=='allocation-snapshot':\n out={'items':t.rows(),'network':t.network_snapshot()}\n if d.get('include_network_profiles'):\n  out['network_profiles']=[]\n  listed=t.privileged({'op':'profile','group':'network','id':'inventory','action':'list'})\n  if listed.get('error') or not isinstance(listed.get('items'),list):raise RuntimeError('Could not safely inspect saved network profiles.')\n  for profile_id in listed.get('items',[]):\n   result=t.privileged({'op':'profile','group':'network','id':profile_id,'action':'read'})\n   if result.get('error'):raise RuntimeError('Could not safely inspect saved network profiles.')\n   config=result.get('config')\n   if not config:raise RuntimeError('A network profile changed during allocation; retry after it finishes.')\n   out['network_profiles'].append({'profile_id':profile_id,**{key:config[key] for key in ('kind','interface','vni','port','inner_local','inner_peer') if key in config}})\n if d.get('include_l2tp'):\n  out['l2tp_profiles']=[]\n  for item in out['items']:\n   meta=item.get('metadata') or {};profile=meta.get('native_profile')\n   if meta.get('transport')!='l2tpv3' or not profile:continue\n   result=t.privileged({'op':'profile','group':'network','id':profile,'action':'read'})\n   if not result.get('config'):raise RuntimeError(result.get('error','could not read managed L2TPv3 profile'))\n   out['l2tp_profiles'].append(result['config'])\nelif op=='native-config':\n x=t.find(d['id']);n=x['metadata'].get('native_profile') if x else None\n out=t.privileged({'op':'profile','group':'network','id':n,'action':'read'}) if n else {'error':'native tunnel is missing'}\nelif op=='interface-stats':\n out=t.privileged({'op':'interface-stats','id':d['id'],'interface':d['interface']})\nelif op=='mtu-probe':\n out=t.path_mtu_probe(d['host'])\nelif op=='create':\n out=t.create_instance(d['data']) if d['data'].get('transport')=='backhaul' else t.create_native(d['data'])\nelif op=='config':\n out=t.tunnel_config(d['id'])\nelif op=='validate':\n out=t.validate_tunnel_config(d['data'])\nelif op=='update':\n out=t.update_tunnel(d['data'])\nelif op=='forward-apply':\n out=t.privileged({'op':'haproxy','id':'forwards','action':'apply','rules':d['rules']})\nelif op=='xray-config':\n out=t.privileged({'op':'xray-config','id':'xray','action':d.get('action','apply'),'config':d.get('config')})\nelif op=='forward-status':\n out=t.privileged({'op':'haproxy','id':'forwards','action':'status'})\nelif op=='secret':\n out=t.privileged({'op':'secret','id':d['id'],'action':d['action'],'kind':d.get('kind','token'),'value':d.get('value')})\nelif op=='operate':\n x=t.find(d['id'])\n if not x:raise ValueError('unknown tunnel')\n if d['action']=='delete':\n  out=t.remove_tunnel_endpoint(d['id'],delete_secret=True)\n else:\n  n=x['metadata'].get('native_profile');out=t.privileged({'op':'profile','group':'network','id':n,'action':d['action']} if n else {'op':d['action'],'id':d['id']})\nprint(json.dumps(out,ensure_ascii=False))"
-    code=code.replace("('kind','interface','vni','port','inner_local','inner_peer')","('kind','interface','vni','port','inner_local','inner_peer','mesh_pool')",1)
+    code="import sys,json,subprocess,os,pathlib,shutil,time,ipaddress;sys.path.insert(0,'/opt/tunnelmgr/tunnelmgr');import tunnelctl as t;d=json.load(sys.stdin);op=d.get('op');out=None\nif op=='list':\n out=[]\n for x in t.rows():\n  try:\n   m=x['metadata'];native=m.get('native_profile');r=t.privileged({'op':'profile','group':'network','id':native,'action':'status'} if native else {'op':'status','id':x['id']});x['live']={'active':'ActiveState=active' in r.get('output','')} if native else r.get('status',{});ipsec=m.get('transport') in ('ipsec-ikev2','ipsec-esp-udp','esp');interface=m.get('tun_name') if m.get('manager')=='Backhaul' else (None if ipsec else t.tunnel_interface(x));x['interface_addresses']=t.interface_ip_addresses(interface) if interface else [];x['tun_addresses']=x['interface_addresses'];x['health']={'state':'monitor-only','reachable':None,'checked_at':int(time.time()),'probe_error':'waiting for central TUN peer probe'} if m.get('carrier')=='tun' and m.get('encapsulation')=='ipx' else t.tunnel_health(x)\n  except Exception as e:x['live']={'active':False};x['health']={'state':'error','error':str(e)}\n  x['server_id']="+repr(server['id'])+";out.append(x)\n services=[subprocess.run(['/usr/bin/systemctl','is-active',u],capture_output=True,text=True).stdout.strip() for u in ('tunnelmgr.service','tunnelmgr-privd.service')];out={'items':out,'services':services}\nelif op=='probe':\n out=t.privileged({'op':'probe','id':d['id'],'peer':d['peer'],'interface':d.get('interface'),'local':d.get('local')})\nelif op=='resources':\n out=t.resource_snapshot()\nelif op=='network-info':\n out=t.network_snapshot()\nelif op=='allocation-snapshot':\n out={'items':t.rows(),'network':t.network_snapshot()}\n if d.get('include_network_profiles'):\n  out['network_profiles']=[]\n  listed=t.privileged({'op':'profile','group':'network','id':'inventory','action':'list'})\n  if listed.get('error') or not isinstance(listed.get('items'),list):raise RuntimeError('Could not safely inspect saved network profiles.')\n  for profile_id in listed.get('items',[]):\n   result=t.privileged({'op':'profile','group':'network','id':profile_id,'action':'read'})\n   if result.get('error'):raise RuntimeError('Could not safely inspect saved network profiles.')\n   config=result.get('config')\n   if not config:raise RuntimeError('A network profile changed during allocation; retry after it finishes.')\n   out['network_profiles'].append({'profile_id':profile_id,**{key:config[key] for key in ('kind','interface','vni','port','inner_local','inner_peer') if key in config}})\n if d.get('include_l2tp'):\n  out['l2tp_profiles']=[]\n  for item in out['items']:\n   meta=item.get('metadata') or {};profile=meta.get('native_profile')\n   if meta.get('transport')!='l2tpv3' or not profile:continue\n   result=t.privileged({'op':'profile','group':'network','id':profile,'action':'read'})\n   if not result.get('config'):raise RuntimeError(result.get('error','could not read managed L2TPv3 profile'))\n   out['l2tp_profiles'].append(result['config'])\nelif op=='native-config':\n x=t.find(d['id']);n=x['metadata'].get('native_profile') if x else None\n out=t.privileged({'op':'profile','group':'network','id':n,'action':'read'}) if n else {'error':'native tunnel is missing'}\nelif op=='interface-stats':\n out=t.privileged({'op':'interface-stats','id':d['id'],'interface':d['interface']})\nelif op=='mtu-probe':\n out=t.path_mtu_probe(d['host'])\nelif op=='create':\n out=t.create_instance(d['data']) if d['data'].get('transport')=='backhaul' else t.create_native(d['data'])\nelif op=='config':\n out=t.tunnel_config(d['id'])\nelif op=='validate':\n out=t.validate_tunnel_config(d['data'])\nelif op=='update':\n out=t.update_tunnel(d['data'])\nelif op=='forward-apply':\n out=t.privileged({'op':'haproxy','id':'forwards','action':'apply','rules':d['rules']})\nelif op=='xray-config':\n out=t.privileged({'op':'xray-config','id':'xray','action':d.get('action','apply'),'config':d.get('config')})\nelif op=='forward-status':\n out=t.privileged({'op':'haproxy','id':'forwards','action':'status'})\nelif op=='secret':\n out=t.privileged({'op':'secret','id':d['id'],'action':d['action'],'kind':d.get('kind','token'),'value':d.get('value')})\nelif op=='operate':\n x=t.find(d['id'])\n if not x:raise ValueError('unknown tunnel')\n if d['action']=='delete':\n  out=t.remove_tunnel_endpoint(d['id'],delete_secret=True)\n else:\n  n=x['metadata'].get('native_profile');out=t.privileged({'op':'profile','group':'network','id':n,'action':d['action']} if n else {'op':d['action'],'id':d['id']})\nprint(json.dumps(out,ensure_ascii=False))"
+    code=code.replace("('kind','interface','vni','port','inner_local','inner_peer')","('kind','interface','vni','port','fou_port','inner_local','inner_peer','mesh_pool')",1)
     needle="  x['server_id']="+repr(server['id'])+";out.append(x)"
     replacement="  try:x['traffic_raw']=t.tunnel_counter(x)\n  except Exception:x['traffic_raw']=None\n  x['server_id']="+repr(server['id'])+";out.append(x)"
     code=code.replace(needle,replacement,1)
@@ -2643,7 +2671,7 @@ def allocation_snapshot(server_id,servers,include_l2tp=False,include_network_pro
             if result.get('error'):raise RuntimeError('Could not safely inspect saved network profiles on the local server.')
             config=result.get('config')
             if not config:raise RuntimeError('A network profile changed during allocation; retry after it finishes.')
-            snapshot['network_profiles'].append({'profile_id':profile_id,**{key:config[key] for key in ('kind','interface','vni','port','inner_local','inner_peer','mesh_pool') if key in config}})
+            snapshot['network_profiles'].append({'profile_id':profile_id,**{key:config[key] for key in ('kind','interface','vni','port','fou_port','inner_local','inner_peer','mesh_pool') if key in config}})
     if include_l2tp:
         snapshot['l2tp_profiles']=[]
         for item in items:
@@ -2753,6 +2781,63 @@ def allocate_pair_resources(snapshots,prefix='tn'):
     local=str(subnet.network_address+1)+'/'+str(subnet.prefixlen)
     peer=str(subnet.network_address+2)+'/'+str(subnet.prefixlen)
     return interface,local,peer
+
+def allocate_isatap_values(snapshots):
+    used=set()
+    for snapshot in snapshots:
+        for value in (snapshot.get('network') or {}).get('ipv6_networks',[]):
+            try:used.add(ipaddress.IPv6Network(value,strict=False))
+            except (ipaddress.AddressValueError,ipaddress.NetmaskValueError,TypeError):continue
+        for item in snapshot.get('items',[]):
+            metadata=item.get('metadata') or {}
+            for field in ('tun_local','tun_remote'):
+                value=metadata.get(field)
+                if not value:continue
+                try:
+                    iface=ipaddress.ip_interface(value)
+                    if iface.version==6:used.add(iface.network)
+                except (ValueError,TypeError):continue
+        for profile in snapshot.get('network_profiles',[]):
+            for field in ('inner_local','inner_peer'):
+                value=profile.get(field)
+                if not value:continue
+                try:
+                    iface=ipaddress.ip_interface(value)
+                    if iface.version==6:used.add(iface.network)
+                except (ValueError,TypeError):continue
+    for _ in range(256):
+        candidate=ipaddress.IPv6Network(f"fd{secrets.token_hex(1)}:{secrets.token_hex(2)}:{secrets.token_hex(2)}::/64")
+        if not any(candidate.overlaps(network) for network in used):
+            return str(candidate.network_address+1)+'/64',str(candidate.network_address+2)+'/64'
+    raise RuntimeError('Could not allocate a conflict-free private IPv6 /64 for the ISATAP pair.')
+
+def allocate_fou_port(snapshots,kind,preferred):
+    """Pick one UDP port free for the FoU protocol on both pair endpoints."""
+    protocols={'gre-fou':47,'ipip-fou':4,'sit-fou':41}
+    protocol=protocols[kind];preferred=int(preferred)
+    for snapshot in snapshots:
+        network=snapshot.get('network') or {}
+        if network.get('udp_inventory_ok') is not True or network.get('fou_inventory_ok') is not True:
+            raise RuntimeError('Could not safely inspect UDP/FoU ports on both servers; FoU port allocation was stopped.')
+    def available(port):
+        for snapshot in snapshots:
+            network=snapshot.get('network') or {};listeners=network.get('fou_listeners') or []
+            matching=[int(item['ipproto']) for item in listeners if int(item['port'])==port]
+            if any(other!=protocol for other in matching):return False
+            if port in set(map(int,network.get('udp_ports',[]))) and protocol not in matching:return False
+            for profile in snapshot.get('network_profiles',[]):
+                used_kind=profile.get('kind');used_port=profile.get('fou_port')
+                if used_port in (None,''):continue
+                try:used_port=int(used_port)
+                except (TypeError,ValueError):continue
+                if used_port==port and used_kind in protocols and protocols[used_kind]!=protocol:return False
+        return True
+    seen=set()
+    for port in (preferred,*range(5555,65536)):
+        if port in seen:continue
+        seen.add(port)
+        if available(port):return port
+    raise RuntimeError('Could not allocate a free FoU UDP port on both tunnel servers.')
 
 def validate_mesh_pool_exclusive(snapshots,network,label='Tunnel network'):
     """Reject tunnel address spaces inside an active routed Mesh pool."""
@@ -2945,6 +3030,13 @@ def create_native_pair(data):
             if kind in address_kinds:
                 config_a['inner_local']=local;config_a['inner_peer']=peer
                 config_b['inner_local']=peer;config_b['inner_peer']=local
+            if kind=='sit-isatap':
+                local,peer=allocate_isatap_values([snapshots[a_id],snapshots[b_id]])
+                config_a['inner_local']=local;config_a['inner_peer']=peer
+                config_b['inner_local']=peer;config_b['inner_peer']=local
+            if kind in ('gre-fou','ipip-fou','sit-fou'):
+                fou_port=allocate_fou_port([snapshots[a_id],snapshots[b_id]],kind,config_a.get('fou_port'))
+                config_a['fou_port']=config_b['fou_port']=fou_port
             if kind in ('geneve','vxlan'):
                 vni,port=allocate_vxlan_values([snapshots[a_id],snapshots[b_id]])
                 config_a['vni']=config_b['vni']=vni
@@ -2955,6 +3047,8 @@ def create_native_pair(data):
             for sid,cfg in ((a_id,config_a),(b_id,config_b)):
                 cfg['interface']=cfg.get('interface') or previous[sid]['interface']
                 if kind in address_kinds:
+                    for field in ('inner_local','inner_peer'):cfg[field]=cfg.get(field) or previous[sid].get(field)
+                if kind=='sit-isatap':
                     for field in ('inner_local','inner_peer'):cfg[field]=cfg.get(field) or previous[sid].get(field)
                 if kind in ('geneve','vxlan'):
                     for field in ('vni','port'):cfg[field]=cfg.get(field) or previous[sid].get(field)
@@ -3047,7 +3141,7 @@ def create_native_pair(data):
             raise
     result={'ok':True,'id':ident,'transport':kind,'servers':[a_id,b_id],'action':action,
             'interface':interface,'inner_local':config_a.get('inner_local'),
-            'inner_peer':config_a.get('inner_peer'),'vni':config_a.get('vni'),'port':config_a.get('port')}
+            'inner_peer':config_a.get('inner_peer'),'vni':config_a.get('vni'),'port':config_a.get('port'),'fou_port':config_a.get('fou_port')}
     if kind=='l2tpv3' and config_a.get('encap')=='udp':result['udp_ports']=[config_a['udp_sport'],config_a['udp_dport']]
     return result
 
@@ -3201,6 +3295,9 @@ def create_openvpn_pair(data):
         result=rebuild_tunnel_pair(ident,[a_id,b_id],{a_id:cfg_a,b_id:cfg_b},'update')
         return {**result,'transport':'openvpn','udp_port':port,'updated':True}
     actions=[(a_id,cfg_a),(b_id,cfg_b)];done=[]
+    for sid,cfg in actions:
+        if sid=="local":validate_tunnel_config(cfg)
+        else:server_remote(servers[sid],{"op":"validate","data":cfg})
     try:
         for sid,cfg in actions:
             if updating:
@@ -3210,7 +3307,8 @@ def create_openvpn_pair(data):
                 if sid=="local":create_native(cfg)
                 else:server_remote(servers[sid],{"op":"create","data":cfg})
             done.append(sid)
-    except Exception:
+    except Exception as create_error:
+        cleanup_errors=[]
         for sid in reversed(done):
             try:
                 if updating:
@@ -3220,7 +3318,10 @@ def create_openvpn_pair(data):
                     privileged({"op":"profile","group":"network","id":"native-"+ident,"action":"delete"})
                     with db() as c:c.execute("DELETE FROM tunnels WHERE id=?",(ident,))
                 else:server_remote(servers[sid],{"op":"operate","id":ident,"action":"delete"})
-            except Exception:pass
+            except Exception as cleanup_error:
+                cleanup_errors.append(f"{sid}: {cleanup_error}")
+        if cleanup_errors:
+            raise RuntimeError(f"{create_error}; OpenVPN rollback incomplete: {'; '.join(cleanup_errors)}") from create_error
         raise
     return {"ok":True,"id":ident,"transport":"openvpn","servers":[a_id,b_id],"udp_port":port,"updated":updating}
 

@@ -243,8 +243,13 @@ def validate(group, cfg):
         a,b=[ipaddress.IPv4Address(cfg[k]) for k in ('outer_local','outer_peer')]
         if a==b:raise ValueError('Outer addresses must differ')
     elif kind in ('sit-6to4','sit-isatap'):
-        ipaddress.IPv4Address(cfg['outer_local'])
-        if kind=='sit-isatap':ipaddress.IPv6Interface(cfg['inner_local'])
+        outer_local,outer_peer=[ipaddress.IPv4Address(cfg[key]) for key in ('outer_local','outer_peer')]
+        if outer_local==outer_peer:raise ValueError('SIT tunnel outer endpoints must differ')
+        if kind=='sit-isatap':
+            try:local,peer=[ipaddress.IPv6Interface(cfg[key]) for key in ('inner_local','inner_peer')]
+            except KeyError as error:raise ValueError('SIT-ISATAP requires an IPv6 inner address for each peer') from error
+            if local.ip==peer.ip or local.network!=peer.network:
+                raise ValueError('SIT-ISATAP peers need distinct IPv6 addresses in one prefix')
     elif kind=='sit-fou':
         a,b=[ipaddress.IPv4Address(cfg[k]) for k in ('outer_local','outer_peer')]
         local,peer=[ipaddress.IPv6Interface(cfg[k]) for k in ('inner_local','inner_peer')]
@@ -307,6 +312,14 @@ def manage(req, ident):
         validate(group,cfg)
         if action=='create' and old is not None:raise ValueError('Profile already exists')
         if action=='update' and (old is None or req.get('previous') != old):raise ValueError('Reload the profile before editing')
+        if group=='network' and cfg.get('kind') in ('openvpn','openconnect'):
+            device=Path('/sys/class/net')/cfg['interface']
+            if device.exists():
+                if cfg['interface']=='lo' or (device/'device').exists():
+                    raise ValueError('OpenVPN/OpenConnect requires an unused virtual TUN interface, not a physical or loopback interface')
+                verify_tunnel_link(cfg['interface'],cfg['kind'])
+                if action=='create' or old.get('interface')!=cfg['interface']:
+                    raise ValueError('The requested VPN interface is already in use; choose an unused TUN interface')
         state=subprocess.check_output(['systemctl','show','-p','ActiveState','--value',unit],text=True).strip()
         if (action=='update' and state=='active' and old.get('kind')=='mesh-bgp'
                 and cfg.get('kind')=='mesh-bgp'):
@@ -405,7 +418,7 @@ def manage(req, ident):
             output+='\nMESH_BGP_STATUS='+json.dumps(mesh_bgp_status(),separators=(',',':'))
         return {'ok':True,'output':output}
     if old and group=='network' and action=='delete' and old.get('kind') in NETWORK_KINDS:
-        if old.get('kind') not in ('routes','ipsec-xfrm','mesh-bgp','ipsec-ikev2','ipsec-esp-udp','esp','sit-6to4','sit-isatap'):
+        if old.get('kind') not in ('routes','ipsec-xfrm','mesh-bgp','ipsec-ikev2','ipsec-esp-udp','esp','sit-6to4','sit-isatap','openvpn','openconnect'):
             verify_tunnel_link(old['interface'],old['kind'])
         # XFRM teardown can spend 12s terminating the CHILD_SA, 20s reloading
         # swanctl, and 20s removing the interface. Allow additional systemd
@@ -433,7 +446,7 @@ def manage(req, ident):
         # ExecStop is skipped for inactive/failed oneshot units. Explicit cleanup
         # must run while the old JSON still exists, even if systemd did nothing.
         apply(old,False,ident)
-        if old.get('kind') not in ('routes','ipsec-xfrm','mesh-bgp','ipsec-ikev2','ipsec-esp-udp','esp','sit-6to4','sit-isatap'):
+        if old.get('kind') not in ('routes','ipsec-xfrm','mesh-bgp','ipsec-ikev2','ipsec-esp-udp','esp','sit-6to4','sit-isatap','openvpn','openconnect'):
             remove_managed_link(old['interface'],old['kind'])
         if old.get('kind') in ('ipsec-ikev2','ipsec-esp-udp'):
             safe=re.sub(r'[^a-zA-Z0-9_-]','_',old['interface'])
