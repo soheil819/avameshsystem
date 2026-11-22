@@ -27,6 +27,26 @@ HAPROXY_MARKER_START='# BEGIN TUNNELMGR FORWARDS'
 HAPROXY_MARKER_END='# END TUNNELMGR FORWARDS'
 HAPROXY_CONFIG_LOCK=Path('/run/tunnelmgr/haproxy-config.lock')
 
+def haproxy_unit_enabled():
+    """Avoid asking systemd to reload its unit files on every forward update."""
+    unit_dir=Path('/etc/systemd/system')
+    return any((unit_dir/f'{target}.wants/haproxy.service').exists()
+               or (unit_dir/f'{target}.wants/haproxy.service').is_symlink()
+               for target in ('multi-user.target','default.target'))
+
+def haproxy_enable_unit():
+    if haproxy_unit_enabled():return
+    try:
+        result=subprocess.run(['/usr/bin/systemctl','enable','haproxy.service'],
+                              capture_output=True,text=True,timeout=30)
+    except subprocess.TimeoutExpired as error:
+        # systemctl may create the enablement link before a slow daemon-reload
+        # blocks. Accept that completed filesystem change; otherwise preserve
+        # the existing HAProxy config and return a clear retryable error.
+        if haproxy_unit_enabled():return
+        raise RuntimeError('Timed out enabling HAProxy; its existing configuration was preserved.') from error
+    if result.returncode:raise RuntimeError((result.stdout+result.stderr)[-1200:])
+
 def haproxy_without_managed_block(text):
     start=text.find(HAPROXY_MARKER_START);end=text.find(HAPROXY_MARKER_END)
     if (start<0)!=(end<0) or (start>=0 and end<start):
@@ -50,8 +70,7 @@ def haproxy_commit(candidate,previous,active):
     try:
         check=subprocess.run(['/usr/sbin/haproxy','-c','-f',str(tmp)],capture_output=True,text=True,timeout=20)
         if check.returncode:raise ValueError((check.stdout+check.stderr)[-1800:])
-        enable=subprocess.run(['/usr/bin/systemctl','enable','haproxy.service'],capture_output=True,text=True,timeout=10)
-        if enable.returncode:raise RuntimeError((enable.stdout+enable.stderr)[-1200:])
+        haproxy_enable_unit()
         os.replace(tmp,target)
         action='reload' if active else 'start'
         result=subprocess.run(['/usr/bin/systemctl',action,'haproxy.service'],capture_output=True,text=True,timeout=25)
