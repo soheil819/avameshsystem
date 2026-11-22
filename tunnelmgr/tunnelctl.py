@@ -30,7 +30,7 @@ from forward_mesh import mesh_address_nodes
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.60"
+APP_VERSION="beta.61"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -1103,9 +1103,14 @@ def server_remote(server,payload):
     code=code.replace("elif op=='network-info':"+nl+" out=t.network_snapshot()",route_ops,1)
     guarded_code="import json\ntry:\n exec(compile("+repr(code)+", '<tunnelmgr-remote>', 'exec'))\nexcept Exception as exc:\n print(json.dumps({'error':str(exc)},ensure_ascii=False))"
     remote="runuser -u tunnelmgr -- env TUNNELMGR_HOME=/var/lib/tunnelmgr /usr/bin/python3 -c "+shlex.quote(guarded_code)
-    lock_key=(str(server.get('user','')),str(server.get('host','')))
-    with SERVER_REMOTE_LOCKS_LOCK:
-        remote_lock=SERVER_REMOTE_LOCKS.setdefault(lock_key,threading.Lock())
+    if payload.get('op')=='resources':
+        # Resource snapshots are read-only and must not queue behind a tunnel
+        # inventory/probe for the same host; otherwise the live cards go stale.
+        remote_lock=threading.Lock()
+    else:
+        lock_key=(str(server.get('user','')),str(server.get('host','')))
+        with SERVER_REMOTE_LOCKS_LOCK:
+            remote_lock=SERVER_REMOTE_LOCKS.setdefault(lock_key,threading.Lock())
     with remote_lock:
         read_only=payload_is_read_only(payload)
         direct_timeout=(180 if payload.get('op')=='mesh-profile-snapshot' else (12 if payload.get('op')=='resources' else 60)) if read_only else 180

@@ -2274,7 +2274,7 @@ function createOverviewResources({ state: state2, getPositions }) {
     const samples = state2.serverStatus.filter((server) => server.resources);
     const checked = Math.max(0, ...samples.map((server) => Number(server.resources?.checked_at) || 0));
     const now = Date.now() / 1e3;
-    const isFresh = (server) => server.id === "local" || Boolean(server.resources?.checked_at && now - server.resources.checked_at <= 20);
+    const isFresh = (server) => server.id === "local" || Boolean(server.resources?.checked_at && now - server.resources.checked_at <= 45);
     const online = state2.serverStatus.filter((server) => server.reachable && isFresh(server)).length;
     const activeTunnels = new Set(state2.tunnels.filter((tunnel) => tunnel.health?.state === "up").map((tunnel) => tunnel.id)).size;
     const central = state2.serverStatus.find((server) => server.id === "local")?.resources;
