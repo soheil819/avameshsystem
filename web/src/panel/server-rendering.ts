@@ -13,6 +13,7 @@ type ServerStatus = {
 };
 type ProxyLine = { id: string; protocol: string; address: string; port: number };
 type UpdateStatus = { state?: string; update_available?: boolean; latest_version?: string };
+type ServerUpdateProgress = { label: string; idleLabel: string; phase: 'running' | 'done'; succeeded?: boolean };
 type ServerRenderState = {
   role: string;
   servers: Server[];
@@ -20,6 +21,7 @@ type ServerRenderState = {
   tunnels: TunnelRecord[];
   proxyLines: ProxyLine[];
   panelUpdateStatus: UpdateStatus | null;
+  serverUpdateProgress: Record<string, ServerUpdateProgress>;
 };
 
 function element<T extends HTMLElement>(selector: string): T | null {
@@ -68,10 +70,11 @@ export function createServerRenderer(state: ServerRenderState, panelVersion: () 
       const servicesActive = status?.services?.every((service) => service === 'active');
       const location = server.location === 'iran' ? 'ایران' : 'خارج از ایران';
       const report = reportButton(server.id, status);
+      const updateProgress = state.serverUpdateProgress[server.id];
       const proxyRoute = server.proxy_server_id ? `<br><small>از مسیر SSH ${escapeHtml(server.proxy_server_id)}</small>` : '';
       const proxyLine = server.proxy_line_id ? `<br><small>از خط Xray ${escapeHtml(server.proxy_line_id)}</small>` : '';
       const actions = isAdmin
-        ? `<button class="ghost" data-server-action="test" data-id="${escapeHtml(server.id)}">تست SSH</button> <button class="ghost server-install-btn" data-server-action="install" data-id="${escapeHtml(server.id)}" data-idle-label="به‌روزرسانی به ${escapeHtml(currentVersion)}"><span class="server-install-fill" aria-hidden="true"></span><span class="server-install-label">به‌روزرسانی به ${escapeHtml(currentVersion)}</span></button> <button class="ghost" data-server-action="edit" data-id="${escapeHtml(server.id)}">ویرایش اتصال</button> <button class="danger" data-server-action="delete" data-id="${escapeHtml(server.id)}">حذف</button>`
+        ? `<button class="ghost" data-server-action="test" data-id="${escapeHtml(server.id)}">تست SSH</button> <button class="ghost server-install-btn${updateProgress?.phase === 'running' ? ' is-running' : ''}" data-server-action="install" data-id="${escapeHtml(server.id)}" data-idle-label="${escapeHtml(updateProgress?.idleLabel || `به‌روزرسانی به ${currentVersion}`)}" ${updateProgress ? 'disabled' : ''}><span class="server-install-fill" aria-hidden="true"${updateProgress?.phase === 'done' ? ` style="width:100%;${updateProgress.succeeded ? 'background:linear-gradient(90deg,#087f78,#20b89f)' : 'background:linear-gradient(90deg,#a83d44,#e35c64)'}"` : ''}></span><span class="server-install-label">${escapeHtml(updateProgress?.label || `به‌روزرسانی به ${currentVersion}`)}</span></button> <button class="ghost" data-server-action="edit" data-id="${escapeHtml(server.id)}">ویرایش اتصال</button> <button class="danger" data-server-action="delete" data-id="${escapeHtml(server.id)}">حذف</button>`
         : 'فقط مشاهده';
       const appVersion = status?.app_version || 'نامشخص';
       const updateNotice = status?.app_version && status.app_version !== currentVersion ? ' · نیاز به به‌روزرسانی' : '';

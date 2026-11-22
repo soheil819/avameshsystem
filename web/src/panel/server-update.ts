@@ -2,7 +2,8 @@ type ServerStatus = { id: string; app_version?: string };
 type InstallResult = { ok?: boolean; app_version?: string; output?: string };
 type UpdateDialog = { title: string; subtitle: string; body: string; details?: string; retryId?: string };
 type ApiClient = (path: string, options?: RequestInit) => Promise<any>;
-type ServerUpdateState = { serverStatus: ServerStatus[] };
+type ServerUpdateProgress = { label: string; idleLabel: string; phase: 'running' | 'done'; succeeded?: boolean };
+type ServerUpdateState = { serverStatus: ServerStatus[]; serverUpdateProgress: Record<string, ServerUpdateProgress> };
 type Dependencies = {
   state: ServerUpdateState;
   api: ApiClient;
@@ -21,9 +22,11 @@ export function createServerUpdates({ state, api, panelVersion, refreshAll }: De
   async function runServerUpdate(id: string, button: HTMLButtonElement): Promise<void> {
     const desired = panelVersion();
     const idleLabel = button.dataset.idleLabel || `به‌روزرسانی به ${desired}`;
+    state.serverUpdateProgress[id] = { label: 'در حال نصب و همگام‌سازی اسلیو…', idleLabel, phase: 'running' };
     const selector = `#serverRows [data-server-action="install"][data-id="${CSS.escape(id)}"]`;
     const findButton = (): HTMLButtonElement | null => element<HTMLButtonElement>(selector);
     const paintProgress = (text: string, done = false): void => {
+      state.serverUpdateProgress[id] = { label: text, idleLabel, phase: done ? 'done' : 'running', succeeded: done ? text === 'به‌روزرسانی کامل شد' : undefined };
       const current = findButton() || button;
       current.disabled = true;
       current.classList.toggle('is-running', !done);
@@ -69,6 +72,7 @@ export function createServerUpdates({ state, api, panelVersion, refreshAll }: De
     }
 
     const resetButton = findButton() || button;
+    delete state.serverUpdateProgress[id];
     const resetFill = resetButton.querySelector<HTMLElement>('.server-install-fill');
     const resetLabel = resetButton.querySelector<HTMLElement>('.server-install-label');
     resetButton.disabled = false;
