@@ -32,7 +32,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="gamma.02"
+APP_VERSION="gamma.03"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -2247,7 +2247,7 @@ def install_remote(server):
             package_lock=json.dumps(slave_package_lock(),sort_keys=True).encode()
             member=tarfile.TarInfo('runtime/slave-package-lock.json');member.size=len(package_lock);member.mode=0o600
             tf.addfile(member,io.BytesIO(package_lock))
-            for folder in ("tunnelmgr","web","packaging/systemd","vendor/backhaul"):
+            for folder in ("tunnelmgr","web","packaging/systemd","vendor/backhaul","vendor/pango"):
                 for p in (root/folder).rglob("*"):
                     if p.is_file():tf.add(p,arcname=str(p.relative_to(root)))
             tf.add(allowed_signers,arcname=str(allowed_signers.relative_to(root)))
