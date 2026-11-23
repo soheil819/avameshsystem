@@ -1,3 +1,6 @@
+## avaTUN gamma.05
+- لینک Mesh روی تونل‌های IPsec از آدرس‌های عمومی زیرلایه برای IKE استفاده می‌کند؛ دیگر به آدرس داخلی IPsec که strongSwan از تونل پایه مستثنا می‌کند وصل نمی‌شود.
+
 ## avaTUN gamma.04
 - Fixes Pango remote endpoint creation responses so the central controller recognizes successful endpoint setup and proceeds to create the peer.
 

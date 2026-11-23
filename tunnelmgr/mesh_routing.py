@@ -11,6 +11,8 @@ import ipaddress
 import re
 import zlib
 
+from mesh_underlay import IPSEC_TUNNEL_TRANSPORTS, mesh_ike_outer_endpoints
+
 NODE_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
 IFACE = re.compile(r"^[A-Za-z0-9_]{1,15}$")
 
@@ -354,28 +356,19 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
             endpoint = {"node": sid, "local": str(local_ip),
                 "peer": str(peer_ip), "transport": transport,
                 "up": active and reachable, "active": active, "reachable": reachable}
-            if transport == "ipsec-ikev2":
+            if transport in IPSEC_TUNNEL_TRANSPORTS:
                 # strongSwan excludes its own IKE UDP sockets from XFRM policy
                 # processing. A second IKE_SA addressed to the inner selectors
                 # therefore cannot be carried by this same IKEv2 tunnel. Use
                 # the base tunnel's already-working outer IKE endpoints for
                 # the separate Mesh IKE_SA, while leaving all base profiles
                 # and their selectors untouched.
-                try:
-                    ike_source = ipaddress.IPv4Address(str(meta.get("outer_local", "")))
-                    ike_endpoint = ipaddress.IPv4Address(str(meta.get("outer_peer", "")))
-                except (ipaddress.AddressValueError, TypeError):
+                outer_endpoints = mesh_ike_outer_endpoints(transport, meta)
+                if not outer_endpoints:
                     blockers.append({"server": sid, "tunnel": ident,
-                                     "reason": "IPsec IKEv2 underlay has no usable outer endpoints for Mesh IKE"})
+                                     "reason": "IPsec underlay has no usable outer endpoints for Mesh IKE"})
                     continue
-                if (ike_source.is_unspecified or ike_source.is_multicast
-                        or ike_endpoint.is_unspecified or ike_endpoint.is_multicast
-                        or ike_source == ike_endpoint):
-                    blockers.append({"server": sid, "tunnel": ident,
-                                     "reason": "IPsec IKEv2 underlay has invalid outer endpoints for Mesh IKE"})
-                    continue
-                endpoint["ike_source"] = str(ike_source)
-                endpoint["ike_endpoint"] = str(ike_endpoint)
+                endpoint["ike_source"], endpoint["ike_endpoint"] = outer_endpoints
             endpoints.setdefault(ident, []).append(endpoint)
 
     links = []
@@ -426,7 +419,7 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
         for node, endpoint in ((a, left), (b, right)):
             link_underlay[node] = {"endpoint": endpoint["peer"], "source": endpoint["local"],
                                    "tunnel_id": tunnel_id, "transport": endpoint["transport"]}
-            if endpoint["transport"] == "ipsec-ikev2":
+            if endpoint["transport"] in IPSEC_TUNNEL_TRANSPORTS:
                 link_underlay[node]["ike_source"] = endpoint["ike_source"]
                 link_underlay[node]["ike_endpoint"] = endpoint["ike_endpoint"]
         is_up = bool(left["up"] and right["up"])

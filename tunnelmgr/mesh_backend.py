@@ -12,6 +12,7 @@ from collections.abc import Mapping
 
 from mesh_bgp import render_bird_config
 from mesh_ipsec import generate_mesh_psk, render_mesh_ipsec_profile
+from mesh_underlay import IPSEC_TUNNEL_TRANSPORTS
 
 
 def _node_asn(node_id: str) -> int:
@@ -82,11 +83,11 @@ def desired_mesh_profiles(plan: Mapping[str, object], existing: Mapping[str, Map
             # the Mesh link stuck in CONNECTING. Use the configured outer
             # endpoints for this independent Mesh IKE_SA; the Mesh CHILD_SA
             # still carries routed traffic over its dedicated XFRM interface.
-            if local_underlay.get("transport") == "ipsec-ikev2":
+            if local_underlay.get("transport") in IPSEC_TUNNEL_TRANSPORTS:
                 mesh_local_underlay = local_underlay.get("ike_source")
                 mesh_remote_underlay = local_underlay.get("ike_endpoint")
                 if not mesh_local_underlay or not mesh_remote_underlay:
-                    raise ValueError(f"IPsec IKEv2 link {ident} has no safe outer endpoints for Mesh IKE")
+                    raise ValueError(f"IPsec underlay link {ident} has no safe outer endpoints for Mesh IKE")
             else:
                 mesh_local_underlay = local_underlay["source"]
                 mesh_remote_underlay = local_underlay["endpoint"]
@@ -99,7 +100,7 @@ def desired_mesh_profiles(plan: Mapping[str, object], existing: Mapping[str, Map
                 remote_inner=str(link["locals"][remote_id]) + "/31",
                 if_id=if_id,
                 psk=psk,
-                force_udp_encapsulation=local_underlay.get("transport") != "ipsec-ikev2",
+                force_udp_encapsulation=local_underlay.get("transport") not in IPSEC_TUNNEL_TRANSPORTS,
                 existing_psks=(),
             )
             profile = {
@@ -118,15 +119,15 @@ def desired_mesh_profiles(plan: Mapping[str, object], existing: Mapping[str, Map
                 "swanctl_conf": rendered.swanctl_conf,
                 "active": active,
             }
-            if local_underlay.get("transport") == "ipsec-ikev2":
+            if local_underlay.get("transport") in IPSEC_TUNNEL_TRANSPORTS:
                 profile["force_udp_encapsulation"] = False
             desired[local_id][profile_id] = profile
             # When the Mesh IKE_SA itself uses the public endpoints of an
             # IKEv2 underlay, avoid both peers initiating the same SA at once.
             # The sorted first node is the sole initiator; the other endpoint
             # loads the responder config and waits for that negotiation.
-            if (local_underlay.get("transport") == "ipsec-ikev2"
-                    or underlay[remote_id].get("transport") == "ipsec-ikev2"):
+            if (local_underlay.get("transport") in IPSEC_TUNNEL_TRANSPORTS
+                    or underlay[remote_id].get("transport") in IPSEC_TUNNEL_TRANSPORTS):
                 desired[local_id][profile_id]["initiator"] = local_id < remote_id
         if active:
             peers[a].append({"asn": asns[b], "local_ip": str(link["locals"][a]),
