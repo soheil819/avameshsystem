@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 
 PACKAGE_NAME = re.compile(r"[a-z0-9][a-z0-9+.-]*")
@@ -21,6 +22,40 @@ def run(args, *, check=True, capture=False):
         message = (result.stderr or result.stdout or "").strip()
         raise RuntimeError(message or f"Command failed: {args[0]}")
     return result
+
+
+APT_LOCK_ERROR = re.compile(
+    r"could not get lock|unable to (?:acquire|lock)|another process.*(?:using|held)|is held by process",
+    re.IGNORECASE,
+)
+
+
+def run_apt(args, *, wait_seconds=480, retry_seconds=5):
+    """Retry transient apt/dpkg lock conflicts without interrupting the owner."""
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        result = subprocess.run(args, text=True, capture_output=True)
+        if result.returncode == 0:
+            if result.stdout:
+                print(result.stdout, end="")
+            if result.stderr:
+                print(result.stderr, end="", file=sys.stderr)
+            return result
+
+        message = "\n".join(part.strip() for part in (result.stdout, result.stderr) if part.strip())
+        if not APT_LOCK_ERROR.search(message):
+            raise RuntimeError(message or f"Command failed: {args[0]}")
+        if time.monotonic() >= deadline:
+            raise RuntimeError(
+                f"Timed out after {wait_seconds}s waiting for another apt/dpkg operation; "
+                f"no package process was stopped. Last apt error: {message}"
+            )
+        print(message, file=sys.stderr)
+        print(
+            f"Another apt/dpkg operation owns a package lock; retrying in {retry_seconds}s.",
+            file=sys.stderr,
+        )
+        time.sleep(retry_seconds)
 
 
 def installed_version(package):
@@ -127,7 +162,7 @@ def main(lock_path):
     haproxy_backup = snapshot_haproxy() if any(name == "haproxy" for name, _, _, _ in changes) else None
     specifications = [f"{name}={target}" for name, _, target, _ in changes]
     try:
-        run([
+        run_apt([
             "/usr/bin/apt-get", "install", "--yes", "--allow-downgrades", "--no-install-recommends",
             "-o", "Dpkg::Options::=--force-confold", *specifications,
         ])

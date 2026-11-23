@@ -4,17 +4,46 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 command -v apt-get >/dev/null 2>&1 || { echo 'apt-get is required to prepare this server.' >&2; exit 1; }
 export DEBIAN_FRONTEND=noninteractive
-apt-get update
-apt-get upgrade -y
-apt-get install -y python3
+apt_with_lock_retry() {
+    APT_RETRY_WAITED=0
+    APT_RETRY_LIMIT=${AVATUN_APT_LOCK_WAIT_SECONDS:-480}
+    case "$APT_RETRY_LIMIT" in ''|*[!0-9]*) APT_RETRY_LIMIT=480 ;; esac
+    while :; do
+        APT_RETRY_OUTPUT=$(mktemp)
+        if apt-get "$@" >"$APT_RETRY_OUTPUT" 2>&1; then
+            cat "$APT_RETRY_OUTPUT"
+            rm -f "$APT_RETRY_OUTPUT"
+            return 0
+        else
+            APT_RETRY_STATUS=$?
+        fi
+        if ! grep -Eiq 'could not get lock|unable to (acquire|lock)|another process.*(using|held)|is held by process' "$APT_RETRY_OUTPUT"; then
+            cat "$APT_RETRY_OUTPUT" >&2
+            rm -f "$APT_RETRY_OUTPUT"
+            return "$APT_RETRY_STATUS"
+        fi
+        cat "$APT_RETRY_OUTPUT" >&2
+        rm -f "$APT_RETRY_OUTPUT"
+        if [ "$APT_RETRY_WAITED" -ge "$APT_RETRY_LIMIT" ]; then
+            echo "Timed out after ${APT_RETRY_LIMIT}s waiting for another apt/dpkg operation; no package process was stopped." >&2
+            return "$APT_RETRY_STATUS"
+        fi
+        echo "Another apt/dpkg operation owns a package lock; retrying in 5s (${APT_RETRY_WAITED}/${APT_RETRY_LIMIT}s waited)." >&2
+        sleep 5
+        APT_RETRY_WAITED=$((APT_RETRY_WAITED + 5))
+    done
+}
+apt_with_lock_retry update
+apt_with_lock_retry upgrade -y
+apt_with_lock_retry install -y python3
 command -v python3 >/dev/null 2>&1 || { echo 'Python 3 could not be installed from the configured apt repositories.' >&2; exit 1; }
 python3 -c 'import sys; sys.version_info >= (3,11) or sys.exit("avaTUN requires Python 3.11 or newer; the configured apt repositories still provide Python %s.%s" % sys.version_info[:2])'
 
 # The updater verifies release provenance with GitHub CLI. Install it from
 # GitHub's signed apt repository so old system packages cannot skip new checks.
 if ! command -v curl >/dev/null 2>&1; then
-    DEBIAN_FRONTEND=noninteractive apt-get update
-    DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl
+    apt_with_lock_retry update
+    apt_with_lock_retry install -y ca-certificates curl
 fi
 install -d -m 0755 /etc/apt/keyrings
 curl --fail --location --silent --show-error https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /etc/apt/keyrings/githubcli-archive-keyring.gpg
@@ -128,11 +157,11 @@ PYTHON_CRYPTO_STATUS=$(dpkg-query -W -f='${Status}' python3-cryptography 2>/dev/
 case "$PYTHON_CRYPTO_STATUS" in 'install ok installed') ;; *) PACKAGES="$PACKAGES python3-cryptography" ;; esac
 if [ -n "$PACKAGES" ] || [ -s "$ROOT/runtime/slave-package-lock.json" ]; then
     command -v apt-get >/dev/null 2>&1 || { echo 'HAProxy, WireGuard, OpenVPN, OpenConnect and Certbot require a Debian/Ubuntu package manager' >&2; exit 1; }
-    DEBIAN_FRONTEND=noninteractive apt-get update
+    apt_with_lock_retry update
     if [ -s "$ROOT/runtime/slave-package-lock.json" ]; then
         python3 "$ROOT/scripts/sync-dependencies.py" "$ROOT/runtime/slave-package-lock.json"
     fi
-    if [ -n "$PACKAGES" ]; then DEBIAN_FRONTEND=noninteractive apt-get install -y $PACKAGES; fi
+    if [ -n "$PACKAGES" ]; then apt_with_lock_retry install -y $PACKAGES; fi
 fi
 if [ "$BIRD_WAS_PRESENT" -eq 0 ] && systemctl list-unit-files --no-legend 2>/dev/null | awk '$1 == "bird.service" { found=1 } END { exit !found }'; then
     # BIRD was just installed for the isolated avaTUN instance. Its package
@@ -218,6 +247,7 @@ install -d -o root -g tunnelmgr -m 0750 /etc/avatun
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/openconnect_runner.py" /opt/tunnelmgr/tunnelmgr/openconnect_runner.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/topology.py" /opt/tunnelmgr/tunnelmgr/topology.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/mesh_routing.py" /opt/tunnelmgr/tunnelmgr/mesh_routing.py
+install -o root -g root -m 0644 "$ROOT/tunnelmgr/pango_engine.py" "$ROOT/tunnelmgr/pango_manager.py" /opt/tunnelmgr/tunnelmgr/
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/mesh_ipsec.py" "$ROOT/tunnelmgr/mesh_bgp.py" "$ROOT/tunnelmgr/mesh_backend.py" "$ROOT/tunnelmgr/mesh_failover.py" "$ROOT/tunnelmgr/mesh_runtime.py" "$ROOT/tunnelmgr/mesh_inventory.py" "$ROOT/tunnelmgr/mesh_cleanup.py" "$ROOT/tunnelmgr/mesh_status.py" "$ROOT/tunnelmgr/mesh_operation.py" "$ROOT/tunnelmgr/mesh_apply_job.py" "$ROOT/tunnelmgr/mesh_diagnostics.py" "$ROOT/tunnelmgr/mesh_version.py" "$ROOT/tunnelmgr/mesh_systemd.py" "$ROOT/tunnelmgr/forward_mesh.py" /opt/tunnelmgr/tunnelmgr/
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/tunnel_lifecycle.py" /opt/tunnelmgr/tunnelmgr/tunnel_lifecycle.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/privd.py" /opt/tunnelmgr/tunnelmgr/privd.py
@@ -255,7 +285,7 @@ if [ -f /var/lib/tunnelmgr/panel-tls-status.json ]; then
 fi
 install -d -o root -g root -m 0700 /etc/tunnelmgr/network
 # Paths listed in tunnelmgr-privd.service ReadWritePaths must exist before systemd starts it.
-install -d -o root -g root -m 0755 /etc/backhaul /var/lib/backhaul-manager /etc/swanctl/conf.d
+install -d -o root -g root -m 0755 /etc/backhaul /var/lib/backhaul-manager /etc/pengutunnel/avatun /var/lib/tunnelmgr/pango /etc/swanctl/conf.d
 install -d -o root -g root -m 0755 /var/lib/letsencrypt /var/log/letsencrypt /var/cache/letsencrypt /etc/tunnelmgr/mesh
 install -m 0644 "$ROOT/tunnelmgr/network.py" /opt/tunnelmgr/tunnelmgr/
 install -m 0644 "$ROOT/tunnelmgr/xray_profiles.py" "$ROOT/tunnelmgr/xray_runtime.py" /opt/tunnelmgr/tunnelmgr/
@@ -279,11 +309,19 @@ install -d -o root -g root -m 0755 /opt/tunnelmgr/vendor/backhaul/bin /opt/tunne
 install -o root -g root -m 0755 "$ROOT/vendor/backhaul/bin/backhaul" /opt/tunnelmgr/vendor/backhaul/bin/backhaul
 install -o root -g root -m 0755 "$ROOT/vendor/backhaul/scripts/backhaul-manager.py" /opt/tunnelmgr/vendor/backhaul/scripts/backhaul-manager.py
 install -o root -g root -m 0644 "$ROOT/vendor/backhaul/SHA256SUMS" "$ROOT/vendor/backhaul/LICENSE" "$ROOT/vendor/backhaul/THIRD_PARTY.txt" /opt/tunnelmgr/vendor/backhaul/
+if [ "$(uname -m)" = x86_64 ]; then
+    install -d -o root -g root -m 0755 /opt/tunnelmgr/vendor/pango/bin
+    install -o root -g root -m 0755 "$ROOT/vendor/pango/bin/pangutunnel" /opt/tunnelmgr/vendor/pango/bin/pangutunnel
+    install -o root -g root -m 0644 "$ROOT/vendor/pango/SHA256SUMS" "$ROOT/vendor/pango/README.md" /opt/tunnelmgr/vendor/pango/
+else
+    echo "PenguTunnel 6.2.1 is Linux amd64 only; Pango creation will be unavailable on $(uname -m)."
+fi
 
 install -m 0644 "$ROOT/tunnelmgr/apply_profile.py" /opt/tunnelmgr/tunnelmgr/
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-mesh@.service" /etc/systemd/system/
 install -m 0644 "$ROOT/tunnelmgr/profiles.py" /opt/tunnelmgr/tunnelmgr/
 install -m 0644 "$ROOT/tunnelmgr/tls_manager.py" /opt/tunnelmgr/tunnelmgr/tls_manager.py
+PYTHONPATH=/opt/tunnelmgr/tunnelmgr python3 -c 'import pango_manager, privd'
 PYTHONPATH=/opt/tunnelmgr/tunnelmgr python3 - <<'PY'
 from pathlib import Path
 from mesh_systemd import migrate_routes_unit_dropin

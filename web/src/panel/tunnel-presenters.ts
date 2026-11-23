@@ -31,6 +31,11 @@ const tunnelNames: Record<string, string> = {
 
 export function tunnelType(tunnel: TunnelRecord): string {
   const kind = String(tunnel.metadata?.transport || tunnel.kind || '');
+  if (tunnel.metadata?.manager === 'Pango') {
+    const mode = tunnel.metadata?.pango_type === 'no-tun' ? 'No-TUN' : 'TUN';
+    const protocol = String(tunnel.metadata?.pango_transport || '');
+    return `Pango ${mode}${protocol ? ` / ${protocol}` : ''}`;
+  }
   const named = tunnelNames[kind];
   if (named) return named;
   if (kind === 'backhaul' && tunnel.metadata?.carrier) {
@@ -65,6 +70,7 @@ export function tunnelSpeedTestText(tunnels: TunnelRecord[]): string {
 export function speedTestEligible(tunnels: TunnelRecord[]): boolean {
   return tunnels.every((tunnel) => {
     const metadata = tunnel.metadata || {};
+    if (metadata.manager === 'Pango') return metadata.pango_type === 'tun' && metadata.pango_transport !== 'ipx';
     if (metadata.manager === 'Backhaul') return metadata.carrier === 'tun';
     return !['erspan', 'gretap', 'geneve', 'vxlan'].includes(String(metadata.transport || ''));
   });

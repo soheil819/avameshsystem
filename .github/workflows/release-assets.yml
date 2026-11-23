@@ -4,12 +4,13 @@ on:
   push:
     tags:
       - 'beta.*'
+      - 'gamma.*'
 
 permissions: {}
 
 jobs:
   archive:
-    if: startsWith(github.ref_name, 'beta.')
+    if: startsWith(github.ref_name, 'beta.') || startsWith(github.ref_name, 'gamma.')
     runs-on: ubuntu-latest
     permissions:
       contents: write

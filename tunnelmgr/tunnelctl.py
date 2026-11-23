@@ -28,10 +28,11 @@ from mesh_operation import MeshApplyOperation
 from ssh_fallback import SSHFallbackRouter, payload_is_read_only, safe_to_retry_via_jump
 from mesh_diagnostics import verification_failures
 from forward_mesh import mesh_address_nodes
+import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="beta.65"
+APP_VERSION="gamma.02"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -477,7 +478,7 @@ def erspan_health(item):
     except Exception as e:return {'state':'down','reachable':False,'checked_at':checked,'rtt_ms':None,'probe_error':str(e)[-500:]}
 
 def tunnel_health(item):
-    meta=item.get("metadata",{});ipx=meta.get('carrier')=='tun' and meta.get('encapsulation')=='ipx';peer=meta.get("tun_remote");iface=meta.get("tun_name")
+    meta=item.get("metadata",{});ipx=(meta.get('carrier')=='tun' and meta.get('encapsulation')=='ipx') or (meta.get('manager')=='Pango' and meta.get('pango_transport')=='ipx');peer=meta.get("tun_remote");iface=meta.get("tun_name")
     if meta.get('transport')=='erspan':return erspan_health(item)
     if ipx:return {"state":"monitor-only","reachable":None,"checked_at":int(time.time()),"probe_error":"waiting for the peer interface address probe"}
     if not peer:return {"state":"monitor-only","reachable":None,"checked_at":int(time.time())}
@@ -627,6 +628,7 @@ def tunnel_interface(item):
     # Backhaul's `interface` option is an outer/IPX carrier setting; for its
     # virtual IP link the device is explicitly named by tun_name.
     if meta.get('manager')=='Backhaul':return meta.get('tun_name') if meta.get('carrier')=='tun' else None
+    if meta.get('manager')=='Pango':return meta.get('tun_name') if meta.get('pango_type')=='tun' else None
     name=meta.get('interface') or meta.get('tun_name')
     return name if isinstance(name,str) and name else None
 
@@ -708,6 +710,7 @@ def tunnel_speedtest(data):
     def supports_speedtest(item):
         meta=item.get('metadata') or {}
         if meta.get('manager')=='Backhaul':return meta.get('carrier')=='tun'
+        if meta.get('manager')=='Pango':return meta.get('pango_type')=='tun' and meta.get('pango_transport')!='ipx'
         if meta.get('transport') in ('erspan','gretap','geneve','vxlan'):return False
         return bool(meta.get('tun_local'))
     def endpoint(sid):
@@ -1117,11 +1120,18 @@ def server_remote(server,payload):
     import inspect
     code="import sys,json,subprocess,os,pathlib,shutil,time,ipaddress;sys.path.insert(0,'/opt/tunnelmgr/tunnelmgr');import tunnelctl as t;d=json.load(sys.stdin);op=d.get('op');out=None\nif op=='list':\n out=[]\n for x in t.rows():\n  try:\n   m=x['metadata'];native=m.get('native_profile');r=t.privileged({'op':'profile','group':'network','id':native,'action':'status'} if native else {'op':'status','id':x['id']});x['live']={'active':'ActiveState=active' in r.get('output','')} if native else r.get('status',{});ipsec=m.get('transport') in ('ipsec-ikev2','ipsec-esp-udp','esp');interface=m.get('tun_name') if m.get('manager')=='Backhaul' else (None if ipsec else t.tunnel_interface(x));x['interface_addresses']=t.interface_ip_addresses(interface) if interface else [];x['tun_addresses']=x['interface_addresses'];x['health']={'state':'monitor-only','reachable':None,'checked_at':int(time.time()),'probe_error':'waiting for central TUN peer probe'} if m.get('carrier')=='tun' and m.get('encapsulation')=='ipx' else t.tunnel_health(x)\n  except Exception as e:x['live']={'active':False};x['health']={'state':'error','error':str(e)}\n  x['server_id']="+repr(server['id'])+";out.append(x)\n services=[subprocess.run(['/usr/bin/systemctl','is-active',u],capture_output=True,text=True).stdout.strip() for u in ('tunnelmgr.service','tunnelmgr-privd.service')];out={'items':out,'services':services}\nelif op=='probe':\n out=t.privileged({'op':'probe','id':d['id'],'peer':d['peer'],'interface':d.get('interface'),'local':d.get('local')})\nelif op=='resources':\n out=t.resource_snapshot()\nelif op=='network-info':\n out=t.network_snapshot()\nelif op=='allocation-snapshot':\n out={'items':t.rows(),'network':t.network_snapshot()}\n if d.get('include_network_profiles'):\n  out['network_profiles']=[]\n  listed=t.privileged({'op':'profile','group':'network','id':'inventory','action':'list'})\n  if listed.get('error') or not isinstance(listed.get('items'),list):raise RuntimeError('Could not safely inspect saved network profiles.')\n  for profile_id in listed.get('items',[]):\n   result=t.privileged({'op':'profile','group':'network','id':profile_id,'action':'read'})\n   if result.get('error'):raise RuntimeError('Could not safely inspect saved network profiles.')\n   config=result.get('config')\n   if not config:raise RuntimeError('A network profile changed during allocation; retry after it finishes.')\n   out['network_profiles'].append({'profile_id':profile_id,**{key:config[key] for key in ('kind','interface','vni','port','inner_local','inner_peer') if key in config}})\n if d.get('include_l2tp'):\n  out['l2tp_profiles']=[]\n  for item in out['items']:\n   meta=item.get('metadata') or {};profile=meta.get('native_profile')\n   if meta.get('transport')!='l2tpv3' or not profile:continue\n   result=t.privileged({'op':'profile','group':'network','id':profile,'action':'read'})\n   if not result.get('config'):raise RuntimeError(result.get('error','could not read managed L2TPv3 profile'))\n   out['l2tp_profiles'].append(result['config'])\nelif op=='native-config':\n x=t.find(d['id']);n=x['metadata'].get('native_profile') if x else None\n out=t.privileged({'op':'profile','group':'network','id':n,'action':'read'}) if n else {'error':'native tunnel is missing'}\nelif op=='interface-stats':\n out=t.privileged({'op':'interface-stats','id':d['id'],'interface':d['interface']})\nelif op=='mtu-probe':\n out=t.path_mtu_probe(d['host'])\nelif op=='create':\n out=t.create_instance(d['data']) if d['data'].get('transport')=='backhaul' else t.create_native(d['data'])\nelif op=='config':\n out=t.tunnel_config(d['id'])\nelif op=='validate':\n out=t.validate_tunnel_config(d['data'])\nelif op=='update':\n out=t.update_tunnel(d['data'])\nelif op=='forward-apply':\n out=t.privileged({'op':'haproxy','id':'forwards','action':'apply','rules':d['rules']})\nelif op=='xray-config':\n out=t.privileged({'op':'xray-config','id':'xray','action':d.get('action','apply'),'config':d.get('config')})\nelif op=='forward-status':\n out=t.privileged({'op':'haproxy','id':'forwards','action':'status'})\nelif op=='secret':\n out=t.privileged({'op':'secret','id':d['id'],'action':d['action'],'kind':d.get('kind','token'),'value':d.get('value')})\nelif op=='operate':\n x=t.find(d['id'])\n if not x:raise ValueError('unknown tunnel')\n if d['action']=='delete':\n  out=t.remove_tunnel_endpoint(d['id'],delete_secret=True)\n else:\n  n=x['metadata'].get('native_profile');out=t.privileged({'op':'profile','group':'network','id':n,'action':d['action']} if n else {'op':d['action'],'id':d['id']})\nprint(json.dumps(out,ensure_ascii=False))"
     code=code.replace("('kind','interface','vni','port','inner_local','inner_peer')","('kind','interface','vni','port','fou_port','inner_local','inner_peer','mesh_pool')",1)
+    code=code.replace("m=x['metadata'];native=m.get('native_profile');r=t.privileged(","m=x['metadata'];pango=m.get('manager')=='Pango';native=m.get('native_profile');r=t.privileged({'op':'pango','id':x['id'],'action':'status'} if pango else ",1)
+    code=code.replace("x['live']={'active':'ActiveState=active' in r.get('output','')} if native else r.get('status',{})","x['live']={'active':r.get('active',False)} if pango else {'active':'ActiveState=active' in r.get('output','')} if native else r.get('status',{})",1)
+    code=code.replace("m.get('manager')=='Backhaul' else (None if ipsec else t.tunnel_interface(x))","m.get('manager') in ('Backhaul','Pango') else (None if ipsec else t.tunnel_interface(x))",1)
+    code=code.replace("out=t.create_instance(d['data']) if d['data'].get('transport')=='backhaul' else t.create_native(d['data'])","out=t.create_instance(d['data']) if d['data'].get('transport') in ('backhaul','pango') else t.create_native(d['data'])",1)
+    nl=chr(10)
+    code=code.replace("elif op=='probe':"+nl+" out=t.privileged(","elif op=='pango':"+nl+" action=d['action'];cfg=dict(d.get('config') or {});cfg.update(id=d['id'],transport='pango');out=t.create_pango_endpoint(cfg,replace=d.get('replace',False)) if action=='create' else t.remove_tunnel_endpoint(d['id']) if action=='delete' else t.validate_tunnel_config(cfg) if action=='validate' else t.privileged({'op':'pango','id':d['id'],'action':action})"+nl+"elif op=='probe':"+nl+" out=t.privileged(",1)
+    code=code.replace("n=x['metadata'].get('native_profile');out=t.privileged({'op':'profile','group':'network','id':n,'action':d['action']} if n else {'op':d['action'],'id':d['id']})","meta=x['metadata'];n=meta.get('native_profile');out=t.privileged({'op':'pango','id':d['id'],'action':d['action']} if meta.get('manager')=='Pango' else {'op':'profile','group':'network','id':n,'action':d['action']} if n else {'op':d['action'],'id':d['id']})",1)
+    code=code.replace("elif op=='config':","elif op=='logs':"+nl+" x=t.find(d['id']);meta=(x or {}).get('metadata',{});out=t.privileged({'op':'pango','id':d['id'],'action':'logs'} if meta.get('manager')=='Pango' else {'op':'logs','id':d['id']})"+nl+"elif op=='config':",1)
     needle="  x['server_id']="+repr(server['id'])+";out.append(x)"
     replacement="  try:x['traffic_raw']=t.tunnel_counter(x)\n  except Exception:x['traffic_raw']=None\n  x['server_id']="+repr(server['id'])+";out.append(x)"
     code=code.replace(needle,replacement,1)
     code=code.replace("out={'items':out,'services':services}","out={'items':out,'services':services,'forward_counters':t.privileged({'op':'haproxy','id':'forwards','action':'status'}).get('forwards',{}),'app_version':getattr(t,'APP_VERSION','نامشخص')}",1)
-    nl=chr(10)
     batch_ops=("elif op=='mesh-profile-snapshot':"+nl
         +" listed=t.privileged({'op':'profile','group':'network','id':'inventory','action':'list'})"+nl
         +" if listed.get('error') or not isinstance(listed.get('items'),list):raise RuntimeError('Could not safely inspect routed Mesh profile inventory')"+nl
@@ -2609,6 +2619,7 @@ def privileged(req,timeout=75):
 
 def create_instance(data):
     if not isinstance(data,dict):raise ValueError("JSON object required")
+    if data.get('transport')=='pango':return create_pango_endpoint(data)
     ident,mode=data.get("id"),data.get("mode")
     if not isinstance(ident,str) or not ID.fullmatch(ident):raise ValueError("invalid instance id")
     if mode not in ("server","client"):raise ValueError("mode must be server or client")
@@ -2658,6 +2669,27 @@ def create_native(data):
     except Exception:
         privileged({"op":"profile","group":"network","id":profile,"action":"delete"})
         raise
+
+def create_pango_endpoint(data,replace=False):
+    if not isinstance(data,dict):raise ValueError('Pango endpoint config must be an object')
+    ident=data.get('id')
+    if not isinstance(ident,str) or not ID.fullmatch(ident):raise ValueError('invalid Pango tunnel ID')
+    cfg={key:value for key,value in data.items() if key not in ('transport','manager','secret_managed')}
+    cfg['id']=ident
+    result=privileged({'op':'pango','id':ident,'action':'create','config':cfg,'replace':bool(replace)})
+    if not result.get('ok'):raise RuntimeError(result.get('error') or 'Pango tunnel creation failed')
+    public={key:value for key,value in cfg.items() if key not in ('psk','license_key')}
+    public.update({'manager':'Pango','transport':'pango','pango_type':cfg.get('pango_type'),
+                   'pango_transport':cfg.get('pango_transport')})
+    tun=cfg.get('pango_type')=='tun'
+    if tun:
+        public.update({'tun_name':cfg.get('tun_name'),'interface':cfg.get('tun_name'),
+                       'tun_local':cfg.get('tun_local'),'tun_remote':cfg.get('tun_remote'),
+                       'mtu':cfg.get('tun_mtu'),'health_port':cfg.get('health_port')})
+    save(ident,cfg.get('mode','server'),public)
+    return {'id':ident,'kind':'pango','transport':'pango','mode':cfg.get('mode'),
+            'pango_type':cfg.get('pango_type'),'pango_transport':cfg.get('pango_transport'),
+            'tun_local':cfg.get('tun_local'),'tun_remote':cfg.get('tun_remote')}
 
 def allocation_snapshot(server_id,servers,include_l2tp=False,include_network_profiles=False):
     if server_id!='local':return server_remote(servers[server_id],{'op':'allocation-snapshot','include_l2tp':include_l2tp,'include_network_profiles':include_network_profiles})
@@ -2861,7 +2893,7 @@ def allocate_backhaul_health_port(snapshot):
     used=set(int(port) for port in network.get('tcp_ports',[]))
     for item in snapshot.get('items',[]):
         meta=item.get('metadata') or {}
-        if meta.get('manager')=='Backhaul' and meta.get('carrier')=='tun':used.add(int(meta.get('health_port') or 19080))
+        if (meta.get('manager')=='Backhaul' and meta.get('carrier')=='tun') or (meta.get('manager')=='Pango' and meta.get('pango_type')=='tun'):used.add(int(meta.get('health_port') or 19080))
     for port in range(19080,20080):
         if port not in used:return port
     raise RuntimeError('No free Backhaul health port is available on the server.')
@@ -2992,6 +3024,211 @@ def create_backhaul_pair(data):
             if failures:raise RuntimeError(str(error)+'; cleanup failed: '+'; '.join(failures)) from error
             raise
         return {'id':ident,'configs':cfgs}
+
+def _pango_endpoint_call(server_id,servers,ident,action,config=None,replace=False):
+    if server_id=='local':
+        return privileged({'op':'pango','id':ident,'action':action,'config':config,'replace':bool(replace)})
+    payload={'op':'pango','id':ident,'action':action,'replace':bool(replace)}
+    if config is not None:payload['config']=config
+    return server_remote(servers[server_id],payload)
+
+def create_pango_pair(data):
+    ident=data.get('id');a_id=data.get('server_a');b_id=data.get('server_b')
+    action=data.get('action','create');kind=data.get('pango_type');transport=data.get('pango_transport')
+    if not isinstance(ident,str) or not ID.fullmatch(ident):raise ValueError('invalid Pango tunnel ID')
+    if not isinstance(a_id,str) or not isinstance(b_id,str) or a_id==b_id:raise ValueError('choose two different Pango endpoints')
+    if action not in ('create','update'):raise ValueError('unsupported Pango pair action')
+    if kind not in ('tun','no-tun') or transport not in pango_engine.TRANSPORTS:raise ValueError('unsupported Pango tunnel type/transport')
+    if (kind=='tun')!=(transport in pango_engine.TUN_TYPES):raise ValueError('Pango tunnel type and transport do not match')
+    servers={row['id']:row for row in server_rows()}
+    if any(sid!='local' and sid not in servers for sid in (a_id,b_id)):raise ValueError('both Pango endpoints must be managed')
+    direction=data.get('direction','direct')
+    if direction not in ('direct','reverse','dualway'):raise ValueError('invalid Pango tunnel direction')
+    if direction=='dualway' and (kind!='tun' or transport not in ('tcp','udp')):raise ValueError('Pango dualway is available only for TUN/TCP or TUN/UDP')
+    hosts={a_id:data.get('host_a'),b_id:data.get('host_b')}
+    for sid,host in hosts.items():
+        if transport=='ipx':
+            hosts[sid]=str(ipaddress.IPv4Address(host or ''))
+        elif not isinstance(host,str) or not host or len(host)>253:raise ValueError('Pango peer host is required for both endpoints')
+    with NATIVE_PAIR_LOCK:
+        snapshots={sid:allocation_snapshot(sid,servers,include_network_profiles=True) for sid in (a_id,b_id)}
+        existing={sid:next((item for item in snapshots[sid].get('items',[]) if item.get('id')==ident),None) for sid in (a_id,b_id)}
+        if action=='create' and any(existing.values()):raise ValueError('tunnel ID already exists on a Pango endpoint')
+        if action=='update' and not all(existing.values()):raise ValueError('Pango tunnel must exist on both endpoints before it can be updated')
+        cfgs={}
+        interface=local_ip=peer_ip=None
+        if kind=='tun' and action=='create':
+            interface,local_ip,peer_ip=allocate_pair_resources([snapshots[a_id],snapshots[b_id]],prefix='pg')
+        elif kind=='tun':
+            meta_a=(existing[a_id].get('metadata') or {});meta_b=(existing[b_id].get('metadata') or {})
+            interface=meta_a.get('tun_name') or meta_b.get('tun_name')
+            local_ip=meta_a.get('tun_local');peer_ip=meta_a.get('tun_remote')
+            if not interface or not local_ip or not peer_ip or meta_b.get('tun_local')!=peer_ip or meta_b.get('tun_remote')!=local_ip:
+                raise ValueError('saved Pango TUN endpoints do not have a consistent address pair')
+        psk=data.get('psk')
+        if psk is not None and (not isinstance(psk,str) or len(psk)<16 or len(psk)>4096):raise ValueError('Pango PSK must contain 16..4096 characters')
+        if not psk and action=='create':psk=secrets.token_urlsafe(32)
+        base={key:value for key,value in data.items() if key in (
+            'pango_type','pango_transport','pool','tun_mtu','tuning_profile','workers','stream_window','auto_tuning','algorithm',
+            'ipx_profile','interface','icmp_type','icmp_code','ws_path','xhttp_path','sni',
+            'tls_fingerprint','l4_header','l4_direction','forward_ports','license_key','reach_mode',
+            'cdn_domain','edge_ip','xhttp_cdn','sni_spoof_names','sni_spoof_ttl','sni_spoof_strict',
+            'ws_host','xhttp_host')}
+        if action=='update':base.pop('license_key',None)
+        if isinstance(base.get('forward_ports'),str):base['forward_ports']=[item.strip() for item in base['forward_ports'].split(',') if item.strip()]
+        role_a,role_b=(('client','server') if direction=='direct' else ('server','client'))
+        if direction=='dualway':role_a=role_b='dualway'
+        endpoints=((a_id,b_id,role_a,hosts[a_id],hosts[b_id],local_ip,peer_ip),
+                   (b_id,a_id,role_b,hosts[b_id],hosts[a_id],peer_ip,local_ip))
+        if action=='create':
+            health_ports={sid:_allocate_pango_health_port(sid,snapshots[sid],servers,tun=kind=='tun') for sid in (a_id,b_id)}
+        else:
+            health_ports={sid:(existing[sid].get('metadata') or {}).get('health_port') for sid in (a_id,b_id)}
+        listen_ports={}
+        peer_port=None
+        if transport!='ipx':
+            udp_listener=kind=='tun' and transport in ('udp','dns')
+            if direction=='dualway':
+                for sid,requested_key in ((a_id,'listen_port_a'),(b_id,'listen_port_b')):
+                    requested=data.get(requested_key) or data.get('listen_port')
+                    old_meta=(existing[sid].get('metadata') or {}) if action=='update' else {}
+                    old_port=old_meta.get('listen_port')
+                    listen_ports[sid]=_allocate_pango_listen_port(
+                        sid,snapshots[sid],servers,udp=udp_listener,requested=requested,
+                        current=old_port,exclude=(health_ports[sid],))
+            else:
+                listener_id=b_id if direction=='direct' else a_id
+                old_meta=(existing[listener_id].get('metadata') or {}) if action=='update' else {}
+                listener_port=_allocate_pango_listen_port(
+                    listener_id,snapshots[listener_id],servers,udp=udp_listener,
+                    requested=data.get('listen_port'),current=old_meta.get('listen_port'),
+                    exclude=(health_ports[listener_id],))
+                listen_ports[listener_id]=listener_port
+                peer_port=_valid_port(data.get('peer_port') or listener_port,'Pango peer port')
+        for sid,peer_sid,role,outer_local,outer_peer,own_ip,other_ip in endpoints:
+            endpoint_options=dict(base)
+            if role!='server':endpoint_options.pop('forward_ports',None)
+            if kind=='no-tun':
+                outer_peer=pango_engine.peer_target({**base,'pango_type':kind,'mode':role},outer_peer)
+            cfg={**endpoint_options,'id':ident,'transport':'pango','mode':role,'pango_type':kind,'pango_transport':transport,
+                 'health_port':health_ports[sid],'pool':int(data.get('pool',2)),'psk':psk}
+            if data.get('license_key') and data.get('license_server',a_id)==sid:cfg['license_key']=data['license_key']
+            if role=='server':cfg['listen_port']=listen_ports[sid]
+            elif role=='client':cfg.update(peer=outer_peer,peer_port=peer_port)
+            else:cfg.update(peer=outer_peer,listen_port=listen_ports[sid],
+                            peer_port=listen_ports[peer_sid])
+            if kind=='tun':
+                cfg.update(tun_name=interface,tun_local=own_ip,tun_remote=other_ip,
+                           tun_mtu=int(data.get('tun_mtu',1400)))
+                if transport=='ipx':cfg.update(local_ip=outer_local,peer_ip=outer_peer,
+                    ipx_profile=data.get('ipx_profile','icmp'),interface=data.get('outer_interface',''))
+            if transport in ('tls','wss','xhttps') and not cfg.get('sni'):cfg['sni']='www.cloudflare.com'
+            if kind=='no-tun' and role=='server' and not cfg.get('forward_ports'):
+                raise ValueError('Pango no-TUN modes require at least one core forward port')
+            cfgs[sid]=cfg
+        if action=='update':
+            for sid in (a_id,b_id):
+                previous=(existing[sid].get('metadata') or {})
+                old_type=previous.get('pango_type')
+                if old_type!=kind:raise ValueError('changing Pango between TUN and no-TUN requires deleting and recreating the pair')
+                if kind=='tun':
+                    cfgs[sid]['tun_name']=previous.get('tun_name') or interface
+                    cfgs[sid]['tun_local']=previous.get('tun_local') or cfgs[sid]['tun_local']
+                    cfgs[sid]['tun_remote']=previous.get('tun_remote') or cfgs[sid]['tun_remote']
+                if previous.get('health_port'):cfgs[sid]['health_port']=previous['health_port']
+        for sid in (a_id,b_id):
+            valid=_pango_endpoint_call(sid,servers,ident,'validate',cfgs[sid],replace=action=='update')
+            if not valid.get('ok'):raise RuntimeError(valid.get('error') or f'Pango validation failed on {sid}')
+        done=[]
+        try:
+            for sid in sorted((a_id,b_id),key=lambda endpoint:cfgs[endpoint]['mode']=='client'):
+                result=_pango_endpoint_call(sid,servers,ident,'create',cfgs[sid],replace=action=='update')
+                if not result.get('ok'):raise RuntimeError(result.get('error') or f'Pango create failed on {sid}')
+                done.append(sid)
+                safe_cfg={key:value for key,value in cfgs[sid].items() if key not in ('psk','license_key')}
+                if sid=='local':save(ident,cfgs[sid]['mode'],{'manager':'Pango','transport':'pango',**safe_cfg})
+        except Exception as error:
+            rollback=[]
+            if action=='create':
+                for sid in reversed(done):
+                    try:_pango_endpoint_call(sid,servers,ident,'delete')
+                    except Exception as failure:rollback.append(f'{sid}: {failure}')
+            else:
+                for sid in reversed(done):
+                    try:
+                        previous=dict((existing[sid].get('metadata') or {}),id=ident,transport='pango')
+                        _pango_endpoint_call(sid,servers,ident,'create',previous,replace=True)
+                    except Exception as failure:rollback.append(f'{sid}: {failure}')
+            if rollback:raise RuntimeError(str(error)+'; Pango rollback failed: '+'; '.join(rollback)) from error
+            raise
+        return {'ok':True,'id':ident,'transport':'pango','pango_type':kind,'pango_transport':transport,
+                'servers':[a_id,b_id],'configs':{sid:{key:value for key,value in cfg.items() if key not in ('psk','license_key')} for sid,cfg in cfgs.items()},'updated':action=='update'}
+
+def _valid_port(value,label):
+    if type(value) is not int or not 1<=value<=65535:raise ValueError(label+' must be 1..65535')
+    return value
+
+def _allocate_pango_health_port(server_id,snapshot,servers,*,tun):
+    network=snapshot.get('network') or {}
+    if not network.get('tcp_inventory_ok'):raise RuntimeError('Could not inspect TCP listeners for a safe Pango health port.')
+    used=set(int(value) for value in network.get('tcp_ports',[]))
+    for item in snapshot.get('items',[]):
+        meta=item.get('metadata') or {}
+        if (meta.get('manager')=='Backhaul' and meta.get('carrier')=='tun') or meta.get('manager')=='Pango':
+            try:used.add(int(meta.get('health_port') or 0))
+            except (TypeError,ValueError):pass
+    bounds=range(19080,20080) if tun else range(20080,21080)
+    candidates=[port for port in bounds if port not in used]
+    for offset in range(0,len(candidates),256):
+        available=_available_pango_ports(server_id,candidates[offset:offset+256],servers,udp=False)
+        if available:return min(available)
+    raise RuntimeError('No free Pango health port is available on the server.')
+
+def _available_pango_ports(server_id,ports,servers,udp):
+    ports=sorted({int(port) for port in ports})
+    if server_id!='local':
+        code='import json,socket,sys;d=json.load(sys.stdin);kind=socket.SOCK_DGRAM if d["udp"] else socket.SOCK_STREAM;available=[]\nfor p in d["ports"]:\n s=socket.socket(socket.AF_INET,kind)\n try:s.bind(("0.0.0.0",int(p)));available.append(int(p))\n except OSError:pass\n finally:s.close()\nprint(json.dumps({"available":available}))'
+        command='runuser -u tunnelmgr -- /usr/bin/python3 -c '+shlex.quote(code)
+        result=subprocess.run(ssh_argv(servers[server_id])+[command],input=json.dumps({'ports':ports,'udp':bool(udp)}),capture_output=True,text=True,timeout=30)
+        if result.returncode:raise RuntimeError('Could not verify Pango listen port availability on '+server_id+'. '+(result.stderr or result.stdout).strip()[-400:])
+        try:available=json.loads(result.stdout).get('available')
+        except (ValueError,AttributeError):available=None
+        if not isinstance(available,list) or any(type(port) is not int for port in available) or not set(available)<=set(ports):
+            raise RuntimeError('Received an invalid Pango port check from '+server_id+'.')
+        return set(available)
+    kind=socket.SOCK_DGRAM if udp else socket.SOCK_STREAM
+    available=set()
+    for port in ports:
+        probe=socket.socket(socket.AF_INET,kind)
+        try:probe.bind(('0.0.0.0',port));available.add(port)
+        except OSError:pass
+        finally:probe.close()
+    return available
+
+def _allocate_pango_listen_port(server_id,snapshot,servers,*,udp,requested=None,current=None,exclude=()):
+    network=snapshot.get('network') or {}
+    inventory_key='udp_inventory_ok' if udp else 'tcp_inventory_ok'
+    ports_key='udp_ports' if udp else 'tcp_ports'
+    if not network.get(inventory_key):raise RuntimeError('Could not inspect '+('UDP' if udp else 'TCP')+' ports for safe Pango listener allocation on '+server_id+'.')
+    used=set(int(port) for port in network.get(ports_key,[]))
+    used.update(int(port) for port in exclude if port)
+    if current:
+        current=_valid_port(current,'saved Pango listen port')
+    if requested:
+        requested=_valid_port(requested,'Pango listen port')
+        if requested==current:return requested
+        if requested in used:raise ValueError(f'Pango listen port {requested} is already in use on {server_id}.')
+        if requested not in _available_pango_ports(server_id,[requested],servers,udp):
+            raise ValueError(f'Pango listen port {requested} cannot be bound on {server_id}.')
+        return requested
+    if current:
+        return current
+    candidates=[port for port in range(22000,32768) if port not in used]
+    if not candidates:raise RuntimeError('No free Pango listener port is available in the automatic allocation range on '+server_id+'.')
+    for offset in range(0,len(candidates),256):
+        available=_available_pango_ports(server_id,candidates[offset:offset+256],servers,udp)
+        if available:return min(available)
+    raise RuntimeError('No bindable Pango listener port was found on '+server_id+'.')
 
 def create_native_pair(data):
     ident=data.get('id');kind=data.get('transport');a_id=data.get('server_a');b_id=data.get('server_b');action=data.get('action','create')
@@ -3429,6 +3666,10 @@ def tunnel_config(ident):
     item=find(ident)
     if not item:raise ValueError("unknown tunnel")
     meta=item["metadata"]
+    if meta.get('manager')=='Pango':
+        result=privileged({'op':'pango','id':ident,'action':'config'})
+        if not result.get('ok') or not isinstance(result.get('config'),dict):raise RuntimeError(result.get('error','could not read Pango config'))
+        return {'id':ident,'transport':'pango','mode':item['mode'],'manager':'Pango',**result['config']}
     profile=meta.get("native_profile")
     if profile:
         result=privileged({"op":"profile","group":"network","id":profile,"action":"read"})
@@ -3447,6 +3688,14 @@ def normalize_rebuild_config(ident,data,previous):
     transport=data.get('transport') or data.get('kind') or previous.get('transport')
     if (transport=='backhaul')!=(previous.get('transport')=='backhaul'):
         raise ValueError('Changing between Backhaul and native tunnel types is not supported')
+    if (transport=='pango')!=(previous.get('transport')=='pango'):
+        raise ValueError('Changing between Pango and another tunnel engine is not supported')
+    if transport=='pango':
+        config={key:value for key,value in data.items() if key not in ('id','manager','secret_managed')}
+        config.setdefault('mode',previous.get('mode','server'))
+        for key in ('pango_type','pango_transport','tun_name','tun_local','tun_remote','health_port','listen_port','peer_port','peer','psk','license_key'):
+            if not config.get(key) and previous.get(key):config[key]=previous[key]
+        return {'id':ident,'transport':'pango',**config}
     if transport=='backhaul':
         allowed={'mode','listen','peer','tun_name','tun_local','tun_remote','tun_mtu','health_port','secret_file','carrier','tun_carrier','ports','pool','accept_udp','proxy_protocol','edge','source_bind','cert','key','ca','sni','encapsulation','ipx_profile','local_ip','peer_ip','interface','spoof_source','expected_peer_source'}
         config={k:v for k,v in data.items() if k in allowed}
@@ -3458,7 +3707,7 @@ def normalize_rebuild_config(ident,data,previous):
     return {**data,'id':ident,'transport':transport,'kind':transport,'mode':data.get('mode',previous.get('mode','server'))}
 
 def validate_tunnel_config(data):
-    supported={'backhaul','gre','gretap','geneve','vxlan','ipip','sit-6to4','sit-isatap','erspan','gre-fou','ipip-fou','sit-fou','l2tpv3','ipsec-ikev2','ipsec-esp-udp','esp','wireguard','openvpn'}
+    supported={'backhaul','pango','gre','gretap','geneve','vxlan','ipip','sit-6to4','sit-isatap','erspan','gre-fou','ipip-fou','sit-fou','l2tpv3','ipsec-ikev2','ipsec-esp-udp','esp','wireguard','openvpn'}
     if data.get('transport') not in supported:raise ValueError('This tunnel type does not support rebuilding')
     requested=[]
     for field in ('inner_local','inner_peer','tun_local','tun_remote'):
@@ -3472,6 +3721,9 @@ def validate_tunnel_config(data):
     if data.get('transport')=='backhaul':
         config={k:v for k,v in data.items() if k not in ('id','transport','secret_managed')}
         result=privileged({'op':'validate-backhaul','id':data['id'],'config':{**config,'replace':True}})
+    elif data.get('transport')=='pango':
+        config={k:v for k,v in data.items() if k not in ('id','transport','manager','secret_managed')}
+        result=privileged({'op':'pango','id':data['id'],'action':'validate','config':config,'replace':True})
     else:
         config={k:v for k,v in data.items() if k not in ('id','transport','mode','manager','native_profile')}
         result=privileged({'op':'profile','group':'network','id':'native-'+data['id'],'action':'validate','config':config})
@@ -3481,7 +3733,7 @@ def validate_tunnel_config(data):
 def remove_tunnel_endpoint(ident,delete_secret=False):
     item=find(ident)
     if not item:return {'ok':True,'already_removed':True}
-    metadata=item.get('metadata',{});profile=metadata.get('native_profile');request={'op':'profile','group':'network','id':profile,'action':'delete'} if profile else {'op':'delete','id':ident}
+    metadata=item.get('metadata',{});profile=metadata.get('native_profile');request={'op':'pango','id':ident,'action':'delete'} if metadata.get('manager')=='Pango' else {'op':'profile','group':'network','id':profile,'action':'delete'} if profile else {'op':'delete','id':ident}
     if delete_secret and metadata.get('manager')=='Backhaul':
         secret_file=metadata.get('secret_file','');secret_kind='psk' if metadata.get('encapsulation')=='ipx' else 'token'
         if metadata.get('secret_managed') is True or secret_file==f'/etc/backhaul/secrets/{ident}.{secret_kind}':request['delete_secret_kind']=secret_kind
@@ -3868,6 +4120,7 @@ def server(host,port):
                 local=attach_speedtests([dict(item,server_id="local",health=health.get(item["id"],{"state":"unknown"}),traffic=traffic_totals('tunnel',item['id'])) for item in rows()])
                 remote=attach_speedtests([dict(item,server_id=status["id"],traffic=traffic_totals('tunnel',item['id'])) for status in statuses if status["id"]!="local" for item in status.get("tunnels",[])])
                 return self.send(200,{"items":[*local,*remote]})
+            if route=="/api/v1/tunnels/pango-capabilities":return self.send(200,pango_engine.CAPABILITIES)
             if route=="/api/v1/tunnels":return self.send(200,{"items":attach_speedtests([dict(item,traffic=traffic_totals('tunnel',item['id'])) for item in rows()])})
             if route=="/api/v1/servers":
                 settings=resource_report_settings()
@@ -3915,6 +4168,13 @@ def server(host,port):
                 if not srv:return self.send(404,{"error":"server not found"})
                 try:return self.send(200,server_remote(srv,{"op":"config","id":bits[5]}))
                 except Exception as e:return self.send(400,{"error":str(e)})
+            if len(bits)==7 and bits[:3]==["api","v1","servers"] and bits[4]=="tunnels" and bits[6]=="logs":
+                if self.role() not in ("admin","operator"):return self.send(403,{"error":"insufficient permissions"})
+                srv=next((x for x in server_rows() if x["id"]==bits[3]),None)
+                if not srv:return self.send(404,{"error":"server not found"})
+                if not ID.fullmatch(bits[5]):return self.send(400,{"error":"invalid id"})
+                try:return self.send(200,server_remote(srv,{"op":"logs","id":bits[5]}))
+                except Exception as e:return self.send(400,{"error":str(e)})
             if len(bits)==5 and bits[:3]==["api","v1","tunnels"] and bits[4]=="config":
                 if self.role() not in ("admin","operator"):return self.send(403,{"error":"insufficient permissions"})
                 ident=bits[3]
@@ -3933,9 +4193,10 @@ def server(host,port):
                 if not item:return self.send(404,{"error":"not found"})
                 try:
                     native=item["metadata"].get("native_profile")
-                    response=privileged({"op":"profile","group":"network","id":native,"action":"status"} if native else {"op":"status","id":ident})
+                    pango=item["metadata"].get("manager")=="Pango"
+                    response=privileged({"op":"pango","id":ident,"action":"status"} if pango else {"op":"profile","group":"network","id":native,"action":"status"} if native else {"op":"status","id":ident})
                     if "error" in response:return self.send(502,{"error":response["error"],"item":item})
-                    item["live"]={"active":"ActiveState=active" in response.get("output","")} if native else response["status"]
+                    item["live"]={"active":response.get("active",False)} if pango else {"active":"ActiveState=active" in response.get("output","")} if native else response["status"]
                     interface=tunnel_interface(item)
                     item['interface_addresses']=interface_ip_addresses(interface) if interface else []
                     item['tun_addresses']=item['interface_addresses']
@@ -3950,7 +4211,8 @@ def server(host,port):
                 if not ID.fullmatch(ident):return self.send(400,{"error":"invalid id"})
                 if not find(ident):return self.send(404,{"error":"not found"})
                 try:
-                    response=privileged({"op":"logs","id":ident})
+                    item=find(ident)
+                    response=privileged({"op":"pango","id":ident,"action":"logs"} if item.get("metadata",{}).get("manager")=="Pango" else {"op":"logs","id":ident})
                     if "error" in response:return self.send(502,response)
                     return self.send(200,{"id":ident,"logs":response.get("logs","")})
                 except Exception as e:return self.send(502,{"error":str(e)})
@@ -4213,13 +4475,13 @@ def server(host,port):
                     result=server_remote(srv,{"op":"secret","id":ident,"action":action,"kind":kind,"value":data.get("value")})
                     return self.send(201 if action=="create" else 200,result)
                 except Exception as e:return self.send(400,{"error":str(e)})
-            remote_create=re.fullmatch(r"/api/v1/servers/([a-z0-9][a-z0-9_-]{0,47})/tunnels/(native|backhaul)",self.path)
+            remote_create=re.fullmatch(r"/api/v1/servers/([a-z0-9][a-z0-9_-]{0,47})/tunnels/(native|backhaul|pango)",self.path)
             if remote_create:
                 if role!="admin" and role!="operator":return self.send(403,{"error":"insufficient permissions"})
                 srv=next((x for x in server_rows() if x["id"]==remote_create[1]),None)
                 if not srv:return self.send(404,{"error":"server not found"})
                 try:
-                    data=self.body();data["transport"]="backhaul" if remote_create[2]=="backhaul" else data.get("transport")
+                    data=self.body();data["transport"]=remote_create[2] if remote_create[2] in ('backhaul','pango') else data.get("transport")
                     result=server_remote(srv,{"op":"create","data":data})
                     queue_mesh_reconcile('tunnel-created:'+srv['id']+':'+str(result.get('id',data.get('id',''))))
                     return self.send(201,result)
@@ -4340,7 +4602,7 @@ def server(host,port):
                 except Exception as e:return self.send(502,{"error":str(e)})
             operator_action=re.fullmatch(r"/api/v1/tunnels/[a-z0-9_-]+/(start|stop|restart|health|delete)",self.path)
             speedtest_action=re.fullmatch(r"/api/v1/tunnels/([a-z0-9_-]+)/speedtest",self.path)
-            operator_create=self.path in ("/api/v1/tunnels/native","/api/v1/tunnels/native-pair","/api/v1/tunnels/backhaul-pair","/api/v1/tunnels/rebuild","/api/v1/tunnels/backhaul","/api/v1/tunnels/secrets","/api/v1/tunnels/wireguard-pair","/api/v1/tunnels/openvpn-pair","/api/v1/tunnels/mtu-probe") or bool(speedtest_action) or bool(re.fullmatch(r"/api/v1/servers/[a-z0-9][a-z0-9_-]{0,47}/tunnels/(native|backhaul)",self.path))
+            operator_create=self.path in ("/api/v1/tunnels/native","/api/v1/tunnels/native-pair","/api/v1/tunnels/backhaul-pair","/api/v1/tunnels/pango-pair","/api/v1/tunnels/rebuild","/api/v1/tunnels/backhaul","/api/v1/tunnels/secrets","/api/v1/tunnels/wireguard-pair","/api/v1/tunnels/openvpn-pair","/api/v1/tunnels/mtu-probe") or bool(speedtest_action) or bool(re.fullmatch(r"/api/v1/servers/[a-z0-9][a-z0-9_-]{0,47}/tunnels/(native|backhaul|pango)",self.path))
             if role!="admin" and (self.path not in ("/api/v1/mesh/plan", "/api/v1/mesh/routed-plan", "/api/v1/mesh/routed-inventory-plan", "/api/v1/mesh/routed-inventory-plan-operation", "/api/v1/mesh/routed-status", "/api/v1/mesh/routed-status-operation", "/api/v1/mesh/routed-delete-status") and not (role=="operator" and (operator_action or operator_create))):
                 return self.send(403,{"error":"insufficient permissions"})
             try:
@@ -4421,6 +4683,9 @@ def server(host,port):
                 if self.path=="/api/v1/tunnels/backhaul-pair":
                     result=create_backhaul_pair(self.body());queue_mesh_reconcile('tunnel-created:'+str(result.get('id','backhaul')))
                     return self.send(201,result)
+                if self.path=="/api/v1/tunnels/pango-pair":
+                    data=self.body();result=create_pango_pair(data);queue_mesh_reconcile(('tunnel-changed:' if data.get('action')=='update' else 'tunnel-created:')+str(result.get('id','pango')))
+                    return self.send(200 if data.get('action')=='update' else 201,result)
                 if self.path=="/api/v1/tunnels/backhaul":
                     result=create_instance(self.body());queue_mesh_reconcile('tunnel-created:'+str(result.get('id','backhaul')))
                     return self.send(201,result)
@@ -4454,6 +4719,8 @@ def server(host,port):
                         response=restart_ipsec_pair(ident)
                     elif op=="delete":
                         response=remove_tunnel_endpoint(ident,delete_secret=True)
+                    elif item["metadata"].get("manager")=="Pango":
+                        response=privileged({"op":"pango","id":ident,"action":op})
                     else:
                         response=privileged({"op":"profile","group":"network","id":native,"action":{"status":"status"}.get(op,op)} if native else {"op":op,"id":ident})
                     if not response.get("ok",op=="status"):return self.send(400,response)

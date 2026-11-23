@@ -61,6 +61,7 @@ export function createForwardModel(state: PanelForwardState) {
 
   function isIpx(tunnel: TunnelRecord): boolean {
     const metadata = tunnel.metadata || {};
+    if (metadata.manager === 'Pango') return metadata.pango_type === 'tun' && metadata.pango_transport === 'ipx';
     return (tunnel.transport === 'backhaul' || tunnel.kind === 'backhaul' || metadata.manager === 'Backhaul' || metadata.transport === 'backhaul')
       && metadata.carrier === 'tun' && metadata.encapsulation === 'ipx';
   }
@@ -81,7 +82,8 @@ export function createForwardModel(state: PanelForwardState) {
 
   function tunnelOptions(serverId: string): TunnelRecord[] {
     return tunnelList(serverId).filter((tunnel) => String(tunnel.server_id || serverId) === serverId
-      && (tunnel.metadata?.tun_remote || isIpx(tunnel)) && tunnel.metadata?.transport !== 'erspan');
+      && (tunnel.metadata?.tun_remote || isIpx(tunnel)) && tunnel.metadata?.transport !== 'erspan'
+      && !(tunnel.metadata?.manager === 'Pango' && tunnel.metadata?.pango_type !== 'tun'));
   }
 
   function backendId(backend: ForwardBackend): string | undefined {

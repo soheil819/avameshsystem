@@ -28,7 +28,18 @@ def rebuild(t, ident, server_ids, configs=None, operation='restart'):
             if op=='config':return t.tunnel_config(ident)
             if op=='validate':return t.validate_tunnel_config(config)
             if op=='delete':return t.remove_tunnel_endpoint(ident)
+            if op=='restart':return t.privileged({'op':'pango','id':ident,'action':'restart'})
+            if op=='create' and config.get('transport')=='pango':return t.create_pango_endpoint(config,replace=True)
             return t.create_instance(config) if config['transport']=='backhaul' else t.create_native(config)
+        if op=='restart' and config is None:
+            payload={'op':'pango','id':ident,'action':'restart'}
+            result=t.server_remote(servers[sid],payload)
+            if isinstance(result,dict) and result.get('ok') is False:raise RuntimeError(result.get('error') or result.get('output') or 'restart failed')
+            return result
+        if op=='create' and config.get('transport')=='pango':
+            result=t.server_remote(servers[sid],{'op':'pango','id':ident,'action':'create','config':config,'replace':True})
+            if isinstance(result,dict) and result.get('ok') is False:raise RuntimeError(result.get('error') or result.get('output') or 'create failed')
+            return result
         payload={'op':op,'id':ident}
         if config is not None:payload['data']=config
         if op=='delete':payload={'op':'operate','id':ident,'action':'delete'}
@@ -39,6 +50,28 @@ def rebuild(t, ident, server_ids, configs=None, operation='restart'):
     with t.NATIVE_PAIR_LOCK:
         # Read and validate *all* endpoints before the first destructive call.
         previous={sid:call(sid,'config') for sid in server_ids}
+        if all((previous[sid] or {}).get('transport')=='pango' for sid in server_ids):
+            desired={sid:t.normalize_rebuild_config(ident,(configs or previous)[sid],previous[sid]) for sid in server_ids}
+            if len({cfg.get('pango_transport') for cfg in desired.values()})!=1 or len({cfg.get('pango_type') for cfg in desired.values()})!=1:
+                raise ValueError('Both Pango endpoints must use the same mode and transport')
+            if operation=='restart' and configs is None:
+                restarted=[]
+                for sid in server_ids:
+                    call(sid,'restart');restarted.append(sid)
+                return {'ok':True,'id':ident,'operation':'restart','servers':server_ids,'lifecycle':'systemd-restart'}
+            for sid in server_ids:call(sid,'validate',desired[sid])
+            updated=[]
+            try:
+                for sid in t.startup_order(desired):
+                    call(sid,'create',desired[sid]);updated.append(sid)
+            except Exception as error:
+                rollback_errors=[]
+                for sid in reversed(updated):
+                    try:call(sid,'create',previous[sid])
+                    except Exception as rollback:rollback_errors.append(sid+': '+str(rollback))
+                suffix=(' Pango rollback incomplete: '+' | '.join(rollback_errors)) if rollback_errors else ' Previous Pango configuration was restored.'
+                raise RuntimeError('Pango pair update failed: '+str(error)+suffix) from error
+            return {'ok':True,'id':ident,'operation':operation,'servers':server_ids,'lifecycle':'atomic-config-replace'}
         if configs and all(configs[sid].get('transport')=='backhaul' and configs[sid].get('carrier')=='tun' for sid in server_ids) and any(not configs[sid].get('tun_local') or not configs[sid].get('tun_remote') for sid in server_ids):
             interface,local,peer=t.allocate_pair_resources([t.allocation_snapshot(sid,servers) for sid in server_ids],prefix='bh')
             configs={sid:dict(configs[sid]) for sid in server_ids}

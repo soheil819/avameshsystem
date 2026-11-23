@@ -31,6 +31,19 @@ export function createTunnelActions(
       await openTunnelEdit(id, ids[0], ids[1]);
       return;
     }
+    if (operation === 'logs') {
+      const reports = await Promise.allSettled(endpoints.map(async (tunnel) => {
+        const serverId = String(tunnel.server_id || 'local');
+        const path = serverId === 'local'
+          ? `/api/v1/tunnels/${encodeURIComponent(id)}/logs`
+          : `/api/v1/servers/${encodeURIComponent(serverId)}/tunnels/${encodeURIComponent(id)}/logs`;
+        const result = await api(path) as { logs?: string };
+        return `${serverId}\n${result.logs || '(بدون گزارش)'}\n`;
+      }));
+      const text = reports.map((result, index) => result.status === 'fulfilled' ? result.value : `${String(endpoints[index]?.server_id || 'local')}\n${messageFrom(result.reason)}`).join('\n');
+      window.alert(text.slice(-24000) || 'گزارشی برای این تونل موجود نیست.');
+      return;
+    }
     if (operation === 'delete' && !window.confirm(`هر دو سر تونل ${id} حذف شوند؟`)) return;
     select.disabled = true;
     const errors: string[] = [];

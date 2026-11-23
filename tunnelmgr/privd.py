@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Restricted root helper for validated Backhaul TUN instances."""
 from profiles import manage
+import pango_manager
 from network import verify_tunnel_link, remove_managed_link
 import tomllib
 import tempfile
@@ -659,6 +660,16 @@ def handle(c):
                 return send(c,{'ok':True,'state':'installing'})
             raise ValueError('invalid GitHub update action')
         if op=='create':return send(c,tunnel_create(req,ident))
+        if op=='pango':
+            action=req.get('action')
+            if action=='create':return send(c,pango_manager.create(ident,req.get('config'),replace=req.get('replace') is True))
+            if action=='validate':return send(c,pango_manager.validate(ident,req.get('config'),replace=req.get('replace') is True))
+            if action=='status':return send(c,pango_manager.status(ident))
+            if action=='config':return send(c,pango_manager.read_config(ident))
+            if action=='logs':return send(c,pango_manager.logs(ident))
+            if action=='delete':return send(c,pango_manager.delete(ident))
+            if action in ('start','stop','restart'):return send(c,pango_manager.operate(ident,action))
+            return send(c,{'error':'invalid Pango action'})
         if op=='haproxy':return send(c,haproxy_apply(req))
         if op=='panel-tls':
             action=req.get('action')

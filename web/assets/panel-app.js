@@ -959,6 +959,7 @@ function createForwardModel(state2) {
   }
   function isIpx(tunnel) {
     const metadata = tunnel.metadata || {};
+    if (metadata.manager === "Pango") return metadata.pango_type === "tun" && metadata.pango_transport === "ipx";
     return (tunnel.transport === "backhaul" || tunnel.kind === "backhaul" || metadata.manager === "Backhaul" || metadata.transport === "backhaul") && metadata.carrier === "tun" && metadata.encapsulation === "ipx";
   }
   function peerAddress(tunnel, serverId) {
@@ -975,7 +976,7 @@ function createForwardModel(state2) {
     return textAddress || "";
   }
   function tunnelOptions(serverId) {
-    return tunnelList(serverId).filter((tunnel) => String(tunnel.server_id || serverId) === serverId && (tunnel.metadata?.tun_remote || isIpx(tunnel)) && tunnel.metadata?.transport !== "erspan");
+    return tunnelList(serverId).filter((tunnel) => String(tunnel.server_id || serverId) === serverId && (tunnel.metadata?.tun_remote || isIpx(tunnel)) && tunnel.metadata?.transport !== "erspan" && !(tunnel.metadata?.manager === "Pango" && tunnel.metadata?.pango_type !== "tun"));
   }
   function backendId(backend) {
     return backend.target_type === "mesh" ? `mesh_${backend.node_id}` : backend.tunnel_id;
@@ -1512,6 +1513,20 @@ function createTunnelActions(api2, state2, openTunnelEdit2, refreshAll2) {
         return;
       }
       await openTunnelEdit2(id, ids[0], ids[1]);
+      return;
+    }
+    if (operation === "logs") {
+      const reports = await Promise.allSettled(endpoints.map(async (tunnel) => {
+        const serverId = String(tunnel.server_id || "local");
+        const path = serverId === "local" ? `/api/v1/tunnels/${encodeURIComponent(id)}/logs` : `/api/v1/servers/${encodeURIComponent(serverId)}/tunnels/${encodeURIComponent(id)}/logs`;
+        const result = await api2(path);
+        return `${serverId}
+${result.logs || "(\u0628\u062F\u0648\u0646 \u06AF\u0632\u0627\u0631\u0634)"}
+`;
+      }));
+      const text = reports.map((result, index) => result.status === "fulfilled" ? result.value : `${String(endpoints[index]?.server_id || "local")}
+${messageFrom10(result.reason)}`).join("\n");
+      window.alert(text.slice(-24e3) || "\u06AF\u0632\u0627\u0631\u0634\u06CC \u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u062A\u0648\u0646\u0644 \u0645\u0648\u062C\u0648\u062F \u0646\u06CC\u0633\u062A.");
       return;
     }
     if (operation === "delete" && !window.confirm(`\u0647\u0631 \u062F\u0648 \u0633\u0631 \u062A\u0648\u0646\u0644 ${id} \u062D\u0630\u0641 \u0634\u0648\u0646\u062F\u061F`)) return;
@@ -2680,6 +2695,11 @@ var tunnelNames = {
 };
 function tunnelType(tunnel) {
   const kind = String(tunnel.metadata?.transport || tunnel.kind || "");
+  if (tunnel.metadata?.manager === "Pango") {
+    const mode = tunnel.metadata?.pango_type === "no-tun" ? "No-TUN" : "TUN";
+    const protocol = String(tunnel.metadata?.pango_transport || "");
+    return `Pango ${mode}${protocol ? ` / ${protocol}` : ""}`;
+  }
   const named = tunnelNames[kind];
   if (named) return named;
   if (kind === "backhaul" && tunnel.metadata?.carrier) {
@@ -2708,6 +2728,7 @@ function tunnelSpeedTestText(tunnels) {
 function speedTestEligible(tunnels) {
   return tunnels.every((tunnel) => {
     const metadata = tunnel.metadata || {};
+    if (metadata.manager === "Pango") return metadata.pango_type === "tun" && metadata.pango_transport !== "ipx";
     if (metadata.manager === "Backhaul") return metadata.carrier === "tun";
     return !["erspan", "gretap", "geneve", "vxlan"].includes(String(metadata.transport || ""));
   });
@@ -3084,7 +3105,7 @@ function renderTunnelCards() {
     groups.set(id, list);
   }
   const query = ($("#meshSearch")?.value || "").trim().toLocaleLowerCase("fa-IR"), cards = [...groups].filter(([id, all]) => !query || `${id} ${all.map(tunnelType).join(" ")} ${all.map((t) => state.servers.find((server) => server.id === t.server_id)?.name || t.server_id || "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC").join(" ")} ${all.map((t) => t.metadata?.peer || t.metadata?.outer_peer || "").join(" ")}`.toLocaleLowerCase("fa-IR").includes(query)).map(([id, all]) => {
-    const nodes = [...new Map(all.map((t) => [String(t.server_id || "local"), t])).values()], local = nodes.find((t) => String(t.server_id || "local") === "local") || nodes[0], remote = nodes.find((t) => t !== local), server = remote && state.servers.find((s) => s.id === remote.server_id), host = server?.host || remote?.metadata?.outer_local || remote?.metadata?.peer || local?.metadata?.outer_peer || local?.metadata?.peer || "\u0645\u0642\u0635\u062F \u062B\u0628\u062A\u200C\u0634\u062F\u0647", serverName = server?.name || server?.id || remote?.server_id || "\u0645\u0642\u0635\u062F \u062A\u0648\u0646\u0644", pairKey = remote ? [String(local?.server_id || "local"), String(remote.server_id || "local")].sort().join("|") : "", type = [...new Set(all.map(tunnelType))].join(" + "), isUp = all.some((t) => t.health?.state === "up"), live = all.every((t) => t.live?.active !== false), rtts = all.map((t) => t.health?.rtt_ms).filter((x) => x != null), rtt = rtts.length ? Math.max(...rtts) : null, localIp = tunnelEndpointIp(local) || "\u2014", remoteIp = tunnelEndpointIp(remote) || local?.health?.interface_peer_ip || local?.health?.tun_peer_ip || "\u2014", direction = tunnelType(local).startsWith("Backhaul") ? local?.mode === "client" ? "\u062F\u0627\u06CC\u0631\u06A9\u062A" : "\u0631\u06CC\u0648\u0631\u0633" : "\u062F\u0648\u0637\u0631\u0641\u0647", status = statusPill({ state: isUp ? "up" : all.some((t) => t.health?.state === "down") ? "down" : "monitor-only" }, live, tunnelInactiveReason(all)), menus = `<select aria-label="\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644 ${escapeHtml(id)} \u0631\u0648\u06CC \u0647\u0645\u0647 \u0633\u0631\u0648\u0631\u0647\u0627" data-tunnel="${escapeHtml(id)}"><option value="">\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644</option><option value="edit">\u0648\u06CC\u0631\u0627\u06CC\u0634 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A</option><option value="start">\u0634\u0631\u0648\u0639 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="restart">\u0628\u0627\u0632\u0633\u0627\u0632\u06CC \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="stop">\u062A\u0648\u0642\u0641 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="delete">\u062D\u0630\u0641 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option></select>`;
+    const nodes = [...new Map(all.map((t) => [String(t.server_id || "local"), t])).values()], local = nodes.find((t) => String(t.server_id || "local") === "local") || nodes[0], remote = nodes.find((t) => t !== local), server = remote && state.servers.find((s) => s.id === remote.server_id), host = server?.host || remote?.metadata?.outer_local || remote?.metadata?.peer || local?.metadata?.outer_peer || local?.metadata?.peer || "\u0645\u0642\u0635\u062F \u062B\u0628\u062A\u200C\u0634\u062F\u0647", serverName = server?.name || server?.id || remote?.server_id || "\u0645\u0642\u0635\u062F \u062A\u0648\u0646\u0644", pairKey = remote ? [String(local?.server_id || "local"), String(remote.server_id || "local")].sort().join("|") : "", type = [...new Set(all.map(tunnelType))].join(" + "), isUp = all.some((t) => t.health?.state === "up"), live = all.every((t) => t.live?.active !== false), rtts = all.map((t) => t.health?.rtt_ms).filter((x) => x != null), rtt = rtts.length ? Math.max(...rtts) : null, localIp = tunnelEndpointIp(local) || "\u2014", remoteIp = tunnelEndpointIp(remote) || local?.health?.interface_peer_ip || local?.health?.tun_peer_ip || "\u2014", direction = tunnelType(local).startsWith("Backhaul") ? local?.mode === "client" ? "\u062F\u0627\u06CC\u0631\u06A9\u062A" : "\u0631\u06CC\u0648\u0631\u0633" : "\u062F\u0648\u0637\u0631\u0641\u0647", status = statusPill({ state: isUp ? "up" : all.some((t) => t.health?.state === "down") ? "down" : "monitor-only" }, live, tunnelInactiveReason(all)), menus = `<select aria-label="\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644 ${escapeHtml(id)} \u0631\u0648\u06CC \u0647\u0645\u0647 \u0633\u0631\u0648\u0631\u0647\u0627" data-tunnel="${escapeHtml(id)}"><option value="">\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644</option><option value="edit">\u0648\u06CC\u0631\u0627\u06CC\u0634 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A</option><option value="logs">\u06AF\u0632\u0627\u0631\u0634 \u0633\u0631\u0648\u06CC\u0633</option><option value="start">\u0634\u0631\u0648\u0639 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="restart">\u0628\u0627\u0632\u0633\u0627\u0632\u06CC \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="stop">\u062A\u0648\u0642\u0641 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="delete">\u062D\u0630\u0641 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option></select>`;
     return `<article class="tunnel-card ${isUp ? "" : "is-down"}"><div class="tunnel-card-top"><button type="button" class="tunnel-peer mesh-pair-select" ${pairKey ? `data-mesh-select-pair="${escapeHtml(pairKey)}"` : "disabled"}><span class="tunnel-led"></span><span class="tunnel-peer-name">${escapeHtml(serverName)}</span><span class="tunnel-peer-host">${escapeHtml(host)}</span></button><div class="tunnel-badges"><span class="tunnel-badge">${escapeHtml(type)}</span><span class="tunnel-badge type">${escapeHtml(direction)}</span></div></div><div class="tunnel-card-bottom"><div class="tunnel-metrics">${status}<span>${rtt === null ? "\u2014" : escapeHtml(rtt) + " ms"}</span><span class="muted">${escapeHtml(id)}</span></div><div class="tunnel-detail"><b>\u062F\u0627\u062E\u0644\u06CC:</b> <span dir="ltr">${escapeHtml(localIp)}</span> \u21C4 <span dir="ltr">${escapeHtml(remoteIp)}</span></div></div><div class="tunnel-card-actions">${menus}</div></article>`;
   }).join("");
   $("#tunnelCards").innerHTML = cards || `<div class="empty">${query ? "\u062A\u0648\u0646\u0644\u06CC \u0628\u0627 \u0627\u06CC\u0646 \u062C\u0633\u062A\u200C\u0648\u062C\u0648 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F." : "\u0647\u0646\u0648\u0632 \u062A\u0648\u0646\u0644\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A."}</div>`;
@@ -3350,7 +3371,7 @@ var editingTunnel = null;
 var mesh = $("#meshGraph");
 function meshTunnelOperation(id) {
   if (!["admin", "operator"].includes(state.role)) return "";
-  return `<select aria-label="\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644 ${escapeHtml(id)}" data-tunnel="${escapeHtml(id)}"><option value="">\u0639\u0645\u0644\u06CC\u0627\u062A</option><option value="edit">\u0648\u06CC\u0631\u0627\u06CC\u0634</option><option value="start">\u0634\u0631\u0648\u0639</option><option value="restart">\u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F</option><option value="stop">\u062A\u0648\u0642\u0641</option><option value="delete">\u062D\u0630\u0641</option></select>`;
+  return `<select aria-label="\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644 ${escapeHtml(id)}" data-tunnel="${escapeHtml(id)}"><option value="">\u0639\u0645\u0644\u06CC\u0627\u062A</option><option value="edit">\u0648\u06CC\u0631\u0627\u06CC\u0634</option><option value="logs">\u06AF\u0632\u0627\u0631\u0634 \u0633\u0631\u0648\u06CC\u0633</option><option value="start">\u0634\u0631\u0648\u0639</option><option value="restart">\u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F</option><option value="stop">\u062A\u0648\u0642\u0641</option><option value="delete">\u062D\u0630\u0641</option></select>`;
 }
 function renderMeshTunnelDetail(id, peerName, pairKey) {
   const endpoints = state.tunnels.filter((tunnel) => tunnel.id === id), states = endpoints.map((tunnel) => tunnel.health?.state || "unknown"), upCount = states.filter((value) => value === "up").length, downCount = states.filter((value) => value === "down" || value === "error").length, status = upCount === states.length && states.length ? "up" : upCount && downCount ? "partial" : upCount ? "warn" : downCount === states.length && states.length ? "down" : "unknown", statusText = status === "up" ? "\u0628\u0631\u0642\u0631\u0627\u0631" : status === "partial" ? "\u0646\u0627\u0642\u0635" : status === "warn" ? "\u06CC\u06A9\u200C\u0637\u0631\u0641\u0647" : status === "down" ? "\u0642\u0637\u0639" : "\u0646\u0627\u0645\u0634\u062E\u0635", pings = endpoints.map((tunnel) => Number(tunnel.health?.rtt_ms)).filter(Number.isFinite), local = endpoints.find((tunnel) => String(tunnel.server_id || "local") === "local") || endpoints[0], remote = endpoints.find((tunnel) => String(tunnel.server_id || "local") !== "local") || endpoints[1], localIp = tunnelEndpointIp(local) || local?.health?.interface_local_ip || "\u2014", remoteIp = String(local?.metadata?.tun_remote || "").split("/")[0] || tunnelEndpointIp(remote) || local?.health?.interface_peer_ip || local?.health?.tun_peer_ip || "\u2014", type = [...new Set(endpoints.map(tunnelType))].join(" + "), peerAction = pairKey ? `<button type="button" class="mesh-detail-peer" data-mesh-select-pair="${escapeHtml(pairKey)}">${escapeHtml(peerName || id)}</button>` : `<strong>${escapeHtml(peerName || id)}</strong>`;
@@ -3627,7 +3648,7 @@ var renderTunnelRows = () => {
   const html = [...groups].map(([id, all]) => {
     const local = all.find((t) => String(t.server_id || "local") === "local") || all[0];
     if (!local) return "";
-    const remote = all.find((t) => t !== local), server = remote && state.servers.find((x) => x.id === remote.server_id), src = local.server_id === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : state.servers.find((x) => x.id === local.server_id)?.id || local.server_id, dst = server?.id || remote?.server_id || local.metadata?.outer_peer || local.metadata?.peer || "\u0645\u0642\u0635\u062F \u0646\u0627\u0645\u0634\u062E\u0635", hosts = [local.metadata?.outer_local, server?.host || remote?.metadata?.outer_local || local.metadata?.outer_peer].filter(Boolean), ips = [tunnelEndpointIp(local), tunnelEndpointIp(remote) || local.health?.interface_peer_ip || local.health?.tun_peer_ip].filter(Boolean).join(" \u21C4 ") || "\u2014", mtu = all.map((t) => t.metadata?.mtu || t.metadata?.tun_mtu || t.mtu).find((v) => Number(v) > 0) || "\u2014", type = [...new Set(all.map(tunnelType))].join(" + "), isUp = all.some((t) => t.health?.state === "up"), active = all.every((t) => t.live?.active !== false), rtt = all.map((t) => t.health?.rtt_ms).filter((x) => x != null), canSpeedTest = Boolean(remote && String(local.server_id || "local") !== String(remote.server_id || "local") && speedTestEligible(all)), speedCell = `<span class="code">${escapeHtml(tunnelSpeedTestText(all))}</span><br><button type="button" class="ghost tunnel-speedtest" data-tunnel-speedtest="${escapeHtml(id)}" ${canSpeedTest ? "" : 'disabled title="\u0627\u06CC\u0646 \u0646\u0648\u0639 \u062A\u0648\u0646\u0644 IP \u062F\u0627\u062E\u0644\u06CC \u0642\u0627\u0628\u0644 \u0622\u0632\u0645\u0648\u0646 \u0646\u062F\u0627\u0631\u062F"'}>\u062A\u0633\u062A \u062F\u0633\u062A\u06CC</button>`, menus = `<select aria-label="\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644 ${escapeHtml(id)} \u0631\u0648\u06CC \u0647\u0645\u0647 \u0633\u0631\u0648\u0631\u0647\u0627" data-tunnel="${escapeHtml(id)}"><option value="">\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644</option><option value="edit">\u0648\u06CC\u0631\u0627\u06CC\u0634 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A</option><option value="mtu">\u0633\u0646\u062C\u0634 \u0648 \u0627\u0639\u0645\u0627\u0644 MTU</option><option value="start">\u0634\u0631\u0648\u0639 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="restart">\u0628\u0627\u0632\u0633\u0627\u0632\u06CC \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="stop">\u062A\u0648\u0642\u0641 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="delete">\u062D\u0630\u0641 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option></select>`;
+    const remote = all.find((t) => t !== local), server = remote && state.servers.find((x) => x.id === remote.server_id), src = local.server_id === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : state.servers.find((x) => x.id === local.server_id)?.id || local.server_id, dst = server?.id || remote?.server_id || local.metadata?.outer_peer || local.metadata?.peer || "\u0645\u0642\u0635\u062F \u0646\u0627\u0645\u0634\u062E\u0635", hosts = [local.metadata?.outer_local, server?.host || remote?.metadata?.outer_local || local.metadata?.outer_peer].filter(Boolean), ips = [tunnelEndpointIp(local), tunnelEndpointIp(remote) || local.health?.interface_peer_ip || local.health?.tun_peer_ip].filter(Boolean).join(" \u21C4 ") || "\u2014", mtu = all.map((t) => t.metadata?.mtu || t.metadata?.tun_mtu || t.mtu).find((v) => Number(v) > 0) || "\u2014", type = [...new Set(all.map(tunnelType))].join(" + "), isUp = all.some((t) => t.health?.state === "up"), active = all.every((t) => t.live?.active !== false), rtt = all.map((t) => t.health?.rtt_ms).filter((x) => x != null), canSpeedTest = Boolean(remote && String(local.server_id || "local") !== String(remote.server_id || "local") && speedTestEligible(all)), speedCell = `<span class="code">${escapeHtml(tunnelSpeedTestText(all))}</span><br><button type="button" class="ghost tunnel-speedtest" data-tunnel-speedtest="${escapeHtml(id)}" ${canSpeedTest ? "" : 'disabled title="\u0627\u06CC\u0646 \u0646\u0648\u0639 \u062A\u0648\u0646\u0644 IP \u062F\u0627\u062E\u0644\u06CC \u0642\u0627\u0628\u0644 \u0622\u0632\u0645\u0648\u0646 \u0646\u062F\u0627\u0631\u062F"'}>\u062A\u0633\u062A \u062F\u0633\u062A\u06CC</button>`, menus = `<select aria-label="\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644 ${escapeHtml(id)} \u0631\u0648\u06CC \u0647\u0645\u0647 \u0633\u0631\u0648\u0631\u0647\u0627" data-tunnel="${escapeHtml(id)}"><option value="">\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644</option><option value="edit">\u0648\u06CC\u0631\u0627\u06CC\u0634 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A</option><option value="logs">\u06AF\u0632\u0627\u0631\u0634 \u0633\u0631\u0648\u06CC\u0633</option><option value="mtu">\u0633\u0646\u062C\u0634 \u0648 \u0627\u0639\u0645\u0627\u0644 MTU</option><option value="start">\u0634\u0631\u0648\u0639 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="restart">\u0628\u0627\u0632\u0633\u0627\u0632\u06CC \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="stop">\u062A\u0648\u0642\u0641 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="delete">\u062D\u0630\u0641 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option></select>`;
     return `<tr><td class="code">${escapeHtml(id)}</td><td>${escapeHtml(src)} \u21C4 ${escapeHtml(dst)}<br><small class="code">${escapeHtml(hosts.join(" \u21C4 ") || "IP \u062B\u0628\u062A \u0646\u0634\u062F\u0647")}</small></td><td>${escapeHtml(type)}</td><td>${tunnelType(local).startsWith("Backhaul") ? local.mode === "client" ? "\u062F\u0627\u06CC\u0631\u06A9\u062A" : "\u0631\u06CC\u0648\u0631\u0633" : "\u062F\u0648\u0637\u0631\u0641\u0647"}</td><td class="code">${escapeHtml(ips)}</td><td class="code">${escapeHtml(mtu)}${mtu === "\u2014" ? "" : " B"}</td><td>${statusPill({ state: isUp ? "up" : all.some((t) => t.health?.state === "down") ? "down" : "monitor-only" }, active, tunnelInactiveReason(all))}</td><td class="code">${rtt.length ? escapeHtml(Math.max(...rtt)) + " ms" : "\u2014"}</td><td>${speedCell}</td><td>${menus}</td></tr>`;
   }).join("");
   $("#tunnelRows").innerHTML = html || '<tr><td colspan="11" class="empty">\u0647\u0646\u0648\u0632 \u062A\u0648\u0646\u0644\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</td></tr>';
@@ -3744,6 +3765,7 @@ function setTunnelDialogMode(edit) {
   $("#serverBSelect").disabled = edit;
 }
 function openTunnel() {
+  void loadPangoCapabilities();
   editingTunnel = null;
   hideTunnelProgress();
   $("#submitTunnel").disabled = false;
@@ -3758,6 +3780,7 @@ function openTunnel() {
   $("#direction").dispatchEvent(new Event("change"));
   $("#transport").dispatchEvent(new Event("change"));
   updateBackhaulFields();
+  updatePangoFields();
 }
 function closeTunnelDialog() {
   editingTunnel = null;
@@ -3769,6 +3792,7 @@ function closeTunnelDialog() {
 }
 async function openTunnelEdit(id, source, target) {
   if (!["admin", "operator"].includes(state.role)) return;
+  await loadPangoCapabilities();
   const pair = [.../* @__PURE__ */ new Set([source, target])].filter(Boolean);
   if (pair.length !== 2 || pair.some((s) => s !== "local" && !state.servers.some((x) => x.id === s))) {
     alert("\u0648\u06CC\u0631\u0627\u06CC\u0634 \u0627\u06CC\u0646 \u0644\u06CC\u0646\u06A9 \u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u062B\u0628\u062A \u0647\u0631 \u062F\u0648 \u0633\u0631\u0648\u0631 \u062F\u0631 \u067E\u0646\u0644 \u0627\u0633\u062A.");
@@ -3789,20 +3813,55 @@ async function openTunnelEdit(id, source, target) {
     $("#serverBSelect").value = pair[1];
     $("#tunnelForm [name=id]").value = id;
     $("#transport").value = transport;
-    $("#direction").value = primary.mode === "client" ? "direct" : "reverse";
+    $("#direction").value = primary.mode === "dualway" ? "dualway" : primary.mode === "client" ? "direct" : "reverse";
+    if (transport === "pango") {
+      $("#pangoType").value = primary.pango_type || "tun";
+      $("#pangoTransport").value = primary.pango_transport || "tcp";
+    }
     $("#nativeFields [name=encap]").value = primary.encap || "udp";
     $("#direction").dispatchEvent(new Event("change"));
     $("#transport").dispatchEvent(new Event("change"));
     $("#nativeFields [name=encap]").dispatchEvent(new Event("change"));
     updateTunnelOuterDefaults();
     for (const [name, value] of Object.entries(primary)) {
-      const fields = transport === "backhaul" ? $("#backhaulFields") : $("#nativeFields");
+      const fields = transport === "backhaul" ? $("#backhaulFields") : transport === "pango" ? $("#pangoFields") : $("#nativeFields");
       const field = Array.from(fields.querySelectorAll("[name]")).find((input) => input.name === name);
       if (field && value !== null && value !== void 0 && ["id", "transport", "mode", "kind", "server_id"].indexOf(name) < 0) field.value = String(value);
     }
+    if (transport === "pango") {
+      const serverCfg = configs.find((c) => c.mode === "server") || primary;
+      $("#pangoType").value = primary.pango_type || "tun";
+      $("#pangoTransport").value = primary.pango_transport || "tcp";
+      $("#pango_listen_port").value = serverCfg.listen_port || "";
+      $("#pango_peer_port").value = (configs.find((c) => c.mode === "client") || primary).peer_port || "";
+      $("#pango_listen_a").value = configs[0]?.listen_port || "";
+      $("#pango_listen_b").value = configs[1]?.listen_port || "";
+      $("#pango_pool").value = primary.pool || 2;
+      $("#pango_mtu").value = primary.tun_mtu || primary.mtu || 1400;
+      $("#pango_ipx_profile").value = primary.ipx_profile || "icmp";
+      $("#pango_outer_interface").value = primary.interface || "";
+      $("#pango_forward_ports").value = Array.isArray(serverCfg.forward_ports) ? serverCfg.forward_ports.join(",") : serverCfg.forward_ports || "";
+      $("#pango_ws_path").value = primary.ws_path || "/ws";
+      $("#pango_xhttp_path").value = primary.xhttp_path || "/xhttp";
+      $("#pango_sni").value = primary.sni || "";
+      $("#pango_tls_fingerprint").value = primary.tls_fingerprint || "chrome";
+      $("#pango_reach_mode").value = primary.reach_mode || "simple";
+      $("#pango_cdn_domain").value = primary.cdn_domain || "";
+      $("#pango_edge_ip").value = primary.edge_ip || "";
+      $("#pango_xhttp_cdn").checked = primary.xhttp_cdn === true;
+      $("#pango_sni_spoof_names").value = primary.sni_spoof_names || "";
+      $("#pango_sni_spoof_ttl").value = primary.sni_spoof_ttl || 0;
+      $("#pango_sni_spoof_strict").checked = primary.sni_spoof_strict === true;
+      $("#pango_auto_tuning").checked = primary.auto_tuning === true;
+      $("#pango_tuning_profile").value = primary.tuning_profile || "balance";
+      $("#pango_workers").value = primary.workers || 0;
+      $("#pango_stream_window").value = primary.stream_window || 0;
+      $("#pango_l4_header").value = primary.l4_header || "";
+      updatePangoFields();
+    }
     $("#tunnelForm [name=id]").value = id;
     $("#tunnelForm [name=transport]").value = transport;
-    $("#tunnelForm [name=direction]").value = primary.mode === "client" ? "direct" : "reverse";
+    $("#tunnelForm [name=direction]").value = primary.mode === "dualway" ? "dualway" : primary.mode === "client" ? "direct" : "reverse";
     if (transport === "backhaul" && primary.encapsulation === "ipx" && (primary.spoof_source || primary.expected_peer_source)) {
       $("#backhaulSpoofEnabled").checked = true;
       $("#tunnelForm [name=spoof_source_a]").value = primary.spoof_source || "";
@@ -3905,6 +3964,72 @@ function updateBackhaulFields() {
   }
   $("#backhaulHint").textContent = ipx ? "IPX \u0627\u0632 \u0628\u0633\u062A\u0647\u200C\u0647\u0627\u06CC \u062E\u0627\u0645 \u0631\u0648\u06CC \u0631\u0627\u0628\u0637 \u0634\u0628\u06A9\u0647 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u0645\u06CC\u200C\u06A9\u0646\u062F\u061B \u0627\u06CC\u0646 \u062D\u0627\u0644\u062A \u0628\u0627 \u0634\u0628\u06A9\u0647\u0654 \u0628\u06CC\u0631\u0648\u0646\u06CC IPv4 \u0648 \u062F\u0633\u062A\u0631\u0633\u06CC \u062E\u0627\u0645 \u0634\u0628\u06A9\u0647 \u06A9\u0627\u0631 \u0645\u06CC\u200C\u06A9\u0646\u062F \u0648 \u067E\u06CC\u0646\u06AF IP \u062A\u0648\u0646\u0644 \u0645\u0639\u0645\u0648\u0644\u06CC \u0627\u0631\u0627\u0626\u0647 \u0646\u0645\u06CC\u200C\u062F\u0647\u062F." : tun ? "IP \u062F\u0627\u062E\u0644\u06CC \u0648 \u0646\u0627\u0645 \u0631\u0627\u0628\u0637 \u067E\u0633 \u0627\u0632 \u0628\u0631\u0631\u0633\u06CC \u062F\u0648 \u0633\u0631\u0648\u0631 \u062E\u0648\u062F\u06A9\u0627\u0631 \u0627\u0646\u062A\u062E\u0627\u0628 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F." : "\u0628\u0631\u0627\u06CC carrier\u0647\u0627\u06CC \u0627\u0646\u062A\u0642\u0627\u0644\u060C \u0631\u0648\u06CC \u0633\u0645\u062A \u0634\u0646\u0648\u0646\u062F\u0647 \u067E\u0648\u0631\u062A\u200C\u0645\u067E \u0633\u0631\u0648\u06CC\u0633 \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646\u061B \u0627\u06CC\u0646 \u062D\u0627\u0644\u062A \u0631\u0627\u0628\u0637 TUN \u0648 IP \u062F\u0627\u062E\u0644\u06CC \u0627\u06CC\u062C\u0627\u062F \u0646\u0645\u06CC\u200C\u06A9\u0646\u062F.";
 }
+var pangoModeCapabilities = [];
+function updatePangoFields() {
+  const type = $("#pangoType")?.value || "tun", transport = $("#pangoTransport")?.value || "tcp", isPango = $("#transport")?.value === "pango", opts = $$("#pangoTransport option"), tunOptions = pangoModeCapabilities.find((mode) => mode.id === "tun")?.transports || ["tcp", "udp", "ipx", "dns", "ssh", "PGprotocol-NUM1", "PGprotocol-NUM2", "PGprotocol-NUM3"];
+  for (const option of opts) {
+    const tun = tunOptions.includes(option.value);
+    option.hidden = type === "tun" ? !tun : tun;
+    option.disabled = option.hidden;
+  }
+  if ($("#pangoTransport").selectedOptions[0]?.hidden) {
+    const first = pangoModeCapabilities.find((mode) => mode.id === type)?.transports?.[0];
+    if (first) $("#pangoTransport").value = first;
+  }
+  const selected = $("#pangoTransport").value, dual = isPango && type === "tun" && ["tcp", "udp"].includes(selected);
+  $$(".pango-tun").forEach((el) => el.hidden = !isPango || type !== "tun");
+  $$(".pango-ipx").forEach((el) => el.hidden = !isPango || type !== "tun" || selected !== "ipx");
+  $$(".pango-l4").forEach((el) => el.hidden = !isPango || type !== "no-tun");
+  $$(".pango-global").forEach((el) => el.hidden = !isPango);
+  const web = ["ws", "wss"].includes(selected), xhttp = ["xhttp", "xhttps"].includes(selected), tls = ["tls", "wss", "xhttps"].includes(selected), reach = $("#pango_reach_mode"), spoof = reach?.value === "spoof" || reach?.value === "cdnspoof", cdn = reach?.value === "cdn" || reach?.value === "cdnspoof";
+  $$(".pango-l4-web").forEach((el) => el.hidden = !isPango || type !== "no-tun" || !web);
+  $$(".pango-l4-xhttp").forEach((el) => el.hidden = !isPango || type !== "no-tun" || !xhttp);
+  $$(".pango-l4-tls").forEach((el) => el.hidden = !isPango || type !== "no-tun" || !tls);
+  $$(".pango-l4-cdn").forEach((el) => el.hidden = !isPango || type !== "no-tun" || !cdn);
+  $$(".pango-l4-spoof").forEach((el) => el.hidden = !isPango || type !== "no-tun" || !spoof);
+  if (reach) {
+    for (const option of Array.from(reach.options)) {
+      const cdnAllowed = ["ws", "wss", "xhttp", "xhttps"].includes(selected), spoofAllowed = selected !== "tcpfwd" && $("#direction").value === "direct", restricted = (option.value === "cdn" || option.value === "cdnspoof") && !cdnAllowed || (option.value === "spoof" || option.value === "cdnspoof") && !spoofAllowed;
+      option.hidden = restricted;
+      option.disabled = restricted;
+    }
+    if (reach.selectedOptions[0]?.disabled) reach.value = "simple";
+  }
+  $$(".pango-tun-note").forEach((el) => el.hidden = !isPango || type !== "tun");
+  $$(".pango-l4-note").forEach((el) => el.hidden = !isPango || type !== "no-tun");
+  $$(".pango-port").forEach((el) => el.hidden = !isPango || dual);
+  $$(".pango-dual").forEach((el) => el.hidden = !dual);
+  $$(".pango-direction").forEach((el) => el.hidden = !dual);
+  if (!dual && $("#direction").value === "dualway") $("#direction").value = "direct";
+  $("#pangoFields").hidden = !isPango;
+}
+async function loadPangoCapabilities() {
+  try {
+    const caps = await api("/api/v1/tunnels/pango-capabilities");
+    pangoModeCapabilities = caps.modes || [];
+    const select = $("#pangoTransport"), labels2 = { tcp: "TCP", udp: "UDP", ipx: "IPX \u062E\u0627\u0645", dns: "DNS mimicry", ssh: "SSH mimicry", "PGprotocol-NUM1": "PGprotocol-NUM1", "PGprotocol-NUM2": "PGprotocol-NUM2", "PGprotocol-NUM3": "PGprotocol-NUM3", tcpfwd: "TCP Forward", tls: "TLS", ws: "WebSocket", wss: "WebSocket TLS", xhttp: "XHTTP", xhttps: "XHTTPS" };
+    select.replaceChildren(...pangoModeCapabilities.flatMap((mode) => mode.transports.map((value) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = labels2[value] || value;
+      return option;
+    })));
+    const profile = $("#pango_ipx_profile");
+    profile.replaceChildren(...(caps.ipx_profiles || []).map((value) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = value.toUpperCase();
+      return option;
+    }));
+    updatePangoFields();
+  } catch (error) {
+    console.warn("Could not load bundled Pango capabilities", error);
+  }
+}
+$("#pangoType").onchange = updatePangoFields;
+$("#pangoTransport").onchange = updatePangoFields;
+$("#pango_reach_mode").onchange = updatePangoFields;
+$("#direction").addEventListener("change", updatePangoFields);
 $("#backhaulCarrier").onchange = updateBackhaulFields;
 $("#backhaulEncap").onchange = updateBackhaulFields;
 $("#backhaulSpoofEnabled").onchange = updateBackhaulFields;
@@ -3913,7 +4038,7 @@ $("#transport").addEventListener("change", (e) => {
   if (e.target.value !== "backhaul") $("#auto_mtu").disabled = false;
 });
 $("#transport").onchange = (e) => {
-  const kind = e.target.value, native = kind !== "backhaul", wireguardAuto = kind === "wireguard";
+  const kind = e.target.value, native = kind !== "backhaul" && kind !== "pango", wireguardAuto = kind === "wireguard";
   $("#nativeFields [name=interface]").readOnly = Boolean(editingTunnel) || wireguardAuto;
   const wgPeerInterface = $('#nativeFields .native-extra[data-for="wireguard"] input[name=peer_interface]');
   if (wgPeerInterface) {
@@ -3928,7 +4053,10 @@ $("#transport").onchange = (e) => {
   if (kind !== "openvpn" && $("#nativeFields [name=interface]").value === "ovpn0") $("#nativeFields [name=interface]").value = "tun1";
   if (kind !== "wireguard" && $("#nativeFields [name=interface]").value === "wg0") $("#nativeFields [name=interface]").value = "tun1";
   $("#nativeFields").hidden = !native;
-  $("#backhaulFields").hidden = native;
+  $("#backhaulFields").hidden = native || kind === "pango";
+  $("#nativeFields").hidden = !native || kind === "pango";
+  $("#pangoFields").hidden = kind !== "pango";
+  updatePangoFields();
   const ident = $("#tunnelForm [name=id]");
   ident.maxLength = native ? 41 : 48;
   ident.pattern = native ? "[a-z0-9][a-z0-9_-]{0,40}" : "[a-z0-9][a-z0-9_-]{0,47}";
@@ -3964,7 +4092,7 @@ async function listEndpointTunnels(server) {
 }
 $("#tunnelForm").onsubmit = async (e) => {
   e.preventDefault();
-  const f = new FormData(e.currentTarget), editing = Boolean(editingTunnel), transport = String(editing ? editingTunnel?.transport : f.get("transport") || "native"), native = transport !== "backhaul", direction = String(f.get("direction") || "direct"), serverA = String(editing ? editingTunnel?.endpoints[0] : f.get("server_a") || ""), serverB = String(editing ? editingTunnel?.endpoints[1] : f.get("server_b") || ""), id = String(editing ? editingTunnel?.id : f.get("id") || ""), submit = $("#submitTunnel");
+  const f = new FormData(e.currentTarget), editing = Boolean(editingTunnel), transport = String(editing ? editingTunnel?.transport : f.get("transport") || "native"), native = transport !== "backhaul" && transport !== "pango", direction = String(f.get("direction") || "direct"), serverA = String(editing ? editingTunnel?.endpoints[0] : f.get("server_a") || ""), serverB = String(editing ? editingTunnel?.endpoints[1] : f.get("server_b") || ""), id = String(editing ? editingTunnel?.id : f.get("id") || ""), submit = $("#submitTunnel");
   if (transport === "sit-fou" && (!String(f.get("inner_local") || "").trim() || !String(f.get("inner_peer") || "").trim())) {
     $("#tunnelError").textContent = "\u0628\u0631\u0627\u06CC SIT FoU\u060C \u0622\u062F\u0631\u0633 IPv6 \u062F\u0627\u062E\u0644\u06CC \u0627\u06CC\u0646 \u0633\u0645\u062A \u0648 peer \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646\u061B \u0647\u0631 \u062F\u0648 \u0628\u0627\u06CC\u062F \u062F\u0631 \u06CC\u06A9 \u067E\u06CC\u0634\u0648\u0646\u062F \u0628\u0627\u0634\u0646\u062F.";
     return;
@@ -3979,7 +4107,7 @@ $("#tunnelForm").onsubmit = async (e) => {
     return;
   }
   let autoMtu = null;
-  const mtuApplicable = native || (f.get("carrier") !== "tun" || f.get("encapsulation") !== "ipx"), autoMtuEnabled = !editing && mtuApplicable && f.get("auto_mtu") === "on";
+  const mtuApplicable = native || (f.get("carrier") !== "tun" || f.get("encapsulation") !== "ipx"), autoMtuEnabled = !editing && transport !== "pango" && mtuApplicable && f.get("auto_mtu") === "on";
   if (autoMtuEnabled) {
     const status = $("#mtuStatus");
     submit.disabled = true;
@@ -3997,6 +4125,41 @@ $("#tunnelForm").onsubmit = async (e) => {
       submit.disabled = false;
       return;
     }
+  }
+  if (transport === "pango") {
+    const pangoType = String(f.get("pango_type") || "tun"), pangoTransport = String(f.get("pango_transport") || "tcp"), forwardPorts = String(f.get("pango_forward_ports") || "").split(",").map((x) => x.trim()).filter(Boolean);
+    if (pangoType === "no-tun" && !forwardPorts.length) {
+      $("#tunnelError").textContent = "\u0628\u0631\u0627\u06CC \u062D\u0627\u0644\u062A No-TUN\u060C \u067E\u0648\u0631\u062A\u200C\u0647\u0627\u06CC \u0641\u0648\u0631\u0648\u0627\u0631\u062F \u0633\u0645\u062A Server \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646.";
+      return;
+    }
+    const reachMode = String(f.get("pango_reach_mode") || "simple"), request = { action: editing ? "update" : "create", id, server_a: serverA, server_b: serverB, host_a: hostA, host_b: hostB, direction, pango_type: pangoType, pango_transport: pangoTransport, listen_port: Number(f.get("pango_listen_port")) || null, peer_port: Number(f.get("pango_peer_port")) || null, listen_port_a: Number(f.get("pango_listen_a")) || null, listen_port_b: Number(f.get("pango_listen_b")) || null, pool: Number(f.get("pango_pool")) || 2, tun_mtu: Number(f.get("pango_mtu")) || 1400, ipx_profile: String(f.get("pango_ipx_profile") || "icmp"), outer_interface: String(f.get("pango_outer_interface") || ""), algorithm: String(f.get("pango_algorithm") || "aes-256-gcm"), license_key: String(f.get("pango_license_key") || ""), license_server: String(f.get("pango_license_server")) === "b" ? serverB : serverA, forward_ports: forwardPorts, l4_direction: direction, l4_header: String(f.get("pango_l4_header") || ""), ws_path: String(f.get("pango_ws_path") || "/ws"), xhttp_path: String(f.get("pango_xhttp_path") || "/xhttp"), sni: String(f.get("pango_sni") || ""), tls_fingerprint: String(f.get("pango_tls_fingerprint") || "chrome"), reach_mode: reachMode, cdn_domain: String(f.get("pango_cdn_domain") || ""), edge_ip: String(f.get("pango_edge_ip") || ""), xhttp_cdn: f.get("pango_xhttp_cdn") === "on", sni_spoof_names: String(f.get("pango_sni_spoof_names") || ""), sni_spoof_ttl: Number(f.get("pango_sni_spoof_ttl")) || 0, sni_spoof_strict: f.get("pango_sni_spoof_strict") === "on", auto_tuning: f.get("pango_auto_tuning") === "on", tuning_profile: String(f.get("pango_tuning_profile") || "balance"), workers: Number(f.get("pango_workers")) || 0, stream_window: Number(f.get("pango_stream_window")) || 0 };
+    $("#tunnelError").textContent = "";
+    submit.disabled = true;
+    showTunnelProgress(editing ? "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u062F\u0648 \u0633\u0645\u062A Pango\u2026" : "\u062F\u0631 \u062D\u0627\u0644 \u062A\u062E\u0635\u06CC\u0635 \u0645\u0646\u0627\u0628\u0639 \u0648 \u0633\u0627\u062E\u062A \u062F\u0648 \u0633\u0645\u062A Pango\u2026");
+    try {
+      const result = await api("/api/v1/tunnels/pango-pair", { method: "POST", body: JSON.stringify(request) });
+      const allocatedPorts = Object.entries(result.configs || {}).map(([sid, cfg]) => cfg.listen_port ? `${sid}:${cfg.listen_port}` : "").filter(Boolean).join("\u060C ");
+      let speedNotice = "";
+      if (pangoType === "tun" && pangoTransport !== "ipx") {
+        showTunnelProgress("\u062A\u0648\u0646\u0644 Pango \u0633\u0627\u062E\u062A\u0647 \u0634\u062F\u061B \u062F\u0631 \u062D\u0627\u0644 \u0633\u0646\u062C\u0634 IP \u062F\u0627\u062E\u0644\u06CC \u062F\u0648\u0637\u0631\u0641\u0647\u2026");
+        try {
+          speedNotice = speedtestNotice(await runTunnelSpeedtest(id, serverA, serverB));
+        } catch (error) {
+          speedNotice = " \xB7 \u0633\u0646\u062C\u0634 \u0633\u0631\u0639\u062A \u0627\u062C\u0631\u0627 \u0646\u0634\u062F: " + errorMessage(error);
+        }
+      }
+      hideTunnelProgress();
+      $("#tunnelError").className = "notice";
+      $("#tunnelError").textContent = (pangoType === "tun" ? `Pango ${pangoTransport} \u0633\u0627\u062E\u062A\u0647 \u0634\u062F \xB7 \u0631\u0627\u0628\u0637 ${result.configs?.[serverA]?.tun_name || "\u062E\u0648\u062F\u06A9\u0627\u0631"} \u0648 IP \u062F\u0627\u062E\u0644\u06CC \u062A\u062E\u0635\u06CC\u0635 \u06CC\u0627\u0641\u062A \xB7 \u067E\u0648\u0631\u062A \u0634\u0646\u0648\u062F ${allocatedPorts || "\u062E\u0648\u062F\u06A9\u0627\u0631"}. \u067E\u0648\u0631\u062A \u062A\u062E\u0635\u06CC\u0635\u200C\u06CC\u0627\u0641\u062A\u0647 \u0631\u0627 \u062F\u0631 firewall \u0633\u0631\u0648\u0631 \u0634\u0646\u0648\u0646\u062F\u0647 \u0628\u0627\u0632 \u06A9\u0646.` : "Pango No-TUN \u0633\u0627\u062E\u062A\u0647 \u0634\u062F\u061B \u0627\u06CC\u0646 \u062D\u0627\u0644\u062A \u0628\u0647\u200C\u0648\u0633\u06CC\u0644\u0647\u0654 \u0641\u0648\u0631\u0648\u0627\u0631\u062F \u062F\u0627\u062E\u0644\u06CC \u0647\u0633\u062A\u0647 \u06A9\u0627\u0631 \u0645\u06CC\u200C\u06A9\u0646\u062F \u0648 \u062F\u0631 Mesh/HAProxy \u0642\u0627\u0628\u0644 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u0646\u06CC\u0633\u062A.") + speedNotice;
+      await refreshAll();
+      submit.disabled = true;
+      submit.textContent = "\u0627\u0646\u062C\u0627\u0645 \u0634\u062F";
+    } catch (error) {
+      hideTunnelProgress();
+      $("#tunnelError").textContent = errorMessage(error);
+      submit.disabled = false;
+    }
+    return;
   }
   if (transport === "openconnect") {
     const request = { action: editing ? "update" : "create", id, server_a: serverA, server_b: serverB, host_a: hostA, host_b: hostB, inner_local: f.get("inner_local"), inner_peer: f.get("inner_peer"), interface: f.get("interface") || "oc0", peer_interface: f.get("peer_interface") || "oc1", port: Number(f.get("openconnect_port")) || 443, mtu: autoMtu || Number(f.get("mtu")) || 1350, direction };

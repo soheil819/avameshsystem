@@ -20,7 +20,7 @@ import { legacyPalettes, palettes } from '../work/palette-registry.mjs';
 import { safeGithubUrl } from '../work/panel-github.mjs';
 import { createForwardModel } from '../work/forward-model.mjs';
 import { endpointUrl, makePeerConfig, nextHealthPort, validIPv4 } from '../work/tunnel-config.mjs';
-import { statusPill, tunnelEndpointIp, tunnelInactiveReason, tunnelSpeedTestText, tunnelType } from '../work/tunnel-presenters.mjs';
+import { speedTestEligible, statusPill, tunnelEndpointIp, tunnelInactiveReason, tunnelSpeedTestText, tunnelType } from '../work/tunnel-presenters.mjs';
 
 test('formats byte totals and rates at unit boundaries', () => {
   assert.equal(formatBytes(0), '0 B');
@@ -110,6 +110,8 @@ test('selects eligible tunnel and Mesh backends from typed panel state', () => {
     tunnels: [
       { id: 'native', metadata: { tun_remote: '10.0.0.2/30' } },
       { id: 'ipx', kind: 'backhaul', metadata: { transport: 'backhaul', carrier: 'tun', encapsulation: 'ipx' } },
+      { id: 'pango', metadata: { manager: 'Pango', transport: 'pango', pango_type: 'tun', pango_transport: 'tcp', tun_remote: '172.30.0.2/30' } },
+      { id: 'pango-l4', metadata: { manager: 'Pango', transport: 'pango', pango_type: 'no-tun', pango_transport: 'wss' } },
       { id: 'mirror', metadata: { transport: 'erspan', tun_remote: '10.0.0.3/30' } },
       { id: 'ipx', server_id: 'edge', kind: 'backhaul', metadata: { transport: 'backhaul', carrier: 'tun', encapsulation: 'ipx' }, tun_addresses: [{ local: '10.9.0.2' }] },
     ],
@@ -118,7 +120,7 @@ test('selects eligible tunnel and Mesh backends from typed panel state', () => {
     haproxy: { paths: { site: { 'mesh_edge': 'UP' } } },
   });
 
-  assert.deepEqual(model.tunnelOptions('local').map((tunnel) => tunnel.id), ['native', 'ipx']);
+  assert.deepEqual(model.tunnelOptions('local').map((tunnel) => tunnel.id), ['native', 'ipx', 'pango']);
   assert.equal(model.peerAddress({ id: 'ipx', kind: 'backhaul', metadata: { transport: 'backhaul', carrier: 'tun', encapsulation: 'ipx' } }, 'local'), '10.9.0.2');
   assert.deepEqual(model.tunnelList('edge').map((tunnel) => tunnel.id), ['edge-only']);
   assert.match(model.pathBadge({ id: 'site', backends: [] }, { target_type: 'mesh', node_id: 'edge' }), />UP</);
@@ -148,6 +150,14 @@ test('presents tunnel types, endpoints, and health without exposing markup input
     health: { state: 'up' },
   };
   assert.equal(tunnelType(tunnel), 'Backhaul · TUN / wss');
+  const pango = { id: 'pango', metadata: { manager: 'Pango', transport: 'pango', pango_type: 'tun', pango_transport: 'tcp' } };
+  const pangoIpx = { id: 'pango-ipx', metadata: { manager: 'Pango', transport: 'pango', pango_type: 'tun', pango_transport: 'ipx' } };
+  const pangoL4 = { id: 'pango-l4', metadata: { manager: 'Pango', transport: 'pango', pango_type: 'no-tun', pango_transport: 'wss' } };
+  assert.equal(tunnelType(pango), 'Pango TUN / tcp');
+  assert.equal(tunnelType(pangoL4), 'Pango No-TUN / wss');
+  assert.equal(speedTestEligible([pango]), true);
+  assert.equal(speedTestEligible([pangoIpx]), false);
+  assert.equal(speedTestEligible([pangoL4]), false);
   assert.equal(tunnelEndpointIp(tunnel), '10.0.0.2');
   assert.equal(tunnelSpeedTestText([{ ...tunnel, speedtest: { state: 'unsupported' } }]), '—');
   assert.match(statusPill({ state: 'down' }, false, '<edge>'), /&lt;edge&gt;/);

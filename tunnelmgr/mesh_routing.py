@@ -310,7 +310,7 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
 
     endpoints = {}
     blockers = []
-    included_transports = {"backhaul", "gre", "gre-fou", "ipip", "ipip-fou", "sit-6to4",
+    included_transports = {"backhaul", "pango", "gre", "gre-fou", "ipip", "ipip-fou", "sit-6to4",
                            "sit-isatap", "sit-fou", "l2tpv3", "ipsec-ikev2",
                            "ipsec-esp-udp", "esp", "wireguard", "openvpn", "openconnect"}
     for status in statuses:
@@ -327,6 +327,8 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
             if not transport and meta.get("manager") == "Backhaul" and meta.get("carrier") == "tun":
                 transport = "backhaul"
             if transport not in included_transports:
+                continue
+            if meta.get('manager')=='Pango' and meta.get('pango_type')!='tun':
                 continue
             ident = item.get("id")
             if not isinstance(ident, str) or not NODE_ID.fullmatch(ident):

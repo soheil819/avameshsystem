@@ -135,7 +135,7 @@ def verify_tunnel_link(name, kind):
     expected={'gre':{'gre'},'gre-fou':{'gre'},'ipip':{'ipip'},'ipip-fou':{'ipip'},
               'gretap':{'gretap'},'geneve':{'geneve'},'vxlan':{'vxlan'},'erspan':{'erspan'},
               'sit-6to4':{'sit'},'sit-isatap':{'sit'},'sit-fou':{'sit'},'wireguard':{'wireguard'},
-              'l2tpv3':{'l2tpeth'},'openvpn':{'tun'},'openconnect':{'tun'},'backhaul':{'tun'}}.get(kind,set())
+              'l2tpv3':{'l2tpeth'},'openvpn':{'tun'},'openconnect':{'tun'},'backhaul':{'tun'},'pango':{'tun'}}.get(kind,set())
     result=subprocess.run(['/usr/sbin/ip','-json','-details','link','show','dev',name],capture_output=True,text=True,timeout=8)
     if result.returncode:raise RuntimeError('Could not verify managed interface '+name+': '+result.stderr.strip())
     info=json.loads(result.stdout)[0].get('linkinfo',{}).get('info_kind')
