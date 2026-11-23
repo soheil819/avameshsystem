@@ -1,3 +1,6 @@
+## avaTUN gamma.04
+- Fixes Pango remote endpoint creation responses so the central controller recognizes successful endpoint setup and proceeds to create the peer.
+
 ## avaTUN gamma.03
 - بستهٔ نصب نودهای مدیریت‌شده اکنون هستهٔ Pango را هم ارسال می‌کند؛ اسکریپت نصب در اسلیو دیگر به‌خاطر نبودن `vendor/pango/bin/pangutunnel` متوقف نمی‌شود.
 

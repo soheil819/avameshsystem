@@ -32,7 +32,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="gamma.03"
+APP_VERSION="gamma.04"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -2687,7 +2687,7 @@ def create_pango_endpoint(data,replace=False):
                        'tun_local':cfg.get('tun_local'),'tun_remote':cfg.get('tun_remote'),
                        'mtu':cfg.get('tun_mtu'),'health_port':cfg.get('health_port')})
     save(ident,cfg.get('mode','server'),public)
-    return {'id':ident,'kind':'pango','transport':'pango','mode':cfg.get('mode'),
+    return {'ok':True,'id':ident,'kind':'pango','transport':'pango','mode':cfg.get('mode'),
             'pango_type':cfg.get('pango_type'),'pango_transport':cfg.get('pango_transport'),
             'tun_local':cfg.get('tun_local'),'tun_remote':cfg.get('tun_remote')}
 
