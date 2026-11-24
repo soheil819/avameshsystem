@@ -32,7 +32,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="gamma.05"
+APP_VERSION="gamma.06"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -43,7 +43,7 @@ MANAGER=os.environ.get("BACKHAUL_MANAGER","backhaul-manager")
 ID=re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
 SESSIONS={}
 PENDING_LOGINS={}
-MONITOR_LOCK=threading.Lock();MONITOR_RESOURCES_CONDITION=threading.Condition(MONITOR_LOCK);MONITOR_RESOURCES_REVISION=0;MONITOR_TUNNELS={};MONITOR_SERVERS=[];MONITOR_RESOURCES=[]
+MONITOR_LOCK=threading.Lock();MONITOR_RESOURCES_CONDITION=threading.Condition(MONITOR_LOCK);MONITOR_RESOURCES_REVISION=0;MONITOR_TUNNELS_CONDITION=threading.Condition(MONITOR_LOCK);MONITOR_TUNNELS_REVISION=0;MONITOR_TUNNELS={};MONITOR_SERVERS=[];MONITOR_RESOURCES=[]
 GEOIP_CACHE={}
 FORWARD_LOCK=threading.Lock()
 PROXY_LOCK=threading.RLock()
@@ -60,8 +60,35 @@ SHARED_MESH_STATUS_LOCK=threading.Lock()
 SHARED_MESH_STATUS={}
 
 def cache_shared_mesh_status(result):
+    global MONITOR_TUNNELS_REVISION
     with SHARED_MESH_STATUS_LOCK:
         SHARED_MESH_STATUS.clear();SHARED_MESH_STATUS.update(result)
+    with MONITOR_TUNNELS_CONDITION:
+        MONITOR_TUNNELS_REVISION+=1
+        MONITOR_TUNNELS_CONDITION.notify_all()
+
+def mark_shared_mesh_tunnel_loss(server_ids,reason):
+    """Fail closed for cached Mesh links when a base tunnel disappears or drops."""
+    affected=set(server_ids)
+    if not affected:return
+    with SHARED_MESH_STATUS_LOCK:
+        current=dict(SHARED_MESH_STATUS)
+    if not current.get('links'):return
+    links=[];changed=False
+    for link in current.get('links',[]):
+        if link.get('a') in affected or link.get('b') in affected:
+            links.append({**link,'active':False})
+            changed=changed or link.get('active') is not False
+        else:links.append(link)
+    if not changed:return
+    nodes=[{**node,'active':False} if node.get('id') in affected else node
+           for node in current.get('nodes',[])]
+    active_ids={link.get('id') for link in links if link.get('active') is True}
+    node_ids={node.get('id') for node in nodes}
+    graph_links=[{**link,'up':link.get('active') is True} for link in links]
+    status={**current,'nodes':nodes,'links':links,'applied':False,'ready':mesh_graph_connected(node_ids,graph_links,active_ids),
+            'active_link_count':len(active_ids),'stale':True,'stale_reason':str(reason)[:200]}
+    cache_shared_mesh_status(status)
 SERVER_REMOTE_LOCKS={}
 SERVER_REMOTE_LOCKS_LOCK=threading.Lock()
 SSH_FALLBACK_ROUTER=SSHFallbackRouter()
@@ -1014,7 +1041,7 @@ def server_probe(server):
     except Exception as e:return {"id":server["id"],"host":server["host"],"reachable":False,"error":str(e)[-500:],"tunnels":[]}
 
 def monitor_loop():
-    global MONITOR_TUNNELS,MONITOR_SERVERS
+    global MONITOR_TUNNELS,MONITOR_SERVERS,MONITOR_TUNNELS_REVISION
     while True:
         try:
             with MONITOR_LOCK:
@@ -1039,7 +1066,10 @@ def monitor_loop():
             local={item["id"]:item.get('health',{}) for item in current}
             services=[subprocess.run(['/usr/bin/systemctl','is-active',u],capture_output=True,text=True).stdout.strip() for u in ('tunnelmgr.service','tunnelmgr-privd.service')]
             local_status={'id':'local','name':'سرور مرکزی','host':'سرور پنل','reachable':True,'services':services,'tunnels':[],'app_version':APP_VERSION}
-            with MONITOR_LOCK:MONITOR_TUNNELS,MONITOR_SERVERS=local,[local_status,*remote]
+            with MONITOR_TUNNELS_CONDITION:
+                MONITOR_TUNNELS,MONITOR_SERVERS=local,[local_status,*remote]
+                MONITOR_TUNNELS_REVISION+=1
+                MONITOR_TUNNELS_CONDITION.notify_all()
             if previous_servers:
                 old_ids={row.get('id') for row in previous_servers if row.get('id')!='local'}
                 new_ids={row.get('id') for row in remote}
@@ -1053,11 +1083,16 @@ def monitor_loop():
                 for row in remote:
                     new_tunnels.update((row['id'],item.get('id')) for item in row.get('tunnels',[])
                                        if isinstance(item,dict) and item.get('id'))
-                if all(row.get('reachable') is True for row in remote) and old_tunnels!=new_tunnels:
-                    # The create/delete API event may arrive before these
-                    # remote inventories refresh. Queue again once the
-                    # authoritative endpoint tunnel IDs have been observed.
-                    queue_mesh_reconcile('tunnel-inventory-changed')
+                if old_tunnels!=new_tunnels:
+                    removed_tunnels=old_tunnels-new_tunnels
+                    if removed_tunnels:
+                        missing_nodes={server_id for server_id,_tunnel_id in removed_tunnels}
+                        mark_shared_mesh_tunnel_loss(missing_nodes,'A monitored tunnel endpoint disappeared from the server inventory.')
+                    if all(row.get('reachable') is True for row in remote):
+                        # The create/delete API event may arrive before these
+                        # remote inventories refresh. Queue again once the
+                        # authoritative endpoint tunnel IDs have been observed.
+                        queue_mesh_reconcile('tunnel-inventory-changed')
                 old_health={(sid,tid):value for sid,values in [('local',previous_local)] for tid,value in values.items()}
                 for row in previous_servers:
                     if row.get('id')=='local':continue
@@ -1070,6 +1105,7 @@ def monitor_loop():
                     was_up=before.get('state')=='up' or before.get('reachable') is True
                     is_up=after.get('state')=='up' or after.get('reachable') is True
                     if was_up!=is_up:
+                        if not is_up:mark_shared_mesh_tunnel_loss({key[0]},'A monitored tunnel became unreachable.')
                         queue_mesh_reconcile('tunnel-health-changed:'+str(key[0])+':'+str(key[1]),urgent=not is_up)
         except Exception as e:print(f"monitor: {e}",file=sys.stderr,flush=True)
         time.sleep(10)
@@ -4055,6 +4091,33 @@ def server(host,port):
                         else:
                             data=json.dumps({'revision':revision,'items':resources},ensure_ascii=False,separators=(',',':')).encode()
                             self.wfile.write(b'event: resources\ndata: '+data+b'\n\n');last_revision=revision
+                        self.wfile.flush()
+                except (BrokenPipeError,ConnectionResetError,OSError):return
+            if route=="/api/v1/tunnels/events":
+                self.send_response(200);self.send_header('Content-Type','text/event-stream; charset=utf-8');self.send_header('Cache-Control','no-cache, no-store');self.send_header('Connection','keep-alive');self.send_header('X-Accel-Buffering','no')
+                if self.is_secure():self.send_header('Strict-Transport-Security','max-age=15552000')
+                self.end_headers();last_revision=-1
+                try:
+                    while True:
+                        if self.role() in (None,'mfa_setup','mfa_verify'):
+                            self.wfile.write(b'event: auth-expired\ndata: {}\n\n');self.wfile.flush();return
+                        with MONITOR_TUNNELS_CONDITION:
+                            if MONITOR_TUNNELS_REVISION==last_revision:
+                                MONITOR_TUNNELS_CONDITION.wait_for(lambda:MONITOR_TUNNELS_REVISION!=last_revision,timeout=15)
+                            revision=MONITOR_TUNNELS_REVISION
+                            health=dict(MONITOR_TUNNELS)
+                            statuses=[dict(row,tunnels=[dict(item) for item in row.get('tunnels',[])]) for row in MONITOR_SERVERS]
+                        with SHARED_MESH_STATUS_LOCK:
+                            cached_mesh=dict(SHARED_MESH_STATUS)
+                        if revision==last_revision:self.wfile.write(b': keepalive\n\n')
+                        else:
+                            tunnels=[{'id':ident,'server_id':'local','health':value} for ident,value in health.items()]
+                            for status in statuses:
+                                if status.get('id')=='local':continue
+                                tunnels.extend({'id':item.get('id'),'server_id':status['id'],'health':item.get('health'),'live':item.get('live')} for item in status.get('tunnels',[]) if item.get('id'))
+                            mesh={key:cached_mesh[key] for key in ('installed','applied','ready','nodes','links','node_count','link_count','active_link_count','route_count','stale','stale_reason') if key in cached_mesh}
+                            data=json.dumps({'revision':revision,'checked_at':int(time.time()),'tunnels':tunnels,'servers':[{'id':item.get('id'),'reachable':item.get('reachable')} for item in statuses],'mesh':mesh if mesh.get('nodes') is not None and mesh.get('links') is not None else None},ensure_ascii=False,separators=(',',':')).encode()
+                            self.wfile.write(b'event: tunnels\ndata: '+data+b'\n\n');last_revision=revision
                         self.wfile.flush()
                 except (BrokenPipeError,ConnectionResetError,OSError):return
             if route=="/api/v1/auth/mfa":

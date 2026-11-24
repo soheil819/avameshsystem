@@ -1,4 +1,5 @@
 """Apply static, administrator-owned Linux tunnel and mesh route profiles."""
+import errno
 import ipaddress as ip
 import json
 import os
@@ -585,8 +586,15 @@ def apply(profile, up, profile_name=None):
                     name=iface(state.stem)
                     knob=IPV4_RPF_ROOT/name/'rp_filter'
                     if knob.exists():knob.write_text(state.read_text().strip())
-                    state.unlink(missing_ok=True)
-            if not up and rpf_dir.is_dir() and not any(rpf_dir.iterdir()):rpf_dir.rmdir()
+                    try:state.unlink(missing_ok=True)
+                    except OSError as error:
+                        if error.errno!=errno.EROFS:raise
+                        print(f'routed Mesh runtime state retained on read-only /run: {state}',file=sys.stderr,flush=True)
+            if not up and rpf_dir.is_dir() and not any(rpf_dir.iterdir()):
+                try:rpf_dir.rmdir()
+                except OSError as error:
+                    if error.errno!=errno.EROFS:raise
+                    print(f'routed Mesh runtime directory retained on read-only /run: {rpf_dir}',file=sys.stderr,flush=True)
         except Exception:
             if not up:
                 for knob,state in reversed(rpf_states):

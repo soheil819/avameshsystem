@@ -1597,6 +1597,34 @@ ${messageFrom10(result.reason)}`).join("\n");
   return { runTunnelSpeedtest: runSpeedtest };
 }
 
+// web/src/panel/tunnel-live-status.ts
+function createTunnelLiveStatus(onSnapshot, onAuthExpired, onConnection) {
+  let stream = null;
+  function stop() {
+    stream?.close();
+    stream = null;
+  }
+  function start() {
+    if (stream) return;
+    const current = new EventSource("/api/v1/tunnels/events");
+    stream = current;
+    current.onopen = () => onConnection(true);
+    current.onerror = () => onConnection(false);
+    current.addEventListener("tunnels", (event) => {
+      try {
+        onSnapshot(JSON.parse(event.data));
+      } catch (error) {
+        console.warn("tunnel status event was invalid", error);
+      }
+    });
+    current.addEventListener("auth-expired", () => {
+      stop();
+      onAuthExpired();
+    });
+  }
+  return { start, stop };
+}
+
 // web/src/panel/server-management.ts
 function element9(selector) {
   return document.querySelector(selector);
@@ -2776,6 +2804,9 @@ var page = createPageNavigator(state, {
 });
 var { renderServers } = createServerRenderer(state, () => panelVersion());
 var resourceEvents = null;
+var tunnelEventsConnected = false;
+var tunnelLiveStatus = null;
+var latestTunnelLiveSnapshot = null;
 function stopResourceEvents() {
   resourceEvents?.close();
   resourceEvents = null;
@@ -2802,6 +2833,15 @@ function startResourceEvents() {
     stopResourceEvents();
     showLogin();
   });
+}
+function startLiveEvents() {
+  startResourceEvents();
+  tunnelLiveStatus?.start();
+}
+function stopLiveEvents() {
+  stopResourceEvents();
+  tunnelLiveStatus?.stop();
+  tunnelEventsConnected = false;
 }
 function api(path, options = {}) {
   return requestJson(path, options, (requestPath, status, payload) => {
@@ -2834,8 +2874,12 @@ var { showLogin, signed, finishAuthentication } = createAuthentication({
   checkPanelGithubUpdate,
   renderGithubUpdate,
   panelVersion,
-  onSigned: startResourceEvents,
-  onLogout: stopResourceEvents
+  onSigned: startLiveEvents,
+  onLogout: stopLiveEvents
+});
+tunnelLiveStatus = createTunnelLiveStatus(applyTunnelLiveSnapshot, showLogin, (connected) => {
+  tunnelEventsConnected = connected;
+  if (!$("#app").hidden) $("#connection").textContent = connected ? "\u25CF \u067E\u0627\u06CC\u0634 \u0632\u0646\u062F\u0647\u0654 \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \u0641\u0639\u0627\u0644 \u0627\u0633\u062A" : "\u25CF \u0627\u062A\u0635\u0627\u0644 \u0632\u0646\u062F\u0647\u0654 \u062A\u0648\u0646\u0644 \u0642\u0637\u0639 \u0634\u062F\u061B \u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647\u2026";
 });
 $("#nav").onclick = (e) => {
   const b = e.target?.closest("[data-page]");
@@ -2949,6 +2993,47 @@ $("#meshRoutedStatus").onclick = () => {
   void refreshRoutedMeshStatus();
 };
 var { renderForwards } = createForwardFeature({ state, api, refreshAll: () => refreshAll(), renderProxyLines: () => renderProxyLines(), tunnelType });
+function renderOverviewTunnelSummary() {
+  const groups = /* @__PURE__ */ new Map();
+  for (const tunnel of state.tunnels) {
+    const group = groups.get(tunnel.id) || [];
+    group.push(tunnel);
+    groups.set(tunnel.id, group);
+  }
+  const rows = [...groups].slice(0, 6).map(([id, all]) => {
+    const peer = all.find((tunnel) => String(tunnel.server_id || "local") !== "local"), server = peer && state.servers.find((item) => item.id === peer.server_id), label = server?.id || peer?.server_id || all.find((tunnel) => tunnel.server_id === "local")?.metadata?.outer_peer || "\u0633\u0631\u0648\u0631 \u0645\u0642\u0627\u0628\u0644", host = server?.host || peer?.metadata?.outer_local || "", type = [...new Set(all.map(tunnelType))].join(" + "), up = all.filter((tunnel) => tunnel.health?.state === "up").length, erspan = all.some((tunnel) => tunnel.metadata?.transport === "erspan"), monitorOnly = all.every((tunnel) => tunnel.health?.state === "monitor-only"), active = all.every((tunnel) => tunnel.live?.active !== false), health = up === all.length || erspan && up > 0 ? statusPill({ state: "up" }, active) : monitorOnly ? statusPill({ state: "monitor-only" }, active) : up ? '<span class="pill warn">\u067E\u0627\u06CC\u0634 \u06CC\u06A9\u200C\u0637\u0631\u0641\u0647</span>' : statusPill({ state: "down" }, active, tunnelInactiveReason(all)), rtts = all.map((tunnel) => tunnel.health?.rtt_ms).filter((value) => value != null);
+    return `<tr><td class="code">${escapeHtml(id)}</td><td>${escapeHtml(type)}</td><td>${escapeHtml(label)}${host ? `<br><small class="code">${escapeHtml(host)}</small>` : ""}</td><td>${health}</td><td class="code">${rtts.length ? escapeHtml(Math.max(...rtts)) + " ms" : "\u2014"}</td></tr>`;
+  });
+  $("#overviewTunnels").innerHTML = rows.join("") || '<tr><td colspan="5" class="empty">\u062A\u0648\u0646\u0644\u06CC \u0628\u0631\u0627\u06CC \u067E\u0627\u06CC\u0634 \u0646\u06CC\u0633\u062A.</td></tr>';
+}
+function applyTunnelLiveSnapshot(snapshot) {
+  latestTunnelLiveSnapshot = snapshot;
+  const updates = new Map((snapshot.tunnels || []).map((item) => [`${item.server_id || "local"}|${item.id}`, item]));
+  const servers = new Map((snapshot.servers || []).map((server) => [server.id, server]));
+  const merge = (tunnel) => {
+    const update = updates.get(`${tunnel.server_id || "local"}|${tunnel.id}`);
+    if (update) return { ...tunnel, ...update.health ? { health: update.health } : {}, ...update.live ? { live: update.live } : {} };
+    if (servers.get(String(tunnel.server_id || "local"))?.reachable === false) return { ...tunnel, health: { state: "down", reachable: false, checked_at: snapshot.checked_at, probe_error: "\u0633\u0631\u0648\u0631 \u0645\u0642\u0627\u0628\u0644 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A" }, live: { active: false } };
+    return tunnel;
+  };
+  state.tunnels = state.tunnels.map(merge);
+  state.serverStatus = state.serverStatus.map((server) => {
+    const live = servers.get(server.id);
+    return { ...server, ...live?.reachable !== void 0 ? { reachable: live.reachable } : {}, ...server.tunnels ? { tunnels: server.tunnels.map(merge) } : {} };
+  });
+  if (snapshot.mesh) {
+    state.routedMesh = { ...state.routedMesh || { nodes: [] }, ...snapshot.mesh };
+    if (state.routedMesh.nodes) saveCachedRoutedMeshStatus(state.routedMesh);
+    if (!meshMaintenance.isDeleting() && !state.routedMeshBusy && !$("#meshRoutedApply")?.disabled) renderRoutedMeshStatus(state.routedMesh);
+  }
+  $("#tunnelCount").textContent = String(new Set(state.tunnels.map((tunnel) => tunnel.id)).size);
+  $("#tunnelUp").textContent = String(new Set(state.tunnels.filter((tunnel) => tunnel.health?.state === "up").map((tunnel) => tunnel.id)).size);
+  $("#serverUp").textContent = String(state.serverStatus.filter((server) => server.id !== "local" && server.reachable).length);
+  renderTunnelCards();
+  renderTunnelRows();
+  renderMeshGraph();
+  renderOverviewTunnelSummary();
+}
 async function refreshAll() {
   meshMaintenance.syncRole();
   if (state.busy) return;
@@ -2990,8 +3075,9 @@ async function refreshAll() {
       if (Object.keys(positions).length) meshPositions = { ...positions };
     }
     render();
+    if (latestTunnelLiveSnapshot) applyTunnelLiveSnapshot(latestTunnelLiveSnapshot);
     void refreshLocalGeo();
-    $("#connection").textContent = "\u25CF \u067E\u0627\u06CC\u0634 \u0641\u0639\u0627\u0644 \xB7 \u0645\u0646\u0627\u0628\u0639 \u0632\u0646\u062F\u0647\u060C \u0648\u0636\u0639\u06CC\u062A \u062A\u0648\u0646\u0644 \u0647\u0631 \u06F1\u06F0 \u062B\u0627\u0646\u06CC\u0647";
+    $("#connection").textContent = tunnelEventsConnected ? "\u25CF \u067E\u0627\u06CC\u0634 \u0632\u0646\u062F\u0647\u0654 \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \u0641\u0639\u0627\u0644 \u0627\u0633\u062A" : "\u25CF \u067E\u0627\u06CC\u0634 \u0641\u0639\u0627\u0644 \xB7 \u0645\u0646\u0627\u0628\u0639 \u0632\u0646\u062F\u0647\u060C \u0648\u0636\u0639\u06CC\u062A \u062A\u0648\u0646\u0644 \u0647\u0631 \u06F1\u06F0 \u062B\u0627\u0646\u06CC\u0647";
     $("#globalError").textContent = "";
   } catch (e) {
     $("#connection").textContent = "\u25CF \u0627\u062A\u0635\u0627\u0644 \u0646\u0627\u0645\u0648\u0641\u0642";
