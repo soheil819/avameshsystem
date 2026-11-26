@@ -28,11 +28,12 @@ from mesh_operation import MeshApplyOperation
 from ssh_fallback import SSHFallbackRouter, payload_is_read_only, safe_to_retry_via_jump
 from mesh_diagnostics import verification_failures
 from forward_mesh import mesh_address_nodes
+from forward_algorithms import is_balancing_algorithm
 import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="gamma.06"
+APP_VERSION="gamma.07"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -2481,7 +2482,7 @@ def normalize_forward(data,server_id,allow_missing_backends=False):
     listen_port=data.get("listen_port");backend_port=data.get("backend_port")
     if type(listen_port) is not int or not 1<=listen_port<=65535 or type(backend_port) is not int or not 1<=backend_port<=65535:raise ValueError("شمارهٔ پورت باید بین ۱ تا ۶۵۵۳۵ باشد")
     algorithm=data.get("algorithm","leastconn")
-    if algorithm not in ("roundrobin","leastconn","source","first"):raise ValueError("الگوریتم پورت‌فوروارد نامعتبر است")
+    if not is_balancing_algorithm(algorithm):raise ValueError("الگوریتم پورت‌فوروارد نامعتبر است")
     proxy_protocol=data.get("proxy_protocol","none")
     if proxy_protocol not in ("none","send-proxy-v2"):raise ValueError("پروتکل PROXY نامعتبر است")
     check_send_proxy=data.get("check_send_proxy",False)

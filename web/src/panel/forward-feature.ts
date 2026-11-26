@@ -43,7 +43,20 @@ export function createForwardFeature({ state, api, refreshAll, renderProxyLines,
       const weights = new Map([...document.querySelectorAll<HTMLInputElement>('input[data-forward-weight]')].map((input) => [input.dataset.forwardWeight, input.value]));
       const addresses = new Map([...document.querySelectorAll<HTMLInputElement>('input[data-forward-address]')].map((input) => [input.dataset.forwardAddress, input.value]));
       const roles = new Map([...document.querySelectorAll<HTMLSelectElement>('select[data-forward-role]')].map((select) => [select.dataset.forwardRole, select.value]));
-      const failover = element<HTMLSelectElement>('#forwardForm [name=algorithm]')?.value === 'first';
+      const algorithm = element<HTMLSelectElement>('#forwardForm [name=algorithm]')?.value || 'leastconn';
+      const failover = algorithm === 'first';
+      const hint = element<HTMLElement>('#forwardAlgorithmHint');
+      if (hint) hint.textContent = algorithm === 'first'
+        ? 'در Failover دقیقاً یک مسیر را «اصلی» و بقیه را «پشتیبان» کن. پشتیبان فقط وقتی مسیر اصلی ناسالم باشد استفاده می‌شود. اتصال‌های TCP قطع‌شده با تغییر مسیر خودکار از ابتدا وصل می‌شوند.'
+        : algorithm === 'consistent'
+          ? 'هش پایدار، اتصال‌های هر IP مبدأ را به مقصد ثابتی می‌فرستد و هنگام اضافه یا حذف مسیرها جابه‌جایی مقصدها را محدود می‌کند.'
+          : algorithm === 'source'
+            ? 'Source بر اساس IP مبدأ مقصد ثابتی انتخاب می‌کند؛ با تغییر تعداد مقصدها ممکن است تعداد زیادی از IPها به مقصد دیگری بروند.'
+            : algorithm === 'random'
+              ? 'HAProxy دو مقصد را تصادفی انتخاب می‌کند و اتصال را به کم‌بارترشان می‌فرستد؛ وزن مسیرها هم در انتخاب اثر دارد.'
+              : algorithm === 'roundrobin'
+                ? 'اتصال‌های جدید به‌ترتیب بین مقصدهای سالم پخش می‌شوند؛ وزن هر مسیر سهم آن را مشخص می‌کند.'
+                : 'هر اتصال جدید به مسیری با کمترین تعداد اتصال فعال هدایت می‌شود؛ برای اتصال‌های طولانی‌مدت مناسب است.';
       const tunnelHtml = model.tunnelOptions(serverId).map((tunnel) => {
         const id = escapeHtml(tunnel.id);
         const role = roles.get(tunnel.id);
@@ -71,7 +84,7 @@ export function createForwardFeature({ state, api, refreshAll, renderProxyLines,
         const backendType = mesh ? 'Mesh' : tunnelType(tunnel as TunnelRecord);
         return `<div class="forward-path-item"><div class="forward-path-head"><strong>${escapeHtml(label)}</strong><span class="pill">${escapeHtml(backendType)}</span>${role ? `<span class="pill path-role">${role}</span>` : ''}${model.pathBadge(rule, backend)}</div><code class="forward-path-address">${escapeHtml(backend.address || '')}:${escapeHtml(rule.backend_port)}</code></div>`;
       }).join('');
-      const algorithm = rule.algorithm === 'first' ? 'Failover · اصلی و پشتیبان' : rule.algorithm === 'leastconn' ? 'کمترین اتصال' : rule.algorithm === 'roundrobin' ? 'چرخشی' : rule.algorithm === 'source' ? 'ثبات بر اساس IP مبدأ' : rule.algorithm || '';
+      const algorithm = rule.algorithm === 'first' ? 'Failover · اصلی و پشتیبان' : rule.algorithm === 'leastconn' ? 'کمترین اتصال' : rule.algorithm === 'roundrobin' ? 'چرخشی' : rule.algorithm === 'source' ? 'ثبات بر اساس IP مبدأ' : rule.algorithm === 'consistent' ? 'هش پایدار IP مبدأ' : rule.algorithm === 'random' ? 'تصادفی · دو انتخاب' : rule.algorithm || '';
       const serverLabel = ruleServerId === 'local' ? 'سرور مرکزی' : ruleServerId;
       return `<tr class="forward-rule-row"><td class="code"><strong>${escapeHtml(rule.id)}</strong><br><small>${escapeHtml(serverLabel)}</small>${rule.enabled === false ? '<br><span class="pill warn">غیرفعال</span>' : ''}</td><td class="code">${escapeHtml(rule.listen_ip)}:${escapeHtml(rule.listen_port)}</td><td class="forward-paths-cell"><div class="forward-backend-grid">${paths}</div></td><td><span class="pill algorithm-pill">${escapeHtml(algorithm)}</span></td><td><div class="forward-actions"><button class="ghost" data-forward-edit="${escapeHtml(rule.id)}">ویرایش</button><button class="danger" data-forward-delete="${escapeHtml(rule.id)}" data-forward-server="${escapeHtml(ruleServerId)}">حذف</button></div></td></tr>`;
     }).join('');

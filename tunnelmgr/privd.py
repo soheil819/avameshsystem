@@ -7,6 +7,7 @@ import tomllib
 import tempfile
 import fcntl
 from haproxy_stats import append_block as append_stats, without_block as without_stats, settings as stats_settings, PORT as STATS_PORT
+from forward_algorithms import haproxy_balance_directives, is_balancing_algorithm, stable_server_id
 import base64, http.client, ipaddress, json, os, pwd, re, shutil, socket, struct, subprocess, time, sqlite3, csv, secrets
 from pathlib import Path
 SOCKET='/run/tunnelmgr/privd.sock'
@@ -315,7 +316,7 @@ def _haproxy_apply(req):
         if port in loopback_ports:raise ValueError(f'only one HAProxy rule can use 127.0.0.1:{port}; choose a different listen port')
         loopback_ports.add(port)
         algorithm=rule.get('algorithm')
-        if algorithm not in ('roundrobin','leastconn','source','first'):raise ValueError('invalid balancing algorithm')
+        if not is_balancing_algorithm(algorithm):raise ValueError('invalid balancing algorithm')
         proxy_protocol=rule.get('proxy_protocol','none')
         if proxy_protocol not in ('none','send-proxy-v2'):raise ValueError('invalid PROXY protocol mode')
         check_send_proxy=rule.get('check_send_proxy',False);shutdown_sessions=rule.get('shutdown_sessions',False)
@@ -328,13 +329,16 @@ def _haproxy_apply(req):
         lines += ['',f'frontend tm_fwd_{ident}','    mode tcp',f'    bind {bind}']
         if add_loopback_bind:lines.append(f'    bind 127.0.0.1:{port}')
         if algorithm=='first':lines.append('    option clitcpka')
-        lines += [f'    default_backend tm_pool_{ident}',f'backend tm_pool_{ident}','    mode tcp',f'    balance {algorithm}','    option tcp-check']
+        balance_directives=haproxy_balance_directives(algorithm)
+        lines += [f'    default_backend tm_pool_{ident}',f'backend tm_pool_{ident}','    mode tcp']
+        lines += [f'    {directive}' for directive in balance_directives]
+        lines.append('    option tcp-check')
         if algorithm=='first':
             lines += ['    option redispatch 1','    option srvtcpka','    retries 1']
             default_server='    default-server inter 1200ms fastinter 600ms downinter 5s fall 2 rise 2'
             if check_send_proxy:default_server+=' check-send-proxy'
             lines.append(default_server)
-        path_names=set();used_tunnels=set()
+        path_names=set();used_tunnels=set();stable_server_ids=set()
         for idx,backend in enumerate(backends,1):
             if not isinstance(backend,dict):raise ValueError('invalid backend entry')
             if backend.get('role','primary') not in ('primary','backup'):raise ValueError('invalid backend role')
@@ -379,6 +383,11 @@ def _haproxy_apply(req):
             path_names.add(name)
             target=f'[{address}]:{backend_port}' if address.version==6 else f'{address}:{backend_port}'
             options=['check']
+            if algorithm=='consistent':
+                backend_id=stable_server_id(identity)
+                if backend_id in stable_server_ids:raise ValueError('consistent hash backend ID collision; rename one backend and retry')
+                stable_server_ids.add(backend_id)
+                options += ['id',str(backend_id)]
             if algorithm=='first' and backend.get('role')=='backup':options.append('backup')
             if proxy_protocol=='send-proxy-v2':options.append('send-proxy-v2')
             if algorithm!='first':options += ['inter','2s','fall','3','rise','2','weight',str(weight)]
