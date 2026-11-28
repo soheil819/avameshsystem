@@ -1432,10 +1432,11 @@ function createServerUpdates({ state: state2, api: api2, panelVersion: panelVers
       await new Promise((resolve) => setTimeout(resolve, 1500));
     }
     const status = state2.serverStatus.find((item) => item.id === id);
-    if (status && result?.app_version) status.app_version = result.app_version;
-    const installed = result?.app_version || status?.app_version || "\u0646\u0627\u0645\u0634\u062E\u0635";
+    const verifiedVersion = result?.ok === true ? result.app_version : void 0;
+    if (status && verifiedVersion) status.app_version = verifiedVersion;
+    const installed = status?.app_version || verifiedVersion || "\u0646\u0627\u0645\u0634\u062E\u0635";
     const upToDate = installed === desired;
-    const succeeded = !error && result?.ok !== false && upToDate;
+    const succeeded = !error && result?.ok === true && verifiedVersion === desired && upToDate;
     const details = error || result?.output || "";
     paintProgress(succeeded ? "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u06A9\u0627\u0645\u0644 \u0634\u062F" : "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F", true);
     const finalButton = findButton() || button;
@@ -3832,7 +3833,7 @@ function renderGraph(element14, w, h) {
 }
 var { runTunnelSpeedtest } = createTunnelActions(api, state, (id, source, target) => openTunnelEdit(id, source, target), () => refreshAll());
 function panelVersion() {
-  return state.serverStatus.find((x) => x.id === "local")?.app_version || "gamma.10";
+  return state.serverStatus.find((x) => x.id === "local")?.app_version || "gamma.11";
 }
 createProxyFeatures(api, () => refreshAll());
 var { openResourceReportDialog } = createResourceReport({

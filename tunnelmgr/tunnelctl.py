@@ -33,7 +33,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="gamma.10"
+APP_VERSION="gamma.11"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -2298,7 +2298,22 @@ def install_remote(server):
     remote="mkdir -p /tmp/tunnelmgr-bootstrap && tar -xzf - -C /tmp/tunnelmgr-bootstrap && sh /tmp/tunnelmgr-bootstrap/scripts/install-preview.sh"
     p=subprocess.run(ssh_argv(server)+[remote],input=payload,capture_output=True,timeout=600)
     if p.returncode:raise RuntimeError((p.stderr or p.stdout).decode(errors="replace")[-5000:])
-    return {"ok":True,"app_version":APP_VERSION,"output":p.stdout.decode(errors="replace")[-5000:]}
+    output=p.stdout.decode(errors="replace")[-5000:]
+    actual_version=None
+    last_error=None
+    for attempt in range(6):
+        try:
+            remote_status=server_remote(server,{'op':'list'})
+            actual_version=remote_status.get('app_version') if isinstance(remote_status,dict) else None
+            if actual_version==APP_VERSION:break
+        except Exception as error:
+            last_error=error
+        if attempt<5:time.sleep(2)
+    if actual_version!=APP_VERSION:
+        detail=f"Installer finished, but remote verification found {actual_version or 'no version'}; expected {APP_VERSION}."
+        if last_error:detail+=f" Last verification error: {last_error}"
+        raise RuntimeError(detail+" "+output)
+    return {"ok":True,"app_version":actual_version,"output":output}
 def save(ident,mode,metadata):
     with db() as c:c.execute("INSERT INTO tunnels(id,kind,mode,metadata) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET mode=excluded.mode,metadata=excluded.metadata",(ident,"backhaul",mode,json.dumps(metadata)))
 
