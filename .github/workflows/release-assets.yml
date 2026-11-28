@@ -49,9 +49,14 @@ jobs:
         run: |
           set -euo pipefail
           awk -v title="## avaTUN ${RELEASE_TAG}" 'BEGIN { found=0 } $0==title { found=1; next } found && /^## avaTUN / { exit } found { print }' CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
+          if [ "$RELEASE_TAG" = "gamma.10" ]; then
+            release_flags="--prerelease=false --latest"
+          else
+            release_flags="--prerelease --latest=false"
+          fi
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "dist/avaTUN-${RELEASE_TAG}.tar.gz" "dist/avaTUN-${RELEASE_TAG}.tar.gz.sig" --clobber
-            gh release edit "$RELEASE_TAG" --title "avaTUN ${RELEASE_TAG}" --notes-file "$RUNNER_TEMP/release-notes.md" --prerelease
+            gh release edit "$RELEASE_TAG" --title "avaTUN ${RELEASE_TAG}" --notes-file "$RUNNER_TEMP/release-notes.md" $release_flags
           else
-            gh release create "$RELEASE_TAG" "dist/avaTUN-${RELEASE_TAG}.tar.gz" "dist/avaTUN-${RELEASE_TAG}.tar.gz.sig" --title "avaTUN ${RELEASE_TAG}" --notes-file "$RUNNER_TEMP/release-notes.md" --prerelease
+            gh release create "$RELEASE_TAG" "dist/avaTUN-${RELEASE_TAG}.tar.gz" "dist/avaTUN-${RELEASE_TAG}.tar.gz.sig" --title "avaTUN ${RELEASE_TAG}" --notes-file "$RUNNER_TEMP/release-notes.md" $release_flags
           fi

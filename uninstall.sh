@@ -7,19 +7,27 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 cat <<'NOTICE'
-This removes the avaTUN panel, its Telegram bot, local tunnel interfaces and
-avaTUN-owned configuration and state from this host.
+This removes the avaTUN / avaMeshSystem panel, its Telegram bot, local tunnel
+and Mesh interfaces, routing daemon, and application-owned configuration and
+state from this host.
 It does not remove system packages, FRR, HAProxy, Certbot, firewall rules,
 kernel modules, swap, remote-server installations, or unrelated services.
 NOTICE
-printf 'Type REMOVE AVATUN to continue: '
+printf 'Type REMOVE AVATUN or REMOVE AVAMESHSYSTEM to continue: '
 IFS= read -r answer
-[ "$answer" = 'REMOVE AVATUN' ] || { echo 'Cancelled.'; exit 1; }
+case "$answer" in
+    'REMOVE AVATUN'|'REMOVE AVAMESHSYSTEM') ;;
+    *) echo 'Cancelled.'; exit 1 ;;
+esac
 
 command -v systemctl >/dev/null 2>&1 || { echo 'systemd is required.' >&2; exit 1; }
 
 # Stop only instances of avaTUN-owned systemd templates. These units own the
 # virtual interfaces created by the panel; unrelated network devices remain.
+# Withdraw Mesh routes before stopping their XFRM links. This dedicated BIRD
+# instance is separate from the tunnelmgr-network@ profile units.
+systemctl disable --now tunnelmgr-mesh-routing.service >/dev/null 2>&1 || true
+
 for pattern in \
     'tunnelmgr-network@*.service' \
     'tunnelmgr-openvpn@*.service' \
@@ -56,5 +64,5 @@ rm -rf -- \
     /var/lib/tunnelmgr \
     /var/backups/tunnelmgr
 
-echo 'avaTUN panel files and owned services have been removed.'
+echo 'avaTUN / avaMeshSystem files and owned services have been removed.'
 echo 'Shared packages, system networking, firewall rules, swap, and the tunnelmgr system account were preserved.'
