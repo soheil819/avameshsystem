@@ -1811,8 +1811,17 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
     }
     button.disabled = true;
     try {
-      if (action === "delete") await api2("/api/v1/servers", { method: "POST", body: JSON.stringify({ action: "delete", id }) });
-      else {
+      if (action === "delete") {
+        const result = await api2("/api/v1/servers", { method: "POST", body: JSON.stringify({ action: "delete", id }) });
+        if (Array.isArray(result?.detached_proxy_servers) && result.detached_proxy_servers.length) {
+          window.alert(`\u0633\u0631\u0648\u0631 \u062D\u0630\u0641 \u0634\u062F. \u0645\u0633\u06CC\u0631 SSH \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631\u0647\u0627 \u0645\u0633\u062A\u0642\u06CC\u0645 \u0634\u062F:
+${result.detached_proxy_servers.join("\n")}`);
+        }
+        if (Array.isArray(result?.cleanup_warnings) && result.cleanup_warnings.length) {
+          window.alert(`\u0633\u0631\u0648\u0631 \u062D\u0630\u0641 \u0634\u062F\u061B \u067E\u0627\u06A9\u200C\u0633\u0627\u0632\u06CC \u0686\u0646\u062F \u0633\u0631\u0648\u06CC\u0633 \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F:
+${result.cleanup_warnings.join("\n")}`);
+        }
+      } else {
         await api2(`/api/v1/servers/${encodeURIComponent(id)}/${action}`, { method: "POST", body: "{}" });
         showServerUpdateDialog2({ title: "\u0627\u062A\u0635\u0627\u0644 SSH \u0628\u0631\u0642\u0631\u0627\u0631 \u0627\u0633\u062A", subtitle: id, body: "\u062F\u0633\u062A\u0631\u0633\u06CC SSH \u0633\u0631\u0648\u0631 \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F." });
       }
@@ -3833,7 +3842,7 @@ function renderGraph(element14, w, h) {
 }
 var { runTunnelSpeedtest } = createTunnelActions(api, state, (id, source, target) => openTunnelEdit(id, source, target), () => refreshAll());
 function panelVersion() {
-  return state.serverStatus.find((x) => x.id === "local")?.app_version || "gamma.11";
+  return state.serverStatus.find((x) => x.id === "local")?.app_version || "gamma.12";
 }
 createProxyFeatures(api, () => refreshAll());
 var { openResourceReportDialog } = createResourceReport({
