@@ -49,7 +49,7 @@ jobs:
         run: |
           set -euo pipefail
           awk -v title="## avaTUN ${RELEASE_TAG}" 'BEGIN { found=0 } $0==title { found=1; next } found && /^## avaTUN / { exit } found { print }' CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
-          if [ "$RELEASE_TAG" = "gamma.14" ]; then
+          if [ "$RELEASE_TAG" = "gamma.15" ]; then
             release_flags="--prerelease=false --latest"
           else
             release_flags="--prerelease --latest=false"
