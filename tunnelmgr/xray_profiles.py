@@ -188,3 +188,63 @@ def build_config(lines,ssh_lines=(),forwards=()):
         config['inbounds'].append({'listen':listen,'port':port,'protocol':'tunnel','settings':{'allowedNetwork':network,'rewriteAddress':target,'rewritePort':target_port,'followRedirect':False},'tag':tag})
         config['routing']['rules'].append({'type':'field','inboundTag':[tag],'outboundTag':by_id[line_id]['tag']})
     return config
+
+
+def installed_inventory(config):
+    """Summarize only AvaMeshSystem-managed configuration, without credentials."""
+    if not isinstance(config,dict):raise ValueError('invalid Xray config')
+    outbounds=config.get('outbounds');inbounds=config.get('inbounds');routing=config.get('routing',{})
+    if not isinstance(outbounds,list) or not isinstance(inbounds,list) or not isinstance(routing,dict):
+        raise ValueError('invalid Xray config structure')
+    lines={};forwards={}
+    for item in outbounds:
+        if not isinstance(item,dict):continue
+        tag=item.get('tag','');protocol=item.get('protocol')
+        if not isinstance(tag,str) or not tag.startswith('line_') or not ID_RE.fullmatch(tag[5:]):continue
+        if protocol not in ('vless','vmess','trojan'):continue
+        settings=item.get('settings')
+        if not isinstance(settings,dict):raise ValueError('invalid managed outbound')
+        ident=tag[5:]
+        if ident in lines:raise ValueError('duplicate managed outbound')
+        lines[ident]={'id':ident,'protocol':protocol,'address':_safe_host(settings.get('address')),
+                      'port':_number(settings.get('port'),'proxy port')}
+    routes={}
+    rules=routing.get('rules',[])
+    if not isinstance(rules,list):raise ValueError('invalid Xray routes')
+    for rule in rules:
+        if not isinstance(rule,dict):continue
+        outbound=rule.get('outboundTag','')
+        inbound_tags=rule.get('inboundTag',[])
+        if not isinstance(outbound,str) or not outbound.startswith('line_') or outbound[5:] not in lines or not isinstance(inbound_tags,list):continue
+        for tag in inbound_tags:
+            if isinstance(tag,str):routes[tag]=outbound[5:]
+    for item in inbounds:
+        if not isinstance(item,dict):continue
+        tag=item.get('tag','');proto=item.get('protocol')
+        if not isinstance(tag,str) or not tag.startswith(('ssh_','fwd_')) or not ID_RE.fullmatch(tag[4:]):continue
+        ident=tag[4:];line_id=routes.get(tag)
+        if not line_id:raise ValueError('missing managed Xray route')
+        settings=item.get('settings')
+        if not isinstance(settings,dict):raise ValueError('invalid managed inbound')
+        address=str(ipaddress.ip_address(item.get('listen','0.0.0.0')))
+        port=_number(item.get('port'),'listen port')
+        if tag.startswith('ssh_'):
+            if proto!='socks' or address!='127.0.0.1' or ident!=line_id:raise ValueError('invalid managed SSH inbound')
+            lines[line_id]['socks_port']=port
+        else:
+            network=settings.get('allowedNetwork')
+            if proto not in ('tunnel','dokodemo-door') or network not in ('tcp','udp') or ident in forwards:
+                raise ValueError('invalid managed Xray forward')
+            forwards[ident]={'id':ident,'line_id':line_id,'listen_ip':address,'listen_port':port,
+                             'network':network,'target_host':_safe_host(settings.get('rewriteAddress')),
+                             'target_port':_number(settings.get('rewritePort'),'destination port')}
+    return {'lines':sorted(lines.values(),key=lambda item:item['id']),
+            'forwards':sorted(forwards.values(),key=lambda item:item['id'])}
+
+
+def read_installed_inventory(path):
+    try:
+        with path.open('rb') as stream:raw=stream.read(1_000_001)
+    except FileNotFoundError:return {'lines':[],'forwards':[]}
+    if len(raw)>1_000_000:raise ValueError('managed Xray config exceeds 1 MB')
+    return installed_inventory(json.loads(raw))

@@ -1,6 +1,6 @@
 # avaTUN | tunnel manager web panel
 
-**مدیریت تونل‌ها و سرورها از یک پنل وب، همراه با نقشهٔ Mesh و ربات تلگرام. نسخهٔ پایدار فعلی gamma.17.**
+**مدیریت تونل‌ها و سرورها از یک پنل وب، همراه با نقشهٔ Mesh و ربات تلگرام. نسخهٔ پایدار فعلی gamma.18.**
 
 avaTUN پنلی برای نصب و مدیریت تونل‌های لینوکس است. سرورها را با SSH اضافه کنید، تونل‌های دوطرفه بسازید، وضعیت و منابع را ببینید و مسیرهای TCP را با HAProxy مدیریت کنید.
 
@@ -17,7 +17,7 @@ sudo --preserve-env=GITHUB_TOKEN bash scripts/install-from-github.sh
 
 توکن Fine-grained باید فقط دسترسی **Metadata: Read-only**، **Contents: Read-only** و **Issues: Read-only** به همین مخزن داشته باشد. نصب‌کننده فایل ریلیز را با کلید SSH ثابت‌شده در سورس بررسی می‌کند و تا پیش از تأیید امضای مستقل اجرا نمی‌کند. سپس پیش‌نیازها را نصب می‌کند و نشانی پنل و اطلاعات ورود اولیه را در ترمینال نشان می‌دهد. در صورت نبود Swap، فایل Swap پایدار ۵۱۲ مگابایتی ساخته می‌شود. پورت پیش‌فرض پنل ۸۷۶۵ است.
 
-نسخهٔ پایدار فعلی avaTUN برابر gamma.17 است؛ نسخه‌های قبلی به‌عنوان prerelease نگه‌داری می‌شوند. شماره‌های نسخه با نام فازهای حرفی و شمارهٔ دور دنبال می‌شوند. حجم دریافتی، ارسالی و مجموع تبادل هر تونل و هر پورت HA در پنل و Telegram Mini App نمایش داده می‌شود. HTTPS به‌صورت پیش‌فرض با گواهی خودامضا فعال است؛ برای حذف هشدار مرورگر، از تنظیمات پنل گواهی معتبر دامنه نصب کنید.
+نسخهٔ پایدار فعلی avaTUN برابر gamma.18 است. شماره‌های نسخه با نام فازهای حرفی و شمارهٔ دور دنبال می‌شوند. حجم دریافتی، ارسالی و مجموع تبادل هر تونل و هر پورت HA در پنل و Telegram Mini App نمایش داده می‌شود. HTTPS به‌صورت پیش‌فرض با گواهی خودامضا فعال است؛ برای حذف هشدار مرورگر، از تنظیمات پنل گواهی معتبر دامنه نصب کنید.
 
 ### English
 
@@ -60,7 +60,7 @@ Set `TUNNELMGR_REQUIRE_HTTPS=0` to allow direct HTTP alongside HTTPS, or `TUNNEL
 
 The unified tunnel form lists Backhaul TUN, GRE, IPIP, GRETAP, Geneve, VXLAN, ERSPAN, 6to4, ISATAP, GRE/IPIP/SIT FoU, L2TPv3, IPsec/ESP modes, WireGuard, OpenVPN, and OpenConnect. Select direct or reverse for the endpoint role. The WireGuard, OpenVPN, and OpenConnect pair actions create coordinated endpoint configurations with per-side keys/certificates and peer addresses. OpenConnect uses ocserv and a fixed point-to-point `/31` address pair. Add Linux servers with SSH access to install or update the manager and control tunnel endpoints. During enrollment, the SSH password can bootstrap a per-server key and is then discarded; it is never stored. Uploaded or generated SSH keys are stored with mode `0600` under the controller data directory (for the installed service, `/var/lib/tunnelmgr/ssh-keys`). The health worker pings the configured peer through its tunnel interface every ten seconds. ERSPAN is reported as monitor-only because it mirrors traffic instead of carrying a bidirectional IP link.
 
-The **Port forwarding** page manages TCP listeners with HAProxy on the panel server. Install `haproxy` on the controller, then select one or more local tunnel links; each link's peer tunnel IP becomes a backend path, with configurable weight, `leastconn`/`roundrobin`/source-affinity scheduling, and TCP health checks. The destination application must listen on those peer IPs (or on all interfaces). This page does not yet forward to LAN hosts behind a peer or balance arbitrary UDP services.
+The **Port forwarding** page manages TCP listeners with HAProxy on the panel server. Install `haproxy` on the controller, then select one or more local tunnel links; each link's peer tunnel IP becomes a backend path, with configurable weight, `leastconn`/`roundrobin`/source-affinity scheduling, and TCP health checks. The destination application must listen on those peer IPs (or on all interfaces). This page does not yet forward to LAN hosts behind a peer or balance arbitrary UDP services. On a managed node, its own panel shows HAProxy forwards already applied by the controller as read-only, with live listener and destination status when local HAProxy statistics are available.
 
 For a two-ended link, create each endpoint on its server and reverse the local/peer addresses and peer IDs on the other side. The mesh view draws edges when the same tunnel ID is present on both servers; a combined transactional two-server wizard is not yet included.
 

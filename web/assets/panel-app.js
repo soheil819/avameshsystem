@@ -986,13 +986,14 @@ function createForwardModel(state2) {
     return tunnelList(serverId).filter((tunnel) => String(tunnel.server_id || serverId) === serverId && (tunnel.metadata?.tun_remote || isIpx(tunnel)) && tunnel.metadata?.transport !== "erspan" && !(tunnel.metadata?.manager === "Pango" && tunnel.metadata?.pango_type !== "tun"));
   }
   function backendId(backend) {
-    return backend.target_type === "mesh" ? `mesh_${backend.node_id}` : backend.tunnel_id;
+    return backend.runtime_id || (backend.target_type === "mesh" ? `mesh_${backend.node_id}` : backend.tunnel_id);
   }
   function pathBadge(rule, backend) {
     if (rule.enabled === false) return '<span class="pill warn">\u0645\u062A\u0648\u0642\u0641</span>';
-    const status = state2.haproxy?.paths?.[rule.id]?.[backendId(backend) || ""];
+    const service = !state2.forwardStatusServer || state2.forwardStatusServer === (rule.server_id || "local") ? state2.haproxy : null;
+    const status = service?.active === false ? void 0 : service?.paths?.[rule.id]?.[backendId(backend) || ""];
     const className = status === "UP" ? "up" : ["DOWN", "MAINT", "NOLB"].includes(status || "") ? "down" : "";
-    return `<span class="pill ${className}">${escapeHtml(status || "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u0628\u0631\u0631\u0633\u06CC")}</span>`;
+    return `<span class="pill ${className}">${escapeHtml(status || (service?.active === false && service.status === "inactive" ? "\u0633\u0631\u0648\u06CC\u0633 \u0645\u062A\u0648\u0642\u0641" : "\u0646\u0627\u0645\u0634\u062E\u0635"))}</span>`;
   }
   return { tunnelList, isIpx, peerAddress, tunnelOptions, backendId, pathBadge };
 }
@@ -1004,6 +1005,9 @@ function element5(selector) {
 function messageFrom6(error) {
   return error instanceof Error ? error.message : String(error);
 }
+function endpoint(address, port) {
+  return address?.includes(":") ? `[${address}]:${port ?? ""}` : `${address ?? ""}:${port ?? ""}`;
+}
 function checkedValues(name) {
   return [...document.querySelectorAll(`input[name="${name}"]:checked`)];
 }
@@ -1012,11 +1016,23 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
   let editingForward = null;
   function renderForwards2() {
     const serverId = element5("#forwardServer")?.value || "local";
+    const selected = !state2.forwardStatusServer || state2.forwardStatusServer === serverId;
+    const status = selected ? state2.haproxy : null;
+    const readOnly = selected && Boolean(state2.forwardReadOnly);
+    const unavailable = selected && (state2.forwardStatusError || status?.inventory_available === false);
+    const serverLabel = serverId === "local" ? "\u0627\u06CC\u0646 \u0633\u0631\u0648\u0631" : serverId;
     const service = element5("#haproxyServiceState");
     if (service) {
-      service.textContent = state2.haproxy?.active ? `HAProxy \u0641\u0639\u0627\u0644 \u0631\u0648\u06CC ${serverId === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : serverId}` : state2.haproxy?.status === "inactive" ? "HAProxy \u0646\u0635\u0628 \u0627\u0633\u062A \xB7 \u0647\u0646\u0648\u0632 \u0642\u0627\u0646\u0648\u0646 \u0641\u0639\u0627\u0644\u06CC \u0646\u06CC\u0633\u062A" : `HAProxy \u0646\u0635\u0628/\u0641\u0639\u0627\u0644 \u0646\u06CC\u0633\u062A \u0631\u0648\u06CC ${serverId === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : serverId}`;
-      service.className = `pill ${state2.haproxy?.active ? "up" : "warn"}`;
+      service.textContent = !selected ? "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0648\u0636\u0639\u06CC\u062A\u2026" : status?.active ? `HAProxy \u0641\u0639\u0627\u0644 \u0631\u0648\u06CC ${serverLabel}${status.stats_available === false ? " \xB7 \u0622\u0645\u0627\u0631 \u0632\u0646\u062F\u0647 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A" : ""}` : ["inactive", "failed", "deactivating"].includes(status?.status || "") ? `HAProxy \u0645\u062A\u0648\u0642\u0641 \u0631\u0648\u06CC ${serverLabel}` : `\u0648\u0636\u0639\u06CC\u062A HAProxy \u0631\u0648\u06CC ${serverLabel} \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A`;
+      service.className = `pill ${status?.active ? "up" : "warn"}`;
     }
+    const notice = element5("#forwardReadOnlyNotice");
+    if (notice) {
+      notice.hidden = !readOnly && !unavailable;
+      notice.textContent = unavailable ? "\u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u06A9\u0627\u0645\u0644 \u067E\u0648\u0631\u062A\u200C\u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u0645\u0645\u06A9\u0646 \u0646\u0634\u062F." : "\u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627\u06CC\u06CC \u062F\u0627\u0631\u062F \u06A9\u0647 \u0627\u0632 \u067E\u0646\u0644 \u062F\u06CC\u06AF\u0631\u06CC \u0627\u0639\u0645\u0627\u0644 \u0634\u062F\u0647\u200C\u0627\u0646\u062F. \u0628\u0631\u0627\u06CC \u062A\u063A\u06CC\u06CC\u0631 \u0642\u0648\u0627\u0646\u06CC\u0646 \u0627\u0632 \u0647\u0645\u0627\u0646 \u067E\u0646\u0644 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646.";
+    }
+    const submit = element5("#forwardSubmit");
+    if (submit) submit.disabled = readOnly || Boolean(unavailable);
     const choices = element5("#forwardTunnelChoices");
     if (choices) {
       const selectedTunnels = new Set(checkedValues("forward_tunnels").map((input) => input.value));
@@ -1043,26 +1059,30 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
     }
     const body = element5("#forwardRows");
     if (!body) return;
-    const rows = state2.forwards.map((rule) => {
+    const items = selected ? state2.forwards.filter((rule) => (rule.server_id || "local") === serverId) : [];
+    const rows = items.map((rule) => {
       const ruleServerId = rule.server_id || "local";
       const tunnelById = new Map(model.tunnelList(ruleServerId).map((tunnel) => [tunnel.id, tunnel]));
       const paths = (rule.backends || []).map((backend) => {
         const tunnel = tunnelById.get(backend.tunnel_id || "") || { id: backend.tunnel_id || "" };
         const mesh2 = backend.target_type === "mesh";
         const role = rule.algorithm === "first" ? backend.role === "backup" ? "\u067E\u0634\u062A\u06CC\u0628\u0627\u0646" : "\u0627\u0635\u0644\u06CC" : "";
-        const label = mesh2 ? backend.node_id || "" : backend.tunnel_id || "";
-        const backendType = mesh2 ? "Mesh" : tunnelType2(tunnel);
-        return `<div class="forward-path-item"><div class="forward-path-head"><strong>${escapeHtml(label)}</strong><span class="pill">${escapeHtml(backendType)}</span>${role ? `<span class="pill path-role">${role}</span>` : ""}${model.pathBadge(rule, backend)}</div><code class="forward-path-address">${escapeHtml(backend.address || "")}:${escapeHtml(rule.backend_port)}</code></div>`;
+        const label = backend.runtime_id || (mesh2 ? backend.node_id || "" : backend.tunnel_id || "");
+        const backendType = backend.runtime_id ? "HAProxy" : mesh2 ? "Mesh" : tunnelType2(tunnel);
+        return `<div class="forward-path-item"><div class="forward-path-head"><strong>${escapeHtml(label)}</strong><span class="pill">${escapeHtml(backendType)}</span>${role ? `<span class="pill path-role">${role}</span>` : ""}${model.pathBadge(rule, backend)}</div><code class="forward-path-address">${escapeHtml(endpoint(backend.address, backend.port ?? rule.backend_port))}</code></div>`;
       }).join("");
       const algorithm = rule.algorithm === "first" ? "Failover \xB7 \u0627\u0635\u0644\u06CC \u0648 \u067E\u0634\u062A\u06CC\u0628\u0627\u0646" : rule.algorithm === "leastconn" ? "\u06A9\u0645\u062A\u0631\u06CC\u0646 \u0627\u062A\u0635\u0627\u0644" : rule.algorithm === "roundrobin" ? "\u0686\u0631\u062E\u0634\u06CC" : rule.algorithm === "source" ? "\u062B\u0628\u0627\u062A \u0628\u0631 \u0627\u0633\u0627\u0633 IP \u0645\u0628\u062F\u0623" : rule.algorithm === "consistent" ? "\u0647\u0634 \u067E\u0627\u06CC\u062F\u0627\u0631 IP \u0645\u0628\u062F\u0623" : rule.algorithm === "random" ? "\u062A\u0635\u0627\u062F\u0641\u06CC \xB7 \u062F\u0648 \u0627\u0646\u062A\u062E\u0627\u0628" : rule.algorithm || "";
-      const serverLabel = ruleServerId === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : ruleServerId;
-      return `<tr class="forward-rule-row"><td class="code"><strong>${escapeHtml(rule.id)}</strong><br><small>${escapeHtml(serverLabel)}</small>${rule.enabled === false ? '<br><span class="pill warn">\u063A\u06CC\u0631\u0641\u0639\u0627\u0644</span>' : ""}</td><td class="code">${escapeHtml(rule.listen_ip)}:${escapeHtml(rule.listen_port)}</td><td class="forward-paths-cell"><div class="forward-backend-grid">${paths}</div></td><td><span class="pill algorithm-pill">${escapeHtml(algorithm)}</span></td><td><div class="forward-actions"><button class="ghost" data-forward-edit="${escapeHtml(rule.id)}">\u0648\u06CC\u0631\u0627\u06CC\u0634</button><button class="danger" data-forward-delete="${escapeHtml(rule.id)}" data-forward-server="${escapeHtml(ruleServerId)}">\u062D\u0630\u0641</button></div></td></tr>`;
+      const listener = rule.enabled === false ? "\u063A\u06CC\u0631\u0641\u0639\u0627\u0644" : status?.active === false && ["inactive", "failed", "deactivating"].includes(status.status || "") ? "\u0633\u0631\u0648\u06CC\u0633 \u0645\u062A\u0648\u0642\u0641" : status?.active && rule.listener_status === "OPEN" ? "\u0634\u0646\u0648\u062F \u0641\u0639\u0627\u0644" : status?.active && rule.listener_status ? rule.listener_status : status?.active && status.stats_available ? "\u0634\u0646\u0648\u062F \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F" : "\u0648\u0636\u0639\u06CC\u062A \u0634\u0646\u0648\u062F \u0646\u0627\u0645\u0634\u062E\u0635";
+      const listenerClass = listener === "\u0634\u0646\u0648\u062F \u0641\u0639\u0627\u0644" ? "up" : "warn";
+      const actions = rule.runtime_only || readOnly || unavailable ? "<small>\u0641\u0642\u0637 \u0646\u0645\u0627\u06CC\u0634</small>" : `<button class="ghost" data-forward-edit="${escapeHtml(rule.id)}">\u0648\u06CC\u0631\u0627\u06CC\u0634</button><button class="danger" data-forward-delete="${escapeHtml(rule.id)}" data-forward-server="${escapeHtml(ruleServerId)}">\u062D\u0630\u0641</button>`;
+      return `<tr class="forward-rule-row"><td class="code"><strong>${escapeHtml(rule.id)}</strong><br><small>${escapeHtml(serverLabel)}</small><br><span class="pill ${listenerClass}">${escapeHtml(listener)}</span></td><td class="code">${escapeHtml(endpoint(rule.listen_ip, rule.listen_port))}</td><td class="forward-paths-cell"><div class="forward-backend-grid">${paths}</div></td><td><span class="pill algorithm-pill">${escapeHtml(algorithm)}</span></td><td><div class="forward-actions">${actions}</div></td></tr>`;
     }).join("");
-    body.innerHTML = rows || '<tr><td colspan="6" class="empty">\u0647\u0646\u0648\u0632 \u0642\u0627\u0646\u0648\u0646 \u067E\u0648\u0631\u062A\u200C\u0641\u0648\u0631\u0648\u0627\u0631\u062F\u06CC \u0646\u0633\u0627\u062E\u062A\u0647\u200C\u0627\u06CC.</td></tr>';
+    const empty = !selected ? "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0642\u0648\u0627\u0646\u06CC\u0646\u2026" : unavailable ? "\u0641\u0647\u0631\u0633\u062A \u0642\u0648\u0627\u0646\u06CC\u0646 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A." : "\u0631\u0648\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u067E\u0648\u0631\u062A\u200C\u0641\u0648\u0631\u0648\u0627\u0631\u062F\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.";
+    body.innerHTML = rows || `<tr><td colspan="6" class="empty">${empty}</td></tr>`;
     for (const row of body.rows) {
       if (row.cells.length < 3) continue;
       const id = row.cells[0].querySelector("strong")?.textContent;
-      const rule = state2.forwards.find((item) => item.id === id);
+      const rule = items.find((item) => item.id === id);
       const cell = row.insertCell(4);
       cell.className = "traffic-cell";
       cell.innerHTML = transferTrafficCell(rule?.traffic, "\u2193 \u0627\u0632 \u06A9\u0627\u0631\u0628\u0631\u0627\u0646", "\u2191 \u0628\u0647 \u06A9\u0627\u0631\u0628\u0631\u0627\u0646");
@@ -1092,7 +1112,7 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
     const rule = state2.forwards.find((item) => item.id === id);
     const form = element5("#forwardForm");
     const server = element5("#forwardServer");
-    if (!rule || !form || !server) return;
+    if (!rule || rule.runtime_only || state2.forwardReadOnly || !form || !server) return;
     editingForward = { id: rule.id, server_id: rule.server_id || "local" };
     server.value = editingForward.server_id;
     server.disabled = true;
@@ -1167,6 +1187,7 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
     const message = element5("#forwardMessage");
     const button = element5("#forwardSubmit");
     if (!message || !button) return;
+    if ((element5("#forwardServer")?.value || "local") === state2.forwardStatusServer && (state2.forwardReadOnly || state2.forwardStatusError)) return;
     if (!backends.length) {
       message.textContent = "\u062D\u062F\u0627\u0642\u0644 \u06CC\u06A9 \u0645\u0633\u06CC\u0631 \u062A\u0648\u0646\u0644\u06CC \u06CC\u0627 Mesh \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646.";
       return;
@@ -1194,7 +1215,7 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
     } catch (error) {
       message.textContent = messageFrom6(error);
     } finally {
-      button.disabled = false;
+      renderForwards2();
     }
   });
   element5("#forwardForm [name=algorithm]")?.addEventListener("change", renderForwards2);
@@ -1317,7 +1338,8 @@ function createProxyFeatures(api2, refreshAll2) {
     const link = String(form.elements.namedItem("link").value).trim();
     const button = element7("#proxyLineSubmit");
     const message = element7("#proxyLineMessage");
-    if (!link || !button || !message) return;
+    if (!link || !button || !message || button.dataset.readOnly === "true") return;
+    button.dataset.busy = "true";
     button.disabled = true;
     form.elements.namedItem("link").value = "";
     message.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC \u0644\u06CC\u0646\u06A9 \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC Xray \u0645\u0631\u06A9\u0632\u06CC\u2026";
@@ -1330,7 +1352,8 @@ function createProxyFeatures(api2, refreshAll2) {
       message.textContent = messageFrom8(error);
       await refreshAll2();
     } finally {
-      button.disabled = false;
+      delete button.dataset.busy;
+      button.disabled = button.dataset.readOnly === "true";
     }
   });
   element7("#proxyLineRows")?.addEventListener("click", async (event) => {
@@ -1353,7 +1376,8 @@ function createProxyFeatures(api2, refreshAll2) {
     const payload = { ...data, action: "create", listen_port: Number(data.listen_port), target_port: Number(data.target_port) };
     const button = element7("#proxyForwardSubmit");
     const message = element7("#proxyForwardMessage");
-    if (!button || !message) return;
+    if (!button || !message || button.dataset.readOnly === "true") return;
+    button.dataset.busy = "true";
     button.disabled = true;
     message.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC \u0648 \u0627\u0639\u0645\u0627\u0644 Xray \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0634\u0646\u0648\u062F\u2026";
     try {
@@ -1366,7 +1390,8 @@ function createProxyFeatures(api2, refreshAll2) {
       message.textContent = messageFrom8(error);
       await refreshAll2();
     } finally {
-      button.disabled = false;
+      delete button.dataset.busy;
+      button.disabled = button.dataset.readOnly === "true";
     }
   });
   for (const form of [element7("#serverForm"), element7("#serverEditForm")]) {
@@ -1703,7 +1728,7 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
     proxies.innerHTML = '<option value="">\u0628\u062F\u0648\u0646 \u067E\u0631\u0648\u06A9\u0633\u06CC</option>' + state2.servers.filter((item) => item.id !== id).map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.id)} \xB7 ${escapeHtml(item.host)}</option>`).join("");
     proxies.value = server.proxy_server_id || "";
     const lines = form.elements.namedItem("proxy_line_id");
-    lines.innerHTML = '<option value="">\u0628\u062F\u0648\u0646 \u062E\u0637 \u067E\u0631\u0648\u06A9\u0633\u06CC</option>' + state2.proxyLines.map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} \xB7 ${escapeHtml(line.protocol)} \xB7 ${escapeHtml(line.address)}:${escapeHtml(line.port)}</option>`).join("");
+    lines.innerHTML = '<option value="">\u0628\u062F\u0648\u0646 \u062E\u0637 \u067E\u0631\u0648\u06A9\u0633\u06CC</option>' + state2.proxyLines.filter((line) => !line.runtime_only && line.private_ready !== false).map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} \xB7 ${escapeHtml(line.protocol)} \xB7 ${escapeHtml(line.address)}:${escapeHtml(line.port)}</option>`).join("");
     lines.value = server.proxy_line_id || "";
     const message = element9("#serverEditMessage");
     if (message) message.textContent = "";
@@ -1867,7 +1892,7 @@ function createServerRenderer(state2, panelVersion2) {
     if (proxyServerSelect) updateOptions(proxyServerSelect, '<option value="">\u0628\u062F\u0648\u0646 \u067E\u0631\u0648\u06A9\u0633\u06CC</option>' + options);
     const editProxySelect = element10("#serverEditForm [name=proxy_server_id]");
     if (editProxySelect) updateOptions(editProxySelect, '<option value="">\u0628\u062F\u0648\u0646 \u067E\u0631\u0648\u06A9\u0633\u06CC</option>' + options);
-    const lineOptions = state2.proxyLines.map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} \xB7 ${escapeHtml(line.protocol)} \xB7 ${escapeHtml(line.address)}:${escapeHtml(line.port)}</option>`).join("");
+    const lineOptions = state2.proxyLines.filter((line) => !line.runtime_only && line.private_ready !== false).map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} \xB7 ${escapeHtml(line.protocol)} \xB7 ${escapeHtml(line.address)}:${escapeHtml(line.port)}</option>`).join("");
     for (const selector of ["#proxyLineSelect", "#serverEditForm [name=proxy_line_id]"]) {
       const select = element10(selector);
       if (select) updateOptions(select, '<option value="">\u0628\u062F\u0648\u0646 \u062E\u0637 \u067E\u0631\u0648\u06A9\u0633\u06CC</option>' + lineOptions);
@@ -3062,7 +3087,8 @@ async function refreshAll() {
   try {
     const mapOnly = state.page === "mesh";
     const proxyHost = $("#proxyForwardServer")?.value || "local";
-    const [t, s, ss, ff, pl, pf, mf, mv, ml] = await Promise.all([api(mapOnly ? "/api/v1/tunnels/snapshot" : "/api/v1/tunnels"), api("/api/v1/servers"), api("/api/v1/servers/status").catch(() => ({ items: [] })), !mapOnly && state.role === "admin" ? api("/api/v1/forwards?server_id=" + encodeURIComponent($("#forwardServer")?.value || "local")).catch(() => ({ items: [], service: null })) : Promise.resolve({ items: state.forwards, service: state.haproxy }), state.role === "admin" ? api(mapOnly ? "/api/v1/proxy-lines?view=map" : "/api/v1/proxy-lines").catch(() => ({ items: [], service: null })) : Promise.resolve({ items: [], service: null }), !mapOnly && state.role === "admin" ? api("/api/v1/proxy-forwards?server_id=" + encodeURIComponent(proxyHost)).catch(() => ({ items: [], service: null })) : Promise.resolve({ items: state.proxyForwards, service: state.proxyXrayStatus }), state.role === "admin" ? api("/api/v1/proxy-forwards?server_id=all").catch(() => ({ items: [] })) : Promise.resolve({ items: [] }), api("/api/v1/mesh/shared-view").catch(() => ({ available: false })), api("/api/v1/mesh/layout").catch(() => null)]);
+    const forwardHost = $("#forwardServer")?.value || "local";
+    const [t, s, ss, ff, pl, pf, mf, mv, ml] = await Promise.all([api(mapOnly ? "/api/v1/tunnels/snapshot" : "/api/v1/tunnels"), api("/api/v1/servers"), api("/api/v1/servers/status").catch(() => ({ items: [] })), !mapOnly && state.role === "admin" ? api("/api/v1/forwards?view=host-status&server_id=" + encodeURIComponent(forwardHost)).catch(() => ({ items: [], service: null, failed: true })) : Promise.resolve(null), state.role === "admin" ? api(mapOnly ? "/api/v1/proxy-lines?view=map" : "/api/v1/proxy-lines?view=host-status").catch(() => ({ items: [], service: null, failed: true })) : Promise.resolve(null), !mapOnly && state.role === "admin" && proxyHost !== "local" ? api("/api/v1/proxy-forwards?server_id=" + encodeURIComponent(proxyHost)).catch(() => ({ items: [], service: { state: "unreachable" } })) : Promise.resolve(null), state.role === "admin" ? api("/api/v1/proxy-forwards?server_id=all").catch(() => ({ items: [] })) : Promise.resolve({ items: [] }), api("/api/v1/mesh/shared-view").catch(() => ({ available: false })), api("/api/v1/mesh/layout").catch(() => null)]);
     const local = mapOnly ? [] : await Promise.all(t.items.map(async (x) => {
       try {
         return { ...await api("/api/v1/tunnels/" + encodeURIComponent(x.id)), server_id: "local" };
@@ -3073,13 +3099,25 @@ async function refreshAll() {
     state.serverStatus = ss.items.map((x) => ({ ...x, resources: state.serverStatus.find((y) => y.id === x.id)?.resources }));
     state.tunnels = mapOnly ? t.items : [...local, ...ss.items.flatMap((x) => x.tunnels || [])];
     state.servers = s.items;
-    state.forwards = ff.items || [];
-    state.haproxy = ff.service || null;
-    state.proxyLines = pl.items || [];
-    state.xrayStatus = pl.service;
-    state.proxyForwards = pf.items || [];
+    if (ff) {
+      state.forwards = ff.items || [];
+      state.haproxy = ff.service || null;
+      state.forwardStatusServer = ff.server_id || forwardHost;
+      state.forwardReadOnly = Boolean(ff.read_only);
+      state.forwardStatusError = Boolean(ff.failed);
+    }
+    if (pl) {
+      state.proxyLines = pl.items || [];
+      if (!mapOnly) {
+        state.xrayStatus = pl.service || null;
+        state.proxyReadOnly = Boolean(pl.read_only);
+        state.proxyStatusError = Boolean(pl.failed) || pl.service?.inventory_available !== true;
+        state.proxyStatusHost = proxyHost;
+        state.proxyForwards = proxyHost === "local" ? pl.forwards || [] : pf?.items || [];
+        state.proxyXrayStatus = proxyHost === "local" ? state.xrayStatus : pf?.service || null;
+      }
+    }
     state.meshProxyForwards = mf.items || [];
-    state.proxyXrayStatus = pf.service;
     state.sharedMeshView = mv?.available && mv?.snapshot?.source === "central" ? mv.snapshot : null;
     if (state.sharedMeshView) {
       const snap = state.sharedMeshView;
@@ -3087,8 +3125,10 @@ async function refreshAll() {
       state.tunnels = snap.tunnels || [];
       state.serverStatus = snap.nodes || [];
       state.routedMesh = { nodes: snap.mesh_nodes || [], links: snap.mesh_links || [] };
-      state.proxyLines = [];
-      state.meshProxyForwards = [];
+      if (mapOnly) {
+        state.proxyLines = [];
+        state.meshProxyForwards = [];
+      }
       meshPositions = { ...snap.positions || {} };
     } else if (ml) {
       const positions = ml.positions || {};
@@ -3141,24 +3181,49 @@ async function refreshLocalGeo() {
 var { renderOverviewResources } = createOverviewResources({ state, getPositions: () => meshPositions });
 var { renderOverviewGlobe } = createOverviewGlobe(state);
 function renderProxyLines() {
-  const active = Boolean(state.xrayStatus?.active);
-  $("#xrayServiceState").className = "pill " + (active ? "up" : "warn");
-  $("#xrayServiceState").textContent = active ? "Xray \u0645\u0631\u06A9\u0632\u06CC \u0641\u0639\u0627\u0644" : "Xray \u0645\u0631\u06A9\u0632\u06CC \u0645\u062A\u0648\u0642\u0641";
-  const lineOptions = state.proxyLines.map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} \xB7 ${escapeHtml(line.protocol)} \xB7 ${escapeHtml(line.address)}:${escapeHtml(line.port)}</option>`).join("");
+  const stateText = (service) => service?.active ? "\u0641\u0639\u0627\u0644" : ["inactive", "failed"].includes(service?.state || "") ? "\u0645\u062A\u0648\u0642\u0641" : "\u0646\u0627\u0645\u0634\u062E\u0635";
+  const endpoint2 = (host, port) => host?.includes(":") ? `[${host}]:${port ?? ""}` : `${host ?? ""}:${port ?? ""}`;
+  const pill = (label, up = false) => `<span class="pill ${up ? "up" : "warn"}">${escapeHtml(label)}</span>`;
+  const status = (item, service, isLine = false) => {
+    if (isLine && item.private_ready === false) return pill("\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u062E\u0635\u0648\u0635\u06CC \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A");
+    if (item.installed === false) return pill("\u0627\u0639\u0645\u0627\u0644 \u0646\u0634\u062F\u0647");
+    if (["inactive", "failed"].includes(service?.state || "")) return pill("\u0633\u0631\u0648\u06CC\u0633 \u0645\u062A\u0648\u0642\u0641");
+    if (item.listening === true) return pill("\u0634\u0646\u0648\u062F \u0641\u0639\u0627\u0644", true);
+    if (item.listening === false) return pill("\u0634\u0646\u0648\u062F \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F");
+    if (item.installed) return pill("\u0627\u0639\u0645\u0627\u0644\u200C\u0634\u062F\u0647 \xB7 \u0627\u062A\u0635\u0627\u0644 \u0645\u0642\u0635\u062F \u062A\u0633\u062A \u0646\u0634\u062F\u0647");
+    return pill("\u0648\u0636\u0639\u06CC\u062A \u0646\u0627\u0645\u0634\u062E\u0635");
+  };
+  const localStatus = $("#xrayServiceState");
+  localStatus.className = "pill " + (state.xrayStatus?.active ? "up" : "warn");
+  localStatus.textContent = "Xray \u0631\u0648\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631: " + stateText(state.xrayStatus);
+  const notice = $("#proxyInventoryNotice");
+  notice.hidden = !state.proxyReadOnly && !state.proxyStatusError;
+  notice.textContent = state.proxyStatusError ? "\u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u06A9\u0627\u0645\u0644 Xray \u0631\u0648\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u0645\u0645\u06A9\u0646 \u0646\u0634\u062F." : "\u062E\u0637\u200C\u0647\u0627 \u0648 \u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627\u06CC \u0627\u0639\u0645\u0627\u0644\u200C\u0634\u062F\u0647 \u0627\u0632 \u067E\u0646\u0644 \u062F\u06CC\u06AF\u0631 \u0627\u06CC\u0646\u062C\u0627 \u0641\u0642\u0637 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u0628\u0631\u0627\u06CC \u062A\u063A\u06CC\u06CC\u0631 \u0627\u0632 \u0647\u0645\u0627\u0646 \u067E\u0646\u0644 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646.";
   const lineSelect = $("#proxyForwardLine"), selectedLine = lineSelect.value;
-  lineSelect.innerHTML = '<option value="">\u0627\u0646\u062A\u062E\u0627\u0628 \u062E\u0637</option>' + lineOptions;
+  lineSelect.innerHTML = '<option value="">\u0627\u0646\u062A\u062E\u0627\u0628 \u062E\u0637</option>' + state.proxyLines.filter((line) => !line.runtime_only && line.private_ready !== false).map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} \xB7 ${escapeHtml(line.protocol)} \xB7 ${escapeHtml(endpoint2(line.address, line.port))}</option>`).join("");
   lineSelect.value = selectedLine;
   const serverSelect = $("#proxyForwardServer"), selectedServer = serverSelect.value;
-  serverSelect.innerHTML = '<option value="local">\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC \u067E\u0646\u0644</option>' + state.servers.map((server) => `<option value="${escapeHtml(server.id)}">${escapeHtml(server.id)} \xB7 ${escapeHtml(server.host)}</option>`).join("");
+  serverSelect.innerHTML = '<option value="local">\u0627\u06CC\u0646 \u0633\u0631\u0648\u0631</option>' + state.servers.map((server) => `<option value="${escapeHtml(server.id)}">${escapeHtml(server.id)} \xB7 ${escapeHtml(server.host)}</option>`).join("");
   serverSelect.value = [...serverSelect.options].some((option) => option.value === selectedServer) ? selectedServer : "local";
-  const proxyActive = Boolean(state.proxyXrayStatus?.active);
-  $("#proxyForwardServiceState").className = "pill " + (proxyActive ? "up" : "warn");
-  $("#proxyForwardServiceState").textContent = proxyActive ? "Xray \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0634\u0646\u0648\u062F \u0641\u0639\u0627\u0644" : "Xray \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0634\u0646\u0648\u062F \u0645\u062A\u0648\u0642\u0641";
-  $("#proxyLineRows").innerHTML = state.proxyLines.map((line) => `<tr><td class="code">${escapeHtml(line.id)}<br><small>${escapeHtml(line.label || "")}</small></td><td>${escapeHtml(line.protocol)}</td><td class="code">${escapeHtml(line.address)}:${escapeHtml(line.port)}</td><td>${active ? '<span class="pill up">\u0641\u0639\u0627\u0644</span>' : '<span class="pill warn">\u0645\u062A\u0648\u0642\u0641</span>'}</td><td><button class="danger" data-proxy-line-delete="${escapeHtml(line.id)}">\u062D\u0630\u0641</button></td></tr>`).join("") || '<tr><td colspan="5" class="empty">\u0647\u0646\u0648\u0632 \u062E\u0637\u06CC \u062A\u0639\u0631\u06CC\u0641 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</td></tr>';
-  $("#proxyForwardRows").innerHTML = (state.meshProxyForwards || state.proxyForwards).map((item) => {
-    const line = state.proxyLines.find((row) => row.id === item.line_id);
-    return `<tr><td class="code">${escapeHtml(item.id)}</td><td>${escapeHtml(item.server_id === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : item.server_id)}</td><td class="code">${escapeHtml(item.listen_ip)}:${escapeHtml(item.listen_port)} \xB7 ${escapeHtml(item.network.toUpperCase())}</td><td class="code">${escapeHtml(item.target_host)}:${escapeHtml(item.target_port)}</td><td>${escapeHtml(line?.id || item.line_id)}</td><td><button class="danger" data-proxy-forward-delete="${escapeHtml(item.id)}" data-server="${escapeHtml(item.server_id)}">\u062D\u0630\u0641</button></td></tr>`;
-  }).join("") || '<tr><td colspan="6" class="empty">\u0641\u0648\u0631\u0648\u0627\u0631\u062F\u06CC \u0627\u0632 \u0627\u06CC\u0646 \u0646\u0648\u0639 \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</td></tr>';
+  const localLocked = Boolean(state.proxyReadOnly || state.proxyStatusError);
+  const setReadOnly = (selector, readOnly) => {
+    const button = $(selector);
+    button.dataset.readOnly = String(readOnly);
+    button.disabled = readOnly || button.dataset.busy === "true";
+  };
+  setReadOnly("#proxyLineSubmit", localLocked);
+  setReadOnly("#proxyForwardSubmit", serverSelect.value === "local" && localLocked);
+  $("#proxyLineRows").innerHTML = state.proxyLines.map((line) => `<tr><td class="code">${escapeHtml(line.id)}<br><small>${escapeHtml(line.label || "")}</small></td><td>${escapeHtml(line.protocol)}</td><td class="code">${escapeHtml(endpoint2(line.address, line.port))}</td><td>${status(line, state.xrayStatus, true)}</td><td>${line.runtime_only || localLocked || line.private_ready === false ? "<small>\u0641\u0642\u0637 \u0646\u0645\u0627\u06CC\u0634</small>" : `<button class="danger" data-proxy-line-delete="${escapeHtml(line.id)}">\u062D\u0630\u0641</button>`}</td></tr>`).join("") || `<tr><td colspan="5" class="empty">${state.proxyStatusError ? "\u0641\u0647\u0631\u0633\u062A \u062E\u0637\u200C\u0647\u0627 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A." : "\u0631\u0648\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u062E\u0637\u06CC \u062A\u0639\u0631\u06CC\u0641 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A."}</td></tr>`;
+  const selected = state.proxyStatusHost === serverSelect.value, forwardService = selected ? state.proxyXrayStatus : null;
+  const forwardBadge = $("#proxyForwardServiceState");
+  forwardBadge.className = "pill " + (forwardService?.active ? "up" : "warn");
+  forwardBadge.textContent = selected ? "Xray \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0634\u0646\u0648\u062F: " + stateText(forwardService) : "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0648\u0636\u0639\u06CC\u062A\u2026";
+  const items = selected ? state.proxyForwards : [];
+  $("#proxyForwardRows").innerHTML = items.map((item) => {
+    const serverId = item.server_id || "local";
+    const readOnly = Boolean(item.runtime_only || serverId === "local" && localLocked);
+    return `<tr><td class="code">${escapeHtml(item.id)}</td><td>${escapeHtml(serverId === "local" ? "\u0627\u06CC\u0646 \u0633\u0631\u0648\u0631" : serverId)}</td><td class="code">${escapeHtml(endpoint2(item.listen_ip, item.listen_port))} \xB7 ${escapeHtml(String(item.network || "").toUpperCase())}</td><td class="code">${escapeHtml(endpoint2(item.target_host, item.target_port))}</td><td>${escapeHtml(item.line_id)}</td><td>${status(item, forwardService)}</td><td>${readOnly ? "<small>\u0641\u0642\u0637 \u0646\u0645\u0627\u06CC\u0634</small>" : `<button class="danger" data-proxy-forward-delete="${escapeHtml(item.id)}" data-server="${escapeHtml(serverId)}">\u062D\u0630\u0641</button>`}</td></tr>`;
+  }).join("") || `<tr><td colspan="7" class="empty">${!selected ? "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0641\u0647\u0631\u0633\u062A\u2026" : (serverSelect.value === "local" ? state.proxyStatusError : !forwardService || forwardService.state === "unreachable") ? "\u0641\u0647\u0631\u0633\u062A \u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A." : "\u0631\u0648\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u0641\u0648\u0631\u0648\u0627\u0631\u062F Xray \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A."}</td></tr>`;
 }
 function render() {
   const linkCount = new Set(state.tunnels.map((t) => t.id)).size, up = new Set(state.tunnels.filter((t) => t.health?.state === "up").map((t) => t.id)).size;
@@ -3849,7 +3914,7 @@ function renderGraph(element14, w, h) {
 }
 var { runTunnelSpeedtest } = createTunnelActions(api, state, (id, source, target) => openTunnelEdit(id, source, target), () => refreshAll());
 function panelVersion() {
-  return state.serverStatus.find((x) => x.id === "local")?.app_version || "gamma.17";
+  return state.serverStatus.find((x) => x.id === "local")?.app_version || "gamma.18";
 }
 createProxyFeatures(api, () => refreshAll());
 var { openResourceReportDialog } = createResourceReport({

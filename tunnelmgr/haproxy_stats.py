@@ -1,4 +1,5 @@
 """Managed HAProxy stats/exporter block; credentials stay in root-owned runtime config."""
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -12,8 +13,9 @@ END='# END AVATUN HAPROXY STATS'
 PORT=18404
 
 
-def settings():
+def settings(create=True):
     if SETTINGS.exists():data=json.loads(SETTINGS.read_text())
+    elif not create:raise FileNotFoundError('HAProxy stats credentials are not configured')
     else:
         data={'username':'admin','password':secrets.token_urlsafe(24)}
         SETTINGS.parent.mkdir(mode=0o755,parents=True,exist_ok=True)
@@ -24,7 +26,7 @@ def settings():
             finally:pending.unlink(missing_ok=True)
     if not isinstance(data,dict) or not all(isinstance(data.get(k),str) and re.fullmatch(r'[A-Za-z0-9_.@+%=-]{1,160}',data[k]) for k in ('username','password')):
         raise ValueError('Invalid HAProxy statistics credentials in runtime configuration')
-    SETTINGS.chmod(0o600)
+    if create:SETTINGS.chmod(0o600)
     return data
 
 
@@ -47,3 +49,78 @@ def append_block(text):
         '    stats show-legends','    stats show-node',
         '    stats auth '+auth['username']+':'+auth['password'],
         '    http-request use-service prometheus-exporter if { path /metrics }',END,''])
+
+
+FORWARDS_BEGIN='# BEGIN TUNNELMGR FORWARDS'
+FORWARDS_END='# END TUNNELMGR FORWARDS'
+RULE_ID=r'[a-z0-9][a-z0-9_-]{0,47}'
+PATH_ID=r'(?:mesh_)?'+RULE_ID
+CONFIG_LIMIT=2_000_000
+
+
+def _endpoint(value):
+    address,port=value.rsplit(':',1)
+    ip=str(ipaddress.ip_address(address.strip('[]')))
+    number=int(port)
+    if not 1<=number<=65535:raise ValueError('invalid managed HAProxy port')
+    return ip,number
+
+
+def managed_rules(text):
+    """Read only the app-generated HAProxy block, never arbitrary config details."""
+    lines=text.splitlines()
+    begins=[i for i,line in enumerate(lines) if line.strip()==FORWARDS_BEGIN]
+    ends=[i for i,line in enumerate(lines) if line.strip()==FORWARDS_END]
+    if not begins and not ends:return []
+    if len(begins)!=1 or len(ends)!=1 or begins[0]>=ends[0]:
+        raise ValueError('invalid managed HAProxy block')
+    frontends={};pools={};section=None
+    for line in lines[begins[0]+1:ends[0]]:
+        words=line.split()
+        if not words or words[0].startswith('#'):continue
+        directive=words[0]
+        if not line[0].isspace():
+            section=None
+            if directive=='defaults':continue
+            frontend=directive=='frontend'
+            prefix='tm_fwd_' if frontend else 'tm_pool_'
+            if directive not in ('frontend','backend') or len(words)!=2 or not words[1].startswith(prefix):
+                raise ValueError('unexpected managed HAProxy section')
+            ident=words[1][len(prefix):];sections=frontends if frontend else pools
+            if not re.fullmatch(RULE_ID,ident) or ident in sections or len(sections)>=100:
+                raise ValueError('invalid managed HAProxy rule id')
+            section=sections[ident]={} if frontend else {'backends':[]}
+            continue
+        if section is None:continue
+        if directive=='bind' and 'listen_port' not in section:
+            section['listen_ip'],section['listen_port']=_endpoint(words[1])
+        elif directive=='default_backend':
+            section['pool']=words[1]
+        elif directive=='balance':
+            section['algorithm']=words[1]
+        elif words[:2]==['hash-type','consistent']:
+            section['consistent']=True
+        elif directive=='server':
+            match=re.fullmatch(r'path[0-9]+_('+PATH_ID+r')',words[1])
+            if not match or len(section['backends'])>=32:raise ValueError('invalid managed HAProxy backend')
+            address,port=_endpoint(words[2])
+            identity=match[1]
+            backend={'runtime_id':identity,'address':address,'port':port,'role':'backup' if 'backup' in words[3:] else 'primary'}
+            section['backends'].append(backend)
+    if frontends.keys()!=pools.keys():raise ValueError('managed HAProxy frontends and pools disagree')
+    rules=[]
+    for ident,frontend in frontends.items():
+        pool=pools[ident]
+        if frontend.pop('pool',None)!='tm_pool_'+ident or 'listen_port' not in frontend or not pool['backends']:
+            raise ValueError('incomplete managed HAProxy rule')
+        algorithm='consistent' if pool.get('consistent') and pool.get('algorithm')=='source' else pool.get('algorithm')
+        rules.append({'id':ident,**frontend,'algorithm':algorithm,'backends':pool['backends']})
+    return sorted(rules,key=lambda rule:rule['id'])
+
+
+def read_managed_rules(path):
+    try:
+        with path.open('rb') as stream:raw=stream.read(CONFIG_LIMIT+1)
+    except FileNotFoundError:return []
+    if len(raw)>CONFIG_LIMIT:raise ValueError('HAProxy configuration is too large')
+    return managed_rules(raw.decode())

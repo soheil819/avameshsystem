@@ -19,6 +19,8 @@ export type TunnelRecord = {
 export type MeshNode = { id: string; mesh_ip?: string; active?: boolean };
 export type ForwardBackend = {
   target_type?: string;
+  runtime_id?: string;
+  port?: number;
   node_id?: string;
   tunnel_id?: string;
   address?: string;
@@ -29,6 +31,8 @@ export type ForwardRule = {
   id: string;
   server_id?: string;
   enabled?: boolean;
+  runtime_only?: boolean;
+  listener_status?: string | null;
   listen_ip?: string;
   listen_port?: number;
   backend_port?: number;
@@ -39,6 +43,13 @@ export type ForwardRule = {
   traffic?: unknown;
   backends: ForwardBackend[];
 };
+export type ForwardService = {
+  active?: boolean;
+  status?: string;
+  stats_available?: boolean;
+  inventory_available?: boolean;
+  paths?: Record<string, Record<string, string>>;
+};
 export type PanelForwardState = {
   role: string;
   tunnels: TunnelRecord[];
@@ -46,7 +57,10 @@ export type PanelForwardState = {
   servers: Array<{ id: string; name?: string; host?: string }>;
   forwards: ForwardRule[];
   routedMesh: { nodes?: MeshNode[] } | null;
-  haproxy: { active?: boolean; status?: string; paths?: Record<string, Record<string, string>> } | null;
+  haproxy: ForwardService | null;
+  forwardStatusServer?: string;
+  forwardReadOnly?: boolean;
+  forwardStatusError?: boolean;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -87,14 +101,15 @@ export function createForwardModel(state: PanelForwardState) {
   }
 
   function backendId(backend: ForwardBackend): string | undefined {
-    return backend.target_type === 'mesh' ? `mesh_${backend.node_id}` : backend.tunnel_id;
+    return backend.runtime_id || (backend.target_type === 'mesh' ? `mesh_${backend.node_id}` : backend.tunnel_id);
   }
 
   function pathBadge(rule: ForwardRule, backend: ForwardBackend): string {
     if (rule.enabled === false) return '<span class="pill warn">متوقف</span>';
-    const status = state.haproxy?.paths?.[rule.id]?.[backendId(backend) || ''];
+    const service = !state.forwardStatusServer || state.forwardStatusServer === (rule.server_id || 'local') ? state.haproxy : null;
+    const status = service?.active === false ? undefined : service?.paths?.[rule.id]?.[backendId(backend) || ''];
     const className = status === 'UP' ? 'up' : ['DOWN', 'MAINT', 'NOLB'].includes(status || '') ? 'down' : '';
-    return `<span class="pill ${className}">${escapeHtml(status || 'در انتظار بررسی')}</span>`;
+    return `<span class="pill ${className}">${escapeHtml(status || (service?.active === false && service.status === 'inactive' ? 'سرویس متوقف' : 'نامشخص'))}</span>`;
   }
 
   return { tunnelList, isIpx, peerAddress, tunnelOptions, backendId, pathBadge };

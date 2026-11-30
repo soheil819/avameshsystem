@@ -18,6 +18,9 @@ function element<T extends HTMLElement>(selector: string): T | null {
 function messageFrom(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+function endpoint(address: string | undefined, port: number | undefined): string {
+  return address?.includes(':') ? `[${address}]:${port ?? ''}` : `${address ?? ''}:${port ?? ''}`;
+}
 function checkedValues(name: string): HTMLInputElement[] {
   return [...document.querySelectorAll<HTMLInputElement>(`input[name="${name}"]:checked`)];
 }
@@ -28,13 +31,27 @@ export function createForwardFeature({ state, api, refreshAll, renderProxyLines,
 
   function renderForwards(): void {
     const serverId = element<HTMLSelectElement>('#forwardServer')?.value || 'local';
+    const selected = !state.forwardStatusServer || state.forwardStatusServer === serverId;
+    const status = selected ? state.haproxy : null;
+    const readOnly = selected && Boolean(state.forwardReadOnly);
+    const unavailable = selected && (state.forwardStatusError || status?.inventory_available === false);
+    const serverLabel = serverId === 'local' ? 'این سرور' : serverId;
     const service = element<HTMLElement>('#haproxyServiceState');
     if (service) {
-      service.textContent = state.haproxy?.active ? `HAProxy فعال روی ${serverId === 'local' ? 'سرور مرکزی' : serverId}`
-        : state.haproxy?.status === 'inactive' ? 'HAProxy نصب است · هنوز قانون فعالی نیست'
-          : `HAProxy نصب/فعال نیست روی ${serverId === 'local' ? 'سرور مرکزی' : serverId}`;
-      service.className = `pill ${state.haproxy?.active ? 'up' : 'warn'}`;
+      service.textContent = !selected ? 'در حال دریافت وضعیت…'
+        : status?.active ? `HAProxy فعال روی ${serverLabel}${status.stats_available === false ? ' · آمار زنده در دسترس نیست' : ''}`
+          : ['inactive', 'failed', 'deactivating'].includes(status?.status || '') ? `HAProxy متوقف روی ${serverLabel}`
+            : `وضعیت HAProxy روی ${serverLabel} در دسترس نیست`;
+      service.className = `pill ${status?.active ? 'up' : 'warn'}`;
     }
+    const notice = element<HTMLElement>('#forwardReadOnlyNotice');
+    if (notice) {
+      notice.hidden = !readOnly && !unavailable;
+      notice.textContent = unavailable ? 'خواندن وضعیت کامل پورت‌فورواردهای این سرور ممکن نشد.'
+        : 'این سرور فورواردهایی دارد که از پنل دیگری اعمال شده‌اند. برای تغییر قوانین از همان پنل استفاده کن.';
+    }
+    const submit = element<HTMLButtonElement>('#forwardSubmit');
+    if (submit) submit.disabled = readOnly || Boolean(unavailable);
 
     const choices = element<HTMLElement>('#forwardTunnelChoices');
     if (choices) {
@@ -73,26 +90,36 @@ export function createForwardFeature({ state, api, refreshAll, renderProxyLines,
 
     const body = element<HTMLTableSectionElement>('#forwardRows');
     if (!body) return;
-    const rows = state.forwards.map((rule) => {
+    const items = selected ? state.forwards.filter((rule) => (rule.server_id || 'local') === serverId) : [];
+    const rows = items.map((rule) => {
       const ruleServerId = rule.server_id || 'local';
       const tunnelById = new Map(model.tunnelList(ruleServerId).map((tunnel) => [tunnel.id, tunnel]));
       const paths = (rule.backends || []).map((backend) => {
         const tunnel = tunnelById.get(backend.tunnel_id || '') || { id: backend.tunnel_id || '' };
         const mesh = backend.target_type === 'mesh';
         const role = rule.algorithm === 'first' ? backend.role === 'backup' ? 'پشتیبان' : 'اصلی' : '';
-        const label = mesh ? backend.node_id || '' : backend.tunnel_id || '';
-        const backendType = mesh ? 'Mesh' : tunnelType(tunnel as TunnelRecord);
-        return `<div class="forward-path-item"><div class="forward-path-head"><strong>${escapeHtml(label)}</strong><span class="pill">${escapeHtml(backendType)}</span>${role ? `<span class="pill path-role">${role}</span>` : ''}${model.pathBadge(rule, backend)}</div><code class="forward-path-address">${escapeHtml(backend.address || '')}:${escapeHtml(rule.backend_port)}</code></div>`;
+        const label = backend.runtime_id || (mesh ? backend.node_id || '' : backend.tunnel_id || '');
+        const backendType = backend.runtime_id ? 'HAProxy' : mesh ? 'Mesh' : tunnelType(tunnel as TunnelRecord);
+        return `<div class="forward-path-item"><div class="forward-path-head"><strong>${escapeHtml(label)}</strong><span class="pill">${escapeHtml(backendType)}</span>${role ? `<span class="pill path-role">${role}</span>` : ''}${model.pathBadge(rule, backend)}</div><code class="forward-path-address">${escapeHtml(endpoint(backend.address, backend.port ?? rule.backend_port))}</code></div>`;
       }).join('');
       const algorithm = rule.algorithm === 'first' ? 'Failover · اصلی و پشتیبان' : rule.algorithm === 'leastconn' ? 'کمترین اتصال' : rule.algorithm === 'roundrobin' ? 'چرخشی' : rule.algorithm === 'source' ? 'ثبات بر اساس IP مبدأ' : rule.algorithm === 'consistent' ? 'هش پایدار IP مبدأ' : rule.algorithm === 'random' ? 'تصادفی · دو انتخاب' : rule.algorithm || '';
-      const serverLabel = ruleServerId === 'local' ? 'سرور مرکزی' : ruleServerId;
-      return `<tr class="forward-rule-row"><td class="code"><strong>${escapeHtml(rule.id)}</strong><br><small>${escapeHtml(serverLabel)}</small>${rule.enabled === false ? '<br><span class="pill warn">غیرفعال</span>' : ''}</td><td class="code">${escapeHtml(rule.listen_ip)}:${escapeHtml(rule.listen_port)}</td><td class="forward-paths-cell"><div class="forward-backend-grid">${paths}</div></td><td><span class="pill algorithm-pill">${escapeHtml(algorithm)}</span></td><td><div class="forward-actions"><button class="ghost" data-forward-edit="${escapeHtml(rule.id)}">ویرایش</button><button class="danger" data-forward-delete="${escapeHtml(rule.id)}" data-forward-server="${escapeHtml(ruleServerId)}">حذف</button></div></td></tr>`;
+      const listener = rule.enabled === false ? 'غیرفعال'
+        : status?.active === false && ['inactive', 'failed', 'deactivating'].includes(status.status || '') ? 'سرویس متوقف'
+          : status?.active && rule.listener_status === 'OPEN' ? 'شنود فعال'
+            : status?.active && rule.listener_status ? rule.listener_status
+              : status?.active && status.stats_available ? 'شنود تأیید نشد' : 'وضعیت شنود نامشخص';
+      const listenerClass = listener === 'شنود فعال' ? 'up' : 'warn';
+      const actions = rule.runtime_only || readOnly || unavailable
+        ? '<small>فقط نمایش</small>'
+        : `<button class="ghost" data-forward-edit="${escapeHtml(rule.id)}">ویرایش</button><button class="danger" data-forward-delete="${escapeHtml(rule.id)}" data-forward-server="${escapeHtml(ruleServerId)}">حذف</button>`;
+      return `<tr class="forward-rule-row"><td class="code"><strong>${escapeHtml(rule.id)}</strong><br><small>${escapeHtml(serverLabel)}</small><br><span class="pill ${listenerClass}">${escapeHtml(listener)}</span></td><td class="code">${escapeHtml(endpoint(rule.listen_ip, rule.listen_port))}</td><td class="forward-paths-cell"><div class="forward-backend-grid">${paths}</div></td><td><span class="pill algorithm-pill">${escapeHtml(algorithm)}</span></td><td><div class="forward-actions">${actions}</div></td></tr>`;
     }).join('');
-    body.innerHTML = rows || '<tr><td colspan="6" class="empty">هنوز قانون پورت‌فورواردی نساخته‌ای.</td></tr>';
+    const empty = !selected ? 'در حال دریافت قوانین…' : unavailable ? 'فهرست قوانین در دسترس نیست.' : 'روی این سرور پورت‌فورواردی ثبت نشده است.';
+    body.innerHTML = rows || `<tr><td colspan="6" class="empty">${empty}</td></tr>`;
     for (const row of body.rows) {
       if (row.cells.length < 3) continue;
       const id = row.cells[0].querySelector('strong')?.textContent;
-      const rule = state.forwards.find((item) => item.id === id);
+      const rule = items.find((item) => item.id === id);
       const cell = row.insertCell(4);
       cell.className = 'traffic-cell';
       cell.innerHTML = transferTrafficCell(rule?.traffic as TrafficSnapshot | undefined, '↓ از کاربران', '↑ به کاربران');
@@ -124,7 +151,7 @@ export function createForwardFeature({ state, api, refreshAll, renderProxyLines,
     const rule = state.forwards.find((item) => item.id === id);
     const form = element<HTMLFormElement>('#forwardForm');
     const server = element<HTMLSelectElement>('#forwardServer');
-    if (!rule || !form || !server) return;
+    if (!rule || rule.runtime_only || state.forwardReadOnly || !form || !server) return;
     editingForward = { id: rule.id, server_id: rule.server_id || 'local' };
     server.value = editingForward.server_id;
     server.disabled = true;
@@ -195,6 +222,7 @@ export function createForwardFeature({ state, api, refreshAll, renderProxyLines,
     const message = element<HTMLElement>('#forwardMessage');
     const button = element<HTMLButtonElement>('#forwardSubmit');
     if (!message || !button) return;
+    if ((element<HTMLSelectElement>('#forwardServer')?.value || 'local') === state.forwardStatusServer && (state.forwardReadOnly || state.forwardStatusError)) return;
     if (!backends.length) { message.textContent = 'حداقل یک مسیر تونلی یا Mesh انتخاب کن.'; return; }
     const server = element<HTMLSelectElement>('#forwardServer');
     const data = {
@@ -218,7 +246,7 @@ export function createForwardFeature({ state, api, refreshAll, renderProxyLines,
       await refreshAll();
     } catch (error) {
       message.textContent = messageFrom(error);
-    } finally { button.disabled = false; }
+    } finally { renderForwards(); }
   });
   element<HTMLSelectElement>('#forwardForm [name=algorithm]')?.addEventListener('change', renderForwards);
   element<HTMLButtonElement>('#forwardCancel')?.addEventListener('click', resetForwardForm);

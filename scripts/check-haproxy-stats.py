@@ -2,11 +2,36 @@
 """Check managed HAProxy stats/exporter without using host configuration."""
 import pathlib,sys,tempfile,types,unittest
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/'tunnelmgr'))
 import haproxy_stats as stats
 with patch('pwd.getpwnam',return_value=types.SimpleNamespace(pw_uid=0)):
     import privd
+import tunnelctl
+
+
+INSTALLED_RULE = """frontend tm_fwd_unmanaged
+    bind 0.0.0.0:8030
+# BEGIN TUNNELMGR FORWARDS
+
+defaults
+    mode tcp
+
+frontend tm_fwd_from-controller
+    bind [2001:db8::7]:8443
+    bind 127.0.0.1:8443
+    default_backend tm_pool_from-controller
+backend tm_pool_from-controller
+    balance source
+    hash-type consistent
+    server path1_mesh_east [fd00::2]:443 check backup
+    server path2_west 10.40.0.2:443 check
+
+# END TUNNELMGR FORWARDS
+# BEGIN AVATUN HAPROXY STATS
+    stats auth user:secret
+# END AVATUN HAPROXY STATS
+"""
 
 
 class StatsChecks(unittest.TestCase):
@@ -15,8 +40,11 @@ class StatsChecks(unittest.TestCase):
         self.settings=self.root/'haproxy-stats.json'
         self.patch=patch.object(stats,'SETTINGS',self.settings);self.patch.start()
         self.lock_patch=patch.object(privd,'HAPROXY_CONFIG_LOCK',self.root/'haproxy-config.lock');self.lock_patch.start()
+        self.account_patch=patch.object(privd.pwd,'getpwnam',return_value=types.SimpleNamespace(pw_gid=0));self.account_patch.start()
+        # The suite tests temporary files on both Mac and Linux, without root.
+        self.chown_patch=patch.object(privd.os,'chown');self.chown_patch.start()
 
-    def tearDown(self):self.lock_patch.stop();self.patch.stop();self.tmp.cleanup()
+    def tearDown(self):self.chown_patch.stop();self.account_patch.stop();self.lock_patch.stop();self.patch.stop();self.tmp.cleanup()
 
     def test_contains_all_requested_statistics_and_exporter_options(self):
         text=stats.append_block('global\n  daemon\n')
@@ -80,6 +108,74 @@ class StatsChecks(unittest.TestCase):
         self.assertIn('frontend user_owned',text)
         self.assertIn('frontend tm_fwd_saved',text)
         self.assertEqual([],list(self.root.glob('.haproxy.cfg.avatun.*')))
+
+
+    def test_inventory_only_recovers_managed_listeners(self):
+        rules=stats.managed_rules(INSTALLED_RULE)
+        self.assertEqual([rule['id'] for rule in rules],['from-controller'])
+        rule=rules[0]
+        self.assertEqual((rule['listen_ip'],rule['listen_port'],rule['algorithm']),('2001:db8::7',8443,'consistent'))
+        self.assertEqual(rule['backends'],[
+            {'runtime_id':'mesh_east','address':'fd00::2','port':443,'role':'backup'},
+            {'runtime_id':'west','address':'10.40.0.2','port':443,'role':'primary'},
+        ])
+        self.assertNotIn('secret',str(rule))
+        self.assertEqual(stats.managed_rules('frontend custom\n    bind 127.0.0.1:9000'),[])
+        with self.assertRaises(ValueError):stats.managed_rules(INSTALLED_RULE.replace(stats.FORWARDS_END,''))
+
+    def test_local_status_matches_installed_rules_to_live_haproxy_stats(self):
+        cfg=self.root/'haproxy.cfg';cfg.write_text(INSTALLED_RULE)
+        stats.settings()
+        data=(b'# pxname,svname,status,bin,bout,\n'
+              b'tm_fwd_from-controller,FRONTEND,OPEN,321,654,\n'
+              b'tm_pool_from-controller,path1_mesh_east,DOWN,0,0,\n'
+              b'tm_pool_from-controller,path2_west,UP,0,0,\n')
+        path=lambda value:cfg if str(value)=='/etc/haproxy/haproxy.cfg' else pathlib.Path(value)
+        client=Mock()
+        client.getresponse.return_value.status=200
+        client.getresponse.return_value.read.return_value=data
+        success=types.SimpleNamespace(returncode=0,stdout='active',stderr='')
+        with patch.object(privd,'Path',side_effect=path),patch.object(privd.subprocess,'run',return_value=success),patch.object(privd.http.client,'HTTPConnection',return_value=client):
+            status=privd.haproxy_apply({'action':'status','include_rules':True})
+        self.assertTrue(status['inventory_available'])
+        self.assertTrue(status['stats_available'])
+        self.assertEqual(status['listeners'],{'from-controller':'OPEN'})
+        self.assertEqual(status['paths'],{'from-controller':{'mesh_east':'DOWN','west':'UP'}})
+        self.assertEqual(status['forwards']['from-controller'],{'bytes_in':321,'bytes_out':654})
+        self.assertEqual(status['runtime_rules'][0]['id'],'from-controller')
+        self.assertEqual(cfg.read_text(),INSTALLED_RULE)
+        client.close.assert_called_once()
+
+    def test_local_apply_cannot_overwrite_controller_installed_rules(self):
+        cfg=self.root/'haproxy.cfg';cfg.write_text(INSTALLED_RULE)
+        path=lambda value:cfg if str(value)=='/etc/haproxy/haproxy.cfg' else pathlib.Path(value)
+        with patch.object(privd,'Path',side_effect=path),patch.object(privd.shutil,'which',return_value='/usr/sbin/haproxy'),patch.object(privd,'haproxy_commit') as commit:
+            with self.assertRaisesRegex(ValueError,'پنل دیگری'):
+                privd.haproxy_apply({'action':'apply','rules':[],'known_rule_ids':[]})
+            commit.assert_not_called()
+        self.assertEqual(cfg.read_text(),INSTALLED_RULE)
+
+    def test_panel_status_scopes_rules_and_only_adds_installed_rows_locally(self):
+        configured=[{'id':'local-only','server_id':'local'},
+                    {'id':'same-id','server_id':'local','enabled':False},
+                    {'id':'written-elsewhere','server_id':'edge-b'}]
+        live={'runtime_rules':[{'id':'from-controller'},{'id':'same-id'}],
+              'inventory_available':True,'active':True,'listeners':{'from-controller':'OPEN'}}
+        with patch.object(tunnelctl,'forward_service_status',side_effect=lambda *args,**kwargs:dict(live)),patch.object(tunnelctl,'forward_rows',return_value=configured),patch.object(tunnelctl,'traffic_totals',return_value=None):
+            local=tunnelctl.forward_status_payload('local')
+            remote=tunnelctl.forward_status_payload('edge-b')
+        self.assertTrue(local['read_only'])
+        self.assertEqual([row['id'] for row in local['items']],['local-only','same-id','from-controller'])
+        self.assertTrue(local['items'][2]['runtime_only'])
+        self.assertEqual(local['items'][2]['listener_status'],'OPEN')
+        self.assertNotIn('runtime_only',local['items'][1])
+        self.assertNotIn('runtime_rules',local['service'])
+        self.assertFalse(remote['read_only'])
+        self.assertEqual([row['id'] for row in remote['items']],['written-elsewhere'])
+
+    def test_stats_status_does_not_create_missing_credentials(self):
+        with self.assertRaises(FileNotFoundError):stats.settings(create=False)
+        self.assertFalse(self.settings.exists())
 
 
 if __name__=='__main__':unittest.main(verbosity=2)

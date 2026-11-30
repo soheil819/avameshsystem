@@ -7,6 +7,8 @@ import tomllib
 import tempfile
 import fcntl
 from haproxy_stats import append_block as append_stats, without_block as without_stats, settings as stats_settings, PORT as STATS_PORT
+from haproxy_stats import FORWARDS_BEGIN as HAPROXY_MARKER_START, FORWARDS_END as HAPROXY_MARKER_END, managed_rules, read_managed_rules
+from xray_profiles import read_installed_inventory
 from forward_algorithms import haproxy_balance_directives, is_balancing_algorithm, stable_server_id
 import base64, http.client, ipaddress, json, os, pwd, re, shutil, socket, struct, subprocess, time, sqlite3, csv, secrets
 from pathlib import Path
@@ -25,8 +27,6 @@ def integer(value,low,high,label):
     if type(value) is not int or not low<=value<=high:raise ValueError(label+' must be '+str(low)+'..'+str(high))
     return value
 
-HAPROXY_MARKER_START='# BEGIN TUNNELMGR FORWARDS'
-HAPROXY_MARKER_END='# END TUNNELMGR FORWARDS'
 HAPROXY_CONFIG_LOCK=Path('/run/tunnelmgr/haproxy-config.lock')
 
 def haproxy_unit_enabled():
@@ -243,15 +243,19 @@ def _haproxy_apply(req):
     action=req.get('action','status')
     if action=='status':
         p=subprocess.run(['/usr/bin/systemctl','is-active','haproxy.service'],capture_output=True,text=True,timeout=8)
-        active=p.stdout.strip()=='active';paths={};forwards={}
+        active=p.stdout.strip()=='active';paths={};forwards={};listeners={};stats_available=False
         if active:
             try:
-                auth=stats_settings();token=base64.b64encode((auth['username']+':'+auth['password']).encode()).decode()
+                auth=stats_settings(create=False);token=base64.b64encode((auth['username']+':'+auth['password']).encode()).decode()
                 client=http.client.HTTPConnection('127.0.0.1',STATS_PORT,timeout=1.5)
                 client.request('GET','/stats;csv',headers={'Authorization':'Basic '+token})
                 response=client.getresponse()
-                if response.status!=200:raise RuntimeError(f'HAProxy statistics returned HTTP {response.status}')
-                data=response.read(2_000_000);client.close();rows=list(csv.reader(data.decode(errors='replace').splitlines()));header=[]
+                try:
+                    if response.status!=200:raise RuntimeError(f'HAProxy statistics returned HTTP {response.status}')
+                    data=response.read(2_000_001)
+                finally:client.close()
+                if len(data)>2_000_000:raise ValueError('HAProxy statistics are too large')
+                rows=csv.reader(data.decode(errors='replace').splitlines());header=[]
                 for row in rows:
                     if not row:continue
                     if row[0].lstrip().startswith('#'):
@@ -261,13 +265,20 @@ def _haproxy_apply(req):
                     entry=dict(zip(header,row));pxname=entry.get('pxname','');svname=entry.get('svname','')
                     if pxname.startswith('tm_fwd_') and svname=='FRONTEND':
                         ident=pxname[len('tm_fwd_'):]
+                        listeners[ident]=entry.get('status','')
                         try:forwards[ident]={'bytes_in':max(0,int(entry.get('bin','0'))),'bytes_out':max(0,int(entry.get('bout','0')))}
                         except ValueError:continue
                     if not pxname.startswith('tm_pool_') or svname in ('BACKEND','FRONTEND'):continue
                     match=re.fullmatch(r'path[0-9]+_(.+)',svname)
                     if match:paths.setdefault(pxname[8:],{})[match[1]]=entry.get('status','')
-            except Exception:paths={};forwards={}
-        return {'ok':p.returncode==0,'active':active,'status':p.stdout.strip() or p.stderr.strip(),'paths':paths,'forwards':forwards}
+                stats_available={'pxname','svname','status'}.issubset(header)
+            except Exception:paths={};forwards={};listeners={}
+        result={'ok':p.returncode==0,'active':active,'status':p.stdout.strip() or p.stderr.strip(),'paths':paths,'forwards':forwards,'listeners':listeners,'stats_available':stats_available}
+        if req.get('include_rules') is True:
+            try:result.update(runtime_rules=read_managed_rules(Path('/etc/haproxy/haproxy.cfg')),inventory_available=True)
+            except (OSError,ValueError,IndexError,KeyError,TypeError):
+                result['inventory_available']=False
+        return result
     if action=='ensure-stats':
         cfg=Path('/etc/haproxy/haproxy.cfg')
         if not cfg.is_file():raise ValueError('HAProxy configuration file is missing')
@@ -282,6 +293,12 @@ def _haproxy_apply(req):
     if not shutil.which('haproxy'):raise ValueError('HAProxy is not installed on the panel server')
     if not cfg.is_file():raise ValueError('HAProxy configuration file is missing')
     previous=cfg.read_bytes();current=previous.decode()
+    if 'known_rule_ids' in req:
+        known=req['known_rule_ids']
+        if not isinstance(known,list) or any(not isinstance(item,str) or not ID.fullmatch(item) for item in known):
+            raise ValueError('invalid local HAProxy rule inventory')
+        if any(rule['id'] not in known for rule in managed_rules(current)):
+            raise ValueError('این سرور فوروارد ثبت‌شده از پنل دیگری دارد؛ تغییر را از همان پنل انجام بده.')
     base=without_stats(haproxy_without_managed_block(current))
     active=subprocess.run(['/usr/bin/systemctl','is-active','--quiet','haproxy.service']).returncode==0
     if not rules:
@@ -507,13 +524,69 @@ def check_xray_listener_conflicts(config):
         if detail not in details:details.append(detail)
     raise ValueError('Xray listener port conflict: '+'; '.join(details)+'. Choose a free IP/port. The existing service was left untouched.')
 
+XRAY_CONFIG_DIR=Path('/var/lib/tunnelmgr/xray')
+XRAY_CONFIG_LOCK=Path('/run/tunnelmgr/xray-config.lock')
+
+
+def xray_listener_snapshot(pid):
+    """Return sockets owned by the managed process, or None if unobservable."""
+    if pid<=0:return None
+    try:
+        fds=list((Path('/proc')/str(pid)/'fd').iterdir())
+        inodes=set()
+        for fd in fds:
+            try:match=re.fullmatch(r'socket:\[(\d+)\]',os.readlink(fd))
+            except FileNotFoundError:continue
+            if match:inodes.add(match[1])
+        if not inodes:return None
+        return [(proto,address,port) for proto,address,port,inode in xray_bound_sockets() if inode in inodes]
+    except OSError:return None
+
+
 def xray_config(req):
+    if req.get('action')=='status':return _xray_config(req)
+    fd=os.open(XRAY_CONFIG_LOCK,os.O_CREAT|os.O_RDWR,0o600)
+    try:
+        fcntl.flock(fd,fcntl.LOCK_EX)
+        return _xray_config(req)
+    finally:
+        fcntl.flock(fd,fcntl.LOCK_UN);os.close(fd)
+
+
+def _xray_config(req):
     action=req.get('action','apply');unit='tunnelmgr-xray.service'
-    directory=Path('/var/lib/tunnelmgr/xray');path=directory/'config.json'
+    directory=XRAY_CONFIG_DIR;path=directory/'config.json'
     if action=='status':
-        result=subprocess.run(['/usr/bin/systemctl','show',unit,'-p','ActiveState','-p','Result','--no-pager'],capture_output=True,text=True,timeout=8)
+        result=subprocess.run(['/usr/bin/systemctl','show',unit,'-p','ActiveState','-p','Result','-p','MainPID','--no-pager'],capture_output=True,text=True,timeout=8)
         values=dict(line.split('=',1) for line in result.stdout.splitlines() if '=' in line)
-        return {'ok':True,'active':values.get('ActiveState')=='active','state':values.get('ActiveState','unknown'),'result':values.get('Result','')}
+        status={'ok':result.returncode==0,'active':values.get('ActiveState')=='active','state':values.get('ActiveState','unknown'),'result':values.get('Result','')}
+        if req.get('include_inventory') is True:
+            try:inventory=read_installed_inventory(path)
+            except (OSError,ValueError,TypeError):
+                status['inventory_available']=False
+                return status
+            status.update(inventory=inventory,inventory_available=True)
+            pid=values.get('MainPID','0')
+            sockets=xray_listener_snapshot(int(pid)) if status['active'] and pid.isdecimal() else None
+            def listening(network,address,port):
+                if status['state'] in ('inactive','failed'):return False
+                if sockets is None:return None
+                wanted=ipaddress.ip_address(address)
+                return any(network==proto and port==actual_port and
+                           (wanted==actual or getattr(actual,'ipv4_mapped',None)==wanted or
+                            (wanted.is_unspecified and actual.is_unspecified and xray_listener_overlap(wanted,actual)))
+                           for proto,actual,actual_port in sockets)
+            for rule in inventory['forwards']:rule['listening']=listening(rule['network'],rule['listen_ip'],rule['listen_port'])
+            for line in inventory['lines']:
+                if 'socks_port' in line:line['listening']=listening('tcp','127.0.0.1',line['socks_port'])
+        return status
+    if 'known_proxy_ids' in req:
+        known=req['known_proxy_ids']
+        if not isinstance(known,dict) or any(not isinstance(known.get(key),list) or any(not isinstance(item,str) or not ID.fullmatch(item) for item in known[key]) for key in ('lines','forwards')):
+            raise ValueError('invalid local Xray inventory')
+        inventory=read_installed_inventory(path)
+        if any(row['id'] not in known[key] for key in ('lines','forwards') for row in inventory[key]):
+            raise ValueError('این سرور خط یا فوروارد Xray ثبت‌شده از پنل دیگری دارد؛ تغییر را از همان پنل انجام بده.')
     if action=='remove':
         stopped=subprocess.run(['/usr/bin/systemctl','disable','--now',unit],capture_output=True,text=True,timeout=35)
         if stopped.returncode:

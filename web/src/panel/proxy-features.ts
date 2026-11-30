@@ -20,7 +20,8 @@ export function createProxyFeatures(api: ApiClient, refreshAll: Refresh): void {
     const link = String((form.elements.namedItem('link') as HTMLInputElement).value).trim();
     const button = element<HTMLButtonElement>('#proxyLineSubmit');
     const message = element<HTMLElement>('#proxyLineMessage');
-    if (!link || !button || !message) return;
+    if (!link || !button || !message || button.dataset.readOnly === 'true') return;
+    button.dataset.busy = 'true';
     button.disabled = true;
     (form.elements.namedItem('link') as HTMLInputElement).value = '';
     message.textContent = 'در حال اعتبارسنجی لینک و راه‌اندازی Xray مرکزی…';
@@ -32,7 +33,7 @@ export function createProxyFeatures(api: ApiClient, refreshAll: Refresh): void {
     } catch (error) {
       message.textContent = messageFrom(error);
       await refreshAll();
-    } finally { button.disabled = false; }
+    } finally { delete button.dataset.busy; button.disabled = button.dataset.readOnly === 'true'; }
   });
 
   element<HTMLElement>('#proxyLineRows')?.addEventListener('click', async (event) => {
@@ -54,7 +55,8 @@ export function createProxyFeatures(api: ApiClient, refreshAll: Refresh): void {
     const payload = { ...data, action: 'create', listen_port: Number(data.listen_port), target_port: Number(data.target_port) };
     const button = element<HTMLButtonElement>('#proxyForwardSubmit');
     const message = element<HTMLElement>('#proxyForwardMessage');
-    if (!button || !message) return;
+    if (!button || !message || button.dataset.readOnly === 'true') return;
+    button.dataset.busy = 'true';
     button.disabled = true;
     message.textContent = 'در حال اعتبارسنجی و اعمال Xray روی سرور شنود…';
     try {
@@ -66,7 +68,7 @@ export function createProxyFeatures(api: ApiClient, refreshAll: Refresh): void {
     } catch (error) {
       message.textContent = messageFrom(error);
       await refreshAll();
-    } finally { button.disabled = false; }
+    } finally { delete button.dataset.busy; button.disabled = button.dataset.readOnly === 'true'; }
   });
 
   for (const form of [element<HTMLFormElement>('#serverForm'), element<HTMLFormElement>('#serverEditForm')]) {

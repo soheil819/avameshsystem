@@ -19,7 +19,7 @@ type ServerStatus = {
   telegram_resources_enabled?: boolean;
   telegram_resource_metrics?: string[];
 };
-type ProxyLine = { id: string; protocol: string; address: string; port: number };
+type ProxyLine = { runtime_only?: boolean; private_ready?: boolean; id: string; protocol: string; address: string; port: number };
 type ServerState = { role: string; servers: Server[]; serverStatus: ServerStatus[]; tunnels: TunnelRecord[]; proxyLines: ProxyLine[] };
 type ApiClient = (path: string, options?: RequestInit) => Promise<any>;
 type Dependencies = {
@@ -99,7 +99,7 @@ export function createServerManagement({ state, api, refreshAll, runPanelUpdate,
     proxies.innerHTML = '<option value="">بدون پروکسی</option>' + state.servers.filter((item) => item.id !== id).map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.id)} · ${escapeHtml(item.host)}</option>`).join('');
     proxies.value = server.proxy_server_id || '';
     const lines = form.elements.namedItem('proxy_line_id') as HTMLSelectElement;
-    lines.innerHTML = '<option value="">بدون خط پروکسی</option>' + state.proxyLines.map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} · ${escapeHtml(line.protocol)} · ${escapeHtml(line.address)}:${escapeHtml(line.port)}</option>`).join('');
+    lines.innerHTML = '<option value="">بدون خط پروکسی</option>' + state.proxyLines.filter((line) => !line.runtime_only && line.private_ready !== false).map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} · ${escapeHtml(line.protocol)} · ${escapeHtml(line.address)}:${escapeHtml(line.port)}</option>`).join('');
     lines.value = server.proxy_line_id || '';
     const message = element<HTMLElement>('#serverEditMessage');
     if (message) message.textContent = '';

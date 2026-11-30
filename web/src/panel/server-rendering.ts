@@ -11,7 +11,7 @@ type ServerStatus = {
   telegram_resource_metrics?: string[];
   telegram_resources_enabled?: boolean;
 };
-type ProxyLine = { id: string; protocol: string; address: string; port: number };
+type ProxyLine = { runtime_only?: boolean; private_ready?: boolean; id: string; protocol: string; address: string; port: number };
 type UpdateStatus = { state?: string; update_available?: boolean; latest_version?: string };
 type ServerUpdateProgress = { label: string; idleLabel: string; phase: 'running' | 'done'; succeeded?: boolean };
 type ServerRenderState = {
@@ -48,7 +48,7 @@ export function createServerRenderer(state: ServerRenderState, panelVersion: () 
     const editProxySelect = element<HTMLSelectElement>('#serverEditForm [name=proxy_server_id]');
     if (editProxySelect) updateOptions(editProxySelect, '<option value="">بدون پروکسی</option>' + options);
 
-    const lineOptions = state.proxyLines.map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} · ${escapeHtml(line.protocol)} · ${escapeHtml(line.address)}:${escapeHtml(line.port)}</option>`).join('');
+    const lineOptions = state.proxyLines.filter((line) => !line.runtime_only && line.private_ready !== false).map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} · ${escapeHtml(line.protocol)} · ${escapeHtml(line.address)}:${escapeHtml(line.port)}</option>`).join('');
     for (const selector of ['#proxyLineSelect', '#serverEditForm [name=proxy_line_id]']) {
       const select = element<HTMLSelectElement>(selector);
       if (select) updateOptions(select, '<option value="">بدون خط پروکسی</option>' + lineOptions);

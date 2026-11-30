@@ -34,7 +34,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="gamma.17"
+APP_VERSION="gamma.18"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -2450,7 +2450,38 @@ def proxy_line(ident):
     return {**metadata,'outbound':secret['outbound']}
 
 def proxy_line_summaries():
-    return [{key:line.get(key) for key in ('id','label','protocol','address','port','created_at','socks_port')} for line in proxy_lines()]
+    with db() as c:stored=[json.loads(row['metadata']) for row in c.execute('SELECT metadata FROM proxy_lines ORDER BY id')]
+    items=[]
+    for line in stored:
+        item={key:line.get(key) for key in ('id','label','protocol','address','port','created_at','socks_port')}
+        try:
+            secret=json.loads(proxy_line_path(item['id']).read_text())
+            item['private_ready']=isinstance(secret.get('outbound'),dict)
+        except (OSError,ValueError,TypeError,AttributeError):item['private_ready']=False
+        items.append(item)
+    return items
+
+def proxy_local_status():
+    """Report local Xray state without ever returning a share link or raw config."""
+    try:service=privileged({'op':'xray-config','id':'xray','action':'status','include_inventory':True})
+    except (OSError,ValueError):service={'ok':False,'active':False,'state':'unknown'}
+    inventory=service.pop('inventory',{})
+    available=service.get('inventory_available') is True
+    live_lines={item['id']:item for item in inventory.get('lines',[])}
+    live_forwards={item['id']:item for item in inventory.get('forwards',[])}
+    lines=proxy_line_summaries()
+    forwards=_host_proxy_forwards('local')
+    known_lines={line['id'] for line in lines}
+    known_forwards={row['id'] for row in forwards}
+    lines=[{**line,'installed':line['id'] in live_lines if available else None,
+            'listening':live_lines.get(line['id'],{}).get('listening')} for line in lines]
+    forwards=[{**row,'installed':row['id'] in live_forwards if available else None,
+               'listening':live_forwards.get(row['id'],{}).get('listening')} for row in forwards]
+    lines.extend({**line,'installed':True,'runtime_only':True} for ident,line in live_lines.items() if ident not in known_lines)
+    forwards.extend({**row,'installed':True,'runtime_only':True,'server_id':'local'} for ident,row in live_forwards.items() if ident not in known_forwards)
+    return {'items':lines,'forwards':forwards,'service':service,
+            'read_only':not available or bool(live_lines.keys()-known_lines or live_forwards.keys()-known_forwards)}
+
 
 def proxy_forward_rows():
     with db() as c:return [json.loads(r['config']) for r in c.execute('SELECT config FROM proxy_forwards ORDER BY id')]
@@ -2478,20 +2509,27 @@ def _host_proxy_forwards(server_id,override=None):
 
 def proxy_host_config(server_id,forwards_override=None):
     forwards=_host_proxy_forwards(server_id,forwards_override)
-    lines=proxy_lines()
-    ssh_lines=[line['id'] for line in lines] if server_id=='local' else []
-    if server_id!='local':
-        required={item['line_id'] for item in forwards}
-        lines=[line for line in lines if line['id'] in required]
+    if server_id=='local':
+        lines=proxy_lines()
+        ssh_lines=[line['id'] for line in lines]
+    else:
+        lines=[proxy_line(ident) for ident in sorted({item['line_id'] for item in forwards})]
+        ssh_lines=[]
     from xray_profiles import build_config
     return build_config(lines,ssh_lines,forwards)
 
-def apply_proxy_host(server_id,forwards_override=None):
+def apply_proxy_host(server_id,forwards_override=None,*,retiring_forward=None,retiring_line=None,new_forward=None,new_line=None):
     forwards=_host_proxy_forwards(server_id,forwards_override)
     if server_id=='local':
-        if not proxy_lines() and not forwards:return privileged({'op':'xray-config','id':'xray','action':'remove'})
+        with db() as c:known_lines=[row['id'] for row in c.execute('SELECT id FROM proxy_lines')]
+        known_forwards=[row['id'] for row in _host_proxy_forwards('local')]
+        has_lines=bool(known_lines)
+        if retiring_line:known_lines.append(retiring_line)
+        if retiring_forward:known_forwards.append(retiring_forward)
+        request={'op':'xray-config','id':'xray','known_proxy_ids':{'lines':[key for key in known_lines if key!=new_line],'forwards':[key for key in known_forwards if key!=new_forward]}}
+        if not has_lines and not forwards:return privileged({**request,'action':'remove'})
         config=proxy_host_config(server_id,forwards_override)
-        return privileged({'op':'xray-config','id':'xray','action':'apply','config':config})
+        return privileged({**request,'action':'apply','config':config})
     server=next((row for row in server_rows() if row['id']==server_id),None)
     if not server:raise ValueError('port-forward server is no longer registered')
     if not forwards:return server_remote(server,{'op':'xray-config','action':'remove'})
@@ -2530,7 +2568,7 @@ def save_proxy_forward(data,action):
         desired=[row for row in current if row['id']!=ident]+[item]
         with db() as c:c.execute('INSERT INTO proxy_forwards(id,config) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET config=excluded.config',(ident,json.dumps(item)))
         try:
-            service=apply_proxy_host(server_id,desired)
+            service=apply_proxy_host(server_id,desired,new_forward=ident if action=='create' else None)
         except Exception:
             if existing:
                 with db() as c:c.execute('UPDATE proxy_forwards SET config=? WHERE id=?',(json.dumps(existing),ident))
@@ -2547,7 +2585,7 @@ def delete_proxy_forward(ident,server_id):
         if not existing:raise ValueError('فوروارد روی این سرور پیدا نشد')
         desired=[row for row in current if row['id']!=ident]
         with db() as c:c.execute('DELETE FROM proxy_forwards WHERE id=?',(ident,))
-        try:service=apply_proxy_host(server_id,desired)
+        try:service=apply_proxy_host(server_id,desired,retiring_forward=ident)
         except Exception:
             with db() as c:c.execute('INSERT INTO proxy_forwards(id,config) VALUES(?,?)',(ident,json.dumps(existing)))
             try:apply_proxy_host(server_id,current)
@@ -2565,7 +2603,7 @@ def create_proxy_line(ident,link):
         _write_proxy_line(line)
         try:
             with db() as c:c.execute('INSERT INTO proxy_lines(id,metadata) VALUES(?,?)',(ident,json.dumps(metadata,ensure_ascii=False)))
-            result=apply_proxy_host('local')
+            result=apply_proxy_host('local',new_line=ident)
             if not result.get('ok'):raise RuntimeError(result.get('error','Xray did not accept the proxy line'))
         except Exception:
             with db() as c:c.execute('DELETE FROM proxy_lines WHERE id=?',(ident,))
@@ -2587,7 +2625,7 @@ def delete_proxy_line(ident):
             raise ValueError('ابتدا مسیرهای استفاده‌کننده از خط را جدا کن؛ '+'؛ '.join(detail))
         with db() as c:c.execute('DELETE FROM proxy_lines WHERE id=?',(ident,))
         proxy_line_path(ident).unlink(missing_ok=True)
-        try:result=apply_proxy_host('local')
+        try:result=apply_proxy_host('local',retiring_line=ident)
         except Exception:
             _write_proxy_line(line)
             with db() as c:c.execute('INSERT INTO proxy_lines(id,metadata) VALUES(?,?)',(ident,json.dumps({key:line[key] for key in ('id','tag','protocol','address','port','label','socks_port','created_at')},ensure_ascii=False)))
@@ -2691,7 +2729,9 @@ def normalize_forward(data,server_id,allow_missing_backends=False):
 
 def apply_forward_set(server_id,rules):
     payload=[{k:v for k,v in rule.items() if k not in ("server_id","enabled")} for rule in rules if rule.get("enabled",True)]
-    if server_id=="local":result=privileged({"op":"haproxy","id":"forwards","action":"apply","rules":payload})
+    if server_id=="local":
+        known=[rule['id'] for rule in forward_rows() if rule.get('server_id','local')=='local']
+        result=privileged({"op":"haproxy","id":"forwards","action":"apply","rules":payload,"known_rule_ids":known})
     else:
         server=next((s for s in server_rows() if s["id"]==server_id),None)
         if not server:raise ValueError("سرور شنود در فهرست مدیریت‌شده‌ها نیست")
@@ -2757,23 +2797,60 @@ def set_forward_enabled(ident, server_id, enabled):
     return {"ok": True, "item": updated}
 
 
-def forward_service_status(server_id):
-    if server_id=="local":return privileged({"op":"haproxy","id":"forwards","action":"status"})
+def forward_service_status(server_id,include_rules=False):
+    if server_id=="local":
+        try:
+            request={"op":"haproxy","id":"forwards","action":"status"}
+            if include_rules:request["include_rules"]=True
+            result=privileged(request)
+            if include_rules:result.setdefault('inventory_available',False)
+            return result
+        except (OSError,ValueError):return {"ok":False,"active":False,"status":"unavailable","paths":{},"inventory_available":False}
     server=next((s for s in server_rows() if s["id"]==server_id),None)
     if not server:return {"ok":False,"active":False,"status":"server not found","paths":{}}
     try:return server_remote(server,{"op":"forward-status"})
     except Exception as e:return {"ok":False,"active":False,"status":str(e),"paths":{}}
+def forward_status_payload(server_id):
+    """Read the selected node's rules; include installed-only rules on its own panel."""
+    service=forward_service_status(server_id,include_rules=True)
+    items=[rule for rule in forward_rows() if rule.get('server_id','local')==server_id]
+    known={rule['id'] for rule in items}
+    runtime=service.pop('runtime_rules',[])
+    if server_id!='local':runtime=[]
+    listeners=service.get('listeners',{})
+    for rule in runtime:
+        if rule['id'] in known:continue
+        items.append({**rule,'server_id':'local','runtime_only':True})
+    items=attach_forward_traffic([dict(rule,listener_status=listeners.get(rule['id'])) for rule in items])
+    # First load can precede the monitor's initial persisted sample.
+    for item in items:
+        if item['traffic'] is None and item.get('runtime_only'):
+            raw=service.get('forwards',{}).get(item['id'])
+            if raw:
+                rx,tx=raw['bytes_in'],raw['bytes_out']
+                item['traffic']={'server_id':server_id,'received_bytes':rx,'sent_bytes':tx,'total_bytes':rx+tx}
+    return {
+        'server_id':server_id,
+        'items':items,
+        'service':service,
+        'read_only':server_id=='local' and (service.get('inventory_available') is False or any(rule.get('runtime_only') for rule in items)),
+    }
+
 def run(args,capture=False):
     if any(x=="--root" or x.startswith("--root=") or x=="--test-core-command" for x in args):raise ValueError("simulation options blocked")
     return subprocess.run([MANAGER,*args],check=True,text=True,capture_output=capture,timeout=30)
 def privileged(req,timeout=75):
     s=__import__("socket").socket(__import__("socket").AF_UNIX,__import__("socket").SOCK_STREAM)
     s.settimeout(timeout);s.connect("/run/tunnelmgr/privd.sock");s.sendall(json.dumps(req).encode()+b"\n");buf=b""
-    while b"\n" not in buf and len(buf)<131072:
+    full_inventory=(req.get('op')=='haproxy' and req.get('include_rules') is True) or (req.get('op')=='xray-config' and req.get('include_inventory') is True)
+    limit=1_048_576 if full_inventory else 131072
+    while b"\n" not in buf and len(buf)<limit:
         part=s.recv(4096)
         if not part:break
         buf+=part
-    s.close();return json.loads(buf.split(b"\n",1)[0])
+    s.close()
+    if len(buf)>=limit and b"\n" not in buf:raise ValueError("privileged response exceeds limit")
+    return json.loads(buf.split(b"\n",1)[0])
 
 def create_instance(data):
     if not isinstance(data,dict):raise ValueError("JSON object required")
@@ -4284,12 +4361,15 @@ def server(host,port):
             if route=="/api/v1/forwards":
                 if role!="admin":return self.send(403,{"error":"admin role required"})
                 from urllib.parse import parse_qs
-                server_id=parse_qs(self.path.partition("?")[2]).get("server_id",["local"])[0]
+                params=parse_qs(request.query)
+                server_id=params.get("server_id",["local"])[0]
                 if server_id!="local" and not ID.fullmatch(server_id):return self.send(400,{"error":"invalid server id"})
+                if params.get("view")==["host-status"]:return self.send(200,forward_status_payload(server_id))
                 return self.send(200,{"items":attach_forward_traffic(forward_rows()),"service":forward_service_status(server_id)})
             if route=="/api/v1/proxy-lines":
                 if role!="admin":return self.send(403,{"error":"admin role required"})
                 if request.query=='view=map':return self.send(200,{'items':proxy_line_summaries()})
+                if request.query=='view=host-status':return self.send(200,proxy_local_status())
                 try:return self.send(200,{'items':proxy_line_summaries(),'service':privileged({'op':'xray-config','id':'xray','action':'status'})})
                 except Exception as e:return self.send(502,{'error':str(e)})
             if route=="/api/v1/proxy-forwards":

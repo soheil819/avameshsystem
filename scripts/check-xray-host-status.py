@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Check sanitized node-local Xray status and configuration ownership without touching live services."""
+import base64
+import ipaddress
+import json
+from pathlib import Path
+import sys
+import tempfile
+import types
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tunnelmgr'))
+import tunnelctl as panel
+import xray_profiles as xray
+with patch('pwd.getpwnam', return_value=types.SimpleNamespace(pw_uid=0)):
+    import privd
+
+
+class XrayHostStatus(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+        self.secret = 'fixture-private-password'
+        self.line = xray.parse_link('tester', f'trojan://{self.secret}@relay.example:443?security=tls')
+        self.line['socks_port'] = 23000
+        self.rule = {'id':'forward-edge','line_id':'tester','listen_ip':'::','listen_port':9876,
+                     'target_host':'destination.example','target_port':5060,'network':'udp'}
+        self.config = xray.build_config([self.line], forwards=[self.rule])
+        self.file = self.base / 'config.json'
+        self.file.write_text(json.dumps(self.config))
+        for module, key, value in (
+            (privd, 'XRAY_CONFIG_DIR', self.base), (privd, 'XRAY_CONFIG_LOCK', self.base / 'xray.lock'),
+            (panel, 'BASE', self.base), (panel, 'DB', self.base / 'panel.sqlite3'),
+        ):
+            replacement = patch.object(module,key,value)
+            replacement.start()
+            self.addCleanup(replacement.stop)
+
+    def test_installed_foreign_line_and_forward_are_sanitized(self):
+        result = xray.read_installed_inventory(self.file)
+        self.assertEqual(result['lines'],[{'id':'tester','protocol':'trojan','address':'relay.example','port':443}])
+        self.assertEqual(result['forwards'],[self.rule])
+        self.assertNotIn(self.secret,json.dumps(result))
+        self.assertNotIn('streamSettings',json.dumps(result))
+
+    def test_all_supported_line_types_and_local_socks(self):
+        vmess = base64.b64encode(json.dumps({'add':'vm.example','port':'8443','id':'fixture-uuid'}).encode()).decode()
+        lines = [xray.parse_link('vl','vless://fixture-vless@vl.example:443'),xray.parse_link('vm','vmess://'+vmess)]
+        for i, line in enumerate(lines):line['socks_port'] = 23100+i
+        result = xray.installed_inventory(xray.build_config(lines,ssh_lines=['vm','vl']))
+        self.assertEqual([(line['protocol'],line['socks_port']) for line in result['lines']],[('vless',23100),('vmess',23101)])
+        self.assertNotIn('fixture-',json.dumps(result))
+
+    def test_status_reports_actual_managed_socket_only(self):
+        unit = types.SimpleNamespace(returncode=0,stdout='ActiveState=active\nMainPID=41\nResult=success\n',stderr='')
+        current = self.file.read_bytes()
+        for sockets, expected in (
+            ([('udp',ipaddress.ip_address('::'),9876)],True),
+            ([('tcp',ipaddress.ip_address('::'),9876)],False),
+            (None,None),
+        ):
+            with patch.object(privd.subprocess,'run',return_value=unit),patch.object(privd,'xray_listener_snapshot',return_value=sockets) as snapshot:
+                status=privd.xray_config({'action':'status','include_inventory':True})
+            snapshot.assert_called_once_with(41)
+            self.assertIs(status['inventory']['forwards'][0]['listening'],expected)
+            self.assertNotIn(self.secret,json.dumps(status))
+        self.assertEqual(self.file.read_bytes(),current)
+
+    def test_local_panel_distinguishes_missing_secret_and_foreign_installed_items(self):
+        with panel.db() as c:
+            c.execute('INSERT INTO proxy_lines(id,metadata) VALUES(?,?)',
+                      ('broken',json.dumps({'id':'broken','protocol':'vless','address':'broken.example','port':443})))
+        service = {'active':True,'inventory_available':True,'inventory':xray.installed_inventory(self.config)}
+        with patch.object(panel,'privileged',return_value=service):
+            result=panel.proxy_local_status()
+        self.assertTrue(result['read_only'])
+        self.assertEqual([(line['id'],line.get('private_ready'),line.get('runtime_only')) for line in result['items']],
+                         [('broken',False,None),('tester',None,True)])
+        self.assertTrue(result['forwards'][0]['runtime_only'])
+        self.assertEqual(result['forwards'][0]['server_id'],'local')
+        self.assertNotIn('inventory',result['service'])
+        self.assertNotIn(self.secret,json.dumps(result))
+
+    def test_slave_local_apply_and_remove_cannot_replace_foreign_runtime(self):
+        original=self.file.read_bytes()
+        for action in ('apply','remove'):
+            with patch.object(privd.subprocess,'run') as run:
+                with self.assertRaisesRegex(ValueError,'پنل دیگری'):
+                    privd.xray_config({'action':action,'known_proxy_ids':{'lines':[],'forwards':[]}})
+                run.assert_not_called()
+            self.assertEqual(self.file.read_bytes(),original)
+
+    def test_retiring_owned_last_line_can_remove_and_remote_authority_is_unchanged(self):
+        with patch.object(panel,'privileged',return_value={'ok':True}) as privileged:
+            panel.apply_proxy_host('local',retiring_line='tester')
+        request=privileged.call_args.args[0]
+        self.assertEqual(request['action'],'remove')
+        self.assertEqual(request['known_proxy_ids'],{'lines':['tester'],'forwards':[]})
+        with patch.object(panel,'server_rows',return_value=[{'id':'edge','host':'edge.example'}]),patch.object(panel,'server_remote') as remote:
+            panel.apply_proxy_host('edge')
+        self.assertEqual(remote.call_args.args[1],{'op':'xray-config','action':'remove'})
+
+    def test_unreadable_inventory_is_distinct_from_empty(self):
+        self.file.write_text('{')
+        unit=types.SimpleNamespace(returncode=0,stdout='ActiveState=active\n',stderr='')
+        with patch.object(privd.subprocess,'run',return_value=unit):
+            status=privd.xray_config({'action':'status','include_inventory':True})
+        self.assertFalse(status['inventory_available'])
+        self.assertNotIn('inventory',status)
+        self.file.unlink()
+        with patch.object(privd.subprocess,'run',return_value=unit):
+            status=privd.xray_config({'action':'status','include_inventory':True})
+        self.assertTrue(status['inventory_available'])
+        self.assertEqual(status['inventory'],{'lines':[],'forwards':[]})
+
+
+if __name__=='__main__':unittest.main(verbosity=2)

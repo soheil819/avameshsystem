@@ -124,6 +124,12 @@ test('selects eligible tunnel and Mesh backends from typed panel state', () => {
   assert.equal(model.peerAddress({ id: 'ipx', kind: 'backhaul', metadata: { transport: 'backhaul', carrier: 'tun', encapsulation: 'ipx' } }, 'local'), '10.9.0.2');
   assert.deepEqual(model.tunnelList('edge').map((tunnel) => tunnel.id), ['edge-only']);
   assert.match(model.pathBadge({ id: 'site', backends: [] }, { target_type: 'mesh', node_id: 'edge' }), />UP</);
+  const slaveModel = createForwardModel({
+    role: 'admin', servers: [], tunnels: [], serverStatus: [], forwards: [], routedMesh: null,
+    forwardStatusServer: 'local', haproxy: { active: true, paths: { site: { mesh_edge: 'DOWN' } } },
+  });
+  assert.match(slaveModel.pathBadge({ id: 'site', server_id: 'local', runtime_only: true, backends: [] }, { runtime_id: 'mesh_edge' }), />DOWN</);
+  assert.doesNotMatch(slaveModel.pathBadge({ id: 'site', server_id: 'another-node', backends: [] }, { runtime_id: 'mesh_edge' }), />DOWN</);
 });
 
 test('builds tunnel endpoint routes and peer configs from typed helpers', () => {
