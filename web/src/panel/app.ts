@@ -429,7 +429,7 @@ function renderGraph(element:Element|null,w:number,h:number):void{
  svg.innerHTML=body;
 }
 const { runTunnelSpeedtest } = createTunnelActions(api,state,(id:string,source:string,target:string)=>openTunnelEdit(id,source,target),()=>refreshAll());
-function panelVersion(){return state.serverStatus.find(x=>x.id==='local')?.app_version||'beta.43'}
+function panelVersion(){return state.serverStatus.find(x=>x.id==='local')?.app_version||'gamma.15'}
 createProxyFeatures(api,()=>refreshAll());
 const { openResourceReportDialog } = createResourceReport({
  getSettings:(id)=>state.serverStatus.find(item=>item.id===id)||state.servers.find(item=>item.id===id),
@@ -621,4 +621,25 @@ $('#tunnelForm').onsubmit=async (e:SubmitEvent)=>{
  showTunnelProgress('تونل آماده شد؛ در حال سنجش سرعت دوطرفه…');const speed=await runTunnelSpeedtest(id,serverA,serverB);hideTunnelProgress();$('#tunnelError').className='notice';$('#tunnelError').textContent=(editing?'تنظیمات تونل روی دو سرور ذخیره شد. پنجره باز می‌ماند؛ برای بستن، خودت «بستن» را بزن.':`تونل ${id} روی هر دو سرور ساخته و اجرا شد. پنجره باز می‌ماند؛ برای بستن، خودت «بستن» را بزن.`)+speedtestNotice(speed);submit.disabled=true;submit.textContent='انجام شد';await refreshAll();
 };
 const { loadAccounts } = createAccountsFeature(api,state);
-showLogin();const hash=location.hash.slice(1);if(labels[hash])page(hash);api('/api/v1/auth/session').then(async d=>{if(d.ok){state.role=d.role;state.username=d.username;signed();void refreshRoutedMeshStatus(state.routedMesh??undefined,false);if(['mfa_setup','mfa_verify'].includes(state.role)){page('security');loadMfaSecurity()}else{try{await window.avatunTheme?.load?.()}catch(error){console.warn('theme load failed',error)}page(labels[hash]?hash:'overview');refreshAll();void loadGithubSidebar();if(state.role==='admin')void checkPanelGithubUpdate().catch(error=>renderGithubUpdate({state:'error',current_version:panelVersion(),update_available:false,error:errorMessage(error)}))}}}).catch(()=>{});setInterval(()=>{if(!$('#app').hidden&&!['mfa_setup','mfa_verify'].includes(state.role)){refreshAll();if(state.role==='admin')loadGithubUpdate()}},60000);setInterval(()=>{if(!$('#app').hidden&&!['mfa_setup','mfa_verify'].includes(state.role))refreshAll()},10000);setInterval(()=>{if(!$('#app').hidden)refreshReportButtons()},2000);setInterval(()=>{if(!$('#app').hidden)void loadGithubSidebar()},300000);
+showLogin();
+const hash=location.hash.slice(1);
+if(labels[hash])page(hash);
+api('/api/v1/auth/session').then(async d=>{
+ if(!d.ok)return;
+ state.role=d.role;
+ state.username=d.username;
+ void refreshRoutedMeshStatus(state.routedMesh??undefined,false);
+ if(['mfa_setup','mfa_verify'].includes(state.role)){
+  signed();
+  page('security');
+  loadMfaSecurity();
+  return;
+ }
+ try{await window.avatunTheme?.load?.()}catch(error){console.warn('theme load failed',error)}
+ // Apply the saved palette before exposing the authenticated app to avoid a green flash.
+ signed();
+ page(labels[hash]?hash:'overview');
+ refreshAll();
+ void loadGithubSidebar();
+ if(state.role==='admin')void checkPanelGithubUpdate().catch(error=>renderGithubUpdate({state:'error',current_version:panelVersion(),update_available:false,error:errorMessage(error)}));
+}).catch(()=>{});setInterval(()=>{if(!$('#app').hidden&&!['mfa_setup','mfa_verify'].includes(state.role)){refreshAll();if(state.role==='admin')loadGithubUpdate()}},60000);setInterval(()=>{if(!$('#app').hidden&&!['mfa_setup','mfa_verify'].includes(state.role))refreshAll()},10000);setInterval(()=>{if(!$('#app').hidden)refreshReportButtons()},2000);setInterval(()=>{if(!$('#app').hidden)void loadGithubSidebar()},300000);

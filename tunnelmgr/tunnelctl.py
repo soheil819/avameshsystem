@@ -29,11 +29,12 @@ from ssh_fallback import SSHFallbackRouter, payload_is_read_only, safe_to_retry_
 from mesh_diagnostics import verification_failures
 from forward_mesh import mesh_address_nodes
 from forward_algorithms import is_balancing_algorithm
+from server_cleanup import orphaned_server_ids, plan_forward_cleanup, server_proxy_forward_ids
 import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="gamma.07"
+APP_VERSION="gamma.15"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 GITHUB_DASHBOARD_OWNER="soheil819"
@@ -950,6 +951,110 @@ def remove_bootstrap_key(server):
 
 def server_rows():
     with db() as c:return [dict(r) for r in c.execute("SELECT * FROM servers ORDER BY id")]
+
+def delete_server_records(server):
+    """Remove central configuration and cached state owned by one server."""
+    global MONITOR_SERVERS,MONITOR_RESOURCES,MONITOR_TUNNELS_REVISION
+    ident=server['id'];tunnel_ids=set()
+    with MONITOR_LOCK:
+        status=next((item for item in MONITOR_SERVERS if item.get('id')==ident),None)
+        if status:
+            tunnel_ids.update(item['id'] for item in status.get('tunnels',[]) if isinstance(item,dict) and item.get('id'))
+    try:
+        remote=server_remote(server,{'op':'list'})
+        tunnel_ids.update(item['id'] for item in remote.get('items',[]) if isinstance(item,dict) and item.get('id'))
+    except Exception:
+        pass
+
+    rules=forward_rows();plan=plan_forward_cleanup(ident,rules,tunnel_ids)
+    proxy_forwards=proxy_forward_rows();proxy_ids=server_proxy_forward_ids(ident,proxy_forwards)
+    warnings=[]
+    for listener,desired in plan['desired_by_server'].items():
+        try:apply_forward_set(listener,desired)
+        except Exception as error:warnings.append(f'{listener} HAProxy: {error}')
+    remaining_proxy=[item for item in proxy_forwards if item['id'] not in proxy_ids]
+    if proxy_ids:
+        try:apply_proxy_host(ident,[item for item in remaining_proxy if item.get('server_id','local')==ident])
+        except Exception as error:warnings.append(f'{ident} Xray: {error}')
+
+    dependent_servers=[item['id'] for item in server_rows() if item.get('proxy_server_id')==ident]
+    with db() as connection:
+        for rule in plan['updated']:
+            connection.execute('UPDATE port_forwards SET config=? WHERE id=?',(json.dumps(rule),rule['id']))
+        for rule_id in plan['removed']:
+            connection.execute('DELETE FROM port_forwards WHERE id=?',(rule_id,))
+            for owner in plan['desired_by_server']:
+                connection.execute('DELETE FROM traffic_counters WHERE scope=? AND entity_id=?',('forward:'+owner,rule_id))
+        for rule_id in proxy_ids:
+            connection.execute('DELETE FROM proxy_forwards WHERE id=?',(rule_id,))
+        connection.execute('DELETE FROM traffic_counters WHERE server_id=? OR scope=?',(ident,'forward:'+ident))
+        for tunnel_id in tunnel_ids:
+            connection.execute("DELETE FROM traffic_counters WHERE scope='tunnel' AND entity_id=?",(tunnel_id,))
+            connection.execute('DELETE FROM tunnel_speedtests WHERE id=?',(tunnel_id,))
+        connection.execute('DELETE FROM resource_report_settings WHERE server_id=?',(ident,))
+        connection.execute("UPDATE servers SET proxy_server_id='' WHERE proxy_server_id=?",(ident,))
+        removed=connection.execute('DELETE FROM servers WHERE id=?',(ident,)).rowcount
+    if not removed:raise ValueError('سرور پیدا نشد')
+
+    try:
+        layout=load_mesh_layout();positions=layout['positions']
+        if ident in positions:
+            positions.pop(ident,None);store_mesh_layout({'positions':positions})
+    except Exception as error:warnings.append(f'Mesh layout: {error}')
+    with MONITOR_LOCK:
+        MONITOR_SERVERS=[item for item in MONITOR_SERVERS if item.get('id')!=ident]
+        MONITOR_RESOURCES=[item for item in MONITOR_RESOURCES if item.get('id')!=ident]
+        MONITOR_TUNNELS_REVISION+=1;MONITOR_TUNNELS_CONDITION.notify_all()
+    mark_shared_mesh_tunnel_loss({ident},'A managed server was removed.')
+    try:queue_mesh_reconcile('server-deleted',urgent=True)
+    except Exception as error:warnings.append(f'Mesh reconcile: {error}')
+    return {'ok':True,'removed_forward_rules':plan['removed'],'removed_proxy_forwards':proxy_ids,
+            'pruned_forward_rules':[rule['id'] for rule in plan['updated']],
+            'removed_tunnel_history':sorted(tunnel_ids),'detached_proxy_servers':dependent_servers,
+            'cleanup_warnings':warnings}
+
+def prune_orphaned_server_references():
+    """Reconcile persisted server-owned settings left by older deletion paths."""
+    servers={item['id']:item for item in server_rows()};known=set(servers)
+    warnings=[]
+    with FORWARD_LOCK,PROXY_LOCK:
+        rules=forward_rows();updated={};removed=set()
+        for orphan_id in orphaned_server_ids(known,rules):
+            plan=plan_forward_cleanup(orphan_id,rules)
+            for listener,desired in plan['desired_by_server'].items():
+                if listener not in known and listener!='local':continue
+                try:apply_forward_set(listener,desired)
+                except Exception as error:warnings.append(f'{listener} HAProxy: {error}')
+            updated.update({rule['id']:rule for rule in plan['updated']});removed.update(plan['removed'])
+            rules=[updated.get(rule['id'],rule) for rule in rules if rule['id'] not in removed]
+        proxy_forwards=proxy_forward_rows()
+        stale_proxy=[item for item in proxy_forwards if item.get('server_id','local')!='local' and item.get('server_id') not in known]
+        with db() as connection:
+            for ident,rule in updated.items():
+                connection.execute('UPDATE port_forwards SET config=? WHERE id=?',(json.dumps(rule),ident))
+            for ident in removed:
+                connection.execute('DELETE FROM port_forwards WHERE id=?',(ident,))
+                connection.execute("DELETE FROM traffic_counters WHERE scope LIKE 'forward:%' AND entity_id=?",(ident,))
+            for item in stale_proxy:
+                connection.execute('DELETE FROM proxy_forwards WHERE id=?',(item['id'],))
+                connection.execute('DELETE FROM traffic_counters WHERE scope=? AND entity_id=?',('forward:'+str(item.get('server_id')),item['id']))
+            for item in connection.execute("SELECT DISTINCT server_id FROM traffic_counters WHERE server_id!='local'").fetchall():
+                if item['server_id'] not in known:
+                    connection.execute('DELETE FROM traffic_counters WHERE server_id=?',(item['server_id'],))
+            for item in connection.execute("SELECT server_id FROM resource_report_settings WHERE server_id!='local'").fetchall():
+                if item['server_id'] not in known:
+                    connection.execute('DELETE FROM resource_report_settings WHERE server_id=?',(item['server_id'],))
+            connection.execute("UPDATE servers SET proxy_server_id='' WHERE proxy_server_id!='' AND proxy_server_id NOT IN (SELECT id FROM servers)")
+    if warnings:print('orphaned server cleanup: '+'; '.join(warnings),file=sys.stderr,flush=True)
+    try:
+        layout=load_mesh_layout();positions=layout['positions'];valid=known|{'local'}
+        cleaned={key:value for key,value in positions.items() if key in valid}
+        if cleaned!=positions:store_mesh_layout({'positions':cleaned})
+    except Exception as error:print(f'orphaned Mesh layout cleanup: {error}',file=sys.stderr,flush=True)
+
+def startup_server_cleanup():
+    try:prune_orphaned_server_references()
+    except Exception as error:print(f'orphaned server cleanup: {error}',file=sys.stderr,flush=True)
 
 def geoip_location(host=None):
     """Return a map location from the public address GeoIP currently sees."""
@@ -2298,7 +2403,22 @@ def install_remote(server):
     remote="mkdir -p /tmp/tunnelmgr-bootstrap && tar -xzf - -C /tmp/tunnelmgr-bootstrap && sh /tmp/tunnelmgr-bootstrap/scripts/install-preview.sh"
     p=subprocess.run(ssh_argv(server)+[remote],input=payload,capture_output=True,timeout=600)
     if p.returncode:raise RuntimeError((p.stderr or p.stdout).decode(errors="replace")[-5000:])
-    return {"ok":True,"app_version":APP_VERSION,"output":p.stdout.decode(errors="replace")[-5000:]}
+    output=p.stdout.decode(errors="replace")[-5000:]
+    actual_version=None
+    last_error=None
+    for attempt in range(6):
+        try:
+            remote_status=server_remote(server,{'op':'list'})
+            actual_version=remote_status.get('app_version') if isinstance(remote_status,dict) else None
+            if actual_version==APP_VERSION:break
+        except Exception as error:
+            last_error=error
+        if attempt<5:time.sleep(2)
+    if actual_version!=APP_VERSION:
+        detail=f"Installer finished, but remote verification found {actual_version or 'no version'}; expected {APP_VERSION}."
+        if last_error:detail+=f" Last verification error: {last_error}"
+        raise RuntimeError(detail+" "+output)
+    return {"ok":True,"app_version":actual_version,"output":output}
 def save(ident,mode,metadata):
     with db() as c:c.execute("INSERT INTO tunnels(id,kind,mode,metadata) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET mode=excluded.mode,metadata=excluded.metadata",(ident,"backhaul",mode,json.dumps(metadata)))
 
@@ -4641,14 +4761,11 @@ def server(host,port):
                     if action=="delete":
                         srv=next((x for x in server_rows() if x["id"]==ident),None)
                         if not srv:raise ValueError("سرور پیدا نشد")
-                        dependents=[x["id"] for x in server_rows() if x.get("proxy_server_id")==ident]
-                        if dependents:raise ValueError("ابتدا سرورهای عبوری را از پروکسی جدا کن: "+", ".join(dependents))
-                        proxy_forwards=[x['id'] for x in proxy_forward_rows() if x.get('server_id')==ident]
-                        if proxy_forwards:raise ValueError('ابتدا فورواردهای پروکسی این سرور را حذف کن: '+', '.join(proxy_forwards))
-                        remove_bootstrap_key(srv)
-                        with db() as c:removed=c.execute("DELETE FROM servers WHERE id=?",(ident,)).rowcount
-                        if not removed:raise ValueError("سرور پیدا نشد")
-                        return self.send(200,{"ok":True})
+                        with FORWARD_LOCK,PROXY_LOCK:
+                            result=delete_server_records(srv)
+                        try:remove_bootstrap_key(srv)
+                        except Exception as error:result['cleanup_warnings'].append(f'SSH key: {error}')
+                        return self.send(200,result)
                     raise ValueError("عملیات سرور ناشناخته است")
                 except sqlite3.IntegrityError:return self.send(409,{"error":"شناسه سرور تکراری است"})
                 except Exception as e:return self.send(400,{"error":str(e)})
@@ -4807,6 +4924,7 @@ def server(host,port):
         retry_seconds=(1.0,3.0,8.0,20.0,45.0,90.0),
         on_error=lambda message:print(message,file=sys.stderr,flush=True))
     MESH_EVENT_COORDINATOR.start()
+    threading.Thread(target=startup_server_cleanup,name="server-reference-cleanup",daemon=True).start()
     threading.Thread(target=geoip_monitor_loop,name="geoip-monitor",daemon=True).start()
     threading.Thread(target=monitor_loop,name="tunnel-health-monitor",daemon=True).start()
     threading.Thread(target=resource_monitor_loop,name="resource-monitor",daemon=True).start()

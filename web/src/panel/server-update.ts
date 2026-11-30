@@ -51,10 +51,11 @@ export function createServerUpdates({ state, api, panelVersion, refreshAll }: De
     }
 
     const status = state.serverStatus.find((item) => item.id === id);
-    if (status && result?.app_version) status.app_version = result.app_version;
-    const installed = result?.app_version || status?.app_version || 'نامشخص';
+    const verifiedVersion = result?.ok === true ? result.app_version : undefined;
+    if (status && verifiedVersion) status.app_version = verifiedVersion;
+    const installed = status?.app_version || verifiedVersion || 'نامشخص';
     const upToDate = installed === desired;
-    const succeeded = !error && result?.ok !== false && upToDate;
+    const succeeded = !error && result?.ok === true && verifiedVersion === desired && upToDate;
     const details = error || result?.output || '';
     paintProgress(succeeded ? 'به‌روزرسانی کامل شد' : 'به‌روزرسانی ناموفق بود', true);
     const finalButton = findButton() || button;

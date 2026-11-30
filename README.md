@@ -1,6 +1,6 @@
 # avaTUN | tunnel manager web panel
 
-**مدیریت تونل‌ها و سرورها از یک پنل وب، همراه با نقشهٔ Mesh و ربات تلگرام. نسخهٔ فعلی beta.56.**
+**مدیریت تونل‌ها و سرورها از یک پنل وب، همراه با نقشهٔ Mesh و ربات تلگرام. نسخهٔ پایدار فعلی gamma.14.**
 
 avaTUN پنلی برای نصب و مدیریت تونل‌های لینوکس است. سرورها را با SSH اضافه کنید، تونل‌های دوطرفه بسازید، وضعیت و منابع را ببینید و مسیرهای TCP را با HAProxy مدیریت کنید.
 
@@ -17,7 +17,7 @@ sudo --preserve-env=GITHUB_TOKEN bash scripts/install-from-github.sh
 
 توکن Fine-grained باید فقط دسترسی **Metadata: Read-only**، **Contents: Read-only** و **Issues: Read-only** به همین مخزن داشته باشد. نصب‌کننده فایل ریلیز را با کلید SSH ثابت‌شده در سورس بررسی می‌کند و تا پیش از تأیید امضای مستقل اجرا نمی‌کند. سپس پیش‌نیازها را نصب می‌کند و نشانی پنل و اطلاعات ورود اولیه را در ترمینال نشان می‌دهد. در صورت نبود Swap، فایل Swap پایدار ۵۱۲ مگابایتی ساخته می‌شود. پورت پیش‌فرض پنل ۸۷۶۵ است.
 
-نسخهٔ فعلی avaTUN برابر beta.65 است؛ شماره‌های نسخه از این مرحله با نام فازهای حرفی و شمارهٔ دور دنبال می‌شوند. حجم دریافتی، ارسالی و مجموع تبادل هر تونل و هر پورت HA در پنل و Telegram Mini App نمایش داده می‌شود. HTTPS به‌صورت پیش‌فرض با گواهی خودامضا فعال است؛ برای حذف هشدار مرورگر، از تنظیمات پنل گواهی معتبر دامنه نصب کنید.
+نسخهٔ پایدار فعلی avaTUN برابر gamma.14 است؛ نسخه‌های قبلی به‌عنوان prerelease نگه‌داری می‌شوند. شماره‌های نسخه با نام فازهای حرفی و شمارهٔ دور دنبال می‌شوند. حجم دریافتی، ارسالی و مجموع تبادل هر تونل و هر پورت HA در پنل و Telegram Mini App نمایش داده می‌شود. HTTPS به‌صورت پیش‌فرض با گواهی خودامضا فعال است؛ برای حذف هشدار مرورگر، از تنظیمات پنل گواهی معتبر دامنه نصب کنید.
 
 ### English
 
@@ -58,7 +58,7 @@ For a two-ended link, create each endpoint on its server and reverse the local/p
 
 For a source checkout already on the server, `sudo ./install.sh` runs the same installation without fetching from GitHub.
 
-### Remove avaTUN
+### Remove avaTUN / avaMeshSystem
 
 Run the uninstaller from the avaTUN source directory on the host you want to
 remove it from:
@@ -67,10 +67,11 @@ remove it from:
 sudo ./uninstall.sh
 ```
 
-Read the displayed scope, then type `REMOVE AVATUN` to confirm. The script
+Read the displayed scope, then type `REMOVE AVATUN` or `REMOVE AVAMESHSYSTEM` to confirm. The script
 stops the panel, Telegram bot, and avaTUN-managed local tunnel services, then
 removes the panel files, configuration, TLS data, and local application state.
-This stops active tunnels managed by avaTUN on that host. It does not remove
+This stops active tunnel profiles and the dedicated Mesh BIRD routing service
+managed by avaTUN / avaMeshSystem on that host. It does not remove
 system packages or shared services such as FRR, HAProxy, Certbot, or
 StrongSwan; it preserves firewall rules, swap, kernel modules, the
 `tunnelmgr` account, and avaTUN installations on remote servers. To remove a

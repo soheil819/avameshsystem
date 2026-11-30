@@ -197,7 +197,15 @@ export function createServerManagement({ state, api, refreshAll, runPanelUpdate,
     if (action === 'install') { await runServerUpdate(id, button); return; }
     button.disabled = true;
     try {
-      if (action === 'delete') await api('/api/v1/servers', { method: 'POST', body: JSON.stringify({ action: 'delete', id }) });
+      if (action === 'delete') {
+        const result = await api('/api/v1/servers', { method: 'POST', body: JSON.stringify({ action: 'delete', id }) });
+        if (Array.isArray(result?.detached_proxy_servers) && result.detached_proxy_servers.length) {
+          window.alert(`سرور حذف شد. مسیر SSH این سرورها مستقیم شد:\n${result.detached_proxy_servers.join('\n')}`);
+        }
+        if (Array.isArray(result?.cleanup_warnings) && result.cleanup_warnings.length) {
+          window.alert(`سرور حذف شد؛ پاک‌سازی چند سرویس کامل نشد:\n${result.cleanup_warnings.join('\n')}`);
+        }
+      }
       else {
         await api(`/api/v1/servers/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: '{}' });
         showServerUpdateDialog({ title: 'اتصال SSH برقرار است', subtitle: id, body: 'دسترسی SSH سرور تأیید شد.' });

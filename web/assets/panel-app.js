@@ -103,8 +103,8 @@ function createAuthentication({
   async function finishAuthentication2(data) {
     state2.username = data.username || state2.username;
     state2.role = data.role;
-    signed2();
     if (["mfa_setup", "mfa_verify"].includes(state2.role)) {
+      signed2();
       page2("security");
       await loadMfaSecurity2();
       return;
@@ -114,6 +114,7 @@ function createAuthentication({
     } catch (error) {
       console.warn("theme load failed", error);
     }
+    signed2();
     const hash2 = location.hash.slice(1);
     page2(labels[hash2] ? hash2 : "overview");
     await refreshAll2();
@@ -1432,10 +1433,11 @@ function createServerUpdates({ state: state2, api: api2, panelVersion: panelVers
       await new Promise((resolve) => setTimeout(resolve, 1500));
     }
     const status = state2.serverStatus.find((item) => item.id === id);
-    if (status && result?.app_version) status.app_version = result.app_version;
-    const installed = result?.app_version || status?.app_version || "\u0646\u0627\u0645\u0634\u062E\u0635";
+    const verifiedVersion = result?.ok === true ? result.app_version : void 0;
+    if (status && verifiedVersion) status.app_version = verifiedVersion;
+    const installed = status?.app_version || verifiedVersion || "\u0646\u0627\u0645\u0634\u062E\u0635";
     const upToDate = installed === desired;
-    const succeeded = !error && result?.ok !== false && upToDate;
+    const succeeded = !error && result?.ok === true && verifiedVersion === desired && upToDate;
     const details = error || result?.output || "";
     paintProgress(succeeded ? "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u06A9\u0627\u0645\u0644 \u0634\u062F" : "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F", true);
     const finalButton = findButton() || button;
@@ -1810,8 +1812,17 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
     }
     button.disabled = true;
     try {
-      if (action === "delete") await api2("/api/v1/servers", { method: "POST", body: JSON.stringify({ action: "delete", id }) });
-      else {
+      if (action === "delete") {
+        const result = await api2("/api/v1/servers", { method: "POST", body: JSON.stringify({ action: "delete", id }) });
+        if (Array.isArray(result?.detached_proxy_servers) && result.detached_proxy_servers.length) {
+          window.alert(`\u0633\u0631\u0648\u0631 \u062D\u0630\u0641 \u0634\u062F. \u0645\u0633\u06CC\u0631 SSH \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631\u0647\u0627 \u0645\u0633\u062A\u0642\u06CC\u0645 \u0634\u062F:
+${result.detached_proxy_servers.join("\n")}`);
+        }
+        if (Array.isArray(result?.cleanup_warnings) && result.cleanup_warnings.length) {
+          window.alert(`\u0633\u0631\u0648\u0631 \u062D\u0630\u0641 \u0634\u062F\u061B \u067E\u0627\u06A9\u200C\u0633\u0627\u0632\u06CC \u0686\u0646\u062F \u0633\u0631\u0648\u06CC\u0633 \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F:
+${result.cleanup_warnings.join("\n")}`);
+        }
+      } else {
         await api2(`/api/v1/servers/${encodeURIComponent(id)}/${action}`, { method: "POST", body: "{}" });
         showServerUpdateDialog2({ title: "\u0627\u062A\u0635\u0627\u0644 SSH \u0628\u0631\u0642\u0631\u0627\u0631 \u0627\u0633\u062A", subtitle: id, body: "\u062F\u0633\u062A\u0631\u0633\u06CC SSH \u0633\u0631\u0648\u0631 \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F." });
       }
@@ -3832,7 +3843,7 @@ function renderGraph(element14, w, h) {
 }
 var { runTunnelSpeedtest } = createTunnelActions(api, state, (id, source, target) => openTunnelEdit(id, source, target), () => refreshAll());
 function panelVersion() {
-  return state.serverStatus.find((x) => x.id === "local")?.app_version || "beta.43";
+  return state.serverStatus.find((x) => x.id === "local")?.app_version || "gamma.15";
 }
 createProxyFeatures(api, () => refreshAll());
 var { openResourceReportDialog } = createResourceReport({
@@ -4508,26 +4519,26 @@ showLogin();
 var hash = location.hash.slice(1);
 if (labels[hash]) page(hash);
 api("/api/v1/auth/session").then(async (d) => {
-  if (d.ok) {
-    state.role = d.role;
-    state.username = d.username;
+  if (!d.ok) return;
+  state.role = d.role;
+  state.username = d.username;
+  void refreshRoutedMeshStatus(state.routedMesh ?? void 0, false);
+  if (["mfa_setup", "mfa_verify"].includes(state.role)) {
     signed();
-    void refreshRoutedMeshStatus(state.routedMesh ?? void 0, false);
-    if (["mfa_setup", "mfa_verify"].includes(state.role)) {
-      page("security");
-      loadMfaSecurity();
-    } else {
-      try {
-        await window.avatunTheme?.load?.();
-      } catch (error) {
-        console.warn("theme load failed", error);
-      }
-      page(labels[hash] ? hash : "overview");
-      refreshAll();
-      void loadGithubSidebar();
-      if (state.role === "admin") void checkPanelGithubUpdate().catch((error) => renderGithubUpdate({ state: "error", current_version: panelVersion(), update_available: false, error: errorMessage(error) }));
-    }
+    page("security");
+    loadMfaSecurity();
+    return;
   }
+  try {
+    await window.avatunTheme?.load?.();
+  } catch (error) {
+    console.warn("theme load failed", error);
+  }
+  signed();
+  page(labels[hash] ? hash : "overview");
+  refreshAll();
+  void loadGithubSidebar();
+  if (state.role === "admin") void checkPanelGithubUpdate().catch((error) => renderGithubUpdate({ state: "error", current_version: panelVersion(), update_available: false, error: errorMessage(error) }));
 }).catch(() => {
 });
 setInterval(() => {

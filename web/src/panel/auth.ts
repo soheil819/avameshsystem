@@ -66,9 +66,9 @@ export function createAuthentication({
   async function finishAuthentication(data: Record<string, any>): Promise<void> {
     state.username = data.username || state.username;
     state.role = data.role;
-    signed();
 
     if (['mfa_setup', 'mfa_verify'].includes(state.role)) {
+      signed();
       page('security');
       await loadMfaSecurity();
       return;
@@ -80,6 +80,9 @@ export function createAuthentication({
       console.warn('theme load failed', error);
     }
 
+    // Keep the login screen visible until the account palette is applied. Revealing
+    // the app first flashes the default green theme while the settings request runs.
+    signed();
     const hash = location.hash.slice(1);
     page(labels[hash] ? hash : 'overview');
     await refreshAll();

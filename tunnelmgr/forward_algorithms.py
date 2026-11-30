@@ -3,12 +3,12 @@
 import hashlib
 
 BALANCING_ALGORITHMS = {
-    "roundrobin": ("roundrobin",),
-    "leastconn": ("leastconn",),
-    "source": ("source",),
-    "consistent": ("source", "hash-type consistent"),
-    "random": ("random",),
-    "first": ("first",),
+    "roundrobin": ("balance roundrobin",),
+    "leastconn": ("balance leastconn",),
+    "source": ("balance source",),
+    "consistent": ("balance source", "hash-type consistent"),
+    "random": ("balance random",),
+    "first": ("balance first",),
 }
 
 
