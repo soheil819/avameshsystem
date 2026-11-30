@@ -5,6 +5,7 @@ type PanelTlsStatus = {
   email?: string;
   port?: number;
   state?: string;
+  require_https?: boolean;
   certificate_expires?: string;
   message?: string;
 };
@@ -22,7 +23,9 @@ export function createPanelTlsSettings(api: ApiClient) {
     const domain = String(data.domain || '');
     const port = Number(data.port) || 8765;
     const links = element<HTMLElement>('#panelTlsLinks');
-    if (!domain || !links) return;
+    if (!links) return;
+    links.hidden = !domain;
+    if (!domain) return;
     const safeDomain = escapeHtml(domain);
     links.hidden = false;
     links.innerHTML = `HTTP: <a href="http://${safeDomain}:${port}/">http://${safeDomain}:${port}</a> &nbsp; HTTPS: <a href="https://${safeDomain}:${port}/">https://${safeDomain}:${port}</a><br><small>هر دو نشانی روی یک پورت هستند؛ HTTP بدون اجبار به HTTPS فعال می‌ماند.</small>`;
@@ -34,6 +37,12 @@ export function createPanelTlsSettings(api: ApiClient) {
     const message = element<HTMLElement>('#panelTlsMessage');
     const progress = element<HTMLElement>('#panelTlsProgress');
     const progressText = element<HTMLElement>('#panelTlsProgressText');
+    const policy = element<HTMLElement>('#panelTlsPolicy');
+    if (policy && typeof data.require_https === 'boolean') {
+      policy.textContent = data.require_https
+        ? 'برای اتصال مستقیم از شبکه، HTTPS اجباری است.'
+        : 'HTTPS اختیاری است. اتصال HTTP رمزنگاری نمی‌شود؛ فقط در شبکهٔ مورد اعتماد استفاده کن.';
+    }
     if (!pill || !form || !message || !progress || !progressText) return;
     const domain = form.elements.namedItem('domain') as HTMLInputElement;
     const email = form.elements.namedItem('email') as HTMLInputElement;

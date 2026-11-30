@@ -44,7 +44,19 @@ python3 tunnelmgr/tunnelctl.py account create admin --role admin
 ./scripts/run-local.sh
 ```
 
-Passwords are stored with salted scrypt hashes. The browser uses an HttpOnly session cookie. The packaged systemd service listens on all interfaces at port 8765, but remote cleartext requests are refused until HTTPS is configured. For first setup, open an SSH tunnel with `ssh -L 8765:127.0.0.1:8765 user@SERVER` and visit `http://127.0.0.1:8765`; then configure a domain and issue a Let's Encrypt certificate under **Settings → TLS certificate**. After the certificate is ready, browser and API requests over HTTP are redirected to HTTPS, HSTS is enabled, and the session cookie is marked Secure. The local health endpoint remains available to the updater. Keep TCP/80 reachable for certificate issuance and renewal.
+Passwords are stored with salted scrypt hashes. The systemd service listens on port 8765 by default. Direct remote HTTP redirects to HTTPS by default, even with the bootstrap self-signed certificate. For first setup, forward loopback securely with `ssh -L 8765:127.0.0.1:8765 user@SERVER` and open `http://127.0.0.1:8765`. Configure a trusted certificate under **Settings → TLS certificate**. Keep TCP/80 reachable for certificate issuance and renewal. The local HTTP health check remains available.
+
+TOTP enrollment is optional, including for administrators. Existing enrolled accounts still require their second factor. Enable or disable TOTP under **Account security** over HTTPS; disabling requires the current password and a fresh TOTP code.
+
+To change the **deployment-wide** policy, use `sudo systemctl edit tunnelmgr.service` and add the desired settings in a drop-in (the values below are the defaults):
+
+```ini
+[Service]
+Environment=TUNNELMGR_REQUIRE_HTTPS=1
+Environment=TUNNELMGR_REQUIRE_ADMIN_TOTP=0
+```
+
+Set `TUNNELMGR_REQUIRE_HTTPS=0` to allow direct HTTP alongside HTTPS, or `TUNNELMGR_REQUIRE_ADMIN_TOTP=1` to require administrators to enroll. Restart the panel service to apply changes. Allow HTTP only on a trusted, firewalled network: passwords and session cookies on HTTP are not encrypted. TOTP enrollment and verification still require HTTPS. If a browser has cached HSTS, revisit the trusted HTTPS URL first to clear the panel's prior HSTS policy; browser HTTPS-only settings can still force upgrades.
 
 The unified tunnel form lists Backhaul TUN, GRE, IPIP, GRETAP, Geneve, VXLAN, ERSPAN, 6to4, ISATAP, GRE/IPIP/SIT FoU, L2TPv3, IPsec/ESP modes, WireGuard, OpenVPN, and OpenConnect. Select direct or reverse for the endpoint role. The WireGuard, OpenVPN, and OpenConnect pair actions create coordinated endpoint configurations with per-side keys/certificates and peer addresses. OpenConnect uses ocserv and a fixed point-to-point `/31` address pair. Add Linux servers with SSH access to install or update the manager and control tunnel endpoints. During enrollment, the SSH password can bootstrap a per-server key and is then discarded; it is never stored. Uploaded or generated SSH keys are stored with mode `0600` under the controller data directory (for the installed service, `/var/lib/tunnelmgr/ssh-keys`). The health worker pings the configured peer through its tunnel interface every ten seconds. ERSPAN is reported as monitor-only because it mirrors traffic instead of carrying a bidirectional IP link.
 
@@ -54,7 +66,7 @@ For a two-ended link, create each endpoint on its server and reverse the local/p
 
 ## نصب از سورس
 
-برای سورس موجود روی سرور، `sudo ./install.sh` همان نصب را بدون دریافت مخزن اجرا می‌کند. نصب‌کننده پیش‌نیازها و بسته‌های تونل پشتیبانی‌شده را نصب می‌کند، در صورت نبود Swap فعال یک Swap پایدار ۵۱۲ مگابایتی می‌سازد، سرویس‌ها را راه می‌اندازد و حساب اولیهٔ `admin` را ایجاد می‌کند. نشانی پنل و گذرواژهٔ تصادفی فقط در پایان ترمینال نمایش داده می‌شوند و گذرواژه در فایل متنی ذخیره نمی‌شود. برای تغییر نشانی نمایشی، `PANEL_HOST` را پیش از اجرا تنظیم کنید. اگر UFW فعال باشد، TCP پورت ۸۷۶۵ باز می‌شود؛ فایروال ارائه‌دهنده را جداگانه تنظیم کنید. پنل با HTTP شروع می‌شود و HTTPS از بخش **تنظیمات** قابل پیکربندی است.
+برای سورس موجود روی سرور، `sudo ./install.sh` همان نصب را بدون دریافت مخزن اجرا می‌کند. نصب‌کننده پیش‌نیازها و بسته‌های تونل پشتیبانی‌شده را نصب می‌کند، در صورت نبود Swap فعال یک Swap پایدار ۵۱۲ مگابایتی می‌سازد، سرویس‌ها را راه می‌اندازد و حساب اولیهٔ `admin` را ایجاد می‌کند. نشانی پنل و گذرواژهٔ تصادفی فقط در پایان ترمینال نمایش داده می‌شوند و گذرواژه در فایل متنی ذخیره نمی‌شود. برای تغییر نشانی نمایشی، `PANEL_HOST` را پیش از اجرا تنظیم کنید. اگر UFW فعال باشد، TCP پورت ۸۷۶۵ باز می‌شود؛ فایروال ارائه‌دهنده را جداگانه تنظیم کنید. HTTPS برای دسترسی مستقیم از شبکه به‌صورت پیش‌فرض اجباری است و از بخش **تنظیمات** می‌توان گواهی دامنه نصب کرد. برای شبکهٔ خصوصیِ مورد اعتماد، می‌توان اجبار را با `TUNNELMGR_REQUIRE_HTTPS=0` در سرویس پنل برداشت. فعال‌سازی TOTP برای هر حساب اختیاری است؛ حساب‌هایی که قبلاً فعالش کرده‌اند همچنان برای ورود به کد نیاز دارند.
 
 For a source checkout already on the server, `sudo ./install.sh` runs the same installation without fetching from GitHub.
 

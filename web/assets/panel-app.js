@@ -697,7 +697,9 @@ function createPanelTlsSettings(api2) {
     const domain = String(data.domain || "");
     const port = Number(data.port) || 8765;
     const links = element3("#panelTlsLinks");
-    if (!domain || !links) return;
+    if (!links) return;
+    links.hidden = !domain;
+    if (!domain) return;
     const safeDomain = escapeHtml(domain);
     links.hidden = false;
     links.innerHTML = `HTTP: <a href="http://${safeDomain}:${port}/">http://${safeDomain}:${port}</a> &nbsp; HTTPS: <a href="https://${safeDomain}:${port}/">https://${safeDomain}:${port}</a><br><small>\u0647\u0631 \u062F\u0648 \u0646\u0634\u0627\u0646\u06CC \u0631\u0648\u06CC \u06CC\u06A9 \u067E\u0648\u0631\u062A \u0647\u0633\u062A\u0646\u062F\u061B HTTP \u0628\u062F\u0648\u0646 \u0627\u062C\u0628\u0627\u0631 \u0628\u0647 HTTPS \u0641\u0639\u0627\u0644 \u0645\u06CC\u200C\u0645\u0627\u0646\u062F.</small>`;
@@ -708,6 +710,10 @@ function createPanelTlsSettings(api2) {
     const message = element3("#panelTlsMessage");
     const progress = element3("#panelTlsProgress");
     const progressText = element3("#panelTlsProgressText");
+    const policy = element3("#panelTlsPolicy");
+    if (policy && typeof data.require_https === "boolean") {
+      policy.textContent = data.require_https ? "\u0628\u0631\u0627\u06CC \u0627\u062A\u0635\u0627\u0644 \u0645\u0633\u062A\u0642\u06CC\u0645 \u0627\u0632 \u0634\u0628\u06A9\u0647\u060C HTTPS \u0627\u062C\u0628\u0627\u0631\u06CC \u0627\u0633\u062A." : "HTTPS \u0627\u062E\u062A\u06CC\u0627\u0631\u06CC \u0627\u0633\u062A. \u0627\u062A\u0635\u0627\u0644 HTTP \u0631\u0645\u0632\u0646\u06AF\u0627\u0631\u06CC \u0646\u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0641\u0642\u0637 \u062F\u0631 \u0634\u0628\u06A9\u0647\u0654 \u0645\u0648\u0631\u062F \u0627\u0639\u062A\u0645\u0627\u062F \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646.";
+    }
     if (!pill || !form || !message || !progress || !progressText) return;
     const domain = form.elements.namedItem("domain");
     const email = form.elements.namedItem("email");

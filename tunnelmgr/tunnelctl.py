@@ -37,6 +37,7 @@ APP_NAME="avatun"
 APP_VERSION="gamma.16"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
+PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
 GITHUB_DASHBOARD_OWNER="soheil819"
 GITHUB_DASHBOARD_REPOSITORY="avameshsystem"
 GITHUB_DASHBOARD_CACHE={'expires':0,'value':None}
@@ -4057,6 +4058,10 @@ def update_server_host(server_id,new_host,new_user=None,new_proxy_id=None,passwo
 
 def server(host,port):
     global MESH_EVENT_COORDINATOR
+    require_https=os.environ.get('TUNNELMGR_REQUIRE_HTTPS','1')!='0'
+    require_admin_totp=os.environ.get('TUNNELMGR_REQUIRE_ADMIN_TOTP','0')=='1'
+    def needs_totp_setup(name,role):
+        return require_admin_totp and role=='admin' and name!='avatun-telegram'
     try:ipaddress.ip_address(host)
     except ValueError as e:raise ValueError("bind host must be an IP address") from e
     class H(BaseHTTPRequestHandler):
@@ -4065,7 +4070,7 @@ def server(host,port):
             try:
                 conn.settimeout(10);prefix=conn.recv(3,socket.MSG_PEEK|socket.MSG_WAITALL)
                 if prefix.startswith(b'\x16\x03'):
-                    cert=pathlib.Path('/etc/tunnelmgr/panel-tls/fullchain.pem');key=pathlib.Path('/etc/tunnelmgr/panel-tls/privkey.pem')
+                    cert=(PANEL_TLS_DIR/'fullchain.pem');key=(PANEL_TLS_DIR/'privkey.pem')
                     if not cert.is_file() or not key.is_file():raise OSError('TLS is not configured')
                     context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);context.minimum_version=ssl.TLSVersion.TLSv1_2
                     context.load_cert_chain(str(cert),str(key));self.request=context.wrap_socket(conn,server_side=True,do_handshake_on_connect=True)
@@ -4075,38 +4080,40 @@ def server(host,port):
             super().setup()
         def send(self,status,obj,ctype="application/json; charset=utf-8"):
             b=obj if isinstance(obj,bytes) else json.dumps(obj,ensure_ascii=False).encode();self.send_response(status);self.send_header("Content-Type",ctype);self.send_header("Cache-Control","no-store");self.send_header("Content-Length",str(len(b)));self.send_header("X-Content-Type-Options","nosniff")
-            if self.is_secure():self.send_header("Strict-Transport-Security","max-age=15552000")
+            self.send_hsts()
             self.end_headers();self.wfile.write(b)
         def is_secure(self):
             if isinstance(self.connection,ssl.SSLSocket):return True
             try:return ipaddress.ip_address(self.client_address[0]).is_loopback and self.headers.get('X-Forwarded-Proto','').lower()=='https'
             except ValueError:return False
+        def send_hsts(self):
+            if self.is_secure():
+                self.send_header('Strict-Transport-Security','max-age=15552000' if require_https else 'max-age=0')
         def parse_request(self):
             if not super().parse_request():return False
-            if self.is_secure():return True
+            if not require_https or self.is_secure():return True
             try:
-                peer=ipaddress.ip_address(self.client_address[0])
-                # Local services (including the Telegram bot) call the panel
-                # over loopback. SSH port forwards also terminate here, with
-                # SSH providing transport encryption for the browser session.
-                if peer.is_loopback:return True
-                tls=json.loads(pathlib.Path('/var/lib/tunnelmgr/panel-tls-status.json').read_text())
+                # Local services and SSH port forwards terminate on loopback.
+                if ipaddress.ip_address(self.client_address[0]).is_loopback:return True
+            except ValueError:pass
+            authority=None
+            try:
+                tls=json.loads((BASE/'panel-tls-status.json').read_text())
                 domain=tls.get('domain','');port=int(tls.get('port',0))
-                cert=pathlib.Path('/etc/tunnelmgr/panel-tls/fullchain.pem');key=pathlib.Path('/etc/tunnelmgr/panel-tls/privkey.pem')
-                if tls.get('state')!='ready' or not cert.is_file() or not key.is_file() or not re.fullmatch(r'(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}',domain) or not 1024<=port<=65535:return True
-                target=self.path if self.path.startswith('/') and not self.path.startswith('//') and not any(ord(c)<32 for c in self.path) else '/'
-                self.send_response(308,'Permanent Redirect');self.send_header('Location',f'https://{domain}:{port}{target}');self.send_header('Cache-Control','no-store');self.send_header('Content-Length','0');self.end_headers();self.close_connection=True
-                return False
-            except Exception:pass
-            try:remote=not ipaddress.ip_address(self.client_address[0]).is_loopback
-            except ValueError:remote=True
-            if remote:
+                cert=(PANEL_TLS_DIR/'fullchain.pem');key=(PANEL_TLS_DIR/'privkey.pem')
+                if tls.get('state')=='ready' and cert.is_file() and key.is_file() and re.fullmatch(r'(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}',domain) and 1024<=port<=65535:
+                    authority=f'{domain}:{port}'
+            except (OSError,ValueError,TypeError,AttributeError):pass
+            if not authority:
                 host=self.headers.get('Host','').strip()
-                if host and re.fullmatch(r'(?:\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+)(?::\d{1,5})?',host):
-                    target=self.path if self.path.startswith('/') and not self.path.startswith('//') and not any(ord(c)<32 for c in self.path) else '/'
-                    self.send_response(308,'Permanent Redirect');self.send_header('Location',f'https://{host}{target}');self.send_header('Cache-Control','no-store');self.send_header('Content-Length','0');self.end_headers();self.close_connection=True
+                if not re.fullmatch(r'(?:\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+)(?::\d{1,5})?',host):
+                    self.close_connection=True
+                    self.send_error(400,'A valid Host header is required for HTTPS')
                     return False
-            return True
+                authority=host
+            target=self.path if self.path.startswith('/') and not self.path.startswith('//') and not any(ord(c)<32 for c in self.path) else '/'
+            self.send_response(308,'Permanent Redirect');self.send_header('Location',f'https://{authority}{target}');self.send_header('Cache-Control','no-store');self.send_header('Content-Length','0');self.end_headers();self.close_connection=True
+            return False
         def body(self):
             n=int(self.headers.get("Content-Length","0"))
             if n<1 or n>65536:raise ValueError("body must be 1..65536 bytes")
@@ -4131,7 +4138,7 @@ def server(host,port):
                 return current
             with db() as c:account_row=c.execute("SELECT role,totp_enabled FROM accounts WHERE name=?",(entry['name'],)).fetchone()
             if not account_row:SESSIONS.pop(value,None);return None
-            if account_row['role']=='admin' and not account_row['totp_enabled'] and entry['name']!='avatun-telegram':return 'mfa_setup'
+            if not account_row['totp_enabled'] and needs_totp_setup(entry['name'],account_row['role']):return 'mfa_setup'
             if account_row['totp_enabled'] and not entry.get('mfa_verified'):return 'mfa_verify'
             return account_row['role']
         def session(self):
@@ -4197,7 +4204,7 @@ def server(host,port):
                 return self.send(403,{"error":"Complete multi-factor authentication before using the panel"})
             if route=="/api/v1/servers/resources/events":
                 self.send_response(200);self.send_header('Content-Type','text/event-stream; charset=utf-8');self.send_header('Cache-Control','no-cache, no-store');self.send_header('Connection','keep-alive');self.send_header('X-Accel-Buffering','no')
-                if self.is_secure():self.send_header('Strict-Transport-Security','max-age=15552000')
+                self.send_hsts()
                 self.end_headers();last_revision=-1
                 try:
                     while True:
@@ -4216,7 +4223,7 @@ def server(host,port):
                 except (BrokenPipeError,ConnectionResetError,OSError):return
             if route=="/api/v1/tunnels/events":
                 self.send_response(200);self.send_header('Content-Type','text/event-stream; charset=utf-8');self.send_header('Cache-Control','no-cache, no-store');self.send_header('Connection','keep-alive');self.send_header('X-Accel-Buffering','no')
-                if self.is_secure():self.send_header('Strict-Transport-Security','max-age=15552000')
+                self.send_hsts()
                 self.end_headers();last_revision=-1
                 try:
                     while True:
@@ -4244,7 +4251,7 @@ def server(host,port):
             if route=="/api/v1/auth/mfa":
                 session=self.session()
                 with db() as c:row=c.execute("SELECT role,totp_enabled,totp_pending,totp_pending_at FROM accounts WHERE name=?",(session['name'],)).fetchone()
-                return self.send(200,{'username':session['name'],'enabled':bool(row['totp_enabled']),'required':row['role']=='admin','setup_pending':bool(row['totp_pending'] and row['totp_pending_at']>=int(time.time())-600),'https_required':not isinstance(self.connection,ssl.SSLSocket)})
+                return self.send(200,{'username':session['name'],'enabled':bool(row['totp_enabled']),'required':needs_totp_setup(session['name'],row['role']),'setup_pending':bool(row['totp_pending'] and row['totp_pending_at']>=int(time.time())-600),'https_required':not isinstance(self.connection,ssl.SSLSocket)})
             if route=="/api/v1/github/overview":
                 try:return self.send(200,github_dashboard_status())
                 except Exception as e:return self.send(502,{'error':str(e)[:200]})
@@ -4253,7 +4260,7 @@ def server(host,port):
                 return self.send(200,{'configured':(BASE/'github-dashboard-token.enc').is_file(),'repository':f'{GITHUB_DASHBOARD_OWNER}/{GITHUB_DASHBOARD_REPOSITORY}'})
             if route=="/api/v1/settings/panel-tls":
                 if role not in ("admin","mfa_setup"):return self.send(403,{"error":"admin role required"})
-                try:return self.send(200,privileged({'op':'panel-tls','id':'panel-tls','action':'status'}))
+                try:return self.send(200,{**privileged({'op':'panel-tls','id':'panel-tls','action':'status'}),'require_https':require_https})
                 except Exception as e:return self.send(502,{'error':str(e)})
             if route=="/api/v1/settings/telegram":
                 if role!="admin":return self.send(403,{"error":"admin role required"})
@@ -4424,11 +4431,11 @@ def server(host,port):
                         if not isinstance(self.connection,ssl.SSLSocket):return self.send(400,{'error':'برای ورود دومرحله‌ای باید پنل را با HTTPS باز کنی.'})
                         challenge=secrets.token_urlsafe(32);PENDING_LOGINS[challenge]={'name':name,'role':row['role'],'expires':time.time()+300,'attempts':0}
                         return self.send(200,{'ok':True,'mfa_required':True,'challenge':challenge,'username':name})
-                    service_account=name=='avatun-telegram'
-                    session=_new_session(name,row["role"],row['role']!='admin' or service_account)
+                    setup_required=needs_totp_setup(name,row['role'])
+                    session=_new_session(name,row["role"],not setup_required)
                     self.send_response(200);self.send_header("Content-Type","application/json; charset=utf-8");self.send_header("Cache-Control","no-store")
                     self.session_cookie(session)
-                    role='mfa_setup' if row['role']=='admin' and not service_account else row['role']
+                    role='mfa_setup' if setup_required else row['role']
                     payload=json.dumps({"ok":True,"username":name,"role":role,'mfa_setup_required':role=='mfa_setup'},ensure_ascii=False).encode();self.send_header("Content-Length",str(len(payload)));self.end_headers();self.wfile.write(payload);return
                 except Exception as e:return self.send(400,{"error":str(e)})
             if self.path=="/api/v1/auth/mfa/verify":
@@ -4470,6 +4477,7 @@ def server(host,port):
                 try:
                     if not isinstance(self.connection,ssl.SSLSocket):return self.send(400,{'error':'برای فعال‌سازی یا مدیریت TOTP باید پنل را با HTTPS باز کنی.'})
                     data=self.body();session=self.session();name=session['name'];action=data.get('action')
+                    if role=='mfa_verify' and action!='verify-session':return self.send(403,{'error':'Complete multi-factor authentication before changing account security'})
                     with db() as c:
                         c.execute('BEGIN IMMEDIATE');row=c.execute('SELECT role,digest,totp_secret,totp_pending,totp_pending_at,totp_enabled,totp_last_step,recovery_codes FROM accounts WHERE name=?',(name,)).fetchone()
                         if not row:return self.send(401,{'error':'account no longer exists'})
@@ -4513,12 +4521,16 @@ def server(host,port):
                             plain_codes,hashed_codes=_recovery_codes();c.execute('UPDATE accounts SET totp_last_step=?,recovery_codes=? WHERE name=?',(matched,json.dumps(hashed_codes),name))
                             return self.send(200,{'ok':True,'recovery_codes':plain_codes})
                         if action=='disable':
-                            if row['role']=='admin':raise ValueError('برای مدیر، ورود دومرحله‌ای اجباری است.')
+                            if needs_totp_setup(name,row['role']):raise ValueError('برای مدیر، ورود دومرحله‌ای اجباری است.')
                             if not verify_password(data.get('current_password',''),row['digest']):raise ValueError('گذرواژهٔ فعلی درست نیست.')
                             matched=_totp_match(_mfa_open(row['totp_secret']),data.get('code',''),row['totp_last_step'])
                             if matched=='replay':raise ValueError('این کد قبلاً استفاده شده؛ کد تازه را وارد کن.')
                             if not row['totp_enabled'] or matched is None:raise ValueError('کد برنامه درست نیست یا قبلاً استفاده شده.')
                             c.execute("UPDATE accounts SET totp_secret='',totp_pending='',totp_pending_at=0,totp_enabled=0,totp_last_step=-1,recovery_codes='[]' WHERE name=?",(name,))
+                            for token,entry in list(SESSIONS.items()):
+                                if entry.get('name')==name and entry is not session:SESSIONS.pop(token,None)
+                            for challenge,entry in list(PENDING_LOGINS.items()):
+                                if entry.get('name')==name:PENDING_LOGINS.pop(challenge,None)
                             session['mfa_verified']=True
                             return self.send(200,{'ok':True,'enabled':False})
                         raise ValueError('عملیات MFA نامعتبر است.')
