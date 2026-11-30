@@ -1,3 +1,74 @@
+// web/src/panel/self-route.ts
+var path = "/api/v1/servers/self-route";
+var label = (value) => value.startsWith("jump:") ? "\u067E\u0631\u0648\u06A9\u0633\u06CC SSH \xB7 " + value.slice(5) : value.startsWith("outbound:") ? "\u0627\u0648\u062A\u0628\u0627\u0646\u062F Xray \xB7 " + value.slice(9) : "\u0645\u0633\u062A\u0642\u06CC\u0645";
+function createSelfRouteControls(api2, enabled) {
+  const card = document.querySelector("#selfRouteCard");
+  const form = document.querySelector("#selfRouteForm");
+  const choice = document.querySelector("#selfRouteChoice");
+  const submit = document.querySelector("#selfRouteSubmit");
+  const message = document.querySelector("#selfRouteMessage");
+  let saving = false, refreshing = false, optionsKey = "", lastState = "";
+  async function refreshSelfRoute2() {
+    if (!enabled()) {
+      card.hidden = true;
+      optionsKey = "";
+      return;
+    }
+    if (refreshing || saving) return;
+    refreshing = true;
+    try {
+      const data = await api2(path);
+      if (!enabled() || saving) return;
+      card.hidden = false;
+      const offer = data.available ? data.offer : null;
+      const routes = offer ? [.../* @__PURE__ */ new Set([offer.current, ...offer.options])] : [];
+      const nextKey = JSON.stringify([offer?.current, routes, offer?.options]);
+      if (optionsKey !== nextKey) {
+        choice.replaceChildren(...routes.map((value) => {
+          const option = document.createElement("option");
+          option.value = value;
+          option.textContent = label(value) + (value === offer?.current ? " (\u0645\u0633\u06CC\u0631 \u0641\u0639\u0644\u06CC)" : "");
+          option.disabled = !offer?.options.includes(value);
+          return option;
+        }));
+        if (offer) choice.value = offer.current;
+        optionsKey = nextKey;
+      }
+      choice.disabled = submit.disabled = !offer || Boolean(data.pending);
+      const stateKey = JSON.stringify([Boolean(offer), data.pending?.id, data.result?.id]);
+      if (stateKey !== lastState) {
+        message.textContent = data.pending ? "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u062A\u0633\u062A \u0645\u0633\u06CC\u0631 \u062C\u062F\u06CC\u062F \u062A\u0648\u0633\u0637 \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC\u2026" : data.result?.message || (!offer ? "\u0647\u0646\u0648\u0632 \u06AF\u0632\u06CC\u0646\u0647\u200C\u0647\u0627\u06CC \u0645\u0633\u06CC\u0631 \u0627\u0632 \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC \u062F\u0631\u06CC\u0627\u0641\u062A \u0646\u0634\u062F\u0647\u200C\u0627\u0646\u062F." : "");
+        lastState = stateKey;
+      }
+    } catch {
+      if (!enabled()) return;
+      choice.disabled = submit.disabled = true;
+      card.hidden = false;
+      lastState = "";
+      message.textContent = "\u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u0627\u0631\u062A\u0628\u0627\u0637 \u0645\u0645\u06A9\u0646 \u0646\u0634\u062F\u061B \u062F\u0648\u0628\u0627\u0631\u0647 \u0628\u0631\u0631\u0633\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F.";
+    } finally {
+      refreshing = false;
+    }
+  }
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!enabled() || saving || submit.disabled || !choice.value) return;
+    saving = true;
+    choice.disabled = submit.disabled = true;
+    try {
+      const result = await api2(path, { method: "POST", body: JSON.stringify({ route: choice.value }) });
+      lastState = "";
+      message.textContent = result.pending ? "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062B\u0628\u062A \u0634\u062F\u061B \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC \u0645\u0633\u06CC\u0631 \u0631\u0627 \u062A\u0633\u062A \u0645\u06CC\u200C\u06A9\u0646\u062F." : "\u0648\u0636\u0639\u06CC\u062A \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0646\u0627\u0645\u0634\u062E\u0635 \u0627\u0633\u062A.";
+    } catch (error) {
+      message.textContent = error instanceof Error ? error.message : "\u062B\u0628\u062A \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.";
+    } finally {
+      saving = false;
+      void refreshSelfRoute2();
+    }
+  });
+  return { refreshSelfRoute: refreshSelfRoute2 };
+}
+
 // web/src/panel/navigation.ts
 var labels = {
   overview: "\u0646\u0645\u0627\u06CC \u06A9\u0644\u06CC",
@@ -230,10 +301,10 @@ function transferTrafficCell(traffic, receivedLabel = "\u2193 \u062F\u0631\u06CC
   const sampledAt = traffic.checked_at ? new Date(traffic.checked_at * 1e3).toLocaleTimeString("fa-IR") : "\u2014";
   return `<span class="traffic-counter" title="\u0634\u0645\u0627\u0631\u0646\u062F\u0647\u0654 ${server} \xB7 \u0622\u062E\u0631\u06CC\u0646 \u0646\u0645\u0648\u0646\u0647 ${sampledAt}"><span>${receivedLabel} ${escapeHtml(received)}</span><span>${sentLabel} ${escapeHtml(sent)}</span><small>\u062C\u0645\u0639 ${escapeHtml(total)}</small></span>`;
 }
-function resourceMeter(icon, label, percentage, detail) {
+function resourceMeter(icon, label2, percentage, detail) {
   const value = Math.max(0, Math.min(100, Number(percentage) || 0));
   const tone = value >= 90 ? "high" : value >= 75 ? "mid" : "";
-  return '<div class="resource-meter"><div class="resource-meter-top"><span class="resource-meter-label"><span class="resource-meter-icon">' + icon + "</span>" + label + "</span><b>" + value.toFixed(1) + '\u066A</b></div><div class="resource-track"><div class="resource-fill ' + tone + '" style="width:' + value + '%"></div></div><div class="resource-meter-foot">' + detail + "</div></div>";
+  return '<div class="resource-meter"><div class="resource-meter-top"><span class="resource-meter-label"><span class="resource-meter-icon">' + icon + "</span>" + label2 + "</span><b>" + value.toFixed(1) + '\u066A</b></div><div class="resource-track"><div class="resource-fill ' + tone + '" style="width:' + value + '%"></div></div><div class="resource-meter-foot">' + detail + "</div></div>";
 }
 
 // web/src/shared/api.ts
@@ -244,12 +315,12 @@ var ApiNetworkError = class extends Error {
     this.name = "ApiNetworkError";
   }
 };
-async function requestJson(path, options = {}, onHttpError) {
+async function requestJson(path2, options = {}, onHttpError) {
   const headers = new Headers({ "Content-Type": "application/json" });
   new Headers(options.headers).forEach((value, key) => headers.set(key, value));
   let response;
   try {
-    response = await fetch(path, {
+    response = await fetch(path2, {
       credentials: "same-origin",
       cache: "no-store",
       ...options,
@@ -265,7 +336,7 @@ async function requestJson(path, options = {}, onHttpError) {
   }
   if (!response.ok) {
     const payload = typeof data === "object" && data !== null ? data : {};
-    onHttpError?.(path, response.status, payload);
+    onHttpError?.(path2, response.status, payload);
     throw new Error(payload.error || `\u062E\u0637\u0627\u06CC ${response.status}`);
   }
   return data;
@@ -1067,9 +1138,9 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
         const tunnel = tunnelById.get(backend.tunnel_id || "") || { id: backend.tunnel_id || "" };
         const mesh2 = backend.target_type === "mesh";
         const role = rule.algorithm === "first" ? backend.role === "backup" ? "\u067E\u0634\u062A\u06CC\u0628\u0627\u0646" : "\u0627\u0635\u0644\u06CC" : "";
-        const label = backend.runtime_id || (mesh2 ? backend.node_id || "" : backend.tunnel_id || "");
+        const label2 = backend.runtime_id || (mesh2 ? backend.node_id || "" : backend.tunnel_id || "");
         const backendType = backend.runtime_id ? "HAProxy" : mesh2 ? "Mesh" : tunnelType2(tunnel);
-        return `<div class="forward-path-item"><div class="forward-path-head"><strong>${escapeHtml(label)}</strong><span class="pill">${escapeHtml(backendType)}</span>${role ? `<span class="pill path-role">${role}</span>` : ""}${model.pathBadge(rule, backend)}</div><code class="forward-path-address">${escapeHtml(endpoint(backend.address, backend.port ?? rule.backend_port))}</code></div>`;
+        return `<div class="forward-path-item"><div class="forward-path-head"><strong>${escapeHtml(label2)}</strong><span class="pill">${escapeHtml(backendType)}</span>${role ? `<span class="pill path-role">${role}</span>` : ""}${model.pathBadge(rule, backend)}</div><code class="forward-path-address">${escapeHtml(endpoint(backend.address, backend.port ?? rule.backend_port))}</code></div>`;
       }).join("");
       const algorithm = rule.algorithm === "first" ? "Failover \xB7 \u0627\u0635\u0644\u06CC \u0648 \u067E\u0634\u062A\u06CC\u0628\u0627\u0646" : rule.algorithm === "leastconn" ? "\u06A9\u0645\u062A\u0631\u06CC\u0646 \u0627\u062A\u0635\u0627\u0644" : rule.algorithm === "roundrobin" ? "\u0686\u0631\u062E\u0634\u06CC" : rule.algorithm === "source" ? "\u062B\u0628\u0627\u062A \u0628\u0631 \u0627\u0633\u0627\u0633 IP \u0645\u0628\u062F\u0623" : rule.algorithm === "consistent" ? "\u0647\u0634 \u067E\u0627\u06CC\u062F\u0627\u0631 IP \u0645\u0628\u062F\u0623" : rule.algorithm === "random" ? "\u062A\u0635\u0627\u062F\u0641\u06CC \xB7 \u062F\u0648 \u0627\u0646\u062A\u062E\u0627\u0628" : rule.algorithm || "";
       const listener = rule.enabled === false ? "\u063A\u06CC\u0631\u0641\u0639\u0627\u0644" : status?.active === false && ["inactive", "failed", "deactivating"].includes(status.status || "") ? "\u0633\u0631\u0648\u06CC\u0633 \u0645\u062A\u0648\u0642\u0641" : status?.active && rule.listener_status === "OPEN" ? "\u0634\u0646\u0648\u062F \u0641\u0639\u0627\u0644" : status?.active && rule.listener_status ? rule.listener_status : status?.active && status.stats_available ? "\u0634\u0646\u0648\u062F \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F" : "\u0648\u0636\u0639\u06CC\u062A \u0634\u0646\u0648\u062F \u0646\u0627\u0645\u0634\u062E\u0635";
@@ -1441,9 +1512,9 @@ function createServerUpdates({ state: state2, api: api2, panelVersion: panelVers
       current.disabled = true;
       current.classList.toggle("is-running", !done);
       const fill = current.querySelector(".server-install-fill");
-      const label = current.querySelector(".server-install-label");
+      const label2 = current.querySelector(".server-install-label");
       if (fill) fill.style.width = done ? "100%" : "34%";
-      if (label) label.textContent = text;
+      if (label2) label2.textContent = text;
     };
     paintProgress("\u062F\u0631 \u062D\u0627\u0644 \u0646\u0635\u0628 \u0648 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0627\u0633\u0644\u06CC\u0648\u2026");
     let result = null;
@@ -1554,8 +1625,8 @@ function createTunnelActions(api2, state2, openTunnelEdit2, refreshAll2) {
     if (operation === "logs") {
       const reports = await Promise.allSettled(endpoints.map(async (tunnel) => {
         const serverId = String(tunnel.server_id || "local");
-        const path = serverId === "local" ? `/api/v1/tunnels/${encodeURIComponent(id)}/logs` : `/api/v1/servers/${encodeURIComponent(serverId)}/tunnels/${encodeURIComponent(id)}/logs`;
-        const result = await api2(path);
+        const path2 = serverId === "local" ? `/api/v1/tunnels/${encodeURIComponent(id)}/logs` : `/api/v1/servers/${encodeURIComponent(serverId)}/tunnels/${encodeURIComponent(id)}/logs`;
+        const result = await api2(path2);
         return `${serverId}
 ${result.logs || "(\u0628\u062F\u0648\u0646 \u06AF\u0632\u0627\u0631\u0634)"}
 `;
@@ -1879,6 +1950,22 @@ function updateOptions(select, html) {
   select.innerHTML = html;
   select.value = selected;
 }
+function renderSharedServerRows(view) {
+  const listed = new Map((view.nodes || []).map((node) => [node.id, node]));
+  const counts = /* @__PURE__ */ new Map();
+  for (const tunnel of view.tunnels || []) {
+    const id = String(tunnel.server_id || "local");
+    counts.set(id, (counts.get(id) || 0) + 1);
+  }
+  const pill = (value, positive, negative) => value === true ? `<span class="pill up">${positive}</span>` : value === false ? `<span class="pill warn">${negative}</span>` : "\u0646\u0627\u0645\u0634\u062E\u0635";
+  return [...listed.values()].map((node) => {
+    const central = node.id === "local";
+    const local = !central && node.id === view.recipient_id;
+    const marker = local ? '<br><small class="pill">\u0627\u06CC\u0646 \u0633\u0631\u0648\u0631</small>' : "";
+    const count = node.tunnel_count === void 0 && (central || node.reachable === true) ? counts.get(node.id) ?? 0 : Number.isInteger(node.tunnel_count) ? node.tunnel_count : "\u2014";
+    return `<tr><td>${escapeHtml(central ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : node.name || node.id)}${marker}</td><td class="code">${escapeHtml(node.host || "\u2014")}</td><td>${central ? "\u2014" : pill(node.reachable, "SSH \u0645\u062A\u0635\u0644", "\u062F\u0631\u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A")}</td><td>${pill(node.panel_active, "\u0641\u0639\u0627\u0644", "\u0628\u0631\u0631\u0633\u06CC \u0634\u0648\u062F")}</td><td>${count}</td><td><span class="pill">${escapeHtml(node.app_version || "\u0646\u0627\u0645\u0634\u062E\u0635")}</span></td><td>\u2014</td><td>\u0641\u0642\u0637 \u0645\u0634\u0627\u0647\u062F\u0647</td></tr>`;
+  }).join("") || '<tr><td colspan="8" class="empty">\u0647\u0646\u0648\u0632 \u0641\u0647\u0631\u0633\u062A\u06CC \u0627\u0632 \u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC \u062F\u0631\u06CC\u0627\u0641\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</td></tr>';
+}
 function createServerRenderer(state2, panelVersion2) {
   function renderServers2() {
     const statusById = new Map(state2.serverStatus.map((item) => [item.id, item]));
@@ -1899,6 +1986,27 @@ function createServerRenderer(state2, panelVersion2) {
     }
     const addForm = element10("#serverForm");
     if (addForm) addForm.hidden = !isAdmin;
+    const newTunnel = element10("#newTunnel");
+    if (newTunnel) newTunnel.hidden = state2.role === "viewer";
+    const accountsNav = element10('[data-page="accounts"]');
+    if (accountsNav) accountsNav.hidden = !isAdmin;
+    const shared = state2.sharedMeshView;
+    const registration = element10("#serverRegistrationCard");
+    if (registration) registration.hidden = Boolean(shared) || !isAdmin;
+    const notice = element10("#sharedServerNotice");
+    if (notice) {
+      notice.hidden = !shared;
+      if (shared) {
+        const stamp = shared.generated_at;
+        const stale = typeof stamp !== "number" || !Number.isFinite(stamp) || stamp <= 0 || Date.now() / 1e3 - stamp > 600;
+        notice.textContent = stale ? "\u0641\u0647\u0631\u0633\u062A \u0641\u0642\u0637 \u0628\u0631\u0627\u06CC \u0645\u0634\u0627\u0647\u062F\u0647 \u0627\u0633\u062A\u061B \u0627\u0637\u0644\u0627\u0639\u0627\u062A \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u0642\u062F\u06CC\u0645\u06CC \u0628\u0627\u0634\u062F." : "\u0641\u0647\u0631\u0633\u062A \u0634\u0628\u06A9\u0647 \u0641\u0642\u0637 \u0628\u0631\u0627\u06CC \u0645\u0634\u0627\u0647\u062F\u0647 \u0627\u0633\u062A. \u0648\u0636\u0639\u06CC\u062A SSH \u0627\u0632 \u062F\u06CC\u062F \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC \u0627\u0633\u062A.";
+      }
+    }
+    if (shared) {
+      const rows2 = element10("#serverRows");
+      if (rows2) rows2.innerHTML = renderSharedServerRows(shared);
+      return;
+    }
     const update = state2.panelUpdateStatus;
     const updateLabel = update?.update_available ? `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644 \u0628\u0647 ${escapeHtml(update.latest_version || "")}` : "\u0628\u0631\u0631\u0633\u06CC \u0648 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644";
     const localAction = isAdmin ? `<button class="ghost" data-panel-action="update" ${update?.state === "installing" ? "disabled" : ""}>${updateLabel}</button>` : "\u0633\u0631\u0648\u0631 \u0627\u0635\u0644\u06CC \u067E\u0646\u0644";
@@ -1925,10 +2033,6 @@ function createServerRenderer(state2, panelVersion2) {
     }).join("");
     const rows = element10("#serverRows");
     if (rows) rows.innerHTML = localRow + (remoteRows || '<tr><td colspan="8" class="empty">\u0647\u0646\u0648\u0632 \u0633\u0631\u0648\u0631 \u0645\u062F\u06CC\u0631\u06CC\u062A\u200C\u0634\u062F\u0647\u200C\u0627\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</td></tr>');
-    const newTunnel = element10("#newTunnel");
-    if (newTunnel) newTunnel.hidden = state2.role === "viewer";
-    const accountsNav = element10('[data-page="accounts"]');
-    if (accountsNav) accountsNav.hidden = !isAdmin;
   }
   return { renderServers: renderServers2 };
 }
@@ -2288,8 +2392,8 @@ function createOverviewGlobe(state2) {
       ctx.stroke();
     }
     const placed = [], labelNodes = visible.map((x) => x.q);
-    for (const { q, label } of visible) {
-      const tw = ctx.measureText(label).width + 12, h = 19, candidates = [[q.x + 10, q.y - h / 2], [q.x - tw - 10, q.y - h / 2], [q.x - tw / 2, q.y - h - 9], [q.x - tw / 2, q.y + 9], [q.x + 8, q.y - h - 5], [q.x + 8, q.y + 5], [q.x - tw - 8, q.y - h - 5], [q.x - tw - 8, q.y + 5]];
+    for (const { q, label: label2 } of visible) {
+      const tw = ctx.measureText(label2).width + 12, h = 19, candidates = [[q.x + 10, q.y - h / 2], [q.x - tw - 10, q.y - h / 2], [q.x - tw / 2, q.y - h - 9], [q.x - tw / 2, q.y + 9], [q.x + 8, q.y - h - 5], [q.x + 8, q.y + 5], [q.x - tw - 8, q.y - h - 5], [q.x - tw - 8, q.y + 5]];
       let best = null, bestScore = Infinity;
       for (const [x, y] of candidates) {
         const rect = { x, y, w: tw, h }, outside = Math.max(0, 6 - x) + Math.max(0, x + tw - width - 6) + Math.max(0, 6 - y) + Math.max(0, y + h - height - 6);
@@ -2315,7 +2419,7 @@ function createOverviewGlobe(state2) {
       ctx.fillStyle = "#e8f6f7";
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
-      ctx.fillText(label, best.x + 6, best.y + h / 2);
+      ctx.fillText(label2, best.x + 6, best.y + h / 2);
     }
     overviewGlobeFrame = requestAnimationFrame(drawOverviewGlobe);
   }
@@ -2847,6 +2951,7 @@ var page = createPageNavigator(state, {
     void loadGithubSettings();
   }
 });
+var { refreshSelfRoute } = createSelfRouteControls(api, () => state.role === "admin" && state.page === "servers" && Boolean(state.sharedMeshView));
 var { renderServers } = createServerRenderer(state, () => panelVersion());
 var resourceEvents = null;
 var tunnelEventsConnected = false;
@@ -2888,8 +2993,8 @@ function stopLiveEvents() {
   tunnelLiveStatus?.stop();
   tunnelEventsConnected = false;
 }
-function api(path, options = {}) {
-  return requestJson(path, options, (requestPath, status, payload) => {
+function api(path2, options = {}) {
+  return requestJson(path2, options, (requestPath, status, payload) => {
     if (status === 401 && (requestPath !== "/api/v1/auth/mfa/verify" || payload.restart_login)) showLogin();
     if (status === 429 && requestPath === "/api/v1/auth/mfa/verify") showLogin();
   });
@@ -3046,8 +3151,8 @@ function renderOverviewTunnelSummary() {
     groups.set(tunnel.id, group);
   }
   const rows = [...groups].slice(0, 6).map(([id, all]) => {
-    const peer = all.find((tunnel) => String(tunnel.server_id || "local") !== "local"), server = peer && state.servers.find((item) => item.id === peer.server_id), label = server?.id || peer?.server_id || all.find((tunnel) => tunnel.server_id === "local")?.metadata?.outer_peer || "\u0633\u0631\u0648\u0631 \u0645\u0642\u0627\u0628\u0644", host = server?.host || peer?.metadata?.outer_local || "", type = [...new Set(all.map(tunnelType))].join(" + "), up = all.filter((tunnel) => tunnel.health?.state === "up").length, erspan = all.some((tunnel) => tunnel.metadata?.transport === "erspan"), monitorOnly = all.every((tunnel) => tunnel.health?.state === "monitor-only"), active = all.every((tunnel) => tunnel.live?.active !== false), health = up === all.length || erspan && up > 0 ? statusPill({ state: "up" }, active) : monitorOnly ? statusPill({ state: "monitor-only" }, active) : up ? '<span class="pill warn">\u067E\u0627\u06CC\u0634 \u06CC\u06A9\u200C\u0637\u0631\u0641\u0647</span>' : statusPill({ state: "down" }, active, tunnelInactiveReason(all)), rtts = all.map((tunnel) => tunnel.health?.rtt_ms).filter((value) => value != null);
-    return `<tr><td class="code">${escapeHtml(id)}</td><td>${escapeHtml(type)}</td><td>${escapeHtml(label)}${host ? `<br><small class="code">${escapeHtml(host)}</small>` : ""}</td><td>${health}</td><td class="code">${rtts.length ? escapeHtml(Math.max(...rtts)) + " ms" : "\u2014"}</td></tr>`;
+    const peer = all.find((tunnel) => String(tunnel.server_id || "local") !== "local"), server = peer && state.servers.find((item) => item.id === peer.server_id), label2 = server?.id || peer?.server_id || all.find((tunnel) => tunnel.server_id === "local")?.metadata?.outer_peer || "\u0633\u0631\u0648\u0631 \u0645\u0642\u0627\u0628\u0644", host = server?.host || peer?.metadata?.outer_local || "", type = [...new Set(all.map(tunnelType))].join(" + "), up = all.filter((tunnel) => tunnel.health?.state === "up").length, erspan = all.some((tunnel) => tunnel.metadata?.transport === "erspan"), monitorOnly = all.every((tunnel) => tunnel.health?.state === "monitor-only"), active = all.every((tunnel) => tunnel.live?.active !== false), health = up === all.length || erspan && up > 0 ? statusPill({ state: "up" }, active) : monitorOnly ? statusPill({ state: "monitor-only" }, active) : up ? '<span class="pill warn">\u067E\u0627\u06CC\u0634 \u06CC\u06A9\u200C\u0637\u0631\u0641\u0647</span>' : statusPill({ state: "down" }, active, tunnelInactiveReason(all)), rtts = all.map((tunnel) => tunnel.health?.rtt_ms).filter((value) => value != null);
+    return `<tr><td class="code">${escapeHtml(id)}</td><td>${escapeHtml(type)}</td><td>${escapeHtml(label2)}${host ? `<br><small class="code">${escapeHtml(host)}</small>` : ""}</td><td>${health}</td><td class="code">${rtts.length ? escapeHtml(Math.max(...rtts)) + " ms" : "\u2014"}</td></tr>`;
   });
   $("#overviewTunnels").innerHTML = rows.join("") || '<tr><td colspan="5" class="empty">\u062A\u0648\u0646\u0644\u06CC \u0628\u0631\u0627\u06CC \u067E\u0627\u06CC\u0634 \u0646\u06CC\u0633\u062A.</td></tr>';
 }
@@ -3121,9 +3226,7 @@ async function refreshAll() {
     state.sharedMeshView = mv?.available && mv?.snapshot?.source === "central" ? mv.snapshot : null;
     if (state.sharedMeshView) {
       const snap = state.sharedMeshView;
-      state.servers = (snap.nodes || []).filter((node) => node.id !== "local");
       state.tunnels = snap.tunnels || [];
-      state.serverStatus = snap.nodes || [];
       state.routedMesh = { nodes: snap.mesh_nodes || [], links: snap.mesh_links || [] };
       if (mapOnly) {
         state.proxyLines = [];
@@ -3135,6 +3238,7 @@ async function refreshAll() {
       if (Object.keys(positions).length) meshPositions = { ...positions };
     }
     render();
+    void refreshSelfRoute();
     if (latestTunnelLiveSnapshot) applyTunnelLiveSnapshot(latestTunnelLiveSnapshot);
     void refreshLocalGeo();
     $("#connection").textContent = tunnelEventsConnected ? "\u25CF \u067E\u0627\u06CC\u0634 \u0632\u0646\u062F\u0647\u0654 \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \u0641\u0639\u0627\u0644 \u0627\u0633\u062A" : "\u25CF \u067E\u0627\u06CC\u0634 \u0641\u0639\u0627\u0644 \xB7 \u0645\u0646\u0627\u0628\u0639 \u0632\u0646\u062F\u0647\u060C \u0648\u0636\u0639\u06CC\u062A \u062A\u0648\u0646\u0644 \u0647\u0631 \u06F1\u06F0 \u062B\u0627\u0646\u06CC\u0647";
@@ -3147,9 +3251,10 @@ async function refreshAll() {
   }
 }
 async function refreshReportButtons() {
-  if (state.role !== "admin" || state.page !== "servers") return;
+  if (state.role !== "admin" || state.page !== "servers" || state.sharedMeshView) return;
   try {
     const [servers, status] = await Promise.all([api("/api/v1/servers"), api("/api/v1/servers/status")]), settings = new Map(servers.items.map((item) => [item.id, item]));
+    if (state.sharedMeshView) return;
     state.servers = servers.items;
     state.serverStatus = status.items.map((item) => {
       const config = settings.get(item.id);
@@ -3183,7 +3288,7 @@ var { renderOverviewGlobe } = createOverviewGlobe(state);
 function renderProxyLines() {
   const stateText = (service) => service?.active ? "\u0641\u0639\u0627\u0644" : ["inactive", "failed"].includes(service?.state || "") ? "\u0645\u062A\u0648\u0642\u0641" : "\u0646\u0627\u0645\u0634\u062E\u0635";
   const endpoint2 = (host, port) => host?.includes(":") ? `[${host}]:${port ?? ""}` : `${host ?? ""}:${port ?? ""}`;
-  const pill = (label, up = false) => `<span class="pill ${up ? "up" : "warn"}">${escapeHtml(label)}</span>`;
+  const pill = (label2, up = false) => `<span class="pill ${up ? "up" : "warn"}">${escapeHtml(label2)}</span>`;
   const status = (item, service, isLine = false) => {
     if (isLine && item.private_ready === false) return pill("\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u062E\u0635\u0648\u0635\u06CC \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A");
     if (item.installed === false) return pill("\u0627\u0639\u0645\u0627\u0644 \u0646\u0634\u062F\u0647");
@@ -3229,7 +3334,7 @@ function render() {
   const linkCount = new Set(state.tunnels.map((t) => t.id)).size, up = new Set(state.tunnels.filter((t) => t.health?.state === "up").map((t) => t.id)).size;
   $("#tunnelCount").textContent = linkCount;
   $("#tunnelUp").textContent = up;
-  $("#serverCount").textContent = state.servers.length;
+  $("#serverCount").textContent = topologyServers().length;
   $("#serverUp").textContent = state.serverStatus.filter((s) => s.id !== "local" && s.reachable).length;
   renderTunnelCards();
   renderTunnelRows();
@@ -3242,8 +3347,8 @@ function render() {
       groups.set(t.id, a);
     }
     const rows = [...groups].slice(0, 6).map(([id, all]) => {
-      const peer = all.find((t) => String(t.server_id || "local") !== "local"), server = peer && state.servers.find((x) => x.id === peer.server_id), label = server?.id || peer?.server_id || all.find((t) => t.server_id === "local")?.metadata?.outer_peer || "\u0633\u0631\u0648\u0631 \u0645\u0642\u0627\u0628\u0644", host = server?.host || peer?.metadata?.outer_local || "", type = [...new Set(all.map(tunnelType))].join(" + "), ok = all.filter((t) => t.health?.state === "up").length, erSpan = all.some((t) => t.metadata?.transport === "erspan"), monitorOnly = all.every((t) => t.health?.state === "monitor-only"), active = all.every((t) => t.live?.active !== false), health = ok === all.length || erSpan && ok > 0 ? statusPill({ state: "up" }, active) : monitorOnly ? statusPill({ state: "monitor-only" }, active) : ok ? '<span class="pill warn">\u067E\u0627\u06CC\u0634 \u06CC\u06A9\u200C\u0637\u0631\u0641\u0647</span>' : statusPill({ state: "down" }, active, tunnelInactiveReason(all)), rtt = all.map((t) => t.health?.rtt_ms).filter((x) => x != null);
-      return `<tr><td class="code">${escapeHtml(id)}</td><td>${escapeHtml(type)}</td><td>${escapeHtml(label)}${host ? `<br><small class="code">${escapeHtml(host)}</small>` : ""}</td><td>${health}</td><td class="code">${rtt.length ? escapeHtml(Math.max(...rtt)) + " ms" : "\u2014"}</td></tr>`;
+      const peer = all.find((t) => String(t.server_id || "local") !== "local"), server = peer && state.servers.find((x) => x.id === peer.server_id), label2 = server?.id || peer?.server_id || all.find((t) => t.server_id === "local")?.metadata?.outer_peer || "\u0633\u0631\u0648\u0631 \u0645\u0642\u0627\u0628\u0644", host = server?.host || peer?.metadata?.outer_local || "", type = [...new Set(all.map(tunnelType))].join(" + "), ok = all.filter((t) => t.health?.state === "up").length, erSpan = all.some((t) => t.metadata?.transport === "erspan"), monitorOnly = all.every((t) => t.health?.state === "monitor-only"), active = all.every((t) => t.live?.active !== false), health = ok === all.length || erSpan && ok > 0 ? statusPill({ state: "up" }, active) : monitorOnly ? statusPill({ state: "monitor-only" }, active) : ok ? '<span class="pill warn">\u067E\u0627\u06CC\u0634 \u06CC\u06A9\u200C\u0637\u0631\u0641\u0647</span>' : statusPill({ state: "down" }, active, tunnelInactiveReason(all)), rtt = all.map((t) => t.health?.rtt_ms).filter((x) => x != null);
+      return `<tr><td class="code">${escapeHtml(id)}</td><td>${escapeHtml(type)}</td><td>${escapeHtml(label2)}${host ? `<br><small class="code">${escapeHtml(host)}</small>` : ""}</td><td>${health}</td><td class="code">${rtt.length ? escapeHtml(Math.max(...rtt)) + " ms" : "\u2014"}</td></tr>`;
     });
     return rows.join("") || '<tr><td colspan="5" class="empty">\u062A\u0648\u0646\u0644\u06CC \u0628\u0631\u0627\u06CC \u067E\u0627\u06CC\u0634 \u0646\u06CC\u0633\u062A.</td></tr>';
   })();
@@ -3257,7 +3362,7 @@ function render() {
     sel.value = [...sel.options].some((o) => o.value === old) ? old : def;
   }
   const forwardServer = $("#forwardServer"), oldForwardServer = forwardServer.value;
-  forwardServer.innerHTML = '<option value="local">\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC \u067E\u0646\u0644</option>' + state.servers.map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.id)} \xB7 ${escapeHtml(s.host)}</option>`).join("");
+  forwardServer.innerHTML = '<option value="local">' + (state.sharedMeshView ? "\u0627\u06CC\u0646 \u0633\u0631\u0648\u0631" : "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC \u067E\u0646\u0644") + "</option>" + state.servers.map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.id)} \xB7 ${escapeHtml(s.host)}</option>`).join("");
   forwardServer.value = [...forwardServer.options].some((o) => o.value === oldForwardServer) ? oldForwardServer : "local";
   if (state.role === "admin") {
     loadAccounts();
@@ -3406,6 +3511,9 @@ function renderMeshMatrix(allNodes) {
   const headings = nodes.map((node) => `<th scope="col" title="${escapeHtml(node.name)}"><button class="matrix-col-label ${selectedMeshNode === node.id ? "selected" : ""}" type="button" data-mesh-select-node="${escapeHtml(node.id)}">${escapeHtml(node.name)}</button></th>`).join("");
   box.innerHTML = nodes.length ? `<table class="mesh-matrix" aria-label="\u0645\u0627\u062A\u0631\u06CC\u0633 \u0627\u0631\u062A\u0628\u0627\u0637 ${nodes.length} \u0633\u0631\u0648\u0631"><thead><tr><th scope="col" class="matrix-corner">\u0633\u0631\u0648\u0631 / \u06A9\u062F \u0631\u0646\u06AF</th>${headings}</tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">\u0633\u0631\u0648\u0631\u06CC \u0628\u0627 \u0627\u06CC\u0646 \u062C\u0633\u062A\u200C\u0648\u062C\u0648 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F.</div>';
 }
+function topologyServers() {
+  return state.sharedMeshView ? (state.sharedMeshView.nodes || []).filter((node) => node.id !== "local") : state.servers;
+}
 function renderMeshGraph() {
   const svg = $("#meshGraph");
   const shared = !!state.sharedMeshView, root = document.querySelector('[data-page-view="mesh"] .mesh-redesign');
@@ -3419,7 +3527,7 @@ function renderMeshGraph() {
     if (!nodes.has(id)) nodes.set(id, { id, name, host, registered, location: location2 });
   };
   addNode("local", "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC", $("#panelHost").value.trim() || "\u0633\u0631\u0648\u0631 \u067E\u0646\u0644");
-  for (const server of state.servers) addNode(server.id, server.name || server.id, server.host, true, server.location || "abroad");
+  for (const server of topologyServers()) addNode(server.id, server.name || server.id, server.host, true, server.location || "abroad");
   for (const tunnel of state.tunnels) {
     const list = records.get(tunnel.id) || [];
     list.push(tunnel);
@@ -3511,8 +3619,8 @@ function renderMeshGraph() {
   for (const group of visibleGroups) {
     const a = positions.get(group.a), b = positions.get(group.b), nodeA = nodes.get(group.a), nodeB = nodes.get(group.b);
     if (!a || !b || !nodeA || !nodeB) continue;
-    const selected = selectedMeshPair === group.key && !selectedMeshNode, dx = b.x - a.x, dy = b.y - a.y, length = Math.max(1, Math.hypot(dx, dy)), nx = -dy / length, ny = dx / length, mx = (a.x + b.x) / 2 + nx * 16, my = (a.y + b.y) / 2 + ny * 16, d = `M ${a.x} ${a.y} Q ${mx} ${my} ${b.x} ${b.y}`, label = `${group.count} \u062A\u0648\u0646\u0644 \xB7 ${group.up} \u0628\u0631\u0642\u0631\u0627\u0631`, width = Math.max(126, Math.min(210, label.length * 7.2 + 28)), status = group.status === "good" ? "up" : group.status === "down" ? "down" : group.status === "partial" ? "partial" : "unknown";
-    body += `<g class="mesh-link grouped ${status} ${selected ? "selected" : ""}" data-mesh-select-pair="${escapeHtml(group.key)}" tabindex="0" role="button" aria-label="${escapeHtml(nodeA.name)} \u0648 ${escapeHtml(nodeB.name)}\u060C ${group.count} \u062A\u0648\u0646\u0644\u060C ${group.up} \u0628\u0631\u0642\u0631\u0627\u0631"><title>${escapeHtml(nodeA.name)} \u2194 ${escapeHtml(nodeB.name)} \xB7 ${label}</title><path class="mesh-edge-hit" d="${d}"/><path class="mesh-edge grouped ${status}" d="${d}"/><rect class="mesh-edge-label-bg grouped" x="${mx - width / 2}" y="${my - 17}" width="${width}" height="34" rx="12"/><text class="mesh-edge-label grouped" x="${mx}" y="${my + 1}">${escapeHtml(label)}</text></g>`;
+    const selected = selectedMeshPair === group.key && !selectedMeshNode, dx = b.x - a.x, dy = b.y - a.y, length = Math.max(1, Math.hypot(dx, dy)), nx = -dy / length, ny = dx / length, mx = (a.x + b.x) / 2 + nx * 16, my = (a.y + b.y) / 2 + ny * 16, d = `M ${a.x} ${a.y} Q ${mx} ${my} ${b.x} ${b.y}`, label2 = `${group.count} \u062A\u0648\u0646\u0644 \xB7 ${group.up} \u0628\u0631\u0642\u0631\u0627\u0631`, width = Math.max(126, Math.min(210, label2.length * 7.2 + 28)), status = group.status === "good" ? "up" : group.status === "down" ? "down" : group.status === "partial" ? "partial" : "unknown";
+    body += `<g class="mesh-link grouped ${status} ${selected ? "selected" : ""}" data-mesh-select-pair="${escapeHtml(group.key)}" tabindex="0" role="button" aria-label="${escapeHtml(nodeA.name)} \u0648 ${escapeHtml(nodeB.name)}\u060C ${group.count} \u062A\u0648\u0646\u0644\u060C ${group.up} \u0628\u0631\u0642\u0631\u0627\u0631"><title>${escapeHtml(nodeA.name)} \u2194 ${escapeHtml(nodeB.name)} \xB7 ${label2}</title><path class="mesh-edge-hit" d="${d}"/><path class="mesh-edge grouped ${status}" d="${d}"/><rect class="mesh-edge-label-bg grouped" x="${mx - width / 2}" y="${my - 17}" width="${width}" height="34" rx="12"/><text class="mesh-edge-label grouped" x="${mx}" y="${my + 1}">${escapeHtml(label2)}</text></g>`;
   }
   for (const node of servers) {
     if (!visible.has(node.id)) continue;
@@ -3842,7 +3950,7 @@ function renderGraph(element14, w, h) {
     if (!nodes.has(id)) nodes.set(id, { id, name, host, registered, location: location2 });
   };
   add("local", "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC", $("#panelHost")?.value.trim() || "\u0633\u0631\u0648\u0631 \u067E\u0646\u0644");
-  for (const s of state.servers) add(s.id, s.name || s.id, s.host, true, s.location || "abroad");
+  for (const s of topologyServers()) add(s.id, s.name || s.id, s.host, true, s.location || "abroad");
   const groups = /* @__PURE__ */ new Map();
   for (const t of state.tunnels) {
     const id = t.id || "unknown", list = groups.get(id) || [];
@@ -3900,8 +4008,8 @@ function renderGraph(element14, w, h) {
     const key = [e.source, e.target].sort().join("|"), idx = pairIndex.get(key) || 0;
     pairIndex.set(key, idx + 1);
     const total = pairTotals.get(key) || 1, offset = (idx - (total - 1) / 2) * 34, dx = b.x - a.x, dy = b.y - a.y, len = Math.max(1, Math.hypot(dx, dy)), nx = -dy / len, ny = dx / len, midX = (a.x + b.x) / 2 + nx * offset * 0.72, midY = (a.y + b.y) / 2 + ny * offset * 0.72, c1x = a.x + (b.x - a.x) * 0.34 + nx * offset, c1y = a.y + (b.y - a.y) * 0.34 + ny * offset, c2x = a.x + (b.x - a.x) * 0.66 + nx * offset, c2y = a.y + (b.y - a.y) * 0.66 + ny * offset;
-    const healthy = e.items.some((t) => t.health?.state === "up"), known = e.items.some((t) => ["up", "down"].includes(t.health?.state || "")), cls = e.unresolved ? "unknown" : healthy ? "up" : known ? "down" : "unknown", tone = meshTunnelTone(e.items), types = [...new Set(e.items.map(tunnelType))].join(" + "), rtts = e.items.map((t) => Number(t.health?.rtt_ms)).filter(Number.isFinite), latency = rtts.length ? ` \xB7 ${Math.max(...rtts).toFixed(1)} ms` : "", label = types + latency, labelWidth = Math.min(220, Math.max(128, label.length * 6.2 + 30));
-    body += `<path class="mesh-edge ${cls}" d="M ${a.x} ${a.y} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${b.x} ${b.y}"/><rect class="mesh-edge-label-bg ${tone}" x="${midX - labelWidth / 2}" y="${midY - 14}" width="${labelWidth}" height="28" rx="14"/><circle class="mesh-label-status ${cls}" cx="${midX + labelWidth / 2 - 11}" cy="${midY}" r="4"/><text class="mesh-edge-label" x="${midX}" y="${midY + 1}">${escapeHtml(label)}</text>`;
+    const healthy = e.items.some((t) => t.health?.state === "up"), known = e.items.some((t) => ["up", "down"].includes(t.health?.state || "")), cls = e.unresolved ? "unknown" : healthy ? "up" : known ? "down" : "unknown", tone = meshTunnelTone(e.items), types = [...new Set(e.items.map(tunnelType))].join(" + "), rtts = e.items.map((t) => Number(t.health?.rtt_ms)).filter(Number.isFinite), latency = rtts.length ? ` \xB7 ${Math.max(...rtts).toFixed(1)} ms` : "", label2 = types + latency, labelWidth = Math.min(220, Math.max(128, label2.length * 6.2 + 30));
+    body += `<path class="mesh-edge ${cls}" d="M ${a.x} ${a.y} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${b.x} ${b.y}"/><rect class="mesh-edge-label-bg ${tone}" x="${midX - labelWidth / 2}" y="${midY - 14}" width="${labelWidth}" height="28" rx="14"/><circle class="mesh-label-status ${cls}" cx="${midX + labelWidth / 2 - 11}" cy="${midY}" r="4"/><text class="mesh-edge-label" x="${midX}" y="${midY + 1}">${escapeHtml(label2)}</text>`;
   }
   for (const node of nodes.values()) {
     const p = pos.get(node.id);
@@ -3914,7 +4022,7 @@ function renderGraph(element14, w, h) {
 }
 var { runTunnelSpeedtest } = createTunnelActions(api, state, (id, source, target) => openTunnelEdit(id, source, target), () => refreshAll());
 function panelVersion() {
-  return state.serverStatus.find((x) => x.id === "local")?.app_version || "gamma.19";
+  return state.serverStatus.find((x) => x.id === "local")?.app_version || "gamma.20";
 }
 createProxyFeatures(api, () => refreshAll());
 var { openResourceReportDialog } = createResourceReport({

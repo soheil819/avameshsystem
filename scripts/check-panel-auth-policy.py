@@ -167,6 +167,66 @@ def main():
             assert request(port, '/api/v1/settings/theme', cookie=cookie)[0] == 403
             assert request(port, '/api/v1/settings/panel-tls', cookie=cookie)[0] == 200
 
+        managed = [
+            {'id':'edge-1','host':'192.0.2.1','user':'root','identity':'fixture-private-key','location':'iran'},
+            {'id':'edge-2','host':'192.0.2.2','user':'root','identity':'fixture-private-key','location':'abroad'},
+        ]
+        monitored = [
+            {'id':'local','reachable':True,'services':['active','active']},
+            {'id':'edge-1','reachable':True,'services':['active','active'],'app_version':'gamma.19',
+             'tunnels':[{'id':'public-count-only','metadata':{'private_key':'fixture-private-key'}}]},
+            {'id':'edge-2','reachable':False,'error':'fixture-private-error'},
+        ]
+        with patch.object(panel, 'server_rows', return_value=managed), patch.object(panel, 'MONITOR_SERVERS', monitored):
+            snapshot = panel.shared_mesh_view_snapshot()
+            assert len(snapshot['nodes']) == 3
+            assert [(n['id'],n['panel_active'],n['tunnel_count']) for n in snapshot['nodes']] == [
+                ('local',True,0),('edge-1',True,1),('edge-2',None,None)]
+            assert 'fixture-private' not in json.dumps(snapshot)
+            with running_panel(https='0') as port:
+                status, headers, _ = request(port, auth+'login', credentials)
+                assert status == 200
+                cookie = headers['Set-Cookie'].split(';')[0]
+                assert request(port,'/api/v1/mesh/shared-view',cookie=cookie)[2] == {'available':False,'reason':'central'}
+                assert len(request(port,'/api/v1/servers',cookie=cookie)[2]['items']) == 2
+
+        (base / 'shared-mesh-view.json').write_text(json.dumps({**snapshot,'recipient_id':'edge-1'}))
+        with patch.object(panel, 'server_rows', return_value=[]), running_panel(https='0') as port:
+            assert request(port,'/api/v1/mesh/shared-view')[0] == 401
+            status, headers, _ = request(port, auth+'login', credentials)
+            assert status == 200
+            cookie = headers['Set-Cookie'].split(';')[0]
+            status, _, shown = request(port,'/api/v1/mesh/shared-view',cookie=cookie)
+            assert status == 200 and shown['available'] is True
+            assert shown['snapshot']['recipient_id'] == 'edge-1'
+            assert [n['id'] for n in shown['snapshot']['nodes']] == ['local','edge-1','edge-2']
+            assert request(port,'/api/v1/servers',cookie=cookie)[2]['items'] == []
+            assert request(port,'/api/v1/servers/edge-2/install',{},cookie=cookie)[0] == 404
+            url='/api/v1/servers/self-route'
+            assert request(port,url)[0] == 401
+            assert request(port,url,cookie=cookie)[2]['available'] is False
+            offer=panel.mesh_self_route.make_offer(managed[0],managed,['fixture-line'])
+            panel.mesh_self_route.exchange(base,offer,None)
+            offer_view=request(port,url,cookie=cookie)[2]
+            assert offer_view['offer']['options']==['direct','jump:edge-2','outbound:fixture-line']
+            assert request(port,url,{'route':'direct','node':'edge-2'},cookie=cookie)[0] == 400
+            status,_,queued=request(port,url,{'route':'jump:edge-2'},cookie=cookie)
+            assert status==202 and queued['pending']['node']=='edge-1'
+            assert request(port,url,{'route':'direct'},cookie=cookie)[0] == 400
+            result={'id':queued['pending']['id'],'ok':True,'message':'fixture success'}
+            panel.mesh_self_route.exchange(base,{**offer,'current':'jump:edge-2'},result)
+            assert request(port,url,cookie=cookie)[2]['result']==result
+            with panel.db() as db:
+                db.execute('INSERT INTO accounts(name,role,digest) VALUES(?,?,?)',
+                           ('viewer','viewer',panel.password_digest('fixture-viewer-password')))
+            status,viewer_headers,_=request(port,auth+'login',{'username':'viewer','password':'fixture-viewer-password'})
+            assert status==200
+            viewer_cookie=viewer_headers['Set-Cookie'].split(';')[0]
+            assert request(port,'/api/v1/mesh/shared-view',cookie=viewer_cookie)[0]==200
+            assert request(port,url,cookie=viewer_cookie)[0]==403
+            assert request(port,url,{'route':'direct'},cookie=viewer_cookie)[0]==403
+
+
     print('Panel HTTPS and TOTP policy checks: PASS')
 
 

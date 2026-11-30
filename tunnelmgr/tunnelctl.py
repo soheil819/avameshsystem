@@ -25,6 +25,7 @@ from mesh_version import needs_update as mesh_manager_needs_update
 from mesh_status import empty_routed_mesh_status
 from mesh_apply_job import MeshApplyJob
 from mesh_operation import MeshApplyOperation
+import mesh_self_route
 from ssh_fallback import SSHFallbackRouter, payload_is_read_only, safe_to_retry_via_jump
 from mesh_diagnostics import verification_failures
 from forward_mesh import mesh_address_nodes
@@ -34,7 +35,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="gamma.19"
+APP_VERSION="gamma.20"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -126,6 +127,7 @@ def db():
     account_columns={r[1] for r in c.execute("PRAGMA table_info(accounts)")}
     for column,definition in (("totp_secret","TEXT NOT NULL DEFAULT ''"),("totp_pending","TEXT NOT NULL DEFAULT ''"),("totp_pending_at","INTEGER NOT NULL DEFAULT 0"),("totp_enabled","INTEGER NOT NULL DEFAULT 0"),("totp_last_step","INTEGER NOT NULL DEFAULT -1"),("recovery_codes","TEXT NOT NULL DEFAULT '[]'"),("theme_palette","TEXT NOT NULL DEFAULT 'teal'")):
         if column not in account_columns:c.execute(f"ALTER TABLE accounts ADD COLUMN {column} {definition}")
+    c.execute("CREATE TABLE IF NOT EXISTS mesh_self_route_results(server_id TEXT PRIMARY KEY,request_id TEXT NOT NULL,result TEXT NOT NULL)")
     c.execute("CREATE TABLE IF NOT EXISTS servers(id TEXT PRIMARY KEY,host TEXT NOT NULL,user TEXT NOT NULL,identity TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
     server_columns={r[1] for r in c.execute("PRAGMA table_info(servers)")}
     if "proxy_server_id" not in server_columns:c.execute("ALTER TABLE servers ADD COLUMN proxy_server_id TEXT NOT NULL DEFAULT ''")
@@ -1293,6 +1295,9 @@ def server_remote(server,payload):
     route_ops="elif op=='mesh-keygen':"+nl+" private=subprocess.run(['/usr/bin/wg','genkey'],capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" public=subprocess.run(['/usr/bin/wg','pubkey'],input=private+'\\n',capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" out={'private_key':private,'public_key':public}"+nl+"elif op=='mesh-profile':"+nl+" request=d.get('request',{})"+nl+" profile_id=str(request.get('id',''));action=request.get('action')"+nl+" allowed=profile_id=='inventory' and action=='list' or profile_id.startswith('rmesh-') and action in ('read','status','validate','create','update','prepare','start','stop','delete')"+nl+" if request.get('op')!='profile' or request.get('group')!='network' or not allowed:raise ValueError('invalid routed mesh profile request')"+nl+" out=t.privileged(request)"+nl+"elif op=='mesh-view-store':"+nl+" snapshot=d.get('snapshot')"+nl+" if not isinstance(snapshot,dict) or snapshot.get('schema')!=1 or snapshot.get('source')!='central' or not isinstance(snapshot.get('nodes'),list) or not isinstance(snapshot.get('links'),list):raise ValueError('invalid shared Mesh view')"+nl+" raw=json.dumps(snapshot,ensure_ascii=False,separators=(',',':'))"+nl+" if len(raw.encode('utf-8'))>1000000:raise ValueError('shared Mesh view is too large')"+nl+" dest=pathlib.Path('/var/lib/tunnelmgr/shared-mesh-view.json');dest.parent.mkdir(mode=0o700,parents=True,exist_ok=True)"+nl+" tmp=dest.with_name(dest.name+'.tmp');tmp.write_text(raw,encoding='utf-8');os.chmod(tmp,0o600);os.replace(tmp,dest)"+nl+" out={'ok':True}"+nl+"elif op=='network-info':"+nl+" out=t.network_snapshot()"
     route_ops=route_ops.replace("elif op=='mesh-profile':",batch_ops+"elif op=='mesh-profile':",1)
     code=code.replace("elif op=='network-info':"+nl+" out=t.network_snapshot()",route_ops,1)
+    route_dispatch=("elif op=='mesh-route-exchange':"+nl
+        +" out=t.mesh_self_route.exchange(t.BASE,d.get('offer'),d.get('receipt')) if hasattr(t,'mesh_self_route') else {'ok':True,'unsupported':True}"+nl)
+    code=code.replace("elif op=='network-info':",route_dispatch+"elif op=='network-info':",1)
     guarded_code="import json\ntry:\n exec(compile("+repr(code)+", '<tunnelmgr-remote>', 'exec'))\nexcept Exception as exc:\n print(json.dumps({'error':str(exc)},ensure_ascii=False))"
     remote="runuser -u tunnelmgr -- env TUNNELMGR_HOME=/var/lib/tunnelmgr /usr/bin/python3 -c "+shlex.quote(guarded_code)
     if payload.get('op')=='resources':
@@ -1306,6 +1311,7 @@ def server_remote(server,payload):
     with remote_lock:
         read_only=payload_is_read_only(payload)
         direct_timeout=(180 if payload.get('op')=='mesh-profile-snapshot' else (12 if payload.get('op')=='resources' else 60)) if read_only else 180
+        if payload.get('op')=='mesh-route-exchange':direct_timeout=15
         attempts=[]
         jump=None
         if not read_only and not server.get('proxy_server_id') and not server.get('proxy_line_id'):
@@ -1760,6 +1766,18 @@ def shared_mesh_view_snapshot():
         if status.get('id')=='local':continue
         all_tunnels.extend(dict(item,server_id=str(status.get('id')),health=item.get('health') or {})
                            for item in status.get('tunnels',[]) if isinstance(item,dict))
+    counts={}
+    for tunnel in all_tunnels:
+        ident=tunnel['server_id']
+        counts[ident]=counts.get(ident,0)+1
+    for node in nodes:
+        ident=node['id']
+        monitored=status_by_id.get(ident,{})
+        version=APP_VERSION if ident=='local' else monitored.get('app_version')
+        services=monitored.get('services')
+        node['app_version']=version if isinstance(version,str) and re.fullmatch(r'[a-z]+\.\d{1,4}|\d+(?:\.\d+){1,3}',version) else None
+        node['panel_active']=all(value=='active' for value in services) if isinstance(services,list) and services else None
+        node['tunnel_count']=counts.get(ident,0) if ident=='local' or monitored.get('reachable') is True else None
     by_tunnel={}
     for tunnel in all_tunnels:by_tunnel.setdefault(str(tunnel.get('id','')),[]).append(tunnel)
     groups={}
@@ -1842,22 +1860,106 @@ def store_mesh_layout(data):
     tmp.write_text(raw,encoding='utf-8');os.chmod(tmp,0o600);os.replace(tmp,path)
     return payload
 
+def available_self_route_lines():
+    state=privileged({'op':'xray-config','id':'xray','action':'status'})
+    if state.get('active') is not True:return []
+    return [line['id'] for line in proxy_line_summaries() if line.get('private_ready') is True]
+
+
+def probe_self_route(candidate,host_key):
+    if not isinstance(host_key,str) or not mesh_self_route.PUBKEY.fullmatch(host_key):
+        raise ValueError('کلید عمومی SSH اسلیو در مسیر فعلی در دسترس نیست')
+    with tempfile.TemporaryDirectory(prefix='avatun-route-') as directory:
+        pinned=pathlib.Path(directory)/'known_hosts'
+        pinned.write_text('avatun-route-target '+host_key+'\n')
+        args=ssh_argv(candidate,connect_timeout=10,multiplex=False)
+        # Substituting only a host-key verified candidate protects this operation
+        # when a new proxy sends the connection to a different SSH server.
+        for option in ('StrictHostKeyChecking=no','UserKnownHostsFile=/dev/null'):
+            index=args.index(option)
+            del args[index-1:index+1]
+        args[-1:-1]=['-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+str(pinned),
+                    '-o','HostKeyAlias=avatun-route-target','-o','HostKeyAlgorithms=ssh-ed25519',
+                    '-o','ControlMaster=no','-o','ControlPath=none','-o','UpdateHostKeys=no']
+        result=subprocess.run(args+['true'],capture_output=True,timeout=22)
+        if result.returncode:raise ValueError('آزمون SSH مسیر جدید ناموفق بود؛ مسیر قبلی حفظ شد')
+
+
+def process_self_route_request(server,request,host_key):
+    key=request.get('id') if isinstance(request,dict) else None
+    if not isinstance(key,str) or not mesh_self_route.TOKEN.fullmatch(key):return None
+    ident=server['id']
+    now=int(time.time())
+    with db() as c:
+        prior=c.execute('SELECT result FROM mesh_self_route_results WHERE server_id=? AND request_id=?',(ident,key)).fetchone()
+    if prior:return json.loads(prior['result'])
+    def receipt(ok,message):
+        return {'id':key,'ok':ok,'message':message}
+    try:
+        entries=server_rows();current=next(x for x in entries if x['id']==ident)
+        live_lines=available_self_route_lines()
+        offer=mesh_self_route.make_offer(current,entries,live_lines,now=now)
+        jump,line=mesh_self_route.validate_request(current,request,offer,now)
+        if request['route']!=offer['current']:
+            probe_self_route({**current,'proxy_server_id':jump,'proxy_line_id':line},host_key)
+        result=receipt(True,'مسیر جدید تأیید و ذخیره شد.')
+    except (ValueError,subprocess.TimeoutExpired,StopIteration,OSError,RuntimeError) as error:
+        result=receipt(False,str(error) if type(error) is ValueError else 'آزمون مسیر کامل نشد؛ مسیر قبلی حفظ شد.')
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        prior=c.execute('SELECT result FROM mesh_self_route_results WHERE server_id=? AND request_id=?',(ident,key)).fetchone()
+        if prior:return json.loads(prior['result'])
+        if result['ok']:
+            row=c.execute('SELECT * FROM servers WHERE id=?',(ident,)).fetchone()
+            base_fields=('host','user','identity','proxy_server_id','proxy_line_id')
+            target=c.execute('SELECT * FROM servers WHERE id=?',(jump,)).fetchone() if jump else None
+            tested=next((item for item in entries if item['id']==jump),None)
+            dependent=c.execute('SELECT 1 FROM servers WHERE proxy_server_id=? AND id!=?',(ident,ident)).fetchone()
+            line_exists=not line or c.execute('SELECT 1 FROM proxy_lines WHERE id=?',(line,)).fetchone()
+            target_changed=jump and (not target or not tested or any(target[k]!=tested.get(k) for k in base_fields))
+            if not row or any(row[k]!=current.get(k) for k in base_fields) or target_changed or not line_exists or (dependent and (jump or line)):
+                result=receipt(False,'تنظیمات پنل مرکزی هم‌زمان تغییر کرد؛ دوباره تلاش کن.')
+            elif int(time.time()) >= request['expires']:
+                result=receipt(False,'مهلت درخواست تمام شد؛ مسیر قبلی حفظ شد.')
+            else:
+                c.execute('UPDATE servers SET proxy_server_id=?,proxy_line_id=? WHERE id=?',(jump,line,ident))
+        c.execute('INSERT INTO mesh_self_route_results VALUES(?,?,?) ON CONFLICT(server_id) DO UPDATE SET request_id=excluded.request_id,result=excluded.result',
+                  (ident,key,json.dumps(result,ensure_ascii=False)))
+    if result['ok']:
+        previous=SSH_FALLBACK_ROUTER.preferred(ident)
+        if previous:SSH_FALLBACK_ROUTER.failed(ident,previous)
+    return result
+
+
 def mesh_view_sync_loop():
     """Push changed, read-only topology snapshots to all registered servers."""
-    sent={}
+    sent={};receipts={}
     while True:
         try:
             snapshot=shared_mesh_view_snapshot()
             fingerprint=json.dumps({key:value for key,value in snapshot.items() if key!='generated_at'},sort_keys=True,separators=(',',':'))
             now=time.monotonic()
             servers=server_rows()
+            try:outbounds=available_self_route_lines() if servers else []
+            except (OSError,ValueError,RuntimeError):outbounds=[]
             def sync(server):
-                previous=sent.get(server['id'])
-                if previous and previous[0]==fingerprint and now-previous[1]<300:return server['id'],None
-                try:server_remote(server,{'op':'mesh-view-store','snapshot':snapshot})
-                except Exception as error:return server['id'],str(error)[-250:]
-                sent[server['id']]=(fingerprint,now)
-                return server['id'],None
+                ident=server['id']
+                previous=sent.get(ident)
+                try:
+                    if not previous or previous[0]!=fingerprint or now-previous[1]>=300:
+                        server_remote(server,{'op':'mesh-view-store','snapshot':{**snapshot,'recipient_id':ident}})
+                        sent[ident]=(fingerprint,now,True)
+                    if sent[ident][2]:
+                        offer=mesh_self_route.make_offer(server,servers,outbounds)
+                        route=server_remote(server,{'op':'mesh-route-exchange','offer':offer,'receipt':receipts.get(ident)})
+                        if route.get('unsupported'):
+                            sent[ident]=(fingerprint,now,False)
+                        elif route.get('pending'):
+                            result=process_self_route_request(server,route['pending'],route.get('host_key'))
+                            if result:receipts[ident]=result
+                        else:receipts.pop(ident,None)
+                except Exception as error:return ident,str(error)[-250:]
+                return ident,None
             with ThreadPoolExecutor(max_workers=min(8,max(1,len(servers)))) as pool:
                 results=list(pool.map(sync,servers))
             for ident,error in results:
@@ -1865,8 +1967,10 @@ def mesh_view_sync_loop():
         except Exception as error:
             print(f'shared Mesh view sync: {error}',file=sys.stderr,flush=True)
         registered={server['id'] for server in server_rows()}
-        for stale in set(sent)-registered:sent.pop(stale,None)
+        for cache in (sent,receipts):
+            for stale in set(cache)-registered:cache.pop(stale,None)
         time.sleep(15)
+
 
 def mesh_apply_inventory():
     global MONITOR_TUNNELS,MONITOR_SERVERS
@@ -4407,6 +4511,10 @@ def server(host,port):
                     result=geoip_location()
                     return self.send(200,{k:v for k,v in result.items() if k!="ip"})
                 except Exception as e:return self.send(200,{"error":str(e)})
+            if route=="/api/v1/servers/self-route":
+                if role!="admin":return self.send(403,{'error':'admin role required'})
+                if server_rows():return self.send(200,{'available':False})
+                return self.send(200,mesh_self_route.status(BASE))
             if route=="/api/v1/servers/status":
                 with MONITOR_LOCK:statuses=[dict(item,tunnels=attach_speedtests(item.get("tunnels",[]))) for item in MONITOR_SERVERS]
                 return self.send(200,{"items":statuses})
@@ -4781,6 +4889,10 @@ def server(host,port):
                     if cleanup:result["ha_cleanup"]=cleanup
                     return self.send(200,result)
                 except Exception as e:return self.send(400,{"error":str(e)})
+            if self.path=="/api/v1/servers/self-route":
+                if role!="admin" or server_rows():return self.send(403,{'error':'managed slave admin required'})
+                try:return self.send(202,mesh_self_route.enqueue(BASE,self.body()))
+                except (OSError,ValueError,TypeError) as error:return self.send(400,{'error':str(error)[:180]})
             if self.path=="/api/v1/servers":
                 if role!="admin":return self.send(403,{"error":"admin role required"})
                 try:

@@ -236,6 +236,7 @@ install -d -o root -g root -m 0755 /opt/tunnelmgr/web/assets
 install -d -o root -g root -m 0755 /opt/tunnelmgr/packaging/systemd /opt/tunnelmgr/packaging
 install -o root -g root -m 0644 "$ROOT/packaging/avaTUN-release-allowed-signers" /opt/tunnelmgr/packaging/avaTUN-release-allowed-signers
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/tunnelctl.py" /opt/tunnelmgr/tunnelmgr/tunnelctl.py
+install -o root -g root -m 0644 "$ROOT/tunnelmgr/mesh_self_route.py" /opt/tunnelmgr/tunnelmgr/mesh_self_route.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/server_cleanup.py" /opt/tunnelmgr/tunnelmgr/server_cleanup.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/ssh_fallback.py" /opt/tunnelmgr/tunnelmgr/ssh_fallback.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/telegram_bot.py" /opt/tunnelmgr/tunnelmgr/telegram_bot.py

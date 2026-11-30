@@ -11,11 +11,21 @@ type ServerStatus = {
   telegram_resource_metrics?: string[];
   telegram_resources_enabled?: boolean;
 };
+export type SharedServerView = {
+  generated_at?: number;
+  recipient_id?: string;
+  nodes?: Array<Pick<Server, 'id' | 'name' | 'host' | 'location'> & {
+    reachable?: boolean | null; panel_active?: boolean | null; app_version?: string | null;
+    tunnel_count?: number | null;
+  }>;
+  tunnels?: Pick<TunnelRecord, 'server_id'>[];
+};
 type ProxyLine = { runtime_only?: boolean; private_ready?: boolean; id: string; protocol: string; address: string; port: number };
 type UpdateStatus = { state?: string; update_available?: boolean; latest_version?: string };
 type ServerUpdateProgress = { label: string; idleLabel: string; phase: 'running' | 'done'; succeeded?: boolean };
 type ServerRenderState = {
   role: string;
+  sharedMeshView?: SharedServerView | null;
   servers: Server[];
   serverStatus: ServerStatus[];
   tunnels: TunnelRecord[];
@@ -31,6 +41,26 @@ function updateOptions(select: HTMLSelectElement, html: string): void {
   const selected = select.value;
   select.innerHTML = html;
   select.value = selected;
+}
+
+export function renderSharedServerRows(view: SharedServerView): string {
+  const listed = new Map((view.nodes || []).map(node => [node.id, node]));
+  const counts = new Map<string, number>();
+  for (const tunnel of view.tunnels || []) {
+    const id = String(tunnel.server_id || 'local');
+    counts.set(id, (counts.get(id) || 0) + 1);
+  }
+  const pill = (value: boolean | null | undefined, positive: string, negative: string) =>
+    value === true ? `<span class="pill up">${positive}</span>` :
+    value === false ? `<span class="pill warn">${negative}</span>` : 'نامشخص';
+  return [...listed.values()].map(node => {
+    const central = node.id === 'local';
+    const local = !central && node.id === view.recipient_id;
+    const marker = local ? '<br><small class="pill">این سرور</small>' : '';
+    const count = node.tunnel_count === undefined && (central || node.reachable === true)
+      ? counts.get(node.id) ?? 0 : Number.isInteger(node.tunnel_count) ? node.tunnel_count : '—';
+    return `<tr><td>${escapeHtml(central ? 'سرور مرکزی' : node.name || node.id)}${marker}</td><td class="code">${escapeHtml(node.host || '—')}</td><td>${central ? '—' : pill(node.reachable, 'SSH متصل', 'دردسترس نیست')}</td><td>${pill(node.panel_active, 'فعال', 'بررسی شود')}</td><td>${count}</td><td><span class="pill">${escapeHtml(node.app_version || 'نامشخص')}</span></td><td>—</td><td>فقط مشاهده</td></tr>`;
+  }).join('') || '<tr><td colspan="8" class="empty">هنوز فهرستی از سرور مرکزی دریافت نشده است.</td></tr>';
 }
 
 export function createServerRenderer(state: ServerRenderState, panelVersion: () => string) {
@@ -55,6 +85,30 @@ export function createServerRenderer(state: ServerRenderState, panelVersion: () 
     }
     const addForm = element<HTMLFormElement>('#serverForm');
     if (addForm) addForm.hidden = !isAdmin;
+
+    const newTunnel = element<HTMLButtonElement>('#newTunnel');
+    if (newTunnel) newTunnel.hidden = state.role === 'viewer';
+    const accountsNav = element<HTMLElement>('[data-page="accounts"]');
+    if (accountsNav) accountsNav.hidden = !isAdmin;
+    const shared = state.sharedMeshView;
+    const registration = element<HTMLElement>('#serverRegistrationCard');
+    if (registration) registration.hidden = Boolean(shared) || !isAdmin;
+    const notice = element<HTMLElement>('#sharedServerNotice');
+    if (notice) {
+      notice.hidden = !shared;
+      if (shared) {
+        const stamp = shared.generated_at;
+        const stale = typeof stamp !== 'number' || !Number.isFinite(stamp) || stamp <= 0 || Date.now()/1000-stamp>600;
+        notice.textContent = stale
+          ? 'فهرست فقط برای مشاهده است؛ اطلاعات همگام‌سازی ممکن است قدیمی باشد.'
+          : 'فهرست شبکه فقط برای مشاهده است. وضعیت SSH از دید پنل مرکزی است.';
+      }
+    }
+    if (shared) {
+      const rows = element<HTMLTableSectionElement>('#serverRows');
+      if (rows) rows.innerHTML = renderSharedServerRows(shared);
+      return;
+    }
 
     const update = state.panelUpdateStatus;
     const updateLabel = update?.update_available ? `به‌روزرسانی پنل به ${escapeHtml(update.latest_version || '')}` : 'بررسی و به‌روزرسانی پنل';
@@ -84,10 +138,6 @@ export function createServerRenderer(state: ServerRenderState, panelVersion: () 
     }).join('');
     const rows = element<HTMLTableSectionElement>('#serverRows');
     if (rows) rows.innerHTML = localRow + (remoteRows || '<tr><td colspan="8" class="empty">هنوز سرور مدیریت‌شده‌ای ثبت نشده است.</td></tr>');
-    const newTunnel = element<HTMLButtonElement>('#newTunnel');
-    if (newTunnel) newTunnel.hidden = state.role === 'viewer';
-    const accountsNav = element<HTMLElement>('[data-page="accounts"]');
-    if (accountsNav) accountsNav.hidden = !isAdmin;
   }
 
   return { renderServers };

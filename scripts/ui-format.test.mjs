@@ -169,3 +169,56 @@ test('presents tunnel types, endpoints, and health without exposing markup input
   assert.match(statusPill({ state: 'down' }, false, '<edge>'), /&lt;edge&gt;/);
   assert.equal(tunnelInactiveReason([{ id: 'edge', metadata: { transport: 'sit-isatap', outer_local: '192.0.2.1', outer_peer: '192.0.2.2' } }, { id: 'six', metadata: { transport: 'sit-6to4', outer_local: '192.0.2.2', outer_peer: '192.0.2.1' }, live: { active: true } }]), 'تداخل SIT با تونل فعال six');
 });
+
+import { createServerRenderer, renderSharedServerRows } from '../work/server-rendering.mjs';
+
+test('slave Servers renders central inventory, while central admin keeps management controls', () => {
+  const elements = Object.fromEntries(['#serverRows','#serverForm','#serverRegistrationCard','#sharedServerNotice']
+     .map(key => [key,{ innerHTML:'', hidden:false, textContent:'' }]));
+  const prev = globalThis.document;
+  globalThis.document = { querySelector: selector => elements[selector] || null };
+  try {
+    const shared = {
+      generated_at: Date.now() / 1000,
+      recipient_id: 'edge-1',
+      nodes: [
+        { id:'local', host:'سرور پنل', panel_active:true, app_version:'gamma.20', tunnel_count:2 },
+        { id:'edge-1', host:'192.0.2.1', reachable:true, panel_active:true },
+        { id:'edge-2', host:'192.0.2.2', reachable:false },
+      ],
+      tunnels: [{ server_id:'edge-1' }],
+    };
+    const state = {
+      role:'admin', sharedMeshView:shared, servers:[], serverStatus:[], tunnels:[],
+      proxyLines:[], panelUpdateStatus:null, serverUpdateProgress:{},
+    };
+    const {renderServers} = createServerRenderer(state, () => 'gamma.20');
+    renderServers();
+    let html=elements['#serverRows'].innerHTML;
+    for(const item of ['سرور مرکزی','edge-1','edge-2','این سرور','gamma.20','فقط مشاهده']) {
+      assert.ok(html.includes(item));
+    }
+    assert.match(html, /<td>1<\/td>/);
+    assert.doesNotMatch(html, /data-server-action|data-resource-config|هنوز سرور مدیریت‌شده‌ای/);
+    assert.equal(elements['#serverRegistrationCard'].hidden,true);
+    assert.match(elements['#sharedServerNotice'].textContent,/از دید پنل مرکزی/);
+    shared.generated_at=1;
+    renderServers();
+    assert.match(elements['#sharedServerNotice'].textContent,/قدیمی/);
+    const hostile = renderSharedServerRows({nodes:[{id:'edge',host:'<script>',app_version:'<img>'}]});
+    assert.doesNotMatch(hostile,/<script>|<img>/);
+    state.sharedMeshView=null;
+    state.servers=[{id:'edge-1',host:'192.0.2.1',user:'root'}];
+    renderServers();
+    html=elements['#serverRows'].innerHTML;
+    assert.match(html,/data-server-action="install"/);
+    assert.equal(elements['#serverRegistrationCard'].hidden,false);
+    assert.equal(elements['#serverForm'].hidden,false);
+    state.role='viewer';
+    renderServers();
+    assert.doesNotMatch(elements['#serverRows'].innerHTML,/data-server-action/);
+    assert.equal(elements['#serverForm'].hidden,true);
+  } finally {
+    globalThis.document = prev;
+  }
+});
