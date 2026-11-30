@@ -222,3 +222,42 @@ test('slave Servers renders central inventory, while central admin keeps managem
     globalThis.document = prev;
   }
 });
+
+import { createSelfRouteControls } from '../work/self-route.mjs';
+
+test('slave route choices load independently and only a managed admin sees them', async () => {
+  const elements = Object.fromEntries(['#selfRouteCard','#selfRouteForm','#selfRouteChoice','#selfRouteSubmit','#selfRouteMessage']
+    .map(key => [key,{hidden:true,disabled:true,options:[],addEventListener(){},replaceChildren(...items){this.options=items}}]));
+  const prev=globalThis.document;
+  globalThis.document={querySelector:key=>elements[key],createElement:()=>({})};
+  try {
+    let enabled=true, known=false, calls=0, reply;
+    const {refreshSelfRoute}=createSelfRouteControls(async (path,{signal})=>{
+      ++calls;
+      assert.equal(path,'/api/v1/servers/self-route');
+      assert.equal(signal.aborted,false);
+      return reply;
+    },()=>enabled,()=>known);
+    reply={managed:true,available:true,offer:{current:'direct',options:['direct','jump:edge','outbound:line']}};
+    await refreshSelfRoute(); // No shared topology or general panel refresh yet.
+    assert.equal(calls,1);
+    assert.equal(elements['#selfRouteCard'].hidden,false);
+    assert.equal(elements['#selfRouteSubmit'].disabled,false);
+    assert.equal(elements['#selfRouteChoice'].options.length,3);
+    reply={managed:true,available:false};
+    await refreshSelfRoute();
+    assert.equal(elements['#selfRouteCard'].hidden,false);
+    assert.equal(elements['#selfRouteSubmit'].disabled,true);
+    assert.match(elements['#selfRouteMessage'].textContent,/پنل مرکزی/);
+    reply={managed:false,available:false};
+    await refreshSelfRoute();
+    assert.equal(elements['#selfRouteCard'].hidden,true);
+    known=true;
+    enabled=false;
+    await refreshSelfRoute();
+    assert.equal(calls,3);
+    assert.equal(elements['#selfRouteCard'].hidden,true);
+  } finally {
+    globalThis.document=prev;
+  }
+});

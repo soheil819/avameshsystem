@@ -1,25 +1,39 @@
 // web/src/panel/self-route.ts
 var path = "/api/v1/servers/self-route";
 var label = (value) => value.startsWith("jump:") ? "\u067E\u0631\u0648\u06A9\u0633\u06CC SSH \xB7 " + value.slice(5) : value.startsWith("outbound:") ? "\u0627\u0648\u062A\u0628\u0627\u0646\u062F Xray \xB7 " + value.slice(9) : "\u0645\u0633\u062A\u0642\u06CC\u0645";
-function createSelfRouteControls(api2, enabled) {
+function createSelfRouteControls(api2, enabled, knownSlave) {
   const card = document.querySelector("#selfRouteCard");
   const form = document.querySelector("#selfRouteForm");
   const choice = document.querySelector("#selfRouteChoice");
   const submit = document.querySelector("#selfRouteSubmit");
   const message = document.querySelector("#selfRouteMessage");
-  let saving = false, refreshing = false, optionsKey = "", lastState = "";
+  let saving = false, activeRead = null;
+  let optionsKey = "", lastState = "";
   async function refreshSelfRoute2() {
     if (!enabled()) {
+      activeRead?.abort();
+      activeRead = null;
       card.hidden = true;
-      optionsKey = "";
+      choice.disabled = submit.disabled = true;
+      choice.replaceChildren();
+      message.textContent = "";
+      optionsKey = lastState = "";
       return;
     }
-    if (refreshing || saving) return;
-    refreshing = true;
-    try {
-      const data = await api2(path);
-      if (!enabled() || saving) return;
+    if (card.hidden && knownSlave()) {
       card.hidden = false;
+      choice.disabled = submit.disabled = true;
+      message.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u0627\u062A\u0635\u0627\u0644\u2026";
+    }
+    if (activeRead || saving) return;
+    const read = new AbortController();
+    activeRead = read;
+    const deadline = setTimeout(() => read.abort(), 5e3);
+    try {
+      const data = await api2(path, { signal: read.signal });
+      if (activeRead !== read || !enabled() || saving) return;
+      card.hidden = !(data.managed ?? (knownSlave() || data.available));
+      if (card.hidden) return;
       const offer = data.available ? data.offer : null;
       const routes = offer ? [.../* @__PURE__ */ new Set([offer.current, ...offer.options])] : [];
       const nextKey = JSON.stringify([offer?.current, routes, offer?.options]);
@@ -41,13 +55,14 @@ function createSelfRouteControls(api2, enabled) {
         lastState = stateKey;
       }
     } catch {
-      if (!enabled()) return;
+      if (activeRead !== read || !enabled() || saving || card.hidden && !knownSlave()) return;
       choice.disabled = submit.disabled = true;
       card.hidden = false;
       lastState = "";
       message.textContent = "\u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u0627\u0631\u062A\u0628\u0627\u0637 \u0645\u0645\u06A9\u0646 \u0646\u0634\u062F\u061B \u062F\u0648\u0628\u0627\u0631\u0647 \u0628\u0631\u0631\u0633\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F.";
     } finally {
-      refreshing = false;
+      clearTimeout(deadline);
+      if (activeRead === read) activeRead = null;
     }
   }
   form.addEventListener("submit", async (event) => {
@@ -112,6 +127,7 @@ function createPageNavigator(state2, actions) {
     const subtitle = document.querySelector("#subtitle");
     if (subtitle) subtitle.textContent = subtitles[name];
     location.hash = name;
+    actions.onPageChange?.();
     if (name === "overview") actions.renderOverviewGlobe();
     if (name !== "settings") return;
     actions.loadMfaSecurity();
@@ -2931,6 +2947,9 @@ var $ = (s) => document.querySelector(s);
 var $$ = (s) => [...document.querySelectorAll(s)];
 var state = { tunnels: [], servers: [], serverStatus: [], serverUpdateProgress: {}, sharedMeshView: null, meshLayout: {}, localGeo: null, localGeoBusy: false, localGeoCheckedAt: 0, forwards: [], proxyLines: [], proxyForwards: [], meshProxyForwards: [], routedMesh: loadCachedRoutedMeshStatus(), routedMeshBusy: false, xrayStatus: null, proxyXrayStatus: null, haproxy: null, panelUpdateStatus: null, role: "viewer", page: "overview", busy: false, mfaChallenge: null, mfaStatus: null, username: null };
 var page = createPageNavigator(state, {
+  onPageChange: () => {
+    void refreshSelfRoute();
+  },
   refreshRoutedMeshStatus: () => {
     void refreshRoutedMeshStatus();
   },
@@ -2951,7 +2970,10 @@ var page = createPageNavigator(state, {
     void loadGithubSettings();
   }
 });
-var { refreshSelfRoute } = createSelfRouteControls(api, () => state.role === "admin" && state.page === "servers" && Boolean(state.sharedMeshView));
+var { refreshSelfRoute } = createSelfRouteControls(api, () => !$("#app").hidden && state.role === "admin" && state.page === "servers", () => Boolean(state.sharedMeshView));
+$("#serverRefresh")?.addEventListener("click", () => {
+  void refreshSelfRoute();
+});
 var { renderServers } = createServerRenderer(state, () => panelVersion());
 var resourceEvents = null;
 var tunnelEventsConnected = false;
@@ -3238,7 +3260,6 @@ async function refreshAll() {
       if (Object.keys(positions).length) meshPositions = { ...positions };
     }
     render();
-    void refreshSelfRoute();
     if (latestTunnelLiveSnapshot) applyTunnelLiveSnapshot(latestTunnelLiveSnapshot);
     void refreshLocalGeo();
     $("#connection").textContent = tunnelEventsConnected ? "\u25CF \u067E\u0627\u06CC\u0634 \u0632\u0646\u062F\u0647\u0654 \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \u0641\u0639\u0627\u0644 \u0627\u0633\u062A" : "\u25CF \u067E\u0627\u06CC\u0634 \u0641\u0639\u0627\u0644 \xB7 \u0645\u0646\u0627\u0628\u0639 \u0632\u0646\u062F\u0647\u060C \u0648\u0636\u0639\u06CC\u062A \u062A\u0648\u0646\u0644 \u0647\u0631 \u06F1\u06F0 \u062B\u0627\u0646\u06CC\u0647";
@@ -4732,6 +4753,9 @@ setInterval(() => {
 setInterval(() => {
   if (!$("#app").hidden) refreshReportButtons();
 }, 2e3);
+setInterval(() => {
+  void refreshSelfRoute();
+}, 4e3);
 setInterval(() => {
   if (!$("#app").hidden) void loadGithubSidebar();
 }, 3e5);

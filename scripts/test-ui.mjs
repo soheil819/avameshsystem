@@ -11,6 +11,7 @@ for (const [entryPoint, outfile] of [
   ['web/src/panel/github.ts', 'work/panel-github.mjs'],
   ['web/src/panel/forward-model.ts', 'work/forward-model.mjs'],
   ['web/src/panel/tunnel-config.ts', 'work/tunnel-config.mjs'],
+  ['web/src/panel/self-route.ts', 'work/self-route.mjs'],
   ['web/src/panel/server-rendering.ts', 'work/server-rendering.mjs'],
   ['web/src/panel/tunnel-presenters.ts', 'work/tunnel-presenters.mjs'],
 ]) {

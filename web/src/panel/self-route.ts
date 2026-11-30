@@ -1,5 +1,6 @@
 type SelfRouteState = {
   available: boolean;
+  managed?: boolean;
   offer?: { current: string; options: string[] } | null;
   pending?: { id: string; route: string } | null;
   result?: { id: string; ok: boolean; message: string } | null;
@@ -9,21 +10,39 @@ const path = '/api/v1/servers/self-route';
 const label = (value: string): string => value.startsWith('jump:') ? 'پروکسی SSH · ' + value.slice(5)
   : value.startsWith('outbound:') ? 'اوتباند Xray · ' + value.slice(9) : 'مستقیم';
 
-export function createSelfRouteControls(api: Api, enabled: () => boolean) {
+export function createSelfRouteControls(api: Api, enabled: () => boolean, knownSlave: () => boolean) {
   const card = document.querySelector<HTMLElement>('#selfRouteCard')!;
   const form = document.querySelector<HTMLFormElement>('#selfRouteForm')!;
   const choice = document.querySelector<HTMLSelectElement>('#selfRouteChoice')!;
   const submit = document.querySelector<HTMLButtonElement>('#selfRouteSubmit')!;
   const message = document.querySelector<HTMLOutputElement>('#selfRouteMessage')!;
-  let saving = false, refreshing = false, optionsKey = '', lastState = '';
+  let saving = false, activeRead: AbortController | null = null;
+  let optionsKey = '', lastState = '';
   async function refreshSelfRoute() {
-    if (!enabled()) { card.hidden = true; optionsKey = ''; return; }
-    if (refreshing || saving) return;
-    refreshing = true;
-    try {
-      const data = await api<SelfRouteState>(path);
-      if (!enabled() || saving) return;
+    if (!enabled()) {
+      activeRead?.abort();
+      activeRead = null;
+      card.hidden = true;
+      choice.disabled = submit.disabled = true;
+      choice.replaceChildren();
+      message.textContent = '';
+      optionsKey = lastState = '';
+      return;
+    }
+    if (card.hidden && knownSlave()) {
       card.hidden = false;
+      choice.disabled = submit.disabled = true;
+      message.textContent = 'در حال خواندن مسیرهای اتصال…';
+    }
+    if (activeRead || saving) return;
+    const read = new AbortController();
+    activeRead = read;
+    const deadline = setTimeout(() => read.abort(), 5000);
+    try {
+      const data = await api<SelfRouteState>(path, { signal: read.signal });
+      if (activeRead !== read || !enabled() || saving) return;
+      card.hidden = !(data.managed ?? (knownSlave() || data.available));
+      if (card.hidden) return;
       const offer = data.available ? data.offer : null;
       const routes = offer ? [...new Set([offer.current, ...offer.options])] : [];
       const nextKey = JSON.stringify([offer?.current, routes, offer?.options]);
@@ -46,12 +65,15 @@ export function createSelfRouteControls(api: Api, enabled: () => boolean) {
         lastState = stateKey;
       }
     } catch {
-      if (!enabled()) return;
+      if (activeRead !== read || !enabled() || saving || (card.hidden && !knownSlave())) return;
       choice.disabled = submit.disabled = true;
       card.hidden = false;
       lastState = '';
       message.textContent = 'خواندن وضعیت ارتباط ممکن نشد؛ دوباره بررسی می‌شود.';
-    } finally { refreshing = false; }
+    } finally {
+      clearTimeout(deadline);
+      if (activeRead === read) activeRead = null;
+    }
   }
   form.addEventListener('submit', async event => {
     event.preventDefault();

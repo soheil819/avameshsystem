@@ -4513,8 +4513,9 @@ def server(host,port):
                 except Exception as e:return self.send(200,{"error":str(e)})
             if route=="/api/v1/servers/self-route":
                 if role!="admin":return self.send(403,{'error':'admin role required'})
-                if server_rows():return self.send(200,{'available':False})
-                return self.send(200,mesh_self_route.status(BASE))
+                if server_rows():return self.send(200,{'managed':False,'available':False})
+                status=mesh_self_route.status(BASE)
+                return self.send(200,{'managed':(BASE/'shared-mesh-view.json').is_file(),**status})
             if route=="/api/v1/servers/status":
                 with MONITOR_LOCK:statuses=[dict(item,tunnels=attach_speedtests(item.get("tunnels",[]))) for item in MONITOR_SERVERS]
                 return self.send(200,{"items":statuses})

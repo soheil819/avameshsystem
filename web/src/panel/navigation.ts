@@ -29,6 +29,7 @@ type NavigationState = {
 };
 
 type NavigationActions = {
+  onPageChange?: () => void;
   refreshRoutedMeshStatus: () => void;
   renderOverviewGlobe: () => void;
   loadMfaSecurity: () => void;
@@ -62,6 +63,7 @@ export function createPageNavigator(state: NavigationState, actions: NavigationA
     const subtitle = document.querySelector<HTMLElement>('#subtitle');
     if (subtitle) subtitle.textContent = subtitles[name];
     location.hash = name;
+    actions.onPageChange?.();
 
     if (name === 'overview') actions.renderOverviewGlobe();
     if (name !== 'settings') return;

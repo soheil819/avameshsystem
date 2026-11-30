@@ -189,6 +189,7 @@ def main():
                 cookie = headers['Set-Cookie'].split(';')[0]
                 assert request(port,'/api/v1/mesh/shared-view',cookie=cookie)[2] == {'available':False,'reason':'central'}
                 assert len(request(port,'/api/v1/servers',cookie=cookie)[2]['items']) == 2
+                assert request(port,'/api/v1/servers/self-route',cookie=cookie)[2] == {'managed':False,'available':False}
 
         (base / 'shared-mesh-view.json').write_text(json.dumps({**snapshot,'recipient_id':'edge-1'}))
         with patch.object(panel, 'server_rows', return_value=[]), running_panel(https='0') as port:
@@ -205,6 +206,7 @@ def main():
             url='/api/v1/servers/self-route'
             assert request(port,url)[0] == 401
             assert request(port,url,cookie=cookie)[2]['available'] is False
+            assert request(port,url,cookie=cookie)[2]['managed'] is True
             offer=panel.mesh_self_route.make_offer(managed[0],managed,['fixture-line'])
             panel.mesh_self_route.exchange(base,offer,None)
             offer_view=request(port,url,cookie=cookie)[2]
