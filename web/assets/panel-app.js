@@ -103,8 +103,8 @@ function createAuthentication({
   async function finishAuthentication2(data) {
     state2.username = data.username || state2.username;
     state2.role = data.role;
-    signed2();
     if (["mfa_setup", "mfa_verify"].includes(state2.role)) {
+      signed2();
       page2("security");
       await loadMfaSecurity2();
       return;
@@ -114,6 +114,7 @@ function createAuthentication({
     } catch (error) {
       console.warn("theme load failed", error);
     }
+    signed2();
     const hash2 = location.hash.slice(1);
     page2(labels[hash2] ? hash2 : "overview");
     await refreshAll2();
@@ -3842,7 +3843,7 @@ function renderGraph(element14, w, h) {
 }
 var { runTunnelSpeedtest } = createTunnelActions(api, state, (id, source, target) => openTunnelEdit(id, source, target), () => refreshAll());
 function panelVersion() {
-  return state.serverStatus.find((x) => x.id === "local")?.app_version || "gamma.15";
+  return state.serverStatus.find((x) => x.id === "local")?.app_version || "gamma.16";
 }
 createProxyFeatures(api, () => refreshAll());
 var { openResourceReportDialog } = createResourceReport({
@@ -4518,26 +4519,26 @@ showLogin();
 var hash = location.hash.slice(1);
 if (labels[hash]) page(hash);
 api("/api/v1/auth/session").then(async (d) => {
-  if (d.ok) {
-    state.role = d.role;
-    state.username = d.username;
+  if (!d.ok) return;
+  state.role = d.role;
+  state.username = d.username;
+  void refreshRoutedMeshStatus(state.routedMesh ?? void 0, false);
+  if (["mfa_setup", "mfa_verify"].includes(state.role)) {
     signed();
-    void refreshRoutedMeshStatus(state.routedMesh ?? void 0, false);
-    if (["mfa_setup", "mfa_verify"].includes(state.role)) {
-      page("security");
-      loadMfaSecurity();
-    } else {
-      try {
-        await window.avatunTheme?.load?.();
-      } catch (error) {
-        console.warn("theme load failed", error);
-      }
-      page(labels[hash] ? hash : "overview");
-      refreshAll();
-      void loadGithubSidebar();
-      if (state.role === "admin") void checkPanelGithubUpdate().catch((error) => renderGithubUpdate({ state: "error", current_version: panelVersion(), update_available: false, error: errorMessage(error) }));
-    }
+    page("security");
+    loadMfaSecurity();
+    return;
   }
+  try {
+    await window.avatunTheme?.load?.();
+  } catch (error) {
+    console.warn("theme load failed", error);
+  }
+  signed();
+  page(labels[hash] ? hash : "overview");
+  refreshAll();
+  void loadGithubSidebar();
+  if (state.role === "admin") void checkPanelGithubUpdate().catch((error) => renderGithubUpdate({ state: "error", current_version: panelVersion(), update_available: false, error: errorMessage(error) }));
 }).catch(() => {
 });
 setInterval(() => {
