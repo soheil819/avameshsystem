@@ -102,6 +102,36 @@ class XrayHostStatus(unittest.TestCase):
             panel.apply_proxy_host('edge')
         self.assertEqual(remote.call_args.args[1],{'op':'xray-config','action':'remove'})
 
+    def test_collision_guard_excludes_only_verified_owned_sockets(self):
+        config=xray.build_config([self.line],ssh_lines=['tester'],forwards=[self.rule])
+        owned=('tcp',ipaddress.ip_address('127.0.0.1'),23000,'111')
+        external=('udp',ipaddress.ip_address('::'),9876,'222')
+        unit=types.SimpleNamespace(returncode=0,stdout='42')
+        with patch.object(privd,'xray_bound_sockets',return_value=[owned]) as bound, \
+             patch.object(privd,'xray_container_ports',return_value=[]), \
+             patch.object(privd,'xray_process_socket_inodes',return_value={'111'}) as owners, \
+             patch.object(privd.subprocess,'run',return_value=unit):
+            privd.check_xray_listener_conflicts(config)
+            owners.assert_called_with(42)
+            bound.return_value=[owned,external]
+            with self.assertRaisesRegex(ValueError,'UDP .*9876'):
+                privd.check_xray_listener_conflicts(config)
+            bound.return_value=[owned]
+            owners.return_value=None
+            with self.assertRaisesRegex(ValueError,'TCP 127.0.0.1:23000'):
+                privd.check_xray_listener_conflicts(config)
+
+    def test_failed_privileged_apply_is_not_saved_as_a_new_forward(self):
+        with panel.db() as db:
+            db.execute('INSERT INTO proxy_lines(id,metadata) VALUES(?,?)',
+                       ('tester',json.dumps({k:v for k,v in self.line.items() if k!='outbound'})))
+        panel._write_proxy_line(self.line)
+        with patch.object(panel,'privileged',return_value={'error':'Xray rejected this port'}) as invoke:
+            with self.assertRaisesRegex(RuntimeError,'Xray rejected this port'):
+                panel.save_proxy_forward(self.rule,'create')
+        self.assertEqual(panel.proxy_forward_rows(),[])
+        self.assertEqual(invoke.call_count,2)
+
     def test_unreadable_inventory_is_distinct_from_empty(self):
         self.file.write_text('{')
         unit=types.SimpleNamespace(returncode=0,stdout='ActiveState=active\n',stderr='')

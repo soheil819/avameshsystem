@@ -498,6 +498,9 @@ def check_xray_listener_conflicts(config):
     managed=subprocess.run(['/usr/bin/systemctl','show','tunnelmgr-xray.service','-p','MainPID','--value'],capture_output=True,text=True,timeout=8)
     try:managed_pid=int(managed.stdout.strip())
     except ValueError:managed_pid=0
+    managed_inodes=xray_process_socket_inodes(managed_pid) or set()
+    collisions=[item for item in collisions if item[3] not in managed_inodes]
+    if not collisions:return
     wanted={item[3] for item in collisions if item[3].isdigit()};owners={}
     try:processes=Path('/proc').iterdir()
     except OSError:processes=()
@@ -528,8 +531,8 @@ XRAY_CONFIG_DIR=Path('/var/lib/tunnelmgr/xray')
 XRAY_CONFIG_LOCK=Path('/run/tunnelmgr/xray-config.lock')
 
 
-def xray_listener_snapshot(pid):
-    """Return sockets owned by the managed process, or None if unobservable."""
+def xray_process_socket_inodes(pid):
+    """Return only socket inodes proven to belong to the managed process."""
     if pid<=0:return None
     try:
         fds=list((Path('/proc')/str(pid)/'fd').iterdir())
@@ -538,9 +541,15 @@ def xray_listener_snapshot(pid):
             try:match=re.fullmatch(r'socket:\[(\d+)\]',os.readlink(fd))
             except FileNotFoundError:continue
             if match:inodes.add(match[1])
-        if not inodes:return None
-        return [(proto,address,port) for proto,address,port,inode in xray_bound_sockets() if inode in inodes]
+        return inodes or None
     except OSError:return None
+
+
+def xray_listener_snapshot(pid):
+    """Return sockets owned by the managed process, or None if unobservable."""
+    inodes=xray_process_socket_inodes(pid)
+    if inodes is None:return None
+    return [(proto,address,port) for proto,address,port,inode in xray_bound_sockets() if inode in inodes]
 
 
 def xray_config(req):

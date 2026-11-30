@@ -34,7 +34,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="gamma.18"
+APP_VERSION="gamma.19"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -2527,9 +2527,14 @@ def apply_proxy_host(server_id,forwards_override=None,*,retiring_forward=None,re
         if retiring_line:known_lines.append(retiring_line)
         if retiring_forward:known_forwards.append(retiring_forward)
         request={'op':'xray-config','id':'xray','known_proxy_ids':{'lines':[key for key in known_lines if key!=new_line],'forwards':[key for key in known_forwards if key!=new_forward]}}
-        if not has_lines and not forwards:return privileged({**request,'action':'remove'})
-        config=proxy_host_config(server_id,forwards_override)
-        return privileged({**request,'action':'apply','config':config})
+        if not has_lines and not forwards:
+            result=privileged({**request,'action':'remove'})
+        else:
+            config=proxy_host_config(server_id,forwards_override)
+            result=privileged({**request,'action':'apply','config':config})
+        if not isinstance(result,dict) or result.get('ok') is not True:
+            raise RuntimeError((result.get('error') if isinstance(result,dict) else None) or 'Xray did not confirm the configuration change')
+        return result
     server=next((row for row in server_rows() if row['id']==server_id),None)
     if not server:raise ValueError('port-forward server is no longer registered')
     if not forwards:return server_remote(server,{'op':'xray-config','action':'remove'})
