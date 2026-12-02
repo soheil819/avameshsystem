@@ -2128,7 +2128,7 @@ function createOverviewGlobe(state2) {
   let overviewGlobeWebGL = null;
   const $2 = element12;
   function globeTextureSource() {
-    return document.documentElement.dataset.layoutTheme === "atlas" ? "/assets/world_equirectangular_4096x2048.svg?v=gamma.27" : "/assets/world_neon_4096x2048.svg?v=beta.11";
+    return document.documentElement.dataset.layoutTheme === "atlas" ? "/assets/world_equirectangular_4096x2048.svg?v=gamma.28" : "/assets/world_neon_4096x2048.svg?v=beta.11";
   }
   function loadGlobeTexture(webgl, source) {
     if (webgl.source === source) return;
@@ -4046,9 +4046,9 @@ function renderGraph(element14, w, h) {
     if (!a || !b) continue;
     const key = [e.source, e.target].sort().join("|"), idx = pairIndex.get(key) || 0;
     pairIndex.set(key, idx + 1);
-    const total = pairTotals.get(key) || 1, offset = (idx - (total - 1) / 2) * 34, dx = b.x - a.x, dy = b.y - a.y, len = Math.max(1, Math.hypot(dx, dy)), nx = -dy / len, ny = dx / len, midX = (a.x + b.x) / 2 + nx * offset * 0.72, midY = (a.y + b.y) / 2 + ny * offset * 0.72, c1x = a.x + (b.x - a.x) * 0.34 + nx * offset, c1y = a.y + (b.y - a.y) * 0.34 + ny * offset, c2x = a.x + (b.x - a.x) * 0.66 + nx * offset, c2y = a.y + (b.y - a.y) * 0.66 + ny * offset;
-    const healthy = e.items.some((t) => t.health?.state === "up"), known = e.items.some((t) => ["up", "down"].includes(t.health?.state || "")), cls = e.unresolved ? "unknown" : healthy ? "up" : known ? "down" : "unknown", tone = meshTunnelTone(e.items), types = [...new Set(e.items.map(tunnelType))].join(" + "), rtts = e.items.map((t) => Number(t.health?.rtt_ms)).filter(Number.isFinite), latency = rtts.length ? ` \xB7 ${Math.max(...rtts).toFixed(1)} ms` : "", label2 = types + latency, labelWidth = Math.min(220, Math.max(128, label2.length * 6.2 + 30));
-    body += `<path class="mesh-edge ${cls}" d="M ${a.x} ${a.y} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${b.x} ${b.y}"/><rect class="mesh-edge-label-bg ${tone}" x="${midX - labelWidth / 2}" y="${midY - 14}" width="${labelWidth}" height="28" rx="14"/><circle class="mesh-label-status ${cls}" cx="${midX + labelWidth / 2 - 11}" cy="${midY}" r="4"/><text class="mesh-edge-label" x="${midX}" y="${midY + 1}">${escapeHtml(label2)}</text>`;
+    const total = pairTotals.get(key) || 1, isOverview = svg.id === "miniGraph", offset = (idx - (total - 1) / 2) * (isOverview ? 64 : 34), dx = b.x - a.x, dy = b.y - a.y, len = Math.max(1, Math.hypot(dx, dy)), nx = -dy / len, ny = dx / len, midX = (a.x + b.x) / 2 + nx * offset * 0.72, midY = (a.y + b.y) / 2 + ny * offset * 0.72, c1x = a.x + (b.x - a.x) * 0.34 + nx * offset, c1y = a.y + (b.y - a.y) * 0.34 + ny * offset, c2x = a.x + (b.x - a.x) * 0.66 + nx * offset, c2y = a.y + (b.y - a.y) * 0.66 + ny * offset;
+    const healthy = e.items.some((t) => t.health?.state === "up"), known = e.items.some((t) => ["up", "down"].includes(t.health?.state || "")), cls = e.unresolved ? "unknown" : healthy ? "up" : known ? "down" : "unknown", tone = meshTunnelTone(e.items), types = [...new Set(e.items.map(tunnelType))].join(" + "), rtts = e.items.map((t) => Number(t.health?.rtt_ms)).filter(Number.isFinite), latency = rtts.length ? ` \xB7 ${Math.max(...rtts).toFixed(1)} ms` : "", label2 = types + latency, idLabel = e.id.length > 23 ? e.id.slice(0, 22) + "\u2026" : e.id, labelWidth = isOverview ? Math.min(250, Math.max(148, idLabel.length * 8.5 + 32, label2.length * 6.5 + 34)) : Math.min(220, Math.max(128, label2.length * 6.2 + 30)), labelHeight = isOverview ? 42 : 28, labelMarkup = isOverview ? `<text class="mesh-edge-label" x="${midX}" y="${midY - 5}"><tspan x="${midX}" class="overview-tunnel-name">${escapeHtml(idLabel)}</tspan><tspan x="${midX}" dy="15" class="overview-tunnel-detail">${escapeHtml(label2)}</tspan></text>` : `<text class="mesh-edge-label" x="${midX}" y="${midY + 1}">${escapeHtml(label2)}</text>`;
+    body += `<path class="mesh-edge ${cls}" d="M ${a.x} ${a.y} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${b.x} ${b.y}"/><rect class="mesh-edge-label-bg ${tone}" x="${midX - labelWidth / 2}" y="${midY - labelHeight / 2}" width="${labelWidth}" height="${labelHeight}" rx="${labelHeight / 2}"/><circle class="mesh-label-status ${cls}" cx="${midX + labelWidth / 2 - 11}" cy="${midY}" r="4"/>${labelMarkup}`;
   }
   for (const node of nodes.values()) {
     const p = pos.get(node.id);
@@ -4061,7 +4061,7 @@ function renderGraph(element14, w, h) {
 }
 var { runTunnelSpeedtest } = createTunnelActions(api, state, (id, source, target) => openTunnelEdit(id, source, target), () => refreshAll());
 function panelVersion() {
-  return state.serverStatus.find((x) => x.id === "local")?.app_version || "gamma.27";
+  return state.serverStatus.find((x) => x.id === "local")?.app_version || "gamma.28";
 }
 createProxyFeatures(api, () => refreshAll());
 var { openResourceReportDialog } = createResourceReport({

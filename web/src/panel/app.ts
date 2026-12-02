@@ -472,9 +472,9 @@ function renderGraph(element:Element|null,w:number,h:number):void{
  const pairIndex=new Map();let body='';
  for(const e of edges){
   const a=pos.get(e.source),b=pos.get(e.target);if(!a||!b)continue;
-  const key=[e.source,e.target].sort().join('|'),idx=pairIndex.get(key)||0;pairIndex.set(key,idx+1);const total=pairTotals.get(key)||1,offset=(idx-(total-1)/2)*34,dx=b.x-a.x,dy=b.y-a.y,len=Math.max(1,Math.hypot(dx,dy)),nx=-dy/len,ny=dx/len,midX=(a.x+b.x)/2+nx*offset*.72,midY=(a.y+b.y)/2+ny*offset*.72,c1x=a.x+(b.x-a.x)*.34+nx*offset,c1y=a.y+(b.y-a.y)*.34+ny*offset,c2x=a.x+(b.x-a.x)*.66+nx*offset,c2y=a.y+(b.y-a.y)*.66+ny*offset;
-  const healthy=e.items.some((t:TunnelRecord)=>t.health?.state==='up'),known=e.items.some((t:TunnelRecord)=>['up','down'].includes(t.health?.state||'')),cls=e.unresolved?'unknown':healthy?'up':known?'down':'unknown',tone=meshTunnelTone(e.items),types=[...new Set(e.items.map(tunnelType))].join(' + '),rtts=e.items.map((t:TunnelRecord)=>Number(t.health?.rtt_ms)).filter(Number.isFinite),latency=rtts.length?` · ${Math.max(...rtts).toFixed(1)} ms`:'',label=types+latency,labelWidth=Math.min(220,Math.max(128,label.length*6.2+30));
-  body+=`<path class="mesh-edge ${cls}" d="M ${a.x} ${a.y} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${b.x} ${b.y}"/><rect class="mesh-edge-label-bg ${tone}" x="${midX-labelWidth/2}" y="${midY-14}" width="${labelWidth}" height="28" rx="14"/><circle class="mesh-label-status ${cls}" cx="${midX+labelWidth/2-11}" cy="${midY}" r="4"/><text class="mesh-edge-label" x="${midX}" y="${midY+1}">${esc(label)}</text>`;
+  const key=[e.source,e.target].sort().join('|'),idx=pairIndex.get(key)||0;pairIndex.set(key,idx+1);const total=pairTotals.get(key)||1,isOverview=svg.id==='miniGraph',offset=(idx-(total-1)/2)*(isOverview?64:34),dx=b.x-a.x,dy=b.y-a.y,len=Math.max(1,Math.hypot(dx,dy)),nx=-dy/len,ny=dx/len,midX=(a.x+b.x)/2+nx*offset*.72,midY=(a.y+b.y)/2+ny*offset*.72,c1x=a.x+(b.x-a.x)*.34+nx*offset,c1y=a.y+(b.y-a.y)*.34+ny*offset,c2x=a.x+(b.x-a.x)*.66+nx*offset,c2y=a.y+(b.y-a.y)*.66+ny*offset;
+  const healthy=e.items.some((t:TunnelRecord)=>t.health?.state==='up'),known=e.items.some((t:TunnelRecord)=>['up','down'].includes(t.health?.state||'')),cls=e.unresolved?'unknown':healthy?'up':known?'down':'unknown',tone=meshTunnelTone(e.items),types=[...new Set(e.items.map(tunnelType))].join(' + '),rtts=e.items.map((t:TunnelRecord)=>Number(t.health?.rtt_ms)).filter(Number.isFinite),latency=rtts.length?` · ${Math.max(...rtts).toFixed(1)} ms`:'',label=types+latency,idLabel=e.id.length>23?e.id.slice(0,22)+'…':e.id,labelWidth=isOverview?Math.min(250,Math.max(148,idLabel.length*8.5+32,label.length*6.5+34)):Math.min(220,Math.max(128,label.length*6.2+30)),labelHeight=isOverview?42:28,labelMarkup=isOverview?`<text class="mesh-edge-label" x="${midX}" y="${midY-5}"><tspan x="${midX}" class="overview-tunnel-name">${esc(idLabel)}</tspan><tspan x="${midX}" dy="15" class="overview-tunnel-detail">${esc(label)}</tspan></text>`:`<text class="mesh-edge-label" x="${midX}" y="${midY+1}">${esc(label)}</text>`;
+  body+=`<path class="mesh-edge ${cls}" d="M ${a.x} ${a.y} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${b.x} ${b.y}"/><rect class="mesh-edge-label-bg ${tone}" x="${midX-labelWidth/2}" y="${midY-labelHeight/2}" width="${labelWidth}" height="${labelHeight}" rx="${labelHeight/2}"/><circle class="mesh-label-status ${cls}" cx="${midX+labelWidth/2-11}" cy="${midY}" r="4"/>${labelMarkup}`;
  }
  for(const node of nodes.values()){
   const p=pos.get(node.id);if(!p)continue;
@@ -485,7 +485,7 @@ function renderGraph(element:Element|null,w:number,h:number):void{
  svg.innerHTML=body;
 }
 const { runTunnelSpeedtest } = createTunnelActions(api,state,(id:string,source:string,target:string)=>openTunnelEdit(id,source,target),()=>refreshAll());
-function panelVersion(){return state.serverStatus.find(x=>x.id==='local')?.app_version||'gamma.27'}
+function panelVersion(){return state.serverStatus.find(x=>x.id==='local')?.app_version||'gamma.28'}
 createProxyFeatures(api,()=>refreshAll());
 const { openResourceReportDialog } = createResourceReport({
  getSettings:(id)=>state.serverStatus.find(item=>item.id===id)||state.servers.find(item=>item.id===id),

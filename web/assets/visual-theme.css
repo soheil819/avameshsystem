@@ -270,6 +270,30 @@ html[data-layout-theme="atlas"] .overview-graph {
   background-image: radial-gradient(#a9b5a01c 1px, transparent 1px) !important;
 }
 
+html[data-layout-theme="atlas"] #miniGraph .mesh-edge-label-bg {
+  fill: #14211a !important;
+  stroke: #78927b !important;
+  stroke-width: 1.5 !important;
+  filter: drop-shadow(0 3px 5px #0008) !important;
+}
+
+html[data-layout-theme="atlas"] #miniGraph .mesh-edge-label {
+  fill: #fffaf0 !important;
+  font-size: 13px !important;
+  font-weight: 700 !important;
+  paint-order: stroke;
+  stroke: #14211a;
+  stroke-width: 2px;
+  stroke-linejoin: round;
+}
+
+html[data-layout-theme="atlas"] #miniGraph .overview-tunnel-detail {
+  fill: #c9d7cb !important;
+  font-size: 10px !important;
+  font-weight: 600 !important;
+  stroke-width: 1.5px;
+}
+
 html[data-layout-theme="atlas"] .mesh-redesign .mesh-inspector {
   border-color: #c1c3b8 !important;
   background: #e5e5dc !important;
