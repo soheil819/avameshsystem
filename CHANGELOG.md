@@ -1,3 +1,7 @@
+## avaTUN gamma.25 · اصلاح پالت اطلس
+
+- Align the optional Atlas theme with the approved warm neutral palette, reserve terracotta for limited actions, and restore contrast across tables, headings, and navigation.
+
 ## avaTUN gamma.24 · رفع بارگذاری تم اطلس
 
 - Serve the Atlas stylesheet through the authenticated panel's explicit static asset routes so the layout selector takes effect.
