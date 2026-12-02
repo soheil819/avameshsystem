@@ -227,6 +227,13 @@ html[data-layout-theme="atlas"] .resource-state.down {
   color: #914330 !important;
 }
 
+html[data-layout-theme="atlas"] .pill:not(.up):not(.down):not(.warn) {
+  border: 1px solid #c9cabe !important;
+  background: #e5e4db !important;
+  color: #454a42 !important;
+  font-weight: 700 !important;
+}
+
 html[data-layout-theme="atlas"] .layout-theme-options {
   display: flex;
   flex-wrap: wrap;
