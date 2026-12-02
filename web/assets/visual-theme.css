@@ -7,7 +7,7 @@ html[data-layout-theme="atlas"] {
   --muted: #777a70 !important;
   --line: #c9cabe !important;
   --nav: #e5e5dc !important;
-  --teal: #567862 !important;
+  --teal: #567862;
   --teal2: #e5e4db !important;
   --green: #567862 !important;
   --red: #a65b50 !important;
@@ -22,14 +22,14 @@ html[data-layout-theme="atlas"] {
   --palette-note: #ecebe3 !important;
   --palette-line: #c9cabe !important;
   --palette-grid: #adb2a51c !important;
-  --palette-primary: #567862 !important;
-  --palette-secondary: #78927b !important;
+  --palette-primary: #567862;
+  --palette-secondary: #78927b;
   --palette-soft: #e5e4db !important;
   --palette-border: #c9cabe !important;
-  --palette-highlight: #62685e !important;
+  --palette-highlight: #62685e;
   --palette-ink: #fffaf3 !important;
-  --palette-glow: transparent !important;
-  --palette-glow-soft: transparent !important;
+  --palette-glow: transparent;
+  --palette-glow-soft: transparent;
   --shadow: 0 8px 26px #30352a0a !important;
 }
 
@@ -86,7 +86,7 @@ html[data-layout-theme="atlas"] .nav button:hover {
 html[data-layout-theme="atlas"] .nav button.active {
   background: #1b201d !important;
   color: #f3f0e5 !important;
-  box-shadow: inset -3px 0 #78927b !important;
+  box-shadow: inset -3px 0 var(--palette-primary) !important;
 }
 
 html[data-layout-theme="atlas"] .card,
@@ -149,7 +149,7 @@ html[data-layout-theme="atlas"] button:not(.nav button) {
 }
 
 html[data-layout-theme="atlas"] button:not(.ghost):not(.danger):not(.nav button):not(.palette-option):not(.palette-reset) {
-  background: #1b201d !important;
+  background: var(--palette-primary) !important;
   color: #fffaf3 !important;
 }
 
@@ -235,7 +235,7 @@ html[data-layout-theme="atlas"] .layout-theme-options {
 }
 
 html[data-layout-theme="atlas"] .layout-theme-options button[aria-pressed="true"] {
-  outline: 2px solid #63836f !important;
+  outline: 2px solid var(--palette-primary) !important;
   outline-offset: 2px;
 }
 
@@ -272,7 +272,7 @@ html[data-layout-theme="atlas"] .overview-graph {
 
 html[data-layout-theme="atlas"] #miniGraph .mesh-edge-label-bg {
   fill: #14211a !important;
-  stroke: #78927b !important;
+  stroke: var(--palette-primary) !important;
   stroke-width: 1.5 !important;
   filter: drop-shadow(0 3px 5px #0008) !important;
 }
