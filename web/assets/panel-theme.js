@@ -62,6 +62,7 @@ var legacyPalettes = {
 // web/src/panel/theme.ts
 var root = document.documentElement;
 var selected = "teal";
+var selectedLayout = "classic";
 var localized = (key, fallback) => window.avatunLanguage?.t(key) || fallback;
 function apply(id) {
   const palette = palettes.find((item) => item.id === (legacyPalettes[id] || id)) || palettes[0];
@@ -174,7 +175,27 @@ async function persist(id) {
   }
 }
 var settings = document.querySelector('[data-page-view="settings"]');
-if (settings) settings.prepend(card);
+var layoutCard = document.createElement("div");
+layoutCard.className = "card layout-theme-card";
+layoutCard.innerHTML = '<div class="row"><div><h2>\u062A\u0645 \u0686\u06CC\u062F\u0645\u0627\u0646 \u067E\u0646\u0644</h2><p class="help">\u062A\u0645 \u0627\u0637\u0644\u0633 \u06CC\u06A9 \u0686\u06CC\u062F\u0645\u0627\u0646 \u0645\u0633\u062A\u0642\u0644 \u0627\u0633\u062A. \u062A\u0645\u200C\u0647\u0627\u06CC \u0631\u0646\u06AF\u06CC \u0648 \u0646\u0645\u0627\u06CC \u0633\u0647\u200C\u0628\u0639\u062F\u06CC \u06A9\u0631\u0647\u0654 \u0632\u0645\u06CC\u0646 \u062D\u0641\u0638 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.</p></div></div><div class="layout-theme-options" role="group" aria-label="\u0627\u0646\u062A\u062E\u0627\u0628 \u062A\u0645 \u0686\u06CC\u062F\u0645\u0627\u0646"><button type="button" class="ghost" data-layout-theme="classic" aria-pressed="false">\u0686\u06CC\u062F\u0645\u0627\u0646 \u0641\u0639\u0644\u06CC</button><button type="button" class="ghost" data-layout-theme="atlas" aria-pressed="false">\u0627\u0637\u0644\u0633 \u0639\u0645\u0644\u06CC\u0627\u062A\u06CC</button></div>';
+var layoutButtons = layoutCard.querySelectorAll("[data-layout-theme]");
+function applyLayout(id) {
+  selectedLayout = id === "atlas" ? "atlas" : "classic";
+  root.dataset.layoutTheme = selectedLayout;
+  for (const button of layoutButtons) {
+    button.setAttribute("aria-pressed", String(button.dataset.layoutTheme === selectedLayout));
+  }
+}
+async function persistLayout(id) {
+  applyLayout(id);
+  try {
+    await requestJson("/api/v1/settings/theme", { method: "POST", body: JSON.stringify({ layout_theme: selectedLayout }) });
+  } catch (error) {
+    console.warn("layout theme save failed", error);
+  }
+}
+layoutButtons.forEach((button) => button.addEventListener("click", () => void persistLayout(button.dataset.layoutTheme || "classic")));
+if (settings) settings.prepend(layoutCard, card);
 document.addEventListener("avatun:localechange", renderLabels);
 renderLabels();
 apply(selected);
@@ -185,6 +206,7 @@ window.avatunTheme = {
   load: async () => {
     const data = await requestJson("/api/v1/settings/theme");
     apply(data.palette);
+    applyLayout(data.layout_theme || "classic");
     renderSelection();
     return data.palette;
   },

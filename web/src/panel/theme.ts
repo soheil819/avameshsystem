@@ -3,6 +3,7 @@ import { legacyPalettes, palettes, type Palette } from './palette-registry';
 
 const root = document.documentElement;
 let selected = 'teal';
+let selectedLayout = 'classic';
 const localized = (key: string, fallback: string): string => window.avatunLanguage?.t(key) || fallback;
 
 function apply(id: string): void {
@@ -110,7 +111,27 @@ async function persist(id: string): Promise<void> {
 }
 
 const settings = document.querySelector<HTMLElement>('[data-page-view="settings"]');
-if (settings) settings.prepend(card);
+const layoutCard = document.createElement('div');
+layoutCard.className = 'card layout-theme-card';
+layoutCard.innerHTML = '<div class="row"><div><h2>تم چیدمان پنل</h2><p class="help">تم اطلس یک چیدمان مستقل است. تم‌های رنگی و نمای سه‌بعدی کرهٔ زمین حفظ می‌شوند.</p></div></div><div class="layout-theme-options" role="group" aria-label="انتخاب تم چیدمان"><button type="button" class="ghost" data-layout-theme="classic" aria-pressed="false">چیدمان فعلی</button><button type="button" class="ghost" data-layout-theme="atlas" aria-pressed="false">اطلس عملیاتی</button></div>';
+const layoutButtons = layoutCard.querySelectorAll<HTMLButtonElement>('[data-layout-theme]');
+function applyLayout(id: string): void {
+  selectedLayout = id === 'atlas' ? 'atlas' : 'classic';
+  root.dataset.layoutTheme = selectedLayout;
+  for (const button of layoutButtons) {
+    button.setAttribute('aria-pressed', String(button.dataset.layoutTheme === selectedLayout));
+  }
+}
+async function persistLayout(id: string): Promise<void> {
+  applyLayout(id);
+  try {
+    await requestJson('/api/v1/settings/theme', { method: 'POST', body: JSON.stringify({ layout_theme: selectedLayout }) });
+  } catch (error) {
+    console.warn('layout theme save failed', error);
+  }
+}
+layoutButtons.forEach((button) => button.addEventListener('click', () => void persistLayout(button.dataset.layoutTheme || 'classic')));
+if (settings) settings.prepend(layoutCard, card);
 document.addEventListener('avatun:localechange', renderLabels);
 renderLabels();
 apply(selected);
@@ -132,8 +153,9 @@ window.avatunTheme = {
   apply,
   renderSelection,
   load: async () => {
-    const data = await requestJson<{ palette: string }>('/api/v1/settings/theme');
+    const data = await requestJson<{ palette: string; layout_theme?: string }>('/api/v1/settings/theme');
     apply(data.palette);
+    applyLayout(data.layout_theme || 'classic');
     renderSelection();
     return data.palette;
   },

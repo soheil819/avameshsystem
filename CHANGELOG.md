@@ -1,3 +1,7 @@
+## avaTUN gamma.23 · تم چیدمان اطلس
+
+- Add an independently selectable Atlas layout theme while preserving existing palettes, the live globe, and server artwork.
+
 ## avaTUN gamma.22 · نمونهٔ تجربهٔ تازهٔ avaMeshSystem
 
 - Add an interactive Persian-first operations prototype with the network globe and existing server SVG artwork retained.

@@ -35,7 +35,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="gamma.22"
+APP_VERSION="gamma.23"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -125,7 +125,7 @@ def db():
         c.execute("UPDATE tunnels SET kind='backhaul',metadata=? WHERE id=?",(json.dumps(metadata),row["id"]))
     c.execute("CREATE TABLE IF NOT EXISTS accounts(name TEXT PRIMARY KEY,role TEXT NOT NULL,digest TEXT UNIQUE NOT NULL)")
     account_columns={r[1] for r in c.execute("PRAGMA table_info(accounts)")}
-    for column,definition in (("totp_secret","TEXT NOT NULL DEFAULT ''"),("totp_pending","TEXT NOT NULL DEFAULT ''"),("totp_pending_at","INTEGER NOT NULL DEFAULT 0"),("totp_enabled","INTEGER NOT NULL DEFAULT 0"),("totp_last_step","INTEGER NOT NULL DEFAULT -1"),("recovery_codes","TEXT NOT NULL DEFAULT '[]'"),("theme_palette","TEXT NOT NULL DEFAULT 'teal'")):
+    for column,definition in (("totp_secret","TEXT NOT NULL DEFAULT ''"),("totp_pending","TEXT NOT NULL DEFAULT ''"),("totp_pending_at","INTEGER NOT NULL DEFAULT 0"),("totp_enabled","INTEGER NOT NULL DEFAULT 0"),("totp_last_step","INTEGER NOT NULL DEFAULT -1"),("recovery_codes","TEXT NOT NULL DEFAULT '[]'"),("theme_palette","TEXT NOT NULL DEFAULT 'teal'"),("layout_theme","TEXT NOT NULL DEFAULT 'classic'")):
         if column not in account_columns:c.execute(f"ALTER TABLE accounts ADD COLUMN {column} {definition}")
     c.execute("CREATE TABLE IF NOT EXISTS mesh_self_route_results(server_id TEXT PRIMARY KEY,request_id TEXT NOT NULL,result TEXT NOT NULL)")
     c.execute("CREATE TABLE IF NOT EXISTS servers(id TEXT PRIMARY KEY,host TEXT NOT NULL,user TEXT NOT NULL,identity TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
@@ -204,6 +204,18 @@ def set_account_theme(name,palette):
         if not c.execute("UPDATE accounts SET theme_palette=? WHERE name=?",(palette,name)).rowcount:raise ValueError('حساب کاربری پیدا نشد')
         c.commit()
     return palette
+
+def account_layout_theme(name):
+    with db() as c:
+        row=c.execute("SELECT layout_theme FROM accounts WHERE name=?",(name,)).fetchone()
+    return (row['layout_theme'] if row and row['layout_theme'] in {'classic','atlas'} else 'classic')
+
+def set_account_layout_theme(name,theme):
+    if theme not in {'classic','atlas'}:raise ValueError('تم چیدمان نامعتبر است')
+    with db() as c:
+        if not c.execute("UPDATE accounts SET layout_theme=? WHERE name=?",(theme,name)).rowcount:raise ValueError('حساب کاربری پیدا نشد')
+        c.commit()
+    return theme
 
 def github_update_status():
     path=pathlib.Path('/var/lib/tunnelmgr/github-update.json')
@@ -4453,7 +4465,7 @@ def server(host,port):
                 try:return self.send(200,privileged({'op':'telegram-config','id':'telegram-config','action':'status'}))
                 except Exception as e:return self.send(502,{'error':str(e)})
             if route=="/api/v1/settings/theme":
-                session=self.session();return self.send(200,{'palette':account_theme(session['name'])})
+                session=self.session();return self.send(200,{'palette':account_theme(session['name']),'layout_theme':account_layout_theme(session['name'])})
             if route=="/api/v1/updates":
                 if role!="admin":return self.send(403,{"error":"admin role required"})
                 try:return self.send(200,github_update_status())
@@ -4759,7 +4771,10 @@ def server(host,port):
                 if role not in ("admin","operator","viewer"):return self.send(403,{"error":"sign in required"})
                 try:
                     data=self.body();session=self.session()
-                    return self.send(200,{'ok':True,'palette':set_account_theme(session['name'],data.get('palette','teal'))})
+                    result={'ok':True}
+                    if 'palette' in data:result['palette']=set_account_theme(session['name'],data['palette'])
+                    if 'layout_theme' in data:result['layout_theme']=set_account_layout_theme(session['name'],data['layout_theme'])
+                    return self.send(200,result)
                 except Exception as e:return self.send(400,{'error':str(e)})
             if self.path=="/api/v1/servers/resources":
                 if role!="admin":return self.send(403,{"error":"admin role required"})
