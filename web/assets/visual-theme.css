@@ -1,4 +1,15 @@
 /* Atlas palette aligned with the approved warm-paper reference. */
+.layout-theme-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.layout-theme-options button {
+  min-width: 116px;
+}
+
 html[data-layout-theme="atlas"] {
   color-scheme: light;
   --bg: #eeeee7 !important;
@@ -323,6 +334,10 @@ html[data-layout-theme="atlas"] .mesh-redesign .mesh-links-title {
 html[data-layout-theme="atlas"] .mesh-redesign .mesh-stat {
   border-color: #c9cabe !important;
   background: #f5f4ed !important;
+}
+
+html[data-layout-theme="atlas"] .mesh-redesign .mesh-stat b {
+  color: #1b201d !important;
 }
 
 html[data-layout-theme="atlas"] .mesh-redesign .mesh-canvas svg .mesh-edge-label-bg {

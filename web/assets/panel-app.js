@@ -2128,7 +2128,7 @@ function createOverviewGlobe(state2) {
   let overviewGlobeWebGL = null;
   const $2 = element12;
   function globeTextureSource() {
-    return document.documentElement.dataset.layoutTheme === "atlas" ? "/assets/world_equirectangular_4096x2048.svg?v=gamma.31" : "/assets/world_neon_4096x2048.svg?v=beta.11";
+    return document.documentElement.dataset.layoutTheme === "atlas" ? "/assets/world_equirectangular_4096x2048.svg?v=gamma.32" : "/assets/world_neon_4096x2048.svg?v=beta.11";
   }
   function loadGlobeTexture(webgl, source) {
     if (webgl.source === source) return;
@@ -3088,7 +3088,11 @@ var routedMeshCard = document.createElement("div");
 routedMeshCard.className = "card mesh-routed-card";
 routedMeshCard.innerHTML = '<div class="mesh-routed-head"><div class="mesh-routed-copy"><h2>\u0645\u0633\u06CC\u0631\u06CC\u0627\u0628\u06CC \u0628\u06CC\u0646 \u0633\u0631\u0648\u0631\u0647\u0627</h2><p>\u0645\u0633\u06CC\u0631\u0647\u0627\u06CC Mesh \u0631\u0648\u06CC \u062A\u0648\u0646\u0644\u200C\u0647\u0627\u06CC \u0641\u0639\u0627\u0644 \u0645\u0648\u062C\u0648\u062F \u0645\u062D\u0627\u0633\u0628\u0647 \u0648 \u0628\u0627 IPsec \u0648 BGP \u0627\u0639\u0645\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.</p></div><div class="mesh-routed-actions"><button class="ghost" id="meshRoutedStatus">\u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC Mesh</button><button class="ghost" id="meshRoutedPlan">\u0633\u0627\u062E\u062A \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0645\u0633\u06CC\u0631</button><button id="meshRoutedApply" hidden>\u0627\u0639\u0645\u0627\u0644 Mesh \u0631\u0648\u06CC \u0633\u0631\u0648\u0631\u0647\u0627</button><button class="ghost" id="meshApplyJob" hidden>\u067E\u06CC\u06AF\u06CC\u0631\u06CC \u0639\u0645\u0644\u06CC\u0627\u062A Mesh</button><button class="danger" id="meshRoutedDelete" hidden>\u062D\u0630\u0641 \u06A9\u0627\u0645\u0644 Mesh</button></div></div><div id="meshRoutedPlanResult" class="mesh-routed-result">\u0628\u0631\u0627\u06CC \u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u0632\u0646\u062F\u0647\u060C \xAB\u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC Mesh\xBB \u0631\u0627 \u0628\u0632\u0646. \u0622\u062E\u0631\u06CC\u0646 \u0648\u0636\u0639\u06CC\u062A \u0645\u0648\u0641\u0642 \u0627\u06CC\u0646 \u0645\u0631\u0648\u0631\u06AF\u0631 \u067E\u0633 \u0627\u0632 \u0628\u0627\u0632\u0634\u062F\u0646 \u0646\u0642\u0634\u0647 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.</div>';
 var meshSection = document.querySelector('[data-page-view="mesh"] .mesh-redesign');
-if (meshSection) meshSection.insertBefore(routedMeshCard, meshSection.querySelector(".mesh-summary"));
+if (meshSection) {
+  const meshWorkspace = meshSection.querySelector(".mesh-workspace");
+  if (meshWorkspace) meshSection.insertBefore(routedMeshCard, meshWorkspace.nextSibling);
+  else meshSection.append(routedMeshCard);
+}
 var meshLegendItem = document.createElement("span");
 meshLegendItem.innerHTML = '<i class="legend-line routed-mesh-key"></i> \u0644\u06CC\u0646\u06A9 IPsec/BGP Mesh';
 document.querySelector(".mesh-redesign .mesh-legend")?.prepend(meshLegendItem);
@@ -4061,7 +4065,7 @@ function renderGraph(element14, w, h) {
 }
 var { runTunnelSpeedtest } = createTunnelActions(api, state, (id, source, target) => openTunnelEdit(id, source, target), () => refreshAll());
 function panelVersion() {
-  return state.serverStatus.find((x) => x.id === "local")?.app_version || "gamma.31";
+  return state.serverStatus.find((x) => x.id === "local")?.app_version || "gamma.32";
 }
 createProxyFeatures(api, () => refreshAll());
 var { openResourceReportDialog } = createResourceReport({
