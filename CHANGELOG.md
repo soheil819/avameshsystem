@@ -1,3 +1,8 @@
+## avaTUN gamma.26 · نقشهٔ اطلس و خوانایی رابط
+
+- در چیدمان اطلس، نقشهٔ سه‌بعدی با SVG جغرافیایی تخت جایگزین شد؛ نشانگرهای سرورها و مسیر تونل‌ها روی نقشه باقی ماندند.
+- کنتراست برچسب‌های سرور، جزئیات Mesh و پس‌زمینهٔ نقشهٔ توپولوژی بهتر شد.
+
 ## avaTUN gamma.25 · اصلاح پالت اطلس
 
 - Align the optional Atlas theme with the approved warm neutral palette, reserve terracotta for limited actions, and restore contrast across tables, headings, and navigation.

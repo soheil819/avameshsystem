@@ -2288,7 +2288,7 @@ function createOverviewGlobe(state2) {
     if (serverList) serverList.innerHTML = nodes.map((n) => `<span class="globe-server-chip ${n.online ? "" : "offline"}"><i></i><span>${escapeHtml(n.name)}</span><small>${escapeHtml([n.city, n.country].filter(Boolean).join(" \xB7 ") || "\u0645\u06A9\u0627\u0646 GeoIP")}</small></span>`).join("") || "";
     const missing = state2.servers.length + 1 - nodes.length, message = $2("#overviewGlobeMessage");
     if (!message) return;
-    if (overviewGlobeWebGL?.error) {
+    if (document.documentElement.dataset.layoutTheme !== "atlas" && overviewGlobeWebGL?.error) {
       message.textContent = "\u0628\u0627\u0641\u062A \u0646\u0642\u0634\u0647 \u0631\u0648\u06CC \u0627\u06CC\u0646 \u0645\u0631\u0648\u0631\u06AF\u0631 \u0628\u0627\u0631\u06AF\u0630\u0627\u0631\u06CC \u0646\u0634\u062F.";
       message.hidden = false;
     } else if (missing) {
@@ -2313,6 +2313,10 @@ function createOverviewGlobe(state2) {
     if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
+    }
+    if (document.documentElement.dataset.layoutTheme === "atlas") {
+      drawAtlasMap(canvas, width, height, dpr);
+      return;
     }
     drawGlobeTexture(width, height, Math.min(width * 0.41, height * 0.47, 280), dpr);
     const ctx = canvas.getContext("2d");
@@ -2438,6 +2442,95 @@ function createOverviewGlobe(state2) {
       ctx.fillText(label2, best.x + 6, best.y + h / 2);
     }
     overviewGlobeFrame = requestAnimationFrame(drawOverviewGlobe);
+  }
+  function drawAtlasMap(canvas, width, height, dpr) {
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    const project = (node) => ({ x: (node.lon + 180) / 360 * width, y: (90 - node.lat) / 180 * height });
+    const positions = new Map(overviewGlobeNodes.map((node) => [node.id, project(node)]));
+    for (const link of overviewGlobeLinks) {
+      const a = positions.get(link.a), b = positions.get(link.b);
+      if (!a || !b) continue;
+      const up = link.items.some((t) => t.health?.state === "up"), down = link.items.some((t) => ["down", "error"].includes(String(t.health?.state))), color = down ? "#a83f35" : up ? "#176b58" : "#5d4d7b";
+      let x2 = b.x;
+      if (Math.abs(x2 - a.x) > width / 2) x2 += x2 < a.x ? width : -width;
+      const dx = x2 - a.x, midX = (a.x + x2) / 2, midY = (a.y + b.y) / 2 - Math.min(42, Math.abs(dx) * 0.075);
+      ctx.save();
+      ctx.globalAlpha = 0.95;
+      ctx.setLineDash(down ? [6, 4] : [7, 5]);
+      ctx.lineCap = "round";
+      for (const shift of [-width, 0, width]) {
+        ctx.beginPath();
+        ctx.moveTo(a.x + shift, a.y);
+        ctx.quadraticCurveTo(midX + shift, midY, x2 + shift, b.y);
+        ctx.strokeStyle = "#fff9e9";
+        ctx.lineWidth = 6;
+        ctx.stroke();
+        ctx.strokeStyle = "#102934";
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    const placed = [], points = [...positions.values()];
+    for (const node of overviewGlobeNodes) {
+      const p = positions.get(node.id);
+      if (!p) continue;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 10, 0, Math.PI * 2);
+      ctx.fillStyle = node.online ? "#19765e" : "#9e4039";
+      ctx.globalAlpha = 0.23;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 5.5, 0, Math.PI * 2);
+      ctx.fillStyle = node.online ? "#146b56" : "#a83f35";
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#fff9e9";
+      ctx.stroke();
+      ctx.restore();
+      const label2 = node.name.length > 22 ? node.name.slice(0, 21) + "\u2026" : node.name;
+      ctx.font = '700 11px "B Yekan",Tahoma,Arial';
+      const tw = ctx.measureText(label2).width + 18, h = 23, candidates = [[p.x + 12, p.y - h / 2], [p.x - tw - 12, p.y - h / 2], [p.x - tw / 2, p.y - h - 10], [p.x - tw / 2, p.y + 10], [p.x + 9, p.y - h - 8], [p.x + 9, p.y + 7], [p.x - tw - 9, p.y - h - 8], [p.x - tw - 9, p.y + 7]];
+      let best = null, bestScore = Infinity;
+      for (const [x, y] of candidates) {
+        const rect = { x, y, w: tw, h }, outside = Math.max(0, 4 - x) + Math.max(0, x + tw - width - 4) + Math.max(0, 4 - y) + Math.max(0, y + h - height - 4);
+        let score = outside * 100;
+        for (const other of placed) {
+          const overlap = Math.max(0, Math.min(x + tw, other.x + other.w) - Math.max(x, other.x)) * Math.max(0, Math.min(y + h, other.y + other.h) - Math.max(y, other.y));
+          score += overlap * 10;
+        }
+        for (const point of points) {
+          if (Math.abs(point.x - (x + tw / 2)) < tw / 2 + 8 && Math.abs(point.y - (y + h / 2)) < h / 2 + 8) score += 160;
+        }
+        if (score < bestScore) {
+          bestScore = score;
+          best = rect;
+        }
+      }
+      if (!best) continue;
+      placed.push(best);
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(best.x, best.y, tw, h, 5);
+      ctx.fillStyle = "#102934";
+      ctx.fill();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = "#f1e8ca";
+      ctx.stroke();
+      ctx.fillStyle = "#fffdf5";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label2, best.x + tw / 2, best.y + h / 2);
+      ctx.restore();
+    }
   }
   function globeVectorRaw(lat, lon) {
     const p = lat * Math.PI / 180, l = lon * Math.PI / 180, c = Math.cos(p);
@@ -4043,7 +4136,7 @@ function renderGraph(element14, w, h) {
 }
 var { runTunnelSpeedtest } = createTunnelActions(api, state, (id, source, target) => openTunnelEdit(id, source, target), () => refreshAll());
 function panelVersion() {
-  return state.serverStatus.find((x) => x.id === "local")?.app_version || "gamma.25";
+  return state.serverStatus.find((x) => x.id === "local")?.app_version || "gamma.26";
 }
 createProxyFeatures(api, () => refreshAll());
 var { openResourceReportDialog } = createResourceReport({

@@ -35,7 +35,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="gamma.25"
+APP_VERSION="gamma.26"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -4393,6 +4393,8 @@ def server(host,port):
                 f=pathlib.Path(__file__).resolve().parents[1]/"web"/route.lstrip("/");return self.send(200,f.read_bytes(),"image/png")
             if route=="/assets/world_neon_4096x2048.svg":
                 f=pathlib.Path(__file__).resolve().parents[1]/"web/assets/world_neon_4096x2048.svg";return self.send(200,f.read_bytes(),"image/svg+xml")
+            if route=="/assets/world_equirectangular_4096x2048.svg":
+                f=pathlib.Path(__file__).resolve().parents[1]/"web/assets/world_equirectangular_4096x2048.svg";return self.send(200,f.read_bytes(),"image/svg+xml")
             if route in ("/assets/mesh-central.svg", "/assets/mesh-iran.svg", "/assets/mesh-abroad.svg", "/assets/mesh-proxy.svg"):
                 f=pathlib.Path(__file__).resolve().parents[1]/"web"/route.lstrip("/");return self.send(200,f.read_bytes(),"image/svg+xml")
             if route=="/admin":

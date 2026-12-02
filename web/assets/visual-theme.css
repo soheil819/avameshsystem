@@ -238,3 +238,114 @@ html[data-layout-theme="atlas"] .layout-theme-options button[aria-pressed="true"
   outline: 2px solid #63836f !important;
   outline-offset: 2px;
 }
+
+/* Atlas map: use the supplied geographic SVG with a flat, readable overlay. */
+html[data-layout-theme="atlas"] .globe-stage {
+  min-height: 0 !important;
+  height: auto !important;
+  max-height: 460px !important;
+  aspect-ratio: 2 / 1;
+  border-color: #9c9b8e !important;
+  background-color: #1b4f8a !important;
+  background-image: url("/assets/world_equirectangular_4096x2048.svg?v=gamma.26") !important;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: contain;
+}
+
+html[data-layout-theme="atlas"] .globe-stage #overviewGlobeBase {
+  display: none !important;
+}
+
+html[data-layout-theme="atlas"] .globe-stage #overviewGlobeCanvas {
+  cursor: default !important;
+  touch-action: auto !important;
+}
+
+html[data-layout-theme="atlas"] .globe-hint {
+  color: #fffdf5 !important;
+  background: #102934 !important;
+  border: 1px solid #f1e8ca !important;
+}
+
+/* Keep the mesh canvas even in tone; the old radial wash erased label contrast. */
+html[data-layout-theme="atlas"] .mesh-redesign .mesh-canvas {
+  background-color: #1b2420 !important;
+  background-image: radial-gradient(#a9b5a01c 1px, transparent 1px) !important;
+  background-size: 22px 22px !important;
+}
+
+html[data-layout-theme="atlas"] .overview-graph {
+  background-color: #1b2420 !important;
+  background-image: radial-gradient(#a9b5a01c 1px, transparent 1px) !important;
+}
+
+html[data-layout-theme="atlas"] .mesh-redesign .mesh-inspector {
+  border-color: #c1c3b8 !important;
+  background: #e5e5dc !important;
+  color: #1b201d !important;
+}
+
+html[data-layout-theme="atlas"] .mesh-redesign .mesh-inspector-copy small,
+html[data-layout-theme="atlas"] .mesh-redesign .mesh-inspector-copy span,
+html[data-layout-theme="atlas"] .mesh-redesign .mesh-hint,
+html[data-layout-theme="atlas"] .mesh-redesign .mesh-stat-label,
+html[data-layout-theme="atlas"] .mesh-redesign .mesh-legend {
+  color: #59645c !important;
+}
+
+html[data-layout-theme="atlas"] .mesh-redesign .mesh-inspector-copy b,
+html[data-layout-theme="atlas"] .mesh-redesign .mesh-links-title {
+  color: #1b201d !important;
+}
+
+html[data-layout-theme="atlas"] .mesh-redesign .mesh-stat {
+  border-color: #c9cabe !important;
+  background: #f5f4ed !important;
+}
+
+html[data-layout-theme="atlas"] .mesh-redesign .mesh-canvas svg .mesh-edge-label-bg {
+  fill: #102934 !important;
+  stroke: #f1e8ca !important;
+  filter: none !important;
+}
+
+html[data-layout-theme="atlas"] .mesh-redesign .mesh-canvas svg .mesh-edge-label {
+  fill: #fffdf5 !important;
+}
+
+html[data-layout-theme="atlas"] .mesh-redesign .mesh-view-tab {
+  color: #4c554d !important;
+}
+
+html[data-layout-theme="atlas"] .mesh-redesign .mesh-view-tab.active {
+  color: #fffaf3 !important;
+}
+
+html[data-layout-theme="atlas"] .resource-server-name strong,
+html[data-layout-theme="atlas"] .table-wrap td,
+html[data-layout-theme="atlas"] .table-wrap td strong,
+html[data-layout-theme="atlas"] .field small,
+html[data-layout-theme="atlas"] .path-option,
+html[data-layout-theme="atlas"] .path-option code {
+  color: #1b201d !important;
+}
+
+html[data-layout-theme="atlas"] .resource-server-name small,
+html[data-layout-theme="atlas"] .resource-meter-label,
+html[data-layout-theme="atlas"] .resource-meter-icon,
+html[data-layout-theme="atlas"] .resource-meter-foot,
+html[data-layout-theme="atlas"] .resource-server-foot,
+html[data-layout-theme="atlas"] .resource-network-title {
+  color: #59645c !important;
+}
+
+html[data-layout-theme="atlas"] .globe-server-chip {
+  border-color: #c4c5b9 !important;
+  background: #e5e5dc !important;
+  color: #1b201d !important;
+}
+
+html[data-layout-theme="atlas"] .globe-server-chip small {
+  color: #59645c !important;
+}
