@@ -35,7 +35,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="gamma.23"
+APP_VERSION="gamma.24"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -4381,6 +4381,10 @@ def server(host,port):
                 f=pathlib.Path(__file__).resolve().parents[1]/"web/assets/panel-app.js"
                 if not f.is_file():return self.send(404,{"error":"Panel asset is not installed"})
                 return self.send(200,f.read_bytes(),"text/javascript; charset=utf-8")
+            if route=="/assets/visual-theme.css":
+                f=pathlib.Path(__file__).resolve().parents[1]/"web/assets/visual-theme.css"
+                if not f.is_file():return self.send(404,{"error":"Panel theme asset is not installed"})
+                return self.send(200,f.read_bytes(),"text/css; charset=utf-8")
             if route=="/assets/telegram-miniapp.js":
                 f=pathlib.Path(__file__).resolve().parents[1]/"web/assets/telegram-miniapp.js"
                 if not f.is_file():return self.send(404,{"error":"Telegram Mini App asset is not installed"})

@@ -1,3 +1,7 @@
+## avaTUN gamma.24 · رفع بارگذاری تم اطلس
+
+- Serve the Atlas stylesheet through the authenticated panel's explicit static asset routes so the layout selector takes effect.
+
 ## avaTUN gamma.23 · تم چیدمان اطلس
 
 - Add an independently selectable Atlas layout theme while preserving existing palettes, the live globe, and server artwork.
