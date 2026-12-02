@@ -7,10 +7,10 @@ html[data-layout-theme="atlas"] {
   --muted: #777a70 !important;
   --line: #c9cabe !important;
   --nav: #e5e5dc !important;
-  --teal: #b7492a !important;
+  --teal: #567862 !important;
   --teal2: #e5e4db !important;
   --green: #567862 !important;
-  --red: #b7492a !important;
+  --red: #a65b50 !important;
   --amber: #997340 !important;
   --palette-page: #eeeee7 !important;
   --palette-page-mid: #eeeee7 !important;
@@ -22,8 +22,8 @@ html[data-layout-theme="atlas"] {
   --palette-note: #ecebe3 !important;
   --palette-line: #c9cabe !important;
   --palette-grid: #adb2a51c !important;
-  --palette-primary: #b7492a !important;
-  --palette-secondary: #cf6848 !important;
+  --palette-primary: #567862 !important;
+  --palette-secondary: #78927b !important;
   --palette-soft: #e5e4db !important;
   --palette-border: #c9cabe !important;
   --palette-highlight: #62685e !important;
@@ -86,7 +86,7 @@ html[data-layout-theme="atlas"] .nav button:hover {
 html[data-layout-theme="atlas"] .nav button.active {
   background: #1b201d !important;
   color: #f3f0e5 !important;
-  box-shadow: inset -3px 0 #b7492a !important;
+  box-shadow: inset -3px 0 #78927b !important;
 }
 
 html[data-layout-theme="atlas"] .card,
@@ -148,8 +148,8 @@ html[data-layout-theme="atlas"] button:not(.nav button) {
   box-shadow: none !important;
 }
 
-html[data-layout-theme="atlas"] button:not(.ghost):not(.danger):not(.nav button) {
-  background: #b7492a !important;
+html[data-layout-theme="atlas"] button:not(.ghost):not(.danger):not(.nav button):not(.palette-option):not(.palette-reset) {
+  background: #1b201d !important;
   color: #fffaf3 !important;
 }
 
@@ -210,7 +210,7 @@ html[data-layout-theme="atlas"] .bar i {
 
 html[data-layout-theme="atlas"] .resource-fill.mid,
 html[data-layout-theme="atlas"] .resource-fill.high {
-  background: #b7492a !important;
+  background: #567862 !important;
 }
 
 html[data-layout-theme="atlas"] .pill.up,
@@ -239,27 +239,17 @@ html[data-layout-theme="atlas"] .layout-theme-options button[aria-pressed="true"
   outline-offset: 2px;
 }
 
-/* Atlas map: use the supplied geographic SVG with a flat, readable overlay. */
+/* Keep the interactive 3D globe; the selected layout only changes its map texture. */
 html[data-layout-theme="atlas"] .globe-stage {
-  min-height: 0 !important;
-  height: auto !important;
-  max-height: 460px !important;
-  aspect-ratio: 2 / 1;
-  border-color: #9c9b8e !important;
-  background-color: #1b4f8a !important;
-  background-image: url("/assets/world_equirectangular_4096x2048.svg?v=gamma.26") !important;
-  background-position: center;
-  background-repeat: no-repeat;
-  background-size: contain;
-}
-
-html[data-layout-theme="atlas"] .globe-stage #overviewGlobeBase {
-  display: none !important;
+  min-height: 430px !important;
+  height: clamp(430px,42vw,600px) !important;
+  max-height: none !important;
+  background: radial-gradient(ellipse at 50% 57%,#263b32 0%,#101a16 70%) !important;
 }
 
 html[data-layout-theme="atlas"] .globe-stage #overviewGlobeCanvas {
-  cursor: default !important;
-  touch-action: auto !important;
+  cursor: grab !important;
+  touch-action: none !important;
 }
 
 html[data-layout-theme="atlas"] .globe-hint {
@@ -348,4 +338,19 @@ html[data-layout-theme="atlas"] .globe-server-chip {
 
 html[data-layout-theme="atlas"] .globe-server-chip small {
   color: #59645c !important;
+}
+
+html[data-layout-theme="atlas"] #forwardRows .forward-path-head strong,
+html[data-layout-theme="atlas"] #forwardRows .forward-rule-row td.code > strong,
+html[data-layout-theme="atlas"] #forwardRows .forward-rule-row td small,
+html[data-layout-theme="atlas"] #forwardTunnelChoices .path-option > b,
+html[data-layout-theme="atlas"] #forwardTunnelChoices .path-option > code {
+  color: #1b201d !important;
+  text-shadow: none !important;
+}
+
+html[data-layout-theme="atlas"] #forwardRows .forward-path-head strong,
+html[data-layout-theme="atlas"] #forwardTunnelChoices .path-option > b {
+  font-size: 13px !important;
+  font-weight: 700 !important;
 }

@@ -22,6 +22,7 @@ type WebGlState = {
   scale: WebGLUniformLocation | null;
   texture: WebGLTexture;
   loaded: boolean;
+  source: string;
 };
 type GlobeVector = { x: number; y: number; z: number };
 type DragState = { x: number; y: number };
@@ -38,8 +39,13 @@ let overviewGlobeDrag: DragState | null = null;
 let overviewGlobeObserver: ResizeObserver | null = null;
 let overviewGlobeWebGL: WebGlState | { error: true } | null = null;
 const $ = element;
+function globeTextureSource():string{return document.documentElement.dataset.layoutTheme==='atlas'?'/assets/world_equirectangular_4096x2048.svg?v=gamma.27':'/assets/world_neon_4096x2048.svg?v=beta.11'}
+function loadGlobeTexture(webgl:WebGlState,source:string):void{
+ if(webgl.source===source)return;webgl.source=source;webgl.loaded=false;
+ const image=new Image();image.onload=()=>{if(overviewGlobeWebGL!==webgl||webgl.source!==source)return;const {gl,texture}=webgl;gl.bindTexture(gl.TEXTURE_2D,texture);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,1);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);gl.generateMipmap(gl.TEXTURE_2D);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);webgl.loaded=true};image.onerror=()=>{if(overviewGlobeWebGL===webgl&&webgl.source===source){overviewGlobeWebGL={error:true};console.warn('Globe texture unavailable:',source)}};image.src=source;
+}
 function setupGlobeTexture(){
- const canvas=$<HTMLCanvasElement>('#overviewGlobeBase');if(!canvas||overviewGlobeWebGL)return;
+ const canvas=$<HTMLCanvasElement>('#overviewGlobeBase');if(!canvas)return;if(overviewGlobeWebGL){if(!overviewGlobeWebGL.error)loadGlobeTexture(overviewGlobeWebGL,globeTextureSource());return}
  const gl=canvas.getContext('webgl',{alpha:true,antialias:true});if(!gl){overviewGlobeWebGL={error:true};return}
  const compile=(type:number,source:string):WebGLShader=>{const shader=gl.createShader(type);if(!shader)throw Error('shader allocation failed');gl.shaderSource(shader,source);gl.compileShader(shader);if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(shader)||'shader compile error');return shader};
  try{
@@ -53,8 +59,7 @@ function setupGlobeTexture(){
   buffer(positions,3,'aPosition');buffer(uvs,2,'aUv');const indexBuffer=gl.createBuffer();if(!indexBuffer)throw Error('index buffer allocation failed');gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,indexBuffer);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(indices),gl.STATIC_DRAW);
   const texture=gl.createTexture();if(!texture)throw Error('texture allocation failed');gl.bindTexture(gl.TEXTURE_2D,texture);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
   gl.enable(gl.DEPTH_TEST);gl.disable(gl.CULL_FACE);gl.clearColor(0,0,0,0);
-  const webgl:WebGlState={error:false,gl,program,indexBuffer,indexCount:indices.length,rotation:gl.getUniformLocation(program,'uRotation'),tilt:gl.getUniformLocation(program,'uTilt'),scale:gl.getUniformLocation(program,'uScale'),texture,loaded:false};overviewGlobeWebGL=webgl;
-  const image=new Image();image.onload=()=>{gl.bindTexture(gl.TEXTURE_2D,texture);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,1);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);gl.generateMipmap(gl.TEXTURE_2D);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);webgl.loaded=true};image.onerror=()=>{overviewGlobeWebGL={error:true}};image.src='/assets/world_neon_4096x2048.svg?v=beta.11';
+  const webgl:WebGlState={error:false,gl,program,indexBuffer,indexCount:indices.length,rotation:gl.getUniformLocation(program,'uRotation'),tilt:gl.getUniformLocation(program,'uTilt'),scale:gl.getUniformLocation(program,'uScale'),texture,loaded:false,source:''};overviewGlobeWebGL=webgl;loadGlobeTexture(webgl,globeTextureSource());
  }catch(error){overviewGlobeWebGL={error:true};console.warn('Globe texture unavailable:',error instanceof Error?error.message:String(error))}
 }
 function drawGlobeTexture(width:number,height:number,radius:number,dpr:number):void{
@@ -91,7 +96,6 @@ function drawOverviewGlobe():void{
  if(state.page!=='overview'||($<HTMLElement>('#app')?.hidden ?? true))return
  const bounds=stage.getBoundingClientRect(),width=Math.max(1,bounds.width),height=Math.max(1,bounds.height),dpr=Math.min(2,window.devicePixelRatio||1);
  if(canvas.width!==Math.round(width*dpr)||canvas.height!==Math.round(height*dpr)){canvas.width=Math.round(width*dpr);canvas.height=Math.round(height*dpr)}
- if(document.documentElement.dataset.layoutTheme==='atlas'){drawAtlasMap(canvas,width,height,dpr);return}
  drawGlobeTexture(width,height,Math.min(width*.41,height*.47,280),dpr);const ctx=canvas.getContext('2d');if(!ctx)return;ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,width,height);
  const cx=width/2,cy=height/2,radius=Math.min(width*.41,height*.47,280),reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
  if(!overviewGlobeDrag&&!reduced)overviewGlobeRotation=(overviewGlobeRotation||0)+.00022;
@@ -107,35 +111,6 @@ function drawOverviewGlobe():void{
  for(const item of visible){const {node,q}=item;ctx.beginPath();ctx.arc(q.x,q.y,8,0,Math.PI*2);ctx.fillStyle=node.id==='local'?'#66e0c0':'#7de5ef';ctx.globalAlpha=.2;ctx.fill();ctx.globalAlpha=1;ctx.beginPath();ctx.arc(q.x,q.y,4,0,Math.PI*2);ctx.fillStyle=node.id==='local'?'#66e0c0':'#8beaf2';ctx.fill();ctx.lineWidth=1.5;ctx.strokeStyle='#e8ffff';ctx.stroke()}
  const placed:LabelRect[]=[],labelNodes=visible.map(x=>x.q);for(const {q,label} of visible){const tw=ctx.measureText(label).width+12,h=19,candidates:Array<[number,number]>=[[q.x+10,q.y-h/2],[q.x-tw-10,q.y-h/2],[q.x-tw/2,q.y-h-9],[q.x-tw/2,q.y+9],[q.x+8,q.y-h-5],[q.x+8,q.y+5],[q.x-tw-8,q.y-h-5],[q.x-tw-8,q.y+5]];let best:LabelRect|null=null,bestScore=Infinity;for(const [x,y] of candidates){const rect={x,y,w:tw,h},outside=Math.max(0,6-x)+Math.max(0,x+tw-width-6)+Math.max(0,6-y)+Math.max(0,y+h-height-6);let score=outside*100;for(const other of placed){const overlap=Math.max(0,Math.min(x+tw,other.x+other.w)-Math.max(x,other.x))*Math.max(0,Math.min(y+h,other.y+other.h)-Math.max(y,other.y));score+=overlap*8}for(const point of labelNodes){if(Math.abs(point.x-(x+tw/2))<tw/2+7&&Math.abs(point.y-(y+h/2))<h/2+7)score+=100}if(score<bestScore){bestScore=score;best=rect}}if(!best)continue;placed.push(best);ctx.fillStyle='#07151ddd';ctx.beginPath();ctx.roundRect(best.x,best.y,tw,h,7);ctx.fill();ctx.fillStyle='#e8f6f7';ctx.textAlign='left';ctx.textBaseline='middle';ctx.fillText(label,best.x+6,best.y+h/2)}
  overviewGlobeFrame=requestAnimationFrame(drawOverviewGlobe);
-}
-function drawAtlasMap(canvas:HTMLCanvasElement,width:number,height:number,dpr:number):void{
- const ctx=canvas.getContext('2d');if(!ctx)return;ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,width,height);
- const project=(node:GlobeNode)=>({x:(node.lon+180)/360*width,y:(90-node.lat)/180*height});
- const positions=new Map(overviewGlobeNodes.map(node=>[node.id,project(node)]));
- for(const link of overviewGlobeLinks){
-  const a=positions.get(link.a),b=positions.get(link.b);if(!a||!b)continue;
-  const up=link.items.some(t=>t.health?.state==='up'),down=link.items.some(t=>['down','error'].includes(String(t.health?.state))),color=down?'#a83f35':up?'#176b58':'#5d4d7b';
-  let x2=b.x;if(Math.abs(x2-a.x)>width/2)x2+=x2<a.x?width:-width;
-  const dx=x2-a.x,midX=(a.x+x2)/2,midY=(a.y+b.y)/2-Math.min(42,Math.abs(dx)*.075);
-  ctx.save();ctx.globalAlpha=.95;ctx.setLineDash(down?[6,4]:[7,5]);ctx.lineCap='round';
-  for(const shift of [-width,0,width]){ctx.beginPath();ctx.moveTo(a.x+shift,a.y);ctx.quadraticCurveTo(midX+shift,midY,x2+shift,b.y);ctx.strokeStyle='#fff9e9';ctx.lineWidth=6;ctx.stroke();ctx.strokeStyle='#102934';ctx.lineWidth=4;ctx.stroke();ctx.strokeStyle=color;ctx.lineWidth=2.2;ctx.stroke()}
-  ctx.restore();
- }
- const placed:LabelRect[]=[],points=[...positions.values()];
- for(const node of overviewGlobeNodes){
-  const p=positions.get(node.id);if(!p)continue;
-  ctx.save();ctx.beginPath();ctx.arc(p.x,p.y,10,0,Math.PI*2);ctx.fillStyle=node.online?'#19765e':'#9e4039';ctx.globalAlpha=.23;ctx.fill();ctx.globalAlpha=1;
-  ctx.beginPath();ctx.arc(p.x,p.y,5.5,0,Math.PI*2);ctx.fillStyle=node.online?'#146b56':'#a83f35';ctx.fill();ctx.lineWidth=2;ctx.strokeStyle='#fff9e9';ctx.stroke();ctx.restore();
-  const label=node.name.length>22?node.name.slice(0,21)+'…':node.name;ctx.font='700 11px "B Yekan",Tahoma,Arial';
-  const tw=ctx.measureText(label).width+18,h=23,candidates:Array<[number,number]>=[[p.x+12,p.y-h/2],[p.x-tw-12,p.y-h/2],[p.x-tw/2,p.y-h-10],[p.x-tw/2,p.y+10],[p.x+9,p.y-h-8],[p.x+9,p.y+7],[p.x-tw-9,p.y-h-8],[p.x-tw-9,p.y+7]];
-  let best:LabelRect|null=null,bestScore=Infinity;
-  for(const [x,y] of candidates){const rect={x,y,w:tw,h},outside=Math.max(0,4-x)+Math.max(0,x+tw-width-4)+Math.max(0,4-y)+Math.max(0,y+h-height-4);let score=outside*100;
-   for(const other of placed){const overlap=Math.max(0,Math.min(x+tw,other.x+other.w)-Math.max(x,other.x))*Math.max(0,Math.min(y+h,other.y+other.h)-Math.max(y,other.y));score+=overlap*10}
-   for(const point of points){if(Math.abs(point.x-(x+tw/2))<tw/2+8&&Math.abs(point.y-(y+h/2))<h/2+8)score+=160}
-   if(score<bestScore){bestScore=score;best=rect}
-  }
-  if(!best)continue;placed.push(best);ctx.save();ctx.beginPath();ctx.roundRect(best.x,best.y,tw,h,5);ctx.fillStyle='#102934';ctx.fill();ctx.lineWidth=1;ctx.strokeStyle='#f1e8ca';ctx.stroke();ctx.fillStyle='#fffdf5';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(label,best.x+tw/2,best.y+h/2);ctx.restore();
- }
 }
 function globeVectorRaw(lat:number,lon:number):GlobeVector{const p=lat*Math.PI/180,l=lon*Math.PI/180,c=Math.cos(p);return{x:c*Math.sin(l),y:Math.sin(p),z:c*Math.cos(l)}}
 const overviewGlobeCanvas=$<HTMLCanvasElement>('#overviewGlobeCanvas');if(overviewGlobeCanvas){overviewGlobeCanvas.style.touchAction='none';overviewGlobeCanvas.addEventListener('pointerdown',e=>{overviewGlobeDrag={x:e.clientX,y:e.clientY};overviewGlobeCanvas.setPointerCapture(e.pointerId)});overviewGlobeCanvas.addEventListener('pointermove',e=>{if(overviewGlobeDrag){overviewGlobeRotation=(overviewGlobeRotation||0)+(e.clientX-overviewGlobeDrag.x)*.008;overviewGlobeTilt=Math.max(-Math.PI/2,Math.min(Math.PI/2,(overviewGlobeTilt||0)+(e.clientY-overviewGlobeDrag.y)*.008));overviewGlobeDrag.x=e.clientX;overviewGlobeDrag.y=e.clientY}});for(const type of ['pointerup','pointercancel','lostpointercapture'])overviewGlobeCanvas.addEventListener(type,()=>{overviewGlobeDrag=null})}
