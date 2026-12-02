@@ -1,3 +1,7 @@
+## avaTUN gamma.22 · نمونهٔ تجربهٔ تازهٔ avaMeshSystem
+
+- Add an interactive Persian-first operations prototype with the network globe and existing server SVG artwork retained.
+
 ## avaTUN gamma.21
 - فرم انتخاب مسیر SSH اسلیو با باز کردن صفحهٔ سرورها مستقل از همگام‌سازی کل پنل بارگیری می‌شود.
 - اگر گزینه‌های مسیر هنوز از مرکز نرسیده باشند، پنل وضعیت انتظار را نشان می‌دهد. روش انتخاب و آزمایش مسیر تغییر نکرده است.
