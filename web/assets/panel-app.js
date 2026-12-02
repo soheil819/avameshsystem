@@ -2128,7 +2128,7 @@ function createOverviewGlobe(state2) {
   let overviewGlobeWebGL = null;
   const $2 = element12;
   function globeTextureSource() {
-    return document.documentElement.dataset.layoutTheme === "atlas" ? "/assets/world_equirectangular_4096x2048.svg?v=gamma.30" : "/assets/world_neon_4096x2048.svg?v=beta.11";
+    return document.documentElement.dataset.layoutTheme === "atlas" ? "/assets/world_equirectangular_4096x2048.svg?v=gamma.31" : "/assets/world_neon_4096x2048.svg?v=beta.11";
   }
   function loadGlobeTexture(webgl, source) {
     if (webgl.source === source) return;
@@ -4061,7 +4061,7 @@ function renderGraph(element14, w, h) {
 }
 var { runTunnelSpeedtest } = createTunnelActions(api, state, (id, source, target) => openTunnelEdit(id, source, target), () => refreshAll());
 function panelVersion() {
-  return state.serverStatus.find((x) => x.id === "local")?.app_version || "gamma.30";
+  return state.serverStatus.find((x) => x.id === "local")?.app_version || "gamma.31";
 }
 createProxyFeatures(api, () => refreshAll());
 var { openResourceReportDialog } = createResourceReport({
