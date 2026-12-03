@@ -508,6 +508,41 @@ html[data-layout-theme="atlas"] .mesh-matrix-cell.selected {
   outline-color: var(--atlas-action);
 }
 
+/* Keep every navigation destination visible on narrow screens without horizontal scrolling. */
+@media (max-width: 600px) {
+  .nav {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+    overflow: visible;
+  }
+
+  .nav button {
+    width: 100%;
+    min-width: 0;
+    padding: 6px 3px;
+    font-size: 11px;
+    line-height: 1.35;
+    text-align: center;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* Atlas matrix framing and cell boundaries meet the 3:1 UI contrast target. */
+html[data-layout-theme="atlas"] .mesh-matrix-wrap {
+  border-color: var(--atlas-control-border) !important;
+}
+
+html[data-layout-theme="atlas"] .mesh-matrix th,
+html[data-layout-theme="atlas"] .mesh-matrix td {
+  border-color: var(--atlas-control-border) !important;
+}
+
+html[data-layout-theme="atlas"] .mesh-matrix-cell {
+  border-color: var(--atlas-control-border) !important;
+}
+
 html[data-layout-theme="atlas"] .mesh-redesign .mesh-view-tab[aria-selected="true"],
 html[data-layout-theme="atlas"] .mesh-redesign .mesh-tools button.ghost[aria-pressed="true"],
 html[data-layout-theme="atlas"] .layout-theme-options button[aria-pressed="true"] {
