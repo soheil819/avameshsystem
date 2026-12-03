@@ -1,5 +1,5 @@
 [Unit]
-Description=avaTUN managed Xray proxy lines and forwards
+Description=avameshsystem managed Xray proxy lines and forwards
 After=network-online.target
 Wants=network-online.target
 

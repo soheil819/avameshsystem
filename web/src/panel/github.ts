@@ -220,7 +220,7 @@ export function createGithubFeatures({ state, api, page, panelVersion, refreshAl
           renderGithubUpdate(status);
           if (status.state === 'updated') {
             installing = false;
-            if (output) output.textContent = `avaTUN ${status.current_version} نصب شد.`;
+            if (output) output.textContent = `avameshsystem ${status.current_version} نصب شد.`;
             await refreshAll();
             break;
           }

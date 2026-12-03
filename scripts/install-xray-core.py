@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install a pinned, avaTUN-owned Xray Core without touching host Xray installs."""
+"""Install a pinned, avameshsystem-owned Xray Core without touching host Xray installs."""
 import hashlib
 import os
 import pathlib
@@ -43,7 +43,7 @@ def install():
     if bundle and bundle.is_dir():
         bundle = bundle / f"xray-core-{arch['name']}"
     if DEST.is_file() and sha256(DEST.read_bytes()) == arch['binary_sha256']:
-        return f'Xray Core {VERSION} is already installed in the avaTUN-managed path.'
+        return f'Xray Core {VERSION} is already installed in the avameshsystem-managed path.'
 
     if bundle and bundle.is_file():
         binary = bundle.read_bytes()

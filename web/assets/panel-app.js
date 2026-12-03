@@ -535,7 +535,7 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
           renderGithubUpdate2(status);
           if (status.state === "updated") {
             installing = false;
-            if (output) output.textContent = `avaTUN ${status.current_version} \u0646\u0635\u0628 \u0634\u062F.`;
+            if (output) output.textContent = `avameshsystem ${status.current_version} \u0646\u0635\u0628 \u0634\u062F.`;
             await refreshAll2();
             break;
           }
@@ -1563,7 +1563,7 @@ function createServerUpdates({ state: state2, api: api2, panelVersion: panelVers
     if (finalFill) finalFill.style.background = succeeded ? "linear-gradient(90deg,#087f78,#20b89f)" : "linear-gradient(90deg,#a83d44,#e35c64)";
     await new Promise((resolve) => setTimeout(resolve, 450));
     if (succeeded) {
-      showServerUpdateDialog2({ title: "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0627\u0646\u062C\u0627\u0645 \u0634\u062F", subtitle: `${id} \xB7 avatun ${desired}`, body: `\u0646\u0635\u0628\u200C\u06A9\u0646\u0646\u062F\u0647 \u0628\u062F\u0648\u0646 \u062E\u0637\u0627 \u062A\u0645\u0627\u0645 \u0634\u062F \u0648 \u0646\u0633\u062E\u0647\u0654 ${desired} \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F.` });
+      showServerUpdateDialog2({ title: "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0627\u0646\u062C\u0627\u0645 \u0634\u062F", subtitle: `${id} \xB7 avameshsystem ${desired}`, body: `\u0646\u0635\u0628\u200C\u06A9\u0646\u0646\u062F\u0647 \u0628\u062F\u0648\u0646 \u062E\u0637\u0627 \u062A\u0645\u0627\u0645 \u0634\u062F \u0648 \u0646\u0633\u062E\u0647\u0654 ${desired} \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F.` });
     } else if (error || result?.ok === false) {
       const versionNote = upToDate ? `\u0634\u0645\u0627\u0631\u0647\u0654 \u0646\u0633\u062E\u0647 \u0627\u0632 \u0642\u0628\u0644 ${desired} \u0628\u0648\u062F\u060C \u0627\u0645\u0627 \u0627\u06CC\u0646 \u0628\u0647\u200C\u062A\u0646\u0647\u0627\u06CC\u06CC \u0645\u0648\u0641\u0642\u06CC\u062A \u0646\u0635\u0628 \u0648\u0627\u0628\u0633\u062A\u06AF\u06CC\u200C\u0647\u0627 \u0631\u0627 \u062A\u0623\u06CC\u06CC\u062F \u0646\u0645\u06CC\u200C\u06A9\u0646\u062F.` : `\u0646\u0633\u062E\u0647\u0654 \u06AF\u0632\u0627\u0631\u0634\u200C\u0634\u062F\u0647 ${installed} \u0627\u0633\u062A \u0648 \u0646\u0633\u062E\u0647\u0654 \u0645\u0648\u0631\u062F \u0627\u0646\u062A\u0638\u0627\u0631 ${desired} \u0645\u06CC\u200C\u0628\u0627\u0634\u062F.`;
       showServerUpdateDialog2({ title: "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F", subtitle: `${id} \xB7 \u0646\u0635\u0628 \u0645\u062A\u0648\u0642\u0641 \u0634\u062F`, body: `\u0646\u0635\u0628\u200C\u06A9\u0646\u0646\u062F\u0647 \u0628\u0627 \u062E\u0637\u0627 \u0645\u062A\u0648\u0642\u0641 \u0634\u062F. ${versionNote} \u062C\u0632\u0626\u06CC\u0627\u062A \u062E\u0637\u0627 \u0631\u0627 \u0628\u0627\u0632 \u06A9\u0646 \u0648 \u067E\u0633 \u0627\u0632 \u0631\u0641\u0639 \u0622\u0646 \u062F\u0648\u0628\u0627\u0631\u0647 \u062A\u0644\u0627\u0634 \u06A9\u0646.`, details, retryId: id });
@@ -2128,7 +2128,7 @@ function createOverviewGlobe(state2) {
   let overviewGlobeWebGL = null;
   const $2 = element12;
   function globeTextureSource() {
-    return document.documentElement.dataset.layoutTheme === "atlas" ? "/assets/world_equirectangular_4096x2048.svg?v=gamma.32" : "/assets/world_neon_4096x2048.svg?v=beta.11";
+    return document.documentElement.dataset.layoutTheme === "atlas" ? "/assets/world_equirectangular_4096x2048.svg?v=gamma.33" : "/assets/world_neon_4096x2048.svg?v=beta.11";
   }
   function loadGlobeTexture(webgl, source) {
     if (webgl.source === source) return;
@@ -4065,7 +4065,7 @@ function renderGraph(element14, w, h) {
 }
 var { runTunnelSpeedtest } = createTunnelActions(api, state, (id, source, target) => openTunnelEdit(id, source, target), () => refreshAll());
 function panelVersion() {
-  return state.serverStatus.find((x) => x.id === "local")?.app_version || "gamma.32";
+  return state.serverStatus.find((x) => x.id === "local")?.app_version || "gamma.33";
 }
 createProxyFeatures(api, () => refreshAll());
 var { openResourceReportDialog } = createResourceReport({

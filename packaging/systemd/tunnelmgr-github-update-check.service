@@ -1,5 +1,5 @@
 [Unit]
-Description=Check avaTUN GitHub update version
+Description=Check avameshsystem GitHub update version
 After=network-online.target tunnelmgr.service
 Wants=network-online.target
 

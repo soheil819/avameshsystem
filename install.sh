@@ -32,7 +32,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get upgrade -y
 apt-get install -y ca-certificates curl iproute2 openssl python3
-python3 -c 'import sys; sys.version_info >= (3,11) or sys.exit("avaTUN requires Python 3.11 or newer; the configured apt repositories still provide Python %s.%s" % sys.version_info[:2])'
+python3 -c 'import sys; sys.version_info >= (3,11) or sys.exit("avameshsystem requires Python 3.11 or newer; the configured apt repositories still provide Python %s.%s" % sys.version_info[:2])'
 command -v systemctl >/dev/null 2>&1 || { echo 'systemd is required.' >&2; exit 1; }
 
 # Install files and dependencies, but keep the public API stopped until its
@@ -56,7 +56,7 @@ systemctl daemon-reload
 systemctl enable --now tunnelmgr-privd.service tunnelmgr.service
 systemctl restart tunnelmgr-privd.service tunnelmgr.service
 systemctl is-active --quiet tunnelmgr.service || {
-    echo 'avaTUN service did not start; inspect: journalctl -u tunnelmgr.service -n 100 --no-pager' >&2
+    echo 'avameshsystem service did not start; inspect: journalctl -u tunnelmgr.service -n 100 --no-pager' >&2
     exit 1
 }
 
@@ -74,7 +74,7 @@ fi
 
 VERSION=$(sed -n 's/^APP_VERSION="\([^"]*\)"/\1/p' /opt/tunnelmgr/tunnelmgr/tunnelctl.py | head -n 1)
 printf '\n%s\n' '============================================================'
-printf 'avaTUN %s installed and running.\n' "${VERSION:-}"
+printf 'avameshsystem %s installed and running.\n' "${VERSION:-}"
 printf 'Panel:    http://%s:8765\n' "$PANEL_HOST"
 if [ -n "$ADMIN_PASSWORD" ]; then
     printf 'Username: %s\n' "$ADMIN_USER"

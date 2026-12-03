@@ -54,11 +54,11 @@ def render(state, button):
     ctx = context(state)
     def nav(label, query, target=None):
         return button(digits(label), 'navigate', query=query, context=target or ctx)
-    title = state.get('title') or PAGES.get(page,'avaTUN')
+    title = state.get('title') or PAGES.get(page,'avameshsystem')
     lines = ['<b>'+escape(title,90)+'</b>']
     if page != 'overview':
         section = {'server':'سرورها','tunnel':'تونل‌ها','forward':'فوروارد'}.get(page)
-        lines.append('avaTUN / '+escape(section or PAGES.get(page,'مدیریت')))
+        lines.append('avameshsystem / '+escape(section or PAGES.get(page,'مدیریت')))
     if state.get('summary'):
         lines.extend(['',escape(state['summary'])])
     rows = state.get('rows') or []

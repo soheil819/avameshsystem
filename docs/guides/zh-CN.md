@@ -1,0 +1,115 @@
+# avameshsystem 运维指南
+
+[项目主页](../../README.md) · [English](en.md) · [فارسی](fa.md) · [Русский](ru.md) · [简体中文](zh-CN.md)
+
+本指南适用于 avameshsystem **gamma.32**。访问私有仓库和发布附件需要有权限的 GitHub 账号。[发布版本和签名文件](https://github.com/soheil819/avameshsystem/releases/tag/gamma.32)
+
+![avameshsystem gamma.33 面板的概览页，使用示例服务器数据](../screenshots/overview.jpg)
+
+## 面板功能
+
+| 页面 | 功能 |
+| --- | --- |
+| 概览 | 查看服务器和隧道的健康状态、拓扑和世界地图、实时 CPU、内存、Swap、磁盘、网卡收发速率、运行时间及采样时效。 |
+| 服务器 | 通过 SSH 纳管节点、测试连接、安装和更新管理程序、同步依赖、查看服务及版本，并设置地理位置和每台服务器的 Telegram 资源报告。可选择直连、跳板机或 Xray 作为 SSH 路径。受管节点可查看共享清单并申请更改自身的 SSH 路径，新路径在保存前会经过测试。 |
+| 隧道 | 成对创建端点，编辑配置及 MTU，查看状态、延迟和收发流量，对符合条件的 IP 链路运行 iperf3，并启动、停止、重建或删除隧道。重建会先验证两端配置、记录原状态，失败时尝试恢复。 |
+| Mesh 地图 | 查看拓扑、预览路由、部署、验证、修复和删除 Mesh。以符合条件的活动 L3 隧道为底层，使用基于路由的 IPsec/XFRM 和独立的 BIRD 2 实例运行 BGP/BFD。拓扑具备备用路径时可切换。删除 Mesh 时保留底层隧道。 |
+| 端口转发 | 在控制端或受管节点设置 HAProxy TCP 监听，以隧道对端或 Mesh 地址为后端，支持权重、可选 PROXY protocol v2、健康检查和流量统计。 |
+| 代理线路 | 导入和管理 Xray 出站线路，为管理 SSH 指定代理，并在控制端或受管节点上设置 TCP 或 UDP 转发。 |
+| 用户和设置 | 观察者、操作员和管理员三种角色，账户密码、主题、TLS 证书、可选 TOTP、Telegram 接入和 GitHub 更新。观察者可读取有权限的数据，操作员还可创建和操作隧道。管理配置及部署需要管理员权限。 |
+
+受管节点可以查看控制端下发的 HAProxy 与 Xray 规则以及可用的本地状态。Xray 端口显示监听仅说明本地绑定成功，需单独验证到目标服务的连通性。
+
+![avameshsystem gamma.33 面板的隧道列表，使用示例链路](../screenshots/tunnels.jpg)
+
+## 隧道、代理和转发类型
+
+| 类别 | 支持的模式 |
+| --- | --- |
+| Backhaul | Linux TUN 链路使用 TCP、TCPMux、X-TCPMux、WS、WSS、WSMux、WSSMux、X-WSMux 或 AnyTLS 承载。原始 IPX 使用独立封装。控制端协调创建新链路的两个端点。 |
+| Pango Core | L3 TUN 支持 TCP、UDP、DNS/UDP、SSH/TCP、PGprotocol-NUM1、NUM2、NUM3；原始 IPX 支持 ICMP、IPIP、OSPF、GRE、AH、ESP 配置。L4 No-TUN 支持 TCP forward、TLS、WS、WSS、XHTTP、XHTTPS。Direct 和 Reverse 取决于模式，Dualway 仅适用于 TCP 或 UDP TUN。 |
+| Linux 原生隧道 | GRE、IPIP、GRETAP、Geneve、VXLAN、6to4、ISATAP、GRE FoU、IPIP FoU、SIT FoU、L2TPv3。后端的 ERSPAN 配置用于流量镜像，gamma.32 的新建表单未提供该选项。 |
+| VPN 和 IPsec | WireGuard、OpenVPN、IKEv2 IPsec、UDP 封装 ESP（NAT-T）和原始 ESP。OpenConnect/ocserv 保留旧版运行代码。gamma.32 的新建表单已移除 OpenConnect，配对创建 API 返回 HTTP 410。 |
+| 受管 Xray | 导入 VLESS、VMess、Trojan 分享链接。为管理 SSH 提供本地 SOCKS 端点，并提供 TCP 或 UDP 监听，用于转发到指定目标。 |
+| HAProxy | TCP 转发支持最少连接、轮询、源 IP、源 IP 一致性哈希、随机和首个健康后端故障切换。 |
+
+构建路由 Mesh 时应选用符合条件的 L3 链路。ERSPAN 用于镜像流量，Pango No-TUN 工作在 L4。部分原生封装不加密。需要加密时，选用 WireGuard、OpenVPN 或 IPsec。
+
+受管 Xray 支持 TCP/RAW、WebSocket、gRPC、HTTPUpgrade、XHTTP 和 mKCP 传输，以及 TLS 和符合条件的 REALITY 链接。HAProxy 统计及 Prometheus 指标另有说明。[HAProxy 统计](../haproxy-stats.md)
+
+## 安装控制端
+
+建议使用 **Debian 12 或更新版本，或 Ubuntu 24.04 或更新版本**。需要 APT 提供的 **Python 3.11+**、systemd、支持所选协议的 Linux 内核模块，以及 root 或 sudo 权限。随附的 Backhaul 与 Pango 核心为 **amd64**，受管 Xray 支持 amd64 和 arm64。主机需要访问 APT 软件源。独立安装 Xray 时还需要访问官方发布文件。
+
+安装程序会更新 APT 软件包，并安装 HAProxy、WireGuard 工具、OpenVPN、strongSwan、BIRD 2、iperf3、Certbot 等依赖。系统没有启用交换空间时，可能会创建 **512 MiB** 的持久 Swap 文件。若启用了 UFW，则安装程序会放行 TCP 8765。云服务商防火墙需单独配置。HAProxy 在 TCP 18404 上提供统计和 Prometheus 指标，`/metrics` 无需认证，因此应将该端口限制为监控系统访问。
+
+### 从固定版本的源码安装
+
+克隆私有仓库前，先登录 GitHub CLI 并运行 `gh auth setup-git`，或使用已在 GitHub 注册的 SSH 密钥。SSH 仓库地址为 `git@github.com:soheil819/avameshsystem.git`。
+
+```bash
+git clone --branch gamma.32 --depth 1 https://github.com/soheil819/avameshsystem.git
+cd avameshsystem
+sudo ./install.sh
+```
+
+### 从签名归档安装
+
+登录能访问发布附件的 GitHub CLI 账号。在包含固定公钥的可信仓库根目录运行以下 Bash 命令。下载和签名验证成功后才会解压并安装。
+
+```bash
+(
+  set -e
+  tag=gamma.32
+  work_dir=$(mktemp -d)
+  trap 'rm -rf "$work_dir"' EXIT
+  archive="avaTUN-$tag.tar.gz"
+  gh release download "$tag" --repo soheil819/avameshsystem \
+    --pattern "$archive" --pattern "$archive.sig" --dir "$work_dir"
+  ssh-keygen -Y verify -f packaging/avaTUN-release-allowed-signers \
+    -I release@avameshsystem -n avaTUN-release@avameshsystem \
+    -s "$work_dir/$archive.sig" < "$work_dir/$archive"
+  mkdir "$work_dir/source"
+  tar -xzf "$work_dir/$archive" --strip-components=1 -C "$work_dir/source"
+  sudo "$work_dir/source/install.sh"
+)
+```
+
+### 首次登录与 HTTPS
+
+1. 全新安装后，从终端保存随机生成的 `admin` 密码。已有账号继续使用原密码。请妥善保管安装输出。
+2. 检查两个服务及本机健康接口。服务异常时，查看 `sudo journalctl -u tunnelmgr.service -u tunnelmgr-privd.service -n 100 --no-pager`。
+
+   ```bash
+   sudo systemctl is-active tunnelmgr.service tunnelmgr-privd.service
+   curl -fsS http://127.0.0.1:8765/health
+   ```
+
+3. 从工作电脑运行 `ssh -N -L 8765:127.0.0.1:8765 user@panel.example.com`，将用户名和主机名替换为实际值，再打开 `http://127.0.0.1:8765`。面板默认要求直接远程访问使用 HTTPS，首次安装使用自签名证书。在 **设置 → TLS 证书** 中填写已解析到本机的域名和 ACME 联系邮箱，确保 TCP 80 空闲且可供签发及续期使用，然后签发证书。用自己的域名打开 `https://panel.example.com:8765`，并将 TCP 8765 限制为授权管理客户端访问。
+4. 如需修改密码，请使用账户界面或以下命令。通过 HTTPS 在 **账户安全** 中启用 TOTP。默认情况下 TOTP 可选。若要强制管理员注册 TOTP，在 `tunnelmgr.service` 的 systemd drop-in 中设置 `TUNNELMGR_REQUIRE_ADMIN_TOTP=1`，随后重启服务。
+
+   ```bash
+   sudo -u tunnelmgr env TUNNELMGR_HOME=/var/lib/tunnelmgr \
+     python3 /opt/tunnelmgr/tunnelmgr/tunnelctl.py account password admin
+   ```
+
+程序文件在 `/opt/tunnelmgr`，私有数据在 `/var/lib/tunnelmgr`，隧道配置在 `/etc/tunnelmgr`。启用机器人后，Telegram 配置位于 `/etc/avatun/telegram.json`。升级前备份并限制备份的访问权限。SSH 私钥、机器人令牌、代理分享链接和隧道凭据应保存在 Git 和日志之外。
+
+## 纳管节点并验证链路
+
+1. 在 **服务器** 页面输入主机、SSH 端口和账号，选择管理路径。节点的防火墙需要允许控制端或所选跳板机发起 SSH 连接。安装需要 root 或非交互式 sudo。提供管理密钥，或在纳管时输入一次 SSH 密码以安装密钥。面板不会保留密码，私钥权限为 `0600`。
+2. 安装节点管理程序，确认两端运行 **gamma.32**。在主机和服务商防火墙上，仅对相应对端放行所选的 IP 协议或 TCP/UDP 监听端口。
+3. 在 **隧道** 中选择两端、传输方式、角色和监听端口。部分配对类型会自动分配可用的私网地址和接口。若需填写地址，请在两台主机上检查地址和子网冲突。用于转发或 Mesh 前，确认链路状态、实际对端 IP 和延迟。
+4. 对于 Mesh，在 **Mesh 地图** 预览并应用路由，再验证 BGP/BFD 会话和路由表。对于 HAProxy，检查应用是否监听对端或 Mesh 地址，以及后端健康状态。对于 Xray，导入单条分享链接，选择监听、网络和目标，再测试连接。
+
+## Telegram
+
+要使用 **Telegram 机器人**，先在 BotFather 创建机器人并取得令牌。在 **设置 → Telegram 机器人** 中输入令牌及至少一位管理员的数字 Telegram 用户 ID 后保存。面板会创建内部账号并启动服务。可添加观察者 ID 以授予只读访问。在获准的私聊中发送 `/start`。面板域名尚未配置受信任的 TLS 时，机器人使用长轮询。Webhook 和 Mini App 需要开放 TCP **8443**，证书就绪后可发送 `/app`。日志可通过 `sudo journalctl -u avatun-telegram.service` 查看。
+
+机器人和 Mini App 可查看服务器、隧道、实时资源与活动。机器人还会发送故障、恢复通知和每日报告。管理员可确认隧道操作、管理 HAProxy 转发、查看审计记录并安装已检查的更新。[Telegram 命令和权限](../telegram.md)
+
+## 更新和卸载
+
+在 **设置 → GitHub** 中连接仅限本仓库的细粒度令牌，授予 **Metadata**、**Contents** 和 **Issues** 只读权限。然后进入 **设置** 中的面板更新区域 查找并安装更新。更新程序验证签名，支持回滚程序与服务文件。受管节点可通过控制端升级。[更新机制](../github-updates.md)
+
+在要卸载的主机上进入仓库目录并运行 `sudo ./uninstall.sh`，按提示输入 `REMOVE AVAMESHSYSTEM`。卸载会停止本机受管服务并删除程序和本地状态。先备份需要保留的数据，再逐台执行。

@@ -1,5 +1,5 @@
 [Unit]
-Description=avaTUN Mesh BGP routing daemon
+Description=avameshsystem Mesh BGP routing daemon
 After=network-online.target strongswan.service
 Wants=network-online.target
 

@@ -15,14 +15,14 @@ html[data-layout-theme="atlas"] {
   --bg: #eeeee7 !important;
   --paper: #f5f4ed !important;
   --ink: #1b201d !important;
-  --muted: #777a70 !important;
+  --muted: #545b50 !important;
   --line: #c9cabe !important;
   --nav: #e5e5dc !important;
   --teal: #567862;
   --teal2: #e5e4db !important;
   --green: #567862 !important;
-  --red: #a65b50 !important;
-  --amber: #997340 !important;
+  --red: #8b392e !important;
+  --amber: #6c481c !important;
   --palette-page: #eeeee7 !important;
   --palette-page-mid: #eeeee7 !important;
   --palette-sidebar: #e5e5dc !important;
@@ -42,6 +42,15 @@ html[data-layout-theme="atlas"] {
   --palette-glow: transparent;
   --palette-glow-soft: transparent;
   --shadow: 0 8px 26px #30352a0a !important;
+  --atlas-control-border: #777d6f;
+  --atlas-action: #345d4b;
+  --atlas-action-hover: #294b3c;
+  --atlas-hover: #dedfd5;
+  --atlas-success-ink: #405d49;
+  --atlas-success-surface: #e4ece4;
+  --atlas-danger-surface: #f2e3dc;
+  --atlas-danger-hover: #ead2c8;
+  --atlas-warning-surface: #f2e7d2;
 }
 
 html[data-layout-theme="atlas"] body,
@@ -61,6 +70,51 @@ html[data-layout-theme="atlas"] aside {
   box-shadow: none !important;
 }
 
+html[data-layout-theme="atlas"] .aside-bottom {
+  border-color: var(--line);
+  color: var(--muted);
+}
+
+html[data-layout-theme="atlas"] .gh-brand,
+html[data-layout-theme="atlas"] .gh-stats b {
+  color: var(--ink);
+}
+
+html[data-layout-theme="atlas"] .gh-repo,
+html[data-layout-theme="atlas"] .gh-status,
+html[data-layout-theme="atlas"] .gh-goal small,
+html[data-layout-theme="atlas"] .gh-goals-empty {
+  color: var(--muted);
+}
+
+html[data-layout-theme="atlas"] .gh-stats :is(a, button),
+html[data-layout-theme="atlas"] .gh-connect,
+html[data-layout-theme="atlas"] .gh-goal {
+  background: var(--paper);
+  border-color: var(--atlas-control-border) !important;
+  color: var(--ink);
+}
+
+html[data-layout-theme="atlas"] .gh-brand:hover {
+  color: var(--atlas-action);
+  text-decoration: underline;
+}
+
+html[data-layout-theme="atlas"] .gh-stats :is(a, button):hover,
+html[data-layout-theme="atlas"] .gh-stats button[aria-expanded="true"],
+html[data-layout-theme="atlas"] .gh-connect:hover,
+html[data-layout-theme="atlas"] .gh-goal:hover {
+  background: var(--atlas-hover);
+  color: var(--ink);
+}
+
+@media (max-width: 900px) {
+  html[data-layout-theme="atlas"] .gh-goals-list {
+    background: var(--nav);
+    border-color: var(--atlas-control-border);
+  }
+}
+
 html[data-layout-theme="atlas"] .brand,
 html[data-layout-theme="atlas"] .top h1,
 html[data-layout-theme="atlas"] .top p,
@@ -78,7 +132,7 @@ html[data-layout-theme="atlas"] .help,
 html[data-layout-theme="atlas"] .crumb,
 html[data-layout-theme="atlas"] .resource-heading p,
 html[data-layout-theme="atlas"] .section-kicker {
-  color: #777a70 !important;
+  color: var(--muted) !important;
 }
 
 html[data-layout-theme="atlas"] .nav button {
@@ -154,20 +208,75 @@ html[data-layout-theme="atlas"] .resource-server-foot {
   text-shadow: none !important;
 }
 
+html[data-layout-theme="atlas"] .stats .stat :is(span, small),
+html[data-layout-theme="atlas"] .field :is(span, small),
+html[data-layout-theme="atlas"] .tunnel-map-head p {
+  color: var(--muted) !important;
+}
+
+html[data-layout-theme="atlas"] .tunnel-map-head h2,
+html[data-layout-theme="atlas"] .dialog h2 {
+  color: var(--ink) !important;
+}
+
+html[data-layout-theme="atlas"] .mesh-zoom-value {
+  color: var(--muted);
+  text-shadow: none;
+}
+
 html[data-layout-theme="atlas"] button:not(.nav button) {
   border-radius: 2px !important;
   box-shadow: none !important;
 }
 
-html[data-layout-theme="atlas"] button:not(.ghost):not(.danger):not(.nav button):not(.palette-option):not(.palette-reset) {
-  background: var(--palette-primary) !important;
-  color: #fffaf3 !important;
+html[data-layout-theme="atlas"] button:not(:is(.ghost, .danger, .nav button, .palette-option, .palette-reset, .gh-stats button, .gh-connect, .mesh-view-tab, .mesh-matrix-cell)) {
+  background: var(--atlas-action) !important;
+  color: var(--palette-ink) !important;
 }
 
-html[data-layout-theme="atlas"] button.ghost {
-  border: 1px solid #aeb0a4 !important;
+html[data-layout-theme="atlas"] button:not(:is(.ghost, .danger, .nav button, .palette-option, .palette-reset, .gh-stats button, .gh-connect, .mesh-view-tab, .mesh-matrix-cell)):enabled:hover {
+  background: var(--atlas-action-hover) !important;
+  filter: none;
+}
+
+html[data-layout-theme="atlas"] button:is(.ghost, .danger, .gh-connect, .gh-stats button, .mesh-view-tab, .mesh-matrix-cell):hover,
+html[data-layout-theme="atlas"] button:disabled:hover {
+  filter: none;
+}
+
+html[data-layout-theme="atlas"] :where(button:disabled) {
+  opacity: .62;
+  cursor: not-allowed;
+}
+
+html[data-layout-theme="atlas"] button.ghost,
+html[data-layout-theme="atlas"] .mesh-redesign .mesh-tools button.ghost {
+  border: 1px solid var(--atlas-control-border) !important;
   background: transparent !important;
-  color: #1b201d !important;
+  color: var(--ink) !important;
+}
+
+html[data-layout-theme="atlas"] button.ghost:enabled:hover,
+html[data-layout-theme="atlas"] .mesh-redesign .mesh-tools button.ghost:enabled:hover {
+  background: var(--atlas-hover) !important;
+  color: var(--ink) !important;
+}
+
+html[data-layout-theme="atlas"] button.danger,
+html[data-layout-theme="atlas"] :is(.table-wrap, .tunnel-table) button.danger {
+  background: var(--atlas-danger-surface) !important;
+  border: 1px solid var(--red) !important;
+  color: var(--red) !important;
+}
+
+html[data-layout-theme="atlas"] button.danger:enabled:hover,
+html[data-layout-theme="atlas"] :is(.table-wrap, .tunnel-table) button.danger:enabled:hover {
+  background: var(--atlas-danger-hover) !important;
+}
+
+html[data-layout-theme="atlas"] .error,
+html[data-layout-theme="atlas"] .mesh-routed-result.is-error {
+  color: var(--red) !important;
 }
 
 html[data-layout-theme="atlas"] .field input,
@@ -176,11 +285,26 @@ html[data-layout-theme="atlas"] .field textarea,
 html[data-layout-theme="atlas"] input,
 html[data-layout-theme="atlas"] select,
 html[data-layout-theme="atlas"] textarea {
-  border-color: #c9cabe !important;
+  border-color: var(--atlas-control-border) !important;
   border-radius: 2px !important;
   background: #faf9f3 !important;
   color: #1b201d !important;
+  accent-color: var(--atlas-action);
   box-shadow: none !important;
+}
+
+html[data-layout-theme="atlas"] :is(input, select, textarea):focus {
+  border-color: var(--atlas-action) !important;
+}
+
+html[data-layout-theme="atlas"] :is(button, input, select, textarea, .aside-bottom a):focus-visible {
+  outline: 2px solid var(--atlas-action) !important;
+  outline-offset: 2px;
+}
+
+html[data-layout-theme="atlas"] :is(input, textarea)::placeholder,
+html[data-layout-theme="atlas"] .path-option > .path-target::placeholder {
+  color: var(--muted);
 }
 
 html[data-layout-theme="atlas"] table,
@@ -225,17 +349,44 @@ html[data-layout-theme="atlas"] .resource-fill.high {
 }
 
 html[data-layout-theme="atlas"] .pill.up,
-html[data-layout-theme="atlas"] .resource-state.up {
+html[data-layout-theme="atlas"] .resource-state.up,
+html[data-layout-theme="atlas"] .resource-live,
+html[data-layout-theme="atlas"] .mesh-matrix-cell.good {
   border-color: #cbd9ce !important;
-  background: #e4ece4 !important;
-  color: #405d49 !important;
+  background: var(--atlas-success-surface) !important;
+  color: var(--atlas-success-ink) !important;
+  box-shadow: none !important;
+}
+
+html[data-layout-theme="atlas"] .resource-live i {
+  background: currentColor;
+  box-shadow: none;
 }
 
 html[data-layout-theme="atlas"] .pill.down,
-html[data-layout-theme="atlas"] .resource-state.down {
+html[data-layout-theme="atlas"] .resource-state.down,
+html[data-layout-theme="atlas"] .mesh-matrix-cell.down {
   border-color: #e0c3b9 !important;
-  background: #f1e4df !important;
-  color: #914330 !important;
+  background: var(--atlas-danger-surface) !important;
+  color: var(--red) !important;
+  box-shadow: none !important;
+}
+
+html[data-layout-theme="atlas"] .mesh-matrix-cell.good:enabled {
+  border-color: var(--atlas-success-ink) !important;
+}
+
+html[data-layout-theme="atlas"] .mesh-matrix-cell.down:enabled {
+  border-color: var(--red) !important;
+}
+
+html[data-layout-theme="atlas"] .pill.warn,
+html[data-layout-theme="atlas"] .tunnel-map .pill.warn,
+html[data-layout-theme="atlas"] .mesh-matrix-cell.partial {
+  border-color: var(--amber) !important;
+  background: var(--atlas-warning-surface) !important;
+  color: var(--amber) !important;
+  box-shadow: none !important;
 }
 
 html[data-layout-theme="atlas"] .pill:not(.up):not(.down):not(.warn) {
@@ -250,11 +401,6 @@ html[data-layout-theme="atlas"] .layout-theme-options {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 12px;
-}
-
-html[data-layout-theme="atlas"] .layout-theme-options button[aria-pressed="true"] {
-  outline: 2px solid var(--palette-primary) !important;
-  outline-offset: 2px;
 }
 
 /* Keep the interactive 3D globe; the selected layout only changes its map texture. */
@@ -351,17 +497,73 @@ html[data-layout-theme="atlas"] .mesh-redesign .mesh-canvas svg .mesh-edge-label
 }
 
 html[data-layout-theme="atlas"] .mesh-redesign .mesh-view-tab {
-  color: #4c554d !important;
+  color: var(--muted);
 }
 
-html[data-layout-theme="atlas"] .mesh-redesign .mesh-view-tab.active {
-  color: #fffaf3 !important;
+html[data-layout-theme="atlas"] .mesh-redesign .mesh-view-tab:enabled:hover {
+  background: var(--atlas-hover);
+}
+
+html[data-layout-theme="atlas"] .mesh-matrix-cell.selected {
+  outline-color: var(--atlas-action);
+}
+
+/* Keep every navigation destination visible on narrow screens without horizontal scrolling. */
+@media (max-width: 600px) {
+  .nav {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+    overflow: visible;
+  }
+
+  .nav button {
+    width: 100%;
+    min-width: 0;
+    padding: 6px 3px;
+    font-size: 11px;
+    line-height: 1.35;
+    text-align: center;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* Atlas matrix framing and cell boundaries meet the 3:1 UI contrast target. */
+html[data-layout-theme="atlas"] .mesh-matrix-wrap {
+  border-color: var(--atlas-control-border) !important;
+}
+
+html[data-layout-theme="atlas"] .mesh-matrix th,
+html[data-layout-theme="atlas"] .mesh-matrix td {
+  border-color: var(--atlas-control-border) !important;
+}
+
+html[data-layout-theme="atlas"] .mesh-matrix-cell {
+  border-color: var(--atlas-control-border) !important;
+}
+
+html[data-layout-theme="atlas"] .mesh-redesign .mesh-view-tab[aria-selected="true"],
+html[data-layout-theme="atlas"] .mesh-redesign .mesh-tools button.ghost[aria-pressed="true"],
+html[data-layout-theme="atlas"] .layout-theme-options button[aria-pressed="true"] {
+  background: var(--atlas-action) !important;
+  border-color: var(--atlas-action) !important;
+  color: var(--palette-ink) !important;
+}
+
+html[data-layout-theme="atlas"] .mesh-redesign .mesh-view-tab[aria-selected="true"]:enabled:hover,
+html[data-layout-theme="atlas"] .mesh-redesign .mesh-tools button.ghost[aria-pressed="true"]:enabled:hover {
+  background: var(--atlas-action-hover) !important;
+}
+
+html[data-layout-theme="atlas"] .layout-theme-options button.ghost[aria-pressed="true"]:enabled:hover {
+  background: var(--atlas-action-hover) !important;
+  color: var(--palette-ink) !important;
 }
 
 html[data-layout-theme="atlas"] .resource-server-name strong,
 html[data-layout-theme="atlas"] .table-wrap td,
 html[data-layout-theme="atlas"] .table-wrap td strong,
-html[data-layout-theme="atlas"] .field small,
 html[data-layout-theme="atlas"] .path-option,
 html[data-layout-theme="atlas"] .path-option code {
   color: #1b201d !important;
