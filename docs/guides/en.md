@@ -4,7 +4,7 @@
 
 This guide covers avameshsystem **gamma.32**. The private GitHub repository and its release assets require an authorized GitHub account. [Release and signed assets](https://github.com/soheil819/avameshsystem/releases/tag/gamma.32)
 
-![avameshsystem gamma.32 dashboard with synthetic server resource data](../screenshots/overview.jpg)
+![avameshsystem gamma.33 dashboard with synthetic server resource data](../screenshots/overview.jpg)
 
 ## What the panel manages
 
@@ -20,7 +20,7 @@ This guide covers avameshsystem **gamma.32**. The private GitHub repository and 
 
 Managed nodes show controller-applied HAProxy and Xray configuration read-only, with local status where available. A listening Xray port confirms a local bind. Test connectivity to the configured destination separately.
 
-![avameshsystem gamma.32 tunnel inventory with synthetic links](../screenshots/tunnels.jpg)
+![avameshsystem gamma.33 tunnel inventory with synthetic links](../screenshots/tunnels.jpg)
 
 ## Tunnel, proxy and forwarding types
 

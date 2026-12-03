@@ -6,7 +6,7 @@
 
 این راهنما برای avameshsystem **gamma.32** است. دسترسی به مخزن خصوصی و فایل‌های انتشار به حساب مجاز گیت‌هاب نیاز دارد. [نسخه و فایل‌های امضاشده](https://github.com/soheil819/avameshsystem/releases/tag/gamma.32)
 
-![نمای کلی پنل avameshsystem با داده‌های نمونهٔ سرورها](../screenshots/overview.jpg)
+![نمای کلی پنل avameshsystem gamma.33 با داده‌های نمونهٔ سرورها](../screenshots/overview.jpg)
 
 ## امکانات پنل
 
@@ -22,7 +22,7 @@
 
 در نودهای مدیریت‌شده، قوانین HAProxy و Xray اعمال‌شده از مرکز فقط برای مشاهده هستند. در صورت دسترسی، وضعیت محلی هم نمایش داده می‌شود. شنود Xray اتصال به مقصد را تأیید نمی‌کند. اتصال مقصد را جداگانه آزمایش کنید.
 
-![فهرست تونل‌ها در پنل avameshsystem با تونل‌های نمونه](../screenshots/tunnels.jpg)
+![فهرست تونل‌ها در پنل avameshsystem gamma.33 با تونل‌های نمونه](../screenshots/tunnels.jpg)
 
 ## پروتکل‌ها و حالت‌های پشتیبانی‌شده
 

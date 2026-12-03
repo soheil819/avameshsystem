@@ -4,7 +4,7 @@
 
 本指南适用于 avameshsystem **gamma.32**。访问私有仓库和发布附件需要有权限的 GitHub 账号。[发布版本和签名文件](https://github.com/soheil819/avameshsystem/releases/tag/gamma.32)
 
-![avameshsystem gamma.32 面板的概览页，使用示例服务器数据](../screenshots/overview.jpg)
+![avameshsystem gamma.33 面板的概览页，使用示例服务器数据](../screenshots/overview.jpg)
 
 ## 面板功能
 
@@ -20,7 +20,7 @@
 
 受管节点可以查看控制端下发的 HAProxy 与 Xray 规则以及可用的本地状态。Xray 端口显示监听仅说明本地绑定成功，需单独验证到目标服务的连通性。
 
-![avameshsystem gamma.32 面板的隧道列表，使用示例链路](../screenshots/tunnels.jpg)
+![avameshsystem gamma.33 面板的隧道列表，使用示例链路](../screenshots/tunnels.jpg)
 
 ## 隧道、代理和转发类型
 

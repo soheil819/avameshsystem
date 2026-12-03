@@ -10,9 +10,9 @@
   <p><a href="https://github.com/soheil819/avameshsystem/releases/tag/gamma.32">gamma.32 release</a> · <a href="CHANGELOG.md">Changelog</a></p>
 </div>
 
-![avameshsystem overview showing tunnel health and server resource cards with sample data](docs/screenshots/overview.jpg)
+![avameshsystem gamma.33 Atlas overview showing tunnel health and server resource cards with sample data](docs/screenshots/overview.jpg)
 
-*The gamma.32 panel running locally with synthetic servers, tunnels and metrics.*
+*The local gamma.33 release candidate in Atlas mode with synthetic servers, tunnels and metrics.*
 
 ## What you can manage
 
