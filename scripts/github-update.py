@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check and install verified avaTUN updates from the project GitHub branch."""
+"""Check and install verified avameshsystem updates from the project GitHub branch."""
 import argparse
 import base64
 import json
@@ -70,7 +70,7 @@ def version_tuple(value):
         return (1,VERSION_PHASES.index(match.group(1)),int(match.group(2)))
     legacy=re.fullmatch(r'(\d+(?:\.\d+){2,3})',value)
     if legacy:return (0,*map(int,legacy.group(1).split('.')))
-    raise ValueError('Invalid avaTUN version string.')
+    raise ValueError('Invalid avameshsystem version string.')
 
 
 def request(url, accept='application/vnd.github+json', timeout=20):
@@ -97,7 +97,7 @@ def installed_version():
     source = INSTALLED_APP.read_text()
     match = VERSION_RE.search(source)
     if not match:
-        raise ValueError('Installed avaTUN version could not be read.')
+        raise ValueError('Installed avameshsystem version could not be read.')
     return match.group(1)
 
 
@@ -113,7 +113,7 @@ def remote_release():
     source = base64.b64decode(''.join(content['content'].split()),validate=True).decode()
     match = VERSION_RE.search(source)
     if not match:
-        raise ValueError('GitHub branch does not contain a readable avaTUN version.')
+        raise ValueError('GitHub branch does not contain a readable avameshsystem version.')
     return commit, match.group(1)
 
 
@@ -143,7 +143,7 @@ def release_archive(version, expected_commit):
 
 def verify_release_archive(archive, signature):
     if not ALLOWED_SIGNERS.is_file():
-        raise RuntimeError('The pinned avaTUN release signing key is missing; update the panel installation first.')
+        raise RuntimeError('The pinned avameshsystem release signing key is missing; update the panel installation first.')
     verifier=shutil.which('ssh-keygen')
     if not verifier:
         raise RuntimeError('OpenSSH ssh-keygen is required to verify the release signature.')
@@ -282,7 +282,7 @@ def install():
     if not status.get('update_available'):
         status['state'] = 'current'
         write_status(status)
-        print('No newer avaTUN version is available.')
+        print('No newer avameshsystem version is available.')
         return
 
     status['state'] = 'installing'
@@ -316,7 +316,7 @@ def install():
                        'update_available': False, 'state': 'updated',
                        'updated_at': int(time.time()), 'error': None})
         write_status(status)
-        print(f'Updated avaTUN to {current}.')
+        print(f'Updated avameshsystem to {current}.')
     except Exception as error:
         status.update({'state': 'error', 'error': f'{type(error).__name__}: {str(error)[:300]}',
                        'failed_at': int(time.time())})

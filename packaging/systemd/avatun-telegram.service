@@ -1,5 +1,5 @@
 [Unit]
-Description=avaTUN Telegram management and monitoring
+Description=avameshsystem Telegram management and monitoring
 After=network-online.target tunnelmgr.service
 Wants=network-online.target
 ConditionPathExists=/etc/avatun/telegram.json

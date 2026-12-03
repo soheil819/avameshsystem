@@ -64,7 +64,7 @@ export function createServerUpdates({ state, api, panelVersion, refreshAll }: De
     await new Promise((resolve) => setTimeout(resolve, 450));
 
     if (succeeded) {
-      showServerUpdateDialog({ title: 'به‌روزرسانی انجام شد', subtitle: `${id} · avatun ${desired}`, body: `نصب‌کننده بدون خطا تمام شد و نسخهٔ ${desired} روی سرور تأیید شد.` });
+      showServerUpdateDialog({ title: 'به‌روزرسانی انجام شد', subtitle: `${id} · avameshsystem ${desired}`, body: `نصب‌کننده بدون خطا تمام شد و نسخهٔ ${desired} روی سرور تأیید شد.` });
     } else if (error || result?.ok === false) {
       const versionNote = upToDate ? `شمارهٔ نسخه از قبل ${desired} بود، اما این به‌تنهایی موفقیت نصب وابستگی‌ها را تأیید نمی‌کند.` : `نسخهٔ گزارش‌شده ${installed} است و نسخهٔ مورد انتظار ${desired} می‌باشد.`;
       showServerUpdateDialog({ title: 'به‌روزرسانی کامل نشد', subtitle: `${id} · نصب متوقف شد`, body: `نصب‌کننده با خطا متوقف شد. ${versionNote} جزئیات خطا را باز کن و پس از رفع آن دوباره تلاش کن.`, details, retryId: id });

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Private Telegram operations and monitoring for the avaTUN panel."""
+"""Private Telegram operations and monitoring for the avameshsystem panel."""
 import argparse
 import datetime as dt
 import http.client
@@ -392,8 +392,8 @@ const TW=window.TelegramWidget,$=id=>document.getElementById(id);let s={p:0,n:1,
 
 CONTROL_WIDGET_HTML = r'''<!doctype html><html><body><style>
 body{margin:0;padding:10px 12px;color:var(--tg-theme-text-color);font:14px/1.4 sans-serif}.head,.row,.foot{display:flex;align-items:center;justify-content:space-between;gap:8px}.title{font-size:16px;font-weight:700}.hint,.sub{font-size:12px;color:var(--tg-theme-hint-color)}.nav,.actions{display:flex;gap:5px;flex-wrap:wrap;margin:8px 0}.nav button,.actions button,.foot button,.item button{border:0;border-radius:8px;padding:6px 9px;color:var(--tg-theme-button-text-color);background:var(--tg-theme-button-color);font:inherit}.nav button{font-size:11px}.nav button.active{filter:brightness(.78)}.list{display:grid;gap:6px;margin:8px 0}.item{background:var(--tg-theme-secondary-bg-color);border-radius:10px;padding:9px}.name{font-weight:700;overflow-wrap:anywhere}.sub{margin-top:3px;overflow-wrap:anywhere}.badge{font-size:11px;white-space:nowrap}.up{color:#25a879}.down{color:#e05d66}.unknown{color:#d99b2b}.foot{margin-top:8px}.foot button:disabled{opacity:.45}.message{min-height:18px;margin-top:5px;color:var(--tg-theme-hint-color);font-size:12px}
-</style><div class="head"><div class="title" id="title">avaTUN</div><span class="hint" id="summary"></span></div><div class="nav" id="nav"></div><div class="list" id="list"></div><div class="actions" id="actions"></div><div class="foot"><span class="hint" id="page"></span><div><button id="prev">قبلی</button> <button id="next">بعدی</button> <button id="refresh">↻</button></div></div><div class="message" id="message"></div><script>
-const TW=window.TelegramWidget,$=x=>document.getElementById(x);let s={page:'overview',role:'viewer',p:0,n:1,rows:[],actions:[]},busy=false;const tabs=[['overview','نمای کلی'],['servers','سرورها'],['tunnels','تونل‌ها'],['resources','منابع'],['forward_servers','فوروارد'],['report','گزارش'],['audit','عملیات'],['update','به‌روزرسانی']];function esc(x){return String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}function query(q){if(!TW||busy)return;busy=true;$('message').textContent='در حال دریافت…';TW.request(q).then(a=>{if(a?.result){const next=JSON.parse(a.result);if(next&&typeof next==='object')s=next}draw()}).catch(e=>{$('message').textContent=e?.code==='TIMEOUT'?'پاسخ سرور دیر رسید؛ دوباره بزن.':'اتصال موقتاً برقرار نیست'}).finally(()=>{busy=false})}function draw(){const page=s.page||'overview';$('title').textContent=s.title||'avaTUN';$('summary').textContent=s.summary||'';$('nav').innerHTML=tabs.filter(x=>!['forward_servers','audit','update'].includes(x[0])||s.role==='admin').map(x=>'<button data-q="nav:'+x[0]+'" class="'+(x[0]===page?'active':'')+'">'+x[1]+'</button>').join('');$('list').innerHTML=(s.rows||[]).map(x=>'<div class="item"><div class="row"><span class="name">'+esc(x.title)+'</span>'+(x.state?'<span class="badge '+esc(x.state)+'">'+esc(x.badge||'')+'</span>':'')+'</div>'+(x.lines||[]).map(y=>'<div class="sub">'+esc(y)+'</div>').join('')+(x.query?'<div class="actions"><button data-q="'+esc(x.query)+'">'+esc(x.button||'جزئیات')+'</button></div>':'')+'</div>').join('')||'<div class="item">داده‌ای برای نمایش نیست.</div>';$('actions').innerHTML=(s.actions||[]).map(x=>'<button data-q="'+esc(x.query)+'">'+esc(x.label)+'</button>').join('');$('page').textContent=s.n>1?((Number(s.p||0)+1)+' از '+s.n):'';$('prev').disabled=busy||Number(s.p||0)<=0;$('next').disabled=busy||Number(s.p||0)>=Number(s.n||1)-1;$('message').textContent=s.message||''}function askPage(p){query('page:'+s.page+':'+p)}for(const id of ['nav','list','actions'])$(id).onclick=e=>{const b=e.target.closest('[data-q]');if(b)query(b.dataset.q)};$('prev').onclick=()=>askPage(Math.max(0,Number(s.p||0)-1));$('next').onclick=()=>askPage(Math.min(Number(s.n||1)-1,Number(s.p||0)+1));$('refresh').onclick=()=>query('refresh');try{if(TW?.chatData)s=JSON.parse(TW.chatData)}catch{}draw();if(TW){TW.onEvent('chatDataChanged',()=>{try{s=JSON.parse(TW.chatData);draw()}catch{}});query('refresh');setInterval(()=>{if(TW.isActive&&!busy)query('refresh')},20000)}
+</style><div class="head"><div class="title" id="title">avameshsystem</div><span class="hint" id="summary"></span></div><div class="nav" id="nav"></div><div class="list" id="list"></div><div class="actions" id="actions"></div><div class="foot"><span class="hint" id="page"></span><div><button id="prev">قبلی</button> <button id="next">بعدی</button> <button id="refresh">↻</button></div></div><div class="message" id="message"></div><script>
+const TW=window.TelegramWidget,$=x=>document.getElementById(x);let s={page:'overview',role:'viewer',p:0,n:1,rows:[],actions:[]},busy=false;const tabs=[['overview','نمای کلی'],['servers','سرورها'],['tunnels','تونل‌ها'],['resources','منابع'],['forward_servers','فوروارد'],['report','گزارش'],['audit','عملیات'],['update','به‌روزرسانی']];function esc(x){return String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}function query(q){if(!TW||busy)return;busy=true;$('message').textContent='در حال دریافت…';TW.request(q).then(a=>{if(a?.result){const next=JSON.parse(a.result);if(next&&typeof next==='object')s=next}draw()}).catch(e=>{$('message').textContent=e?.code==='TIMEOUT'?'پاسخ سرور دیر رسید؛ دوباره بزن.':'اتصال موقتاً برقرار نیست'}).finally(()=>{busy=false})}function draw(){const page=s.page||'overview';$('title').textContent=s.title||'avameshsystem';$('summary').textContent=s.summary||'';$('nav').innerHTML=tabs.filter(x=>!['forward_servers','audit','update'].includes(x[0])||s.role==='admin').map(x=>'<button data-q="nav:'+x[0]+'" class="'+(x[0]===page?'active':'')+'">'+x[1]+'</button>').join('');$('list').innerHTML=(s.rows||[]).map(x=>'<div class="item"><div class="row"><span class="name">'+esc(x.title)+'</span>'+(x.state?'<span class="badge '+esc(x.state)+'">'+esc(x.badge||'')+'</span>':'')+'</div>'+(x.lines||[]).map(y=>'<div class="sub">'+esc(y)+'</div>').join('')+(x.query?'<div class="actions"><button data-q="'+esc(x.query)+'">'+esc(x.button||'جزئیات')+'</button></div>':'')+'</div>').join('')||'<div class="item">داده‌ای برای نمایش نیست.</div>';$('actions').innerHTML=(s.actions||[]).map(x=>'<button data-q="'+esc(x.query)+'">'+esc(x.label)+'</button>').join('');$('page').textContent=s.n>1?((Number(s.p||0)+1)+' از '+s.n):'';$('prev').disabled=busy||Number(s.p||0)<=0;$('next').disabled=busy||Number(s.p||0)>=Number(s.n||1)-1;$('message').textContent=s.message||''}function askPage(p){query('page:'+s.page+':'+p)}for(const id of ['nav','list','actions'])$(id).onclick=e=>{const b=e.target.closest('[data-q]');if(b)query(b.dataset.q)};$('prev').onclick=()=>askPage(Math.max(0,Number(s.p||0)-1));$('next').onclick=()=>askPage(Math.min(Number(s.n||1)-1,Number(s.p||0)+1));$('refresh').onclick=()=>query('refresh');try{if(TW?.chatData)s=JSON.parse(TW.chatData)}catch{}draw();if(TW){TW.onEvent('chatDataChanged',()=>{try{s=JSON.parse(TW.chatData);draw()}catch{}});query('refresh');setInterval(()=>{if(TW.isActive&&!busy)query('refresh')},20000)}
 </script></body></html>'''
 
 
@@ -428,7 +428,7 @@ def widget_chat_data(state, limit=1024):
             display['title'] = str(display['title'])[:max(10, len(str(display['title'])) * 2 // 3)] + '…'
         else:
             display = {'page':display.get('page','overview'),'role':display.get('role','viewer'),
-                       'p':0,'n':1,'title':'avaTUN','summary':'','rows':[],'actions':[],
+                       'p':0,'n':1,'title':'avameshsystem','summary':'','rows':[],'actions':[],
                        'message':'نمایش اطلاعات کوتاه شد.'}
             break
     return encoded()
@@ -607,7 +607,7 @@ class Bot(ResourceMixin, ConsoleMixin):
             self.telegram.request('setChatMenuButton', {
                 'menu_button': {
                     'type': 'web_app',
-                    'text': 'avaTUN',
+                    'text': 'avameshsystem',
                     'web_app': {'url': url},
                 }
             })
@@ -622,7 +622,7 @@ class Bot(ResourceMixin, ConsoleMixin):
             return
         self.telegram.request('sendMessage', {
             'chat_id': user_id,
-            'text': '🚀 مرکز کنترل avaTUN\n\nداشبورد زنده، مدیریت سرورها و تونل‌ها، منابع، فورواردها و عملیات اجرایی را داخل تلگرام باز کن.',
+            'text': '🚀 مرکز کنترل avameshsystem\n\nداشبورد زنده، مدیریت سرورها و تونل‌ها، منابع، فورواردها و عملیات اجرایی را داخل تلگرام باز کن.',
             'protect_content': True,
             'link_preview_options': {'is_disabled': True},
             'reply_markup': {'inline_keyboard': [[{'text': 'باز کردن Mini App', 'web_app': {'url': url}}]]}
@@ -730,7 +730,7 @@ class Bot(ResourceMixin, ConsoleMixin):
         groups = tunnel_groups(snapshot)
         servers = [{'id':'local','name':'سرور مرکزی','host':'پنل مرکزی'}, *snapshot.get('servers', [])]
         page_size = 4
-        state = {'page':page,'role':role,'p':0,'n':1,'title':'avaTUN','summary':'پایش و مدیریت','rows':[],'actions':[],'server_id':server_id,'selected':selected}
+        state = {'page':page,'role':role,'p':0,'n':1,'title':'avameshsystem','summary':'پایش و مدیریت','rows':[],'actions':[],'server_id':server_id,'selected':selected}
         def row(title, lines=(), status='', badge='', query='', button='جزئیات'):
             value={'title':str(title)[:80], 'lines':[str(x)[:110] for x in lines[:3]]}
             if status:value.update({'state':status,'badge':str(badge)[:30]})
@@ -743,7 +743,7 @@ class Bot(ResourceMixin, ConsoleMixin):
         if page == 'overview':
             online=sum(x.get('reachable') is True for x in snapshot.get('statuses', []));up=sum(tunnel_state(x)=='up' for x in groups.values());down=sum(tunnel_state(x)=='down' for x in groups.values())
             version=next((str(x.get('app_version')) for x in snapshot.get('statuses',[]) if x.get('id')=='local'),'—')
-            state.update({'title':'avaTUN · مرکز کنترل','summary':version,'rows':[row('وضعیت شبکه',[f'سرورهای آنلاین {online} از {len(servers)}',f'تونل‌های برقرار {up} از {len(groups)} · قطع {down} · نامشخص {max(0,len(groups)-up-down)}'])],
+            state.update({'title':'avameshsystem · مرکز کنترل','summary':version,'rows':[row('وضعیت شبکه',[f'سرورهای آنلاین {online} از {len(servers)}',f'تونل‌های برقرار {up} از {len(groups)} · قطع {down} · نامشخص {max(0,len(groups)-up-down)}'])],
                           'actions':[{'label':'↻ تازه‌سازی','query':'refresh'}]})
             if role=='admin':state['actions'].append({'label':'بررسی نسخهٔ جدید','query':'nav:update'})
         elif page == 'servers':
@@ -825,7 +825,7 @@ class Bot(ResourceMixin, ConsoleMixin):
             rows=pages(self.state.connection.execute('SELECT * FROM audit ORDER BY id DESC LIMIT 80').fetchall(),page_index,'عملیات اخیر');state.update({'title':'عملیات اخیر','rows':[row(dt.datetime.fromtimestamp(x['at'],self.zone).strftime('%m/%d %H:%M')+' · '+x['action'],[str(x['target'])[:70],str(x['result'])[:30]]) for x in rows]})
         elif page == 'update':
             if role!='admin':raise PanelError('به‌روزرسانی فقط برای مدیر فعال است.')
-            status=self.panel.updates();state.update({'title':'به‌روزرسانی avaTUN','summary':str(status.get('state','—')),'update_available':bool(status.get('update_available')),'latest_commit':status.get('latest_commit'),'latest_version':status.get('latest_version'),'rows':[row('نسخهٔ پنل',[f'فعلی {status.get("current_version","—")} · GitHub {status.get("latest_version","—")}',str(status.get('error') or ('نسخهٔ جدید موجود است' if status.get('update_available') else 'به‌روز است'))])], 'actions':[{'label':'بررسی دوباره','query':'update-check'}]})
+            status=self.panel.updates();state.update({'title':'به‌روزرسانی avameshsystem','summary':str(status.get('state','—')),'update_available':bool(status.get('update_available')),'latest_commit':status.get('latest_commit'),'latest_version':status.get('latest_version'),'rows':[row('نسخهٔ پنل',[f'فعلی {status.get("current_version","—")} · GitHub {status.get("latest_version","—")}',str(status.get('error') or ('نسخهٔ جدید موجود است' if status.get('update_available') else 'به‌روز است'))])], 'actions':[{'label':'بررسی دوباره','query':'update-check'}]})
             if status.get('update_available'):state['actions'].append({'label':'نصب نسخه','query':'confirm:update:panel'})
         elif page == 'confirm':
             state.update({'title':'تأیید عملیات','summary':'این تغییر روی سرور اعمال می‌شود'})
@@ -884,7 +884,7 @@ class Bot(ResourceMixin, ConsoleMixin):
                 status=self.panel.updates()
                 if not status.get('update_available'):raise PanelError('نسخهٔ جدیدی برای نصب موجود نیست.')
                 operation={'kind':'update','target':'panel','commit':status.get('latest_commit')}
-                label=f"نصب avaTUN {status.get('latest_version')}؟"
+                label=f"نصب avameshsystem {status.get('latest_version')}؟"
             else:
                 endpoints=tunnel_groups(self.panel.snapshot()).get(target)
                 if action not in ('start','stop','restart') or not endpoints or len(endpoints)<2:
@@ -970,7 +970,7 @@ class Bot(ResourceMixin, ConsoleMixin):
                     raise
                 self.state.put(storage_key,None)
         try:
-            result=self.widget(user_id,CONTROL_WIDGET_HTML,state,'avaTUN · '+state.get('title','مرکز کنترل'))
+            result=self.widget(user_id,CONTROL_WIDGET_HTML,state,'avameshsystem · '+state.get('title','مرکز کنترل'))
         except RuntimeError as error:
             if 'INPUT_MEDIA_WIDGET_NOT_ALLOWED' not in str(error):raise
             logging.warning('Telegram rejected sendWidget with INPUT_MEDIA_WIDGET_NOT_ALLOWED; retry after 300 seconds.')
@@ -1019,7 +1019,7 @@ class Bot(ResourceMixin, ConsoleMixin):
                 if not status.get('update_available') or status.get('latest_commit') != operation.get('commit'):
                     raise PanelError('نسخهٔ GitHub عوض شده؛ دوباره بررسی کن.')
                 result = self.panel.request('/api/v1/updates', {'action': 'apply'}, timeout=30)
-                final = {'page':'update','role':'admin','title':'به‌روزرسانی avaTUN','summary':'در حال نصب',
+                final = {'page':'update','role':'admin','title':'به‌روزرسانی avameshsystem','summary':'در حال نصب',
                          'rows':[],'actions':[{'label':'بررسی وضعیت','query':'refresh'}],
                          'message':'درخواست نصب ثبت شد؛ پنل پس از به‌روزرسانی دوباره متصل می‌شود.' if result.get('state')=='installing' else 'درخواست نصب ارسال شد.'}
             elif kind == 'tunnel':
@@ -1134,7 +1134,7 @@ class Bot(ResourceMixin, ConsoleMixin):
                     if current.get('page')!='update' or not current.get('update_available') or not current.get('latest_commit'):
                         raise PanelError('نسخهٔ جدیدی برای نصب موجود نیست؛ ابتدا نسخه‌ها را بررسی کن.')
                     operation={'kind':'update','target':'panel','commit':current.get('latest_commit')}
-                    label=f"نصب avaTUN {current.get('latest_version','نسخهٔ جدید')}؟ پنل هنگام به‌روزرسانی بازراه‌اندازی می‌شود."
+                    label=f"نصب avameshsystem {current.get('latest_version','نسخهٔ جدید')}؟ پنل هنگام به‌روزرسانی بازراه‌اندازی می‌شود."
                 else:
                     if action not in ('start','stop','restart'):raise PanelError('نوع عملیات نامعتبر است.')
                     endpoints=tunnel_groups(self.panel.snapshot()).get(target)
@@ -1154,7 +1154,7 @@ class Bot(ResourceMixin, ConsoleMixin):
                     if not confirmation or confirmation.get('nonce')!=nonce or confirmation['expires']<time.time():raise PanelError('تأیید منقضی شده؛ عملیات را دوباره انتخاب کن.')
                     del self.widget_confirmations[key]
                 operation=confirmation['operation']
-                return_state = ({'page':'update','role':role,'title':'به‌روزرسانی avaTUN','summary':'در حال نصب',
+                return_state = ({'page':'update','role':role,'title':'به‌روزرسانی avameshsystem','summary':'در حال نصب',
                                  'rows':[],'actions':[],'message':'درخواست به‌روزرسانی ارسال شد؛ در حال اجرا…'}
                                 if operation['kind']=='update' else
                                 {'page':'tunnel','role':role,'selected':operation['target'],'title':'تونل '+operation['target'],
@@ -1408,7 +1408,7 @@ class Bot(ResourceMixin, ConsoleMixin):
             if not status.get('update_available') or (payload.get('commit') and payload.get('commit') != status.get('latest_commit')):
                 self.send(user_id, 'وضعیت نسخه عوض شده است؛ دوباره /update را بفرست.')
                 return
-            self.send(user_id, f"avaTUN {status.get('latest_version')} نصب شود؟ پنل هنگام به‌روزرسانی برای چند لحظه راه‌اندازی مجدد می‌شود.",
+            self.send(user_id, f"avameshsystem {status.get('latest_version')} نصب شود؟ پنل هنگام به‌روزرسانی برای چند لحظه راه‌اندازی مجدد می‌شود.",
                       [[self.button(user_id, '✅ نصب نسخهٔ جدید', 'execute-app-update', commit=status.get('latest_commit'))],
                        [self.button(user_id, 'انصراف', 'home')]])
         elif action == 'execute-app-update':
@@ -1626,7 +1626,7 @@ class Bot(ResourceMixin, ConsoleMixin):
             marker = update.get('latest_commit') or update.get('latest_version')
             if update.get('update_available') and marker and self.state.get('github_update_notice') != marker:
                 for user_id in admins:
-                    self.send(user_id, f"🆕 نسخهٔ جدید avaTUN موجود است: {update.get('current_version')} → {update.get('latest_version')}\nبرای دیدن جزئیات و تأیید نصب، /update را بفرست.",
+                    self.send(user_id, f"🆕 نسخهٔ جدید avameshsystem موجود است: {update.get('current_version')} → {update.get('latest_version')}\nبرای دیدن جزئیات و تأیید نصب، /update را بفرست.",
                               [[self.button(user_id, 'بررسی و تأیید نسخه', 'update-check')]])
                 self.state.put('github_update_notice', marker)
         except (OSError, ValueError, RuntimeError):
@@ -1660,7 +1660,7 @@ class Bot(ResourceMixin, ConsoleMixin):
         day = local.strftime('%Y-%m-%d')
         if local.hour >= self.config.get('daily_report_hour', 9) and self.state.get('daily_report_date') != day:
             incidents = self.state.connection.execute('SELECT COUNT(*) FROM incidents WHERE started>?', (now - 86400,)).fetchone()[0]
-            text = f'📋 گزارش روزانهٔ avaTUN · {day}\nسرورهای آنلاین {sum(s.get("reachable") is True for s in statuses.values())}\nتونل‌ها {len(tunnel_groups(snapshot))}\nاختلال‌های تأییدشدهٔ ۲۴ ساعت {incidents}\nبرای جزئیات /report را بفرست.'
+            text = f'📋 گزارش روزانهٔ avameshsystem · {day}\nسرورهای آنلاین {sum(s.get("reachable") is True for s in statuses.values())}\nتونل‌ها {len(tunnel_groups(snapshot))}\nاختلال‌های تأییدشدهٔ ۲۴ ساعت {incidents}\nبرای جزئیات /report را بفرست.'
             with self.state.connection:
                 self.state.queue(admins, 'daily:' + day, text)
             self.state.put('daily_report_date', day)
@@ -1750,7 +1750,7 @@ class Bot(ResourceMixin, ConsoleMixin):
         if not webhook_mode and self.telegram.request('getWebhookInfo', {}).get('url'):
             raise RuntimeError('Polling requires removing the existing webhook first')
         self.telegram.request('setMyCommands', {'commands': [
-            {'command': 'start', 'description': 'منوی مدیریت avaTUN'},
+            {'command': 'start', 'description': 'منوی مدیریت avameshsystem'},
             {'command': 'app', 'description': 'بازکردن Mini App'},
             {'command': 'status', 'description': 'نمای کلی شبکه'},
             {'command': 'servers', 'description': 'فهرست سرورها'},

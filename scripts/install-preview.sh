@@ -37,7 +37,7 @@ apt_with_lock_retry update
 apt_with_lock_retry upgrade -y
 apt_with_lock_retry install -y python3
 command -v python3 >/dev/null 2>&1 || { echo 'Python 3 could not be installed from the configured apt repositories.' >&2; exit 1; }
-python3 -c 'import sys; sys.version_info >= (3,11) or sys.exit("avaTUN requires Python 3.11 or newer; the configured apt repositories still provide Python %s.%s" % sys.version_info[:2])'
+python3 -c 'import sys; sys.version_info >= (3,11) or sys.exit("avameshsystem requires Python 3.11 or newer; the configured apt repositories still provide Python %s.%s" % sys.version_info[:2])'
 
 # The updater verifies release provenance with GitHub CLI. Install it from
 # GitHub's signed apt repository so old system packages cannot skip new checks.
@@ -95,7 +95,7 @@ if ! awk 'NR > 1 { found=1 } END { exit !found }' /proc/swaps; then
             chattr +C "$SWAP_FILE"
             if ! dd if=/dev/zero of="$SWAP_FILE" bs=1M count=512 conv=fsync status=none; then
                 rm -f "$SWAP_FILE"
-                echo 'Could not allocate the 512 MiB Avatun swap file.' >&2
+                echo 'Could not allocate the 512 MiB swap file.' >&2
                 exit 1
             fi
         elif command -v fallocate >/dev/null 2>&1 && fallocate -l 512M "$SWAP_FILE"; then
@@ -104,19 +104,19 @@ if ! awk 'NR > 1 { found=1 } END { exit !found }' /proc/swaps; then
             rm -f "$SWAP_FILE"
             if ! dd if=/dev/zero of="$SWAP_FILE" bs=1M count=512 conv=fsync status=none; then
                 rm -f "$SWAP_FILE"
-                echo 'Could not allocate the 512 MiB Avatun swap file.' >&2
+                echo 'Could not allocate the 512 MiB swap file.' >&2
                 exit 1
             fi
         fi
         chmod 0600 "$SWAP_FILE"
         if ! mkswap "$SWAP_FILE" >/dev/null; then
             rm -f "$SWAP_FILE"
-            echo 'Could not format the 512 MiB Avatun swap file.' >&2
+            echo 'Could not format the 512 MiB swap file.' >&2
             exit 1
         fi
         if ! swapon "$SWAP_FILE"; then
             rm -f "$SWAP_FILE"
-            echo 'Could not activate the 512 MiB Avatun swap file.' >&2
+            echo 'Could not activate the 512 MiB swap file.' >&2
             exit 1
         fi
     fi
@@ -164,7 +164,7 @@ if [ -n "$PACKAGES" ] || [ -s "$ROOT/runtime/slave-package-lock.json" ]; then
     if [ -n "$PACKAGES" ]; then apt_with_lock_retry install -y $PACKAGES; fi
 fi
 if [ "$BIRD_WAS_PRESENT" -eq 0 ] && systemctl list-unit-files --no-legend 2>/dev/null | awk '$1 == "bird.service" { found=1 } END { exit !found }'; then
-    # BIRD was just installed for the isolated avaTUN instance. Its package
+    # BIRD was just installed for the isolated avameshsystem instance. Its package
     # unit must stay off so it cannot bind TCP/179 beside our own service.
     systemctl disable --now bird.service >/dev/null 2>&1 || {
         echo 'Could not disable the newly installed default BIRD unit; refusing to leave two routing daemons competing.' >&2
@@ -274,7 +274,7 @@ if [ ! -s /etc/tunnelmgr/panel-tls/fullchain.pem ] || [ ! -s /etc/tunnelmgr/pane
     openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
         -keyout /etc/tunnelmgr/panel-tls/privkey.pem \
         -out /etc/tunnelmgr/panel-tls/fullchain.pem \
-        -subj '/CN=avaTUN panel' \
+        -subj '/CN=avameshsystem panel' \
         -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' >/dev/null 2>&1
     chown root:tunnelmgr /etc/tunnelmgr/panel-tls/privkey.pem /etc/tunnelmgr/panel-tls/fullchain.pem
     chmod 0640 /etc/tunnelmgr/panel-tls/privkey.pem /etc/tunnelmgr/panel-tls/fullchain.pem

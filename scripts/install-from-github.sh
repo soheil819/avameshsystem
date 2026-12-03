@@ -55,7 +55,7 @@ def version_key(tag):
     return None
 releases=json.loads(get(api+'/releases?per_page=100',True))
 candidates=[item for item in releases if not item.get('draft') and version_key(item.get('tag_name','')) is not None]
-if not candidates:raise SystemExit('No published avaTUN release was found.')
+if not candidates:raise SystemExit('No published avameshsystem release was found.')
 release=max(candidates,key=lambda item:version_key(item['tag_name']));tag=release['tag_name']
 assets={item.get('name'):item.get('url') for item in release.get('assets',[])}
 urls=(assets.get('avaTUN-'+tag+'.tar.gz'),assets.get('avaTUN-'+tag+'.tar.gz.sig'))

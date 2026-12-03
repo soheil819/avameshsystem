@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#07111f">
-<title>avaTUN · Mini App</title>
+<title>avameshsystem · Mini App</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
 @font-face{font-family:Yekan;src:url('/assets/Yekan.woff2') format('woff2');font-display:swap}
@@ -14,9 +14,9 @@
 </style>
 </head>
 <body>
-<div class="boot" id="boot"><div class="boot-card"><img src="/assets/avatun-logo.png" alt="avaTUN"><h1>مرکز کنترل avaTUN</h1><div class="spinner"></div><p id="bootText">در حال احراز هویت با تلگرام…</p></div></div>
+<div class="boot" id="boot"><div class="boot-card"><img src="/assets/avatun-logo.png" alt="avameshsystem"><h1>مرکز کنترل avameshsystem</h1><div class="spinner"></div><p id="bootText">در حال احراز هویت با تلگرام…</p></div></div>
 <main class="app" id="app" hidden>
-  <header class="topbar"><div class="brand"><img src="/assets/avatun-logo.png" alt="avaTUN"><div><strong>avaTUN</strong><small>مرکز کنترل شبکه · <span id="roleLabel">—</span></small></div></div><div class="top-actions"><span class="live"><i></i> زنده</span><button class="icon-btn" id="refreshBtn" aria-label="تازه‌سازی">↻</button></div></header>
+  <header class="topbar"><div class="brand"><img src="/assets/avatun-logo.png" alt="avameshsystem"><div><strong>avameshsystem</strong><small>مرکز کنترل شبکه · <span id="roleLabel">—</span></small></div></div><div class="top-actions"><span class="live"><i></i> زنده</span><button class="icon-btn" id="refreshBtn" aria-label="تازه‌سازی">↻</button></div></header>
   <section class="hero"><div class="hero-row"><div><div class="eyebrow">TELEGRAM MINI APP</div><h1>همه‌چیز زیر کنترل تو.</h1><p id="greeting">وضعیت شبکه، تونل‌ها و سرورها را یک‌جا ببین و عملیات را با چند لمس انجام بده.</p></div><div class="hero-badge" id="lastUpdated">—</div></div></section>
   <section class="stats" id="stats"></section>
   <section class="view active" data-view="home" id="homeView"><div class="section-head"><h2>دسترسی سریع</h2><span>کنترل‌های مهم</span></div><div class="quick-grid"><button class="quick" data-tab="servers"><em>◈</em><b>سرورها</b><span>اتصال و سلامت میزبان‌ها</span></button><button class="quick" data-tab="tunnels"><em>⌁</em><b>تونل‌ها</b><span>وضعیت و راه‌اندازی مجدد</span></button><button class="quick" data-tab="resources"><em>◒</em><b>منابع</b><span>CPU، RAM و ترافیک</span></button><button class="quick" data-tab="activity"><em>✦</em><b>عملیات</b><span>گزارش و به‌روزرسانی</span></button></div><div class="section-head"><h2>هشدارهای مهم</h2><span id="alertCount">—</span></div><div id="alerts" class="list"></div></section>
@@ -24,7 +24,7 @@
   <section class="view" data-view="tunnels"><div class="section-head"><h2>تونل‌ها</h2><span id="tunnelCount"></span></div><div id="tunnelsList" class="list"></div></section>
   <section class="view" data-view="resources"><div class="section-head"><h2>منابع زنده</h2><span>آخرین نمونه‌ها</span></div><div id="resourcesList" class="list"></div></section>
   <section class="view" data-view="activity"><div class="section-head"><h2>عملیات و گزارش</h2><span>مدیریت سریع</span></div><div id="activityList" class="list"></div><div class="section-head"><h2>فورواردرها</h2><button class="action primary" id="addForwardBtn">＋ قانون جدید</button></div><div id="forwardsList" class="list"></div></section>
-  <section class="view" data-view="more"><div class="section-head"><h2>بیشتر</h2><span>تنظیمات Mini App</span></div><div class="card"><div class="item-main"><div><div class="item-title">پوسته‌ی avaTUN</div><div class="item-sub">تم تیره‌ی سایبری برای کار طولانی و خوانایی بهتر طراحی شده است.</div></div><button class="action" id="themeBtn">تغییر تم</button></div></div><div class="card"><div class="item-title">دسترسی</div><div class="item-sub" id="accessText">—</div></div><div class="card"><div class="item-title">نسخه و به‌روزرسانی</div><div class="item-sub" id="versionText">برای دریافت وضعیت نسخه، دکمه‌ی بررسی را بزن.</div><div class="item-actions"><button class="action primary" id="checkUpdateBtn">بررسی نسخه</button><button class="action danger" id="applyUpdateBtn" hidden>نصب نسخه</button></div></div></section>
+  <section class="view" data-view="more"><div class="section-head"><h2>بیشتر</h2><span>تنظیمات Mini App</span></div><div class="card"><div class="item-main"><div><div class="item-title">پوسته‌ی avameshsystem</div><div class="item-sub">تم تیره‌ی سایبری برای کار طولانی و خوانایی بهتر طراحی شده است.</div></div><button class="action" id="themeBtn">تغییر تم</button></div></div><div class="card"><div class="item-title">دسترسی</div><div class="item-sub" id="accessText">—</div></div><div class="card"><div class="item-title">نسخه و به‌روزرسانی</div><div class="item-sub" id="versionText">برای دریافت وضعیت نسخه، دکمه‌ی بررسی را بزن.</div><div class="item-actions"><button class="action primary" id="checkUpdateBtn">بررسی نسخه</button><button class="action danger" id="applyUpdateBtn" hidden>نصب نسخه</button></div></div></section>
 </main>
 <nav class="bottom-nav" id="bottomNav" hidden><div class="bottom-inner"><button class="tab active" data-tab="home"><span>⌂</span>خانه</button><button class="tab" data-tab="servers"><span>◈</span>سرورها</button><button class="tab" data-tab="tunnels"><span>⌁</span>تونل‌ها</button><button class="tab" data-tab="resources"><span>◒</span>منابع</button><button class="tab" data-tab="more"><span>•••</span>بیشتر</button></div></nav>
 <div class="modal-layer" id="modalLayer"><div class="modal" id="modal"></div></div><div class="toast" id="toast"><span></span></div>
