@@ -1,10 +1,10 @@
-# avaMeshSystem operator guide
+# avameshsystem operator guide
 
 [Project home](../../README.md) · [English](en.md) · [فارسی](fa.md) · [Русский](ru.md) · [简体中文](zh-CN.md)
 
-This guide covers avaTUN **gamma.32**. The private GitHub repository and its release assets require an authorized GitHub account. [Release and signed assets](https://github.com/soheil819/avameshsystem/releases/tag/gamma.32)
+This guide covers avameshsystem **gamma.32**. The private GitHub repository and its release assets require an authorized GitHub account. [Release and signed assets](https://github.com/soheil819/avameshsystem/releases/tag/gamma.32)
 
-![The real gamma.32 dashboard with synthetic server resource data](../screenshots/overview.jpg)
+![avameshsystem gamma.32 dashboard with synthetic server resource data](../screenshots/overview.jpg)
 
 ## What the panel manages
 
@@ -20,7 +20,7 @@ This guide covers avaTUN **gamma.32**. The private GitHub repository and its rel
 
 Managed nodes show controller-applied HAProxy and Xray configuration read-only, with local status where available. A listening Xray port confirms a local bind. Test connectivity to the configured destination separately.
 
-![Tunnel inventory in the real gamma.32 panel with synthetic links](../screenshots/tunnels.jpg)
+![avameshsystem gamma.32 tunnel inventory with synthetic links](../screenshots/tunnels.jpg)
 
 ## Tunnel, proxy and forwarding types
 
@@ -103,9 +103,7 @@ Program files live in `/opt/tunnelmgr`, private application state in `/var/lib/t
 3. In **Tunnels**, choose the two endpoints, transport, roles and listener. Some paired types allocate unused private addresses and interfaces automatically. For types that prompt for addresses, verify the peer addresses and subnets against both hosts. Check the link's health, actual peer IP and latency before using it as a forwarding or Mesh path.
 4. For Mesh, preview the routes on **Mesh map**, apply the plan, and verify BGP/BFD and installed routes. For HAProxy, confirm the destination service is bound to the peer or Mesh address and check the backend status. For Xray, import a single share link, choose a listener, network and destination, and test the resulting connection.
 
-## Android and Telegram
-
-The **avaTUN Android app** is a companion for managing the panel. Use a project-distributed Android build and your panel's trusted HTTPS address.
+## Telegram
 
 To enable the **Telegram bot**, create a bot with BotFather. In **Settings → Telegram bot**, enter its token and at least one allowed administrator's numeric Telegram user ID, then save. The panel configures the dedicated account and starts the service. Add viewer IDs for read-only access. Send `/start` from an allowed private chat. The bot uses polling until the configured panel domain has trusted TLS. Allow inbound TCP **8443** for the webhook and Mini App. Use `/app` once TLS is ready. Follow failures in `sudo journalctl -u avatun-telegram.service`.
 
@@ -113,6 +111,6 @@ The bot and Mini App show server and tunnel status, live resources and activity.
 
 ## Update and remove
 
-Connect a fine-grained GitHub token scoped to this repository in **Settings → GitHub** with read-only **Metadata**, **Contents** and **Issues**. Then use **Settings → avaTUN update** to check and install from GitHub. The updater verifies the detached signature and supports rollback of program and service files. Managed nodes can be updated from the controller. [Update details](../github-updates.md)
+Connect a fine-grained GitHub token scoped to this repository in **Settings → GitHub** with read-only **Metadata**, **Contents** and **Issues**. Then use the panel update section in **Settings** to check and install from GitHub. The updater verifies the detached signature and supports rollback of program and service files. Managed nodes can be updated from the controller. [Update details](../github-updates.md)
 
-To remove an installation, run `sudo ./uninstall.sh` on the intended host from the checkout. The confirmation prompt accepts `REMOVE AVATUN` or `REMOVE AVAMESHSYSTEM`. The uninstaller stops local managed services and removes application files and local state. Run it on each managed host you intend to remove and back up needed state first.
+To remove an installation, run `sudo ./uninstall.sh` on the intended host from the checkout. Confirm with `REMOVE AVAMESHSYSTEM`. The uninstaller stops local managed services and removes application files and local state. Run it on each managed host you intend to remove and back up needed state first.

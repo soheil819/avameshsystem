@@ -1,10 +1,10 @@
-# avaMeshSystem 运维指南
+# avameshsystem 运维指南
 
 [项目主页](../../README.md) · [English](en.md) · [فارسی](fa.md) · [Русский](ru.md) · [简体中文](zh-CN.md)
 
-本指南适用于 avaTUN **gamma.32**。访问私有仓库和发布附件需要有权限的 GitHub 账号。[发布版本和签名文件](https://github.com/soheil819/avameshsystem/releases/tag/gamma.32)
+本指南适用于 avameshsystem **gamma.32**。访问私有仓库和发布附件需要有权限的 GitHub 账号。[发布版本和签名文件](https://github.com/soheil819/avameshsystem/releases/tag/gamma.32)
 
-![真实 gamma.32 面板的概览页，使用示例服务器数据](../screenshots/overview.jpg)
+![avameshsystem gamma.32 面板的概览页，使用示例服务器数据](../screenshots/overview.jpg)
 
 ## 面板功能
 
@@ -20,7 +20,7 @@
 
 受管节点可以查看控制端下发的 HAProxy 与 Xray 规则以及可用的本地状态。Xray 端口显示监听仅说明本地绑定成功，需单独验证到目标服务的连通性。
 
-![真实 gamma.32 面板的隧道列表，使用示例链路](../screenshots/tunnels.jpg)
+![avameshsystem gamma.32 面板的隧道列表，使用示例链路](../screenshots/tunnels.jpg)
 
 ## 隧道、代理和转发类型
 
@@ -102,9 +102,7 @@ sudo ./install.sh
 3. 在 **隧道** 中选择两端、传输方式、角色和监听端口。部分配对类型会自动分配可用的私网地址和接口。若需填写地址，请在两台主机上检查地址和子网冲突。用于转发或 Mesh 前，确认链路状态、实际对端 IP 和延迟。
 4. 对于 Mesh，在 **Mesh 地图** 预览并应用路由，再验证 BGP/BFD 会话和路由表。对于 HAProxy，检查应用是否监听对端或 Mesh 地址，以及后端健康状态。对于 Xray，导入单条分享链接，选择监听、网络和目标，再测试连接。
 
-## Android 与 Telegram
-
-**avaTUN Android 应用**用于管理面板。请使用项目分发的安装包和面板受信任的 HTTPS 地址。
+## Telegram
 
 要使用 **Telegram 机器人**，先在 BotFather 创建机器人并取得令牌。在 **设置 → Telegram 机器人** 中输入令牌及至少一位管理员的数字 Telegram 用户 ID 后保存。面板会创建内部账号并启动服务。可添加观察者 ID 以授予只读访问。在获准的私聊中发送 `/start`。面板域名尚未配置受信任的 TLS 时，机器人使用长轮询。Webhook 和 Mini App 需要开放 TCP **8443**，证书就绪后可发送 `/app`。日志可通过 `sudo journalctl -u avatun-telegram.service` 查看。
 
@@ -112,6 +110,6 @@ sudo ./install.sh
 
 ## 更新和卸载
 
-在 **设置 → GitHub** 中连接仅限本仓库的细粒度令牌，授予 **Metadata**、**Contents** 和 **Issues** 只读权限。然后进入 **设置 → avaTUN 更新** 查找并安装更新。更新程序验证签名，支持回滚程序与服务文件。受管节点可通过控制端升级。[更新机制](../github-updates.md)
+在 **设置 → GitHub** 中连接仅限本仓库的细粒度令牌，授予 **Metadata**、**Contents** 和 **Issues** 只读权限。然后进入 **设置** 中的面板更新区域 查找并安装更新。更新程序验证签名，支持回滚程序与服务文件。受管节点可通过控制端升级。[更新机制](../github-updates.md)
 
-在要卸载的主机上进入仓库目录并运行 `sudo ./uninstall.sh`，按提示输入 `REMOVE AVATUN` 或 `REMOVE AVAMESHSYSTEM`。卸载会停止本机受管服务并删除程序和本地状态。先备份需要保留的数据，再逐台执行。
+在要卸载的主机上进入仓库目录并运行 `sudo ./uninstall.sh`，按提示输入 `REMOVE AVAMESHSYSTEM`。卸载会停止本机受管服务并删除程序和本地状态。先备份需要保留的数据，再逐台执行。

@@ -1,7 +1,6 @@
 <div align="center">
-  <img src="web/assets/avatun-logo.png" width="72" alt="avaTUN">
-  <h1>avaMeshSystem</h1>
-  <p>avaTUN's web panel for Linux servers, tunnels, routed Mesh and port forwarding.</p>
+  <h1>avameshsystem</h1>
+  <p>A web panel for Linux servers, tunnels, routed Mesh and port forwarding.</p>
   <p>
     <a href="docs/guides/en.md">English</a> ·
     <a href="docs/guides/fa.md">فارسی</a> ·
@@ -11,7 +10,7 @@
   <p><a href="https://github.com/soheil819/avameshsystem/releases/tag/gamma.32">gamma.32 release</a> · <a href="CHANGELOG.md">Changelog</a></p>
 </div>
 
-![avaTUN overview showing tunnel health and server resource cards with sample data](docs/screenshots/overview.jpg)
+![avameshsystem overview showing tunnel health and server resource cards with sample data](docs/screenshots/overview.jpg)
 
 *The gamma.32 panel running locally with synthetic servers, tunnels and metrics.*
 
@@ -23,7 +22,7 @@
 | **Tunnels** | Create paired endpoints, inspect health, latency, MTU and traffic, run speed tests on eligible IP links, and start, stop, rebuild or remove tunnels. |
 | **Routed Mesh** | View the topology and world map, preview routes across active L3 links, and deploy a route-based IPsec overlay with BGP and BFD through BIRD 2. |
 | **Forwarding and proxy lines** | Configure HAProxy TCP listeners with healthy tunnel or Mesh destinations. Import VLESS, VMess and Trojan outbounds into managed Xray and bind TCP or UDP forwarding through those lines. |
-| **Management clients** | Use the web panel, the avaTUN Android companion, or the Telegram bot and Mini App. Telegram supports monitoring, reports and role-gated tunnel, forwarding and update controls. |
+| **Telegram** | The built-in bot and Mini App support monitoring, reports and role-gated tunnel, forwarding and update controls. |
 
 The panel manages Backhaul TUN, Pango Core, WireGuard, OpenVPN and native Linux tunnel families including GRE, IPIP, GRETAP, Geneve, VXLAN, SIT, FoU, L2TPv3 and IPsec/ESP. The language guides list the exact modes and distinguish API-supported profiles from options in the web form.
 

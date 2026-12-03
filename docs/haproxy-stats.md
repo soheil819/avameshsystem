@@ -28,7 +28,7 @@ Example Prometheus target:
 
 ```yaml
 scrape_configs:
-  - job_name: avatun-haproxy
+  - job_name: avameshsystem-haproxy
     metrics_path: /metrics
     static_configs:
       - targets: ["SERVER_IP:18404"]

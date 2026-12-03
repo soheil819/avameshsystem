@@ -1,4 +1,4 @@
-# avaTUN Telegram management
+# avameshsystem Telegram management
 
 The optional bot uses the panel's password-authenticated API and receives
 updates through Telegram's HTTPS webhook when a panel domain and valid TLS
