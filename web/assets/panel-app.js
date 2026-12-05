@@ -2130,7 +2130,9 @@ function createOverviewGlobe(state2) {
   let overviewGlobeWebGL = null;
   const $2 = element12;
   function globeTextureSource() {
-    return document.documentElement.dataset.layoutTheme === "atlas" ? "/assets/world_equirectangular_4096x2048.svg?v=delta.01" : "/assets/world_neon_4096x2048.svg?v=delta.01";
+    const version = state2.serverStatus.find((server) => server.id === "local")?.app_version;
+    const suffix = version ? `?v=${encodeURIComponent(version)}` : "";
+    return document.documentElement.dataset.layoutTheme === "atlas" ? `/assets/world_equirectangular_4096x2048.svg${suffix}` : `/assets/world_neon_4096x2048.svg${suffix}`;
   }
   function loadGlobeTexture(webgl, source) {
     if (webgl.source === source) return;
@@ -4166,8 +4168,20 @@ function renderGraph(element14, w, h) {
   svg.innerHTML = body;
 }
 var { runTunnelSpeedtest } = createTunnelActions(api, state, (id, source, target) => openTunnelEdit(id, source, target), () => refreshAll());
+var runtimePanelVersion = "\u2014";
 function panelVersion() {
-  return state.serverStatus.find((x) => x.id === "local")?.app_version || "delta.01";
+  return runtimePanelVersion;
+}
+async function loadPanelVersion() {
+  try {
+    const data = await api("/api/v1/version");
+    if (typeof data.version !== "string" || !/^([a-z]+\.\d{2}|\d+(?:\.\d+){2,3})$/.test(data.version)) return;
+    runtimePanelVersion = data.version;
+    document.title = `avameshsystem \xB7 ${runtimePanelVersion}`;
+    for (const badge of document.querySelectorAll(".app-version")) badge.textContent = runtimePanelVersion;
+  } catch (error) {
+    console.warn("panel version unavailable", error);
+  }
 }
 createProxyFeatures(api, () => refreshAll());
 var { openResourceReportDialog } = createResourceReport({
@@ -4840,6 +4854,7 @@ $("#tunnelForm").onsubmit = async (e) => {
 };
 var { loadAccounts } = createAccountsFeature(api, state);
 showLogin();
+void loadPanelVersion();
 var hash = location.hash.slice(1);
 if (labels[hash]) page(hash);
 api("/api/v1/auth/session").then(async (d) => {

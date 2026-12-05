@@ -486,7 +486,17 @@ function renderGraph(element:Element|null,w:number,h:number):void{
  svg.innerHTML=body;
 }
 const { runTunnelSpeedtest } = createTunnelActions(api,state,(id:string,source:string,target:string)=>openTunnelEdit(id,source,target),()=>refreshAll());
-function panelVersion(){return state.serverStatus.find(x=>x.id==='local')?.app_version||'delta.01'}
+let runtimePanelVersion='—';
+function panelVersion(){return runtimePanelVersion}
+async function loadPanelVersion():Promise<void>{
+ try{
+  const data=await api<{version?:unknown}>('/api/v1/version');
+  if(typeof data.version!=='string'||!/^([a-z]+\.\d{2}|\d+(?:\.\d+){2,3})$/.test(data.version))return;
+  runtimePanelVersion=data.version;
+  document.title=`avameshsystem · ${runtimePanelVersion}`;
+  for(const badge of document.querySelectorAll<HTMLElement>('.app-version'))badge.textContent=runtimePanelVersion;
+ }catch(error){console.warn('panel version unavailable',error)}
+}
 createProxyFeatures(api,()=>refreshAll());
 const { openResourceReportDialog } = createResourceReport({
  getSettings:(id)=>state.serverStatus.find(item=>item.id===id)||state.servers.find(item=>item.id===id),
@@ -679,6 +689,7 @@ $('#tunnelForm').onsubmit=async (e:SubmitEvent)=>{
 };
 const { loadAccounts } = createAccountsFeature(api,state);
 showLogin();
+void loadPanelVersion();
 const hash=location.hash.slice(1);
 if(labels[hash])page(hash);
 api('/api/v1/auth/session').then(async d=>{

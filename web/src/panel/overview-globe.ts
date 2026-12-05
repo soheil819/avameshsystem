@@ -7,7 +7,7 @@ type GlobeServer = { id: string; name?: string; host?: string; geo_latitude?: nu
 type GlobeState = {
   page: string;
   servers: GlobeServer[];
-  serverStatus: Array<{ id: string; reachable?: boolean }>;
+  serverStatus: Array<{ id: string; reachable?: boolean; app_version?: string }>;
   tunnels: TunnelRecord[];
   localGeo: { latitude?: number | string; longitude?: number | string; city?: string; country_name?: string } | null;
 };
@@ -39,7 +39,7 @@ let overviewGlobeDrag: DragState | null = null;
 let overviewGlobeObserver: ResizeObserver | null = null;
 let overviewGlobeWebGL: WebGlState | { error: true } | null = null;
 const $ = element;
-function globeTextureSource():string{return document.documentElement.dataset.layoutTheme==='atlas'?'/assets/world_equirectangular_4096x2048.svg?v=delta.01':'/assets/world_neon_4096x2048.svg?v=delta.01'}
+function globeTextureSource():string{const version=state.serverStatus.find(server=>server.id==='local')?.app_version;const suffix=version?`?v=${encodeURIComponent(version)}`:'';return document.documentElement.dataset.layoutTheme==='atlas'?`/assets/world_equirectangular_4096x2048.svg${suffix}`:`/assets/world_neon_4096x2048.svg${suffix}`}
 function loadGlobeTexture(webgl:WebGlState,source:string):void{
  if(webgl.source===source)return;webgl.source=source;webgl.loaded=false;
  const image=new Image();image.onload=()=>{if(overviewGlobeWebGL!==webgl||webgl.source!==source)return;const {gl,texture}=webgl;gl.bindTexture(gl.TEXTURE_2D,texture);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,1);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);gl.generateMipmap(gl.TEXTURE_2D);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);webgl.loaded=true};image.onerror=()=>{if(overviewGlobeWebGL===webgl&&webgl.source===source){overviewGlobeWebGL={error:true};console.warn('Globe texture unavailable:',source)}};image.src=source;

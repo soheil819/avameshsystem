@@ -11,7 +11,8 @@
     "build:ui": "npm run build:ui-language && npm run build:panel-theme && npm run build:ui-locale && npm run build:panel-app && npm run build:telegram",
     "typecheck:ui": "tsc --noEmit",
     "test:ui": "node scripts/test-ui.mjs",
-    "check:ui": "npm run typecheck:ui && npm run build:ui && npm run test:ui"
+    "check:ui": "npm run typecheck:ui && npm run build:ui && npm run test:ui && npm run test:version-consistency",
+    "test:version-consistency": "python3 scripts/test-version-consistency.py"
   },
   "devDependencies": {
     "esbuild": "^0.25.12",

@@ -35,7 +35,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="delta.04"
+APP_VERSION="delta.05"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -4400,6 +4400,7 @@ def server(host,port):
             if route=="/admin":
                 self.send_response(302);self.send_header("Location","/#accounts");self.send_header("Content-Length","0");self.end_headers();return
             if route=="/health":return self.send(200,{"ok":True})
+            if route=="/api/v1/version":return self.send(200,{"version":APP_VERSION})
             if route=="/api/v1/auth/session":
                 s=self.session();return self.send(200,{"ok":bool(s),"username":s['name'] if s else None,"role":self.role() if s else None})
             role=self.role()
