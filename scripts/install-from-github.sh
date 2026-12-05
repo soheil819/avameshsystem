@@ -7,11 +7,7 @@ SIGNATURE_NAMESPACE=avaTUN-release@avameshsystem
 ALLOWED_SIGNER='release@avameshsystem ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINozjFsul9xmeh7IFwyXHUkaEGyjsJOFsAlDDCIsmQuR release@avameshsystem'
 
 if [[ "$(id -u)" -ne 0 ]]; then
-    echo 'Run as root with GITHUB_TOKEN set, for example: sudo GITHUB_TOKEN="$GITHUB_TOKEN" bash scripts/install-from-github.sh' >&2
-    exit 1
-fi
-if [[ -z "${GITHUB_TOKEN:-}" || "$GITHUB_TOKEN" =~ [[:space:]] ]]; then
-    echo 'GITHUB_TOKEN is required for the private repository; use a fine-grained token with read-only Metadata, Contents, and Issues access.' >&2
+    echo 'Run as root, for example: sudo bash scripts/install-from-github.sh' >&2
     exit 1
 fi
 if [[ ! -r /etc/os-release ]]; then echo 'Could not identify this Linux distribution.' >&2; exit 1; fi
@@ -30,9 +26,8 @@ TAG_FILE="$WORK/tag"
 python3 - "$REPOSITORY" "$ARCHIVE" "$SIGNATURE" "$TAG_FILE" <<'PY'
 import json,sys,urllib.parse,urllib.request
 repo,archive,signature,tag_file=sys.argv[1:]
-token=__import__('os').environ['GITHUB_TOKEN']
 api='https://api.github.com/repos/'+repo
-headers={'Accept':'application/vnd.github+json','Authorization':'Bearer '+token,'User-Agent':'avaTUN-installer','X-GitHub-Api-Version':'2026-03-10'}
+headers={'Accept':'application/vnd.github+json','User-Agent':'avaTUN-installer','X-GitHub-Api-Version':'2026-03-10'}
 class Redirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,request,response,code,message,headers,new_url):
         old=urllib.parse.urlsplit(request.full_url);new=urllib.parse.urlsplit(new_url);host=(new.hostname or '').lower()
@@ -55,14 +50,14 @@ def version_key(tag):
     return None
 releases=json.loads(get(api+'/releases?per_page=100',True))
 candidates=[item for item in releases if not item.get('draft') and version_key(item.get('tag_name','')) is not None]
-if not candidates:raise SystemExit('No published avameshsystem release was found.')
+if not candidates:raise SystemExit('No published avaTUN release was found.')
 release=max(candidates,key=lambda item:version_key(item['tag_name']));tag=release['tag_name']
 assets={item.get('name'):item.get('url') for item in release.get('assets',[])}
 urls=(assets.get('avaTUN-'+tag+'.tar.gz'),assets.get('avaTUN-'+tag+'.tar.gz.sig'))
 for url in urls:
     parsed=urllib.parse.urlsplit(url or '')
     if parsed.scheme!='https' or parsed.hostname!='api.github.com' or not parsed.path.startswith('/repos/'+repo+'/releases/assets/'):
-        raise SystemExit('The signed release archive is missing from the private GitHub release.')
+        raise SystemExit('The signed release archive is missing from the public GitHub release.')
 open(archive,'wb').write(get(urls[0]))
 open(signature,'wb').write(get(urls[1]))
 open(tag_file,'w').write(tag)
