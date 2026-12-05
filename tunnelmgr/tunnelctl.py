@@ -35,7 +35,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="gamma.33"
+APP_VERSION="delta.01"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -45,6 +45,7 @@ GITHUB_DASHBOARD_CACHE={'expires':0,'value':None}
 GITHUB_DASHBOARD_LOCK=threading.Lock()
 MANAGER=os.environ.get("BACKHAUL_MANAGER","backhaul-manager")
 ID=re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
+PROFILE_RESTART_API_TIMEOUT=270
 SESSIONS={}
 PENDING_LOGINS={}
 MONITOR_LOCK=threading.Lock();MONITOR_RESOURCES_CONDITION=threading.Condition(MONITOR_LOCK);MONITOR_RESOURCES_REVISION=0;MONITOR_TUNNELS_CONDITION=threading.Condition(MONITOR_LOCK);MONITOR_TUNNELS_REVISION=0;MONITOR_TUNNELS={};MONITOR_SERVERS=[];MONITOR_RESOURCES=[]
@@ -5051,7 +5052,12 @@ def server(host,port):
                         raise ValueError("Unknown account or action")
                 if self.path=="/api/v1/admin/profiles":
                     req=self.body()
-                    result=privileged({**req,"op":"profile"})
+                    # The bounded IPsec-XFRM restart transaction includes SA
+                    # termination, interface removal and service startup.
+                    # Keep the API-to-privd request open until that transaction
+                    # reports completion rather than inviting an early retry.
+                    profile_timeout=PROFILE_RESTART_API_TIMEOUT if req.get('action')=='restart' else 75
+                    result=privileged({**req,"op":"profile"},timeout=profile_timeout)
                     return self.send(400 if "error" in result else 200,result)
                 if self.path=="/api/v1/mesh/routed-plan":
                     return self.send(200,routed_mesh_plan(**self.body()))

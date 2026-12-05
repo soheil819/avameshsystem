@@ -17,6 +17,7 @@ from mesh_runtime import mesh_bgp_status, mesh_ipsec_status, prepare_ipsec_xfrm
 from mesh_systemd import routes_unit_dropin
 
 NETWORK_KINDS=('gre','ipip','gretap','geneve','vxlan','sit-6to4','sit-isatap','erspan','gre-fou','ipip-fou','sit-fou','l2tpv3','ipsec-ikev2','ipsec-esp-udp','esp','wireguard','openvpn','openconnect','routes','ipsec-xfrm','mesh-bgp')
+IPSEC_XFRM_RESTART_TIMEOUT=240
 
 def ensure_kernel_modules(cfg):
     kind=cfg.get('kind')
@@ -375,7 +376,13 @@ def manage(req, ident):
             result=subprocess.run(['systemctl','start','--no-block',unit],capture_output=True,text=True,timeout=10)
         else:
             cmd={'stop':['disable','--now'],'restart':['restart'],'status':['show','-p','ActiveState','-p','Result']}[action]
-            result=subprocess.run(['systemctl',*cmd,unit],capture_output=True,text=True,timeout=30)
+            # XFRM teardown waits for strongSwan to release its SAs and for
+            # the kernel to unregister the interface before systemd may start
+            # it again. Keep the systemctl client alive for the full bounded
+            # stop+start budget instead of returning while that transaction is
+            # still running.
+            operation_timeout=IPSEC_XFRM_RESTART_TIMEOUT if action=='restart' and old.get('kind')=='ipsec-xfrm' else 30
+            result=subprocess.run(['systemctl',*cmd,unit],capture_output=True,text=True,timeout=operation_timeout)
         if result.returncode:
             if action=='start':
                 try:apply(old,False,ident)
@@ -432,13 +439,13 @@ def manage(req, ident):
             stop_error=str(error)
         if stop_error:
             interface=old.get('interface')
-            device_missing=bool(interface and not Path('/sys/class/net',interface).exists())
+            device_missing=bool(interface and not (Path('/sys/class/net') / interface).exists())
             if not device_missing:raise RuntimeError(stop_error)
             enabled=subprocess.run(['systemctl','is-enabled',unit],capture_output=True,text=True,timeout=8)
             if enabled.returncode==0:
                 disabled=subprocess.run(['systemctl','disable',unit],capture_output=True,text=True,timeout=8)
                 if disabled.returncode:raise RuntimeError(disabled.stderr.strip() or stop_error)
-            elif enabled.stdout.strip() not in ('disabled','not-found','static','indirect','generated','transient'):
+            elif getattr(enabled,'stdout','').strip() not in ('disabled','not-found','static','indirect','generated','transient'):
                 raise RuntimeError(stop_error)
             # A stop can time out after systemd has already removed the link.
             # Complete profile cleanup only when the managed interface is gone.
