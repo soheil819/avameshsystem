@@ -281,24 +281,24 @@ function escapeHtml(value) {
 
 // web/src/shared/format.ts
 function formatBytes(value) {
-  let amount = Math.max(0, Number(value) || 0);
+  let amount2 = Math.max(0, Number(value) || 0);
   const units = ["B", "KB", "MB", "GB", "TB"];
   let unitIndex = 0;
-  while (amount >= 1024 && unitIndex < units.length - 1) {
-    amount /= 1024;
+  while (amount2 >= 1024 && unitIndex < units.length - 1) {
+    amount2 /= 1024;
     unitIndex += 1;
   }
-  return `${amount.toFixed(unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`;
+  return `${amount2.toFixed(unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`;
 }
 function formatRate(value) {
-  let amount = Math.max(0, Number(value) || 0);
+  let amount2 = Math.max(0, Number(value) || 0);
   const units = ["B/s", "KB/s", "MB/s", "GB/s"];
   let unitIndex = 0;
-  while (amount >= 1024 && unitIndex < units.length - 1) {
-    amount /= 1024;
+  while (amount2 >= 1024 && unitIndex < units.length - 1) {
+    amount2 /= 1024;
     unitIndex += 1;
   }
-  return `${amount.toFixed(unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`;
+  return `${amount2.toFixed(unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`;
 }
 function formatUptime(value) {
   let seconds = Math.max(0, Number(value) || 0);
@@ -2545,6 +2545,47 @@ function createOverviewResources({ state: state2, getPositions }) {
   return { renderOverviewResources: renderOverviewResources2 };
 }
 
+// web/src/panel/traffic-dashboard.ts
+function amount(value) {
+  return Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : 0;
+}
+function ratio(value, total) {
+  return total > 0 ? Math.max(0, Math.min(100, value / total * 100)) : 0;
+}
+function renderTrafficDashboard(state2) {
+  const root = document.querySelector("#trafficDashboard");
+  if (!root) return;
+  const tunnels = state2.tunnels.filter((item) => item.traffic).map((item) => ({
+    id: item.id,
+    label: item.id,
+    kind: "\u062A\u0648\u0646\u0644",
+    server: item.server_id || item.traffic?.server_id || "local",
+    traffic: item.traffic
+  }));
+  const forwards = state2.forwards.filter((item) => item.traffic).map((item) => ({
+    id: item.id,
+    label: item.id,
+    kind: "Port Forward",
+    server: item.server_id || state2.forwardStatusServer || "local",
+    traffic: item.traffic
+  }));
+  const items = [...tunnels, ...forwards];
+  const totalReceived = items.reduce((sum, item) => sum + amount(item.traffic?.received_bytes), 0);
+  const totalSent = items.reduce((sum, item) => sum + amount(item.traffic?.sent_bytes), 0);
+  const total = totalReceived + totalSent;
+  const serverDownload = (state2.serverStatus || []).reduce((sum, server) => sum + amount(server.resources?.download_bytes_per_sec), 0);
+  const serverUpload = (state2.serverStatus || []).reduce((sum, server) => sum + amount(server.resources?.upload_bytes_per_sec), 0);
+  const latest = items.map((item) => amount(item.traffic?.checked_at)).filter(Boolean).sort((a, b) => b - a)[0];
+  const sampled = latest ? new Date(latest * 1e3).toLocaleString("fa-IR") : "\u0632\u0645\u0627\u0646 \u0646\u0645\u0648\u0646\u0647 \u062F\u0631 API \u062B\u0628\u062A \u0646\u0634\u062F\u0647";
+  const summary = (label2, value, received, sent) => `<article class="traffic-summary-card"><span>${label2}</span><b>${formatBytes(value)}</b><div class="traffic-summary-split"><span>\u2193 \u062F\u0631\u06CC\u0627\u0641\u062A ${formatBytes(received)}</span><span>\u2191 \u0627\u0631\u0633\u0627\u0644 ${formatBytes(sent)}</span></div></article>`;
+  const rows = items.map((item) => {
+    const received = amount(item.traffic?.received_bytes), sent = amount(item.traffic?.sent_bytes), sum = received + sent;
+    const server = item.server === "local" ? "\u0633\u0631\u0648\u0631 \u067E\u0646\u0644" : state2.servers.find((value) => value.id === item.server)?.name || item.server;
+    return `<article class="traffic-item"><div class="traffic-item-head"><div><strong>${escapeHtml(item.label)}</strong><small>${escapeHtml(item.kind)} \xB7 ${escapeHtml(server)}</small></div><b>${formatBytes(sum)}</b></div><div class="traffic-bar" role="img" aria-label="\u062F\u0631\u06CC\u0627\u0641\u062A ${formatBytes(received)}\u060C \u0627\u0631\u0633\u0627\u0644 ${formatBytes(sent)}"><i class="traffic-bar-received" style="width:${ratio(received, sum)}%"></i><i class="traffic-bar-sent" style="width:${ratio(sent, sum)}%"></i></div><div class="traffic-item-foot"><span>\u2193 \u062F\u0631\u06CC\u0627\u0641\u062A ${formatBytes(received)}</span><span>\u2191 \u0627\u0631\u0633\u0627\u0644 ${formatBytes(sent)}</span></div></article>`;
+  }).join("");
+  root.innerHTML = `<div class="traffic-dashboard-head"><div><span class="section-kicker">\u0645\u0635\u0631\u0641 \u062A\u062C\u0645\u0639\u06CC</span><h2>\u062A\u0631\u0627\u0641\u06CC\u06A9 \u0634\u0628\u06A9\u0647</h2><p>\u0634\u0645\u0627\u0631\u0646\u062F\u0647\u200C\u0647\u0627\u06CC \u0641\u0639\u0644\u06CC API\u061B \u062A\u0627\u0631\u06CC\u062E\u0686\u0647\u0654 \u0632\u0645\u0627\u0646\u06CC \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A.</p></div><label class="traffic-range">\u0628\u0627\u0632\u0647 <select aria-label="\u0628\u0627\u0632\u0647 \u0632\u0645\u0627\u0646\u06CC" disabled><option>\u0622\u062E\u0631\u06CC\u0646 snapshot</option></select></label></div><div class="traffic-summary">${summary("\u0645\u062C\u0645\u0648\u0639 \u0634\u0645\u0627\u0631\u0646\u062F\u0647\u200C\u0647\u0627\u06CC \u0642\u0627\u0628\u0644\u200C\u0645\u0634\u0627\u0647\u062F\u0647", total, totalReceived, totalSent)}<article class="traffic-summary-card"><span>\u0633\u0631\u0648\u0631\u0647\u0627 \xB7 \u0633\u0631\u0639\u062A \u0641\u0639\u0644\u06CC \u0634\u0628\u06A9\u0647</span><b>${formatRate(serverDownload + serverUpload)}</b><div class="traffic-summary-split"><span>\u2193 \u062F\u0627\u0646\u0644\u0648\u062F ${formatRate(serverDownload)}</span><span>\u2191 \u0622\u067E\u0644\u0648\u062F ${formatRate(serverUpload)}</span></div></article>${summary("\u062A\u0648\u0646\u0644\u200C\u0647\u0627", tunnels.reduce((sum, item) => sum + amount(item.traffic?.received_bytes) + amount(item.traffic?.sent_bytes), 0), tunnels.reduce((sum, item) => sum + amount(item.traffic?.received_bytes), 0), tunnels.reduce((sum, item) => sum + amount(item.traffic?.sent_bytes), 0))}${summary("Port Forward\u0647\u0627", forwards.reduce((sum, item) => sum + amount(item.traffic?.received_bytes) + amount(item.traffic?.sent_bytes), 0), forwards.reduce((sum, item) => sum + amount(item.traffic?.received_bytes), 0), forwards.reduce((sum, item) => sum + amount(item.traffic?.sent_bytes), 0))}</div><div class="traffic-detail-head"><strong>\u062A\u0641\u06A9\u06CC\u06A9 \u0645\u0648\u0627\u0631\u062F \u062F\u0627\u0631\u0627\u06CC \u0634\u0645\u0627\u0631\u0646\u062F\u0647</strong><small>\u0622\u062E\u0631\u06CC\u0646 \u0646\u0645\u0648\u0646\u0647: ${escapeHtml(sampled)}</small></div><div class="traffic-items">${rows || '<div class="traffic-empty">\u0647\u0646\u0648\u0632 \u0634\u0645\u0627\u0631\u0646\u062F\u0647\u0654 \u062A\u0631\u0627\u0641\u06CC\u06A9\u06CC \u0627\u0632 API \u062F\u0631\u06CC\u0627\u0641\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</div>'}</div><p class="traffic-note">\u0634\u0645\u0627\u0631\u0646\u062F\u0647\u200C\u0647\u0627\u06CC \u062A\u0648\u0646\u0644 \u0648 \u0641\u0648\u0631\u0648\u0627\u0631\u062F\u060C \u0645\u062C\u0645\u0648\u0639 \u0633\u0645\u062A\u200C\u0647\u0627\u06CC \u0642\u0627\u0628\u0644\u200C\u0645\u0634\u0627\u0647\u062F\u0647\u200C\u0627\u0646\u062F \u0648 \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u0639\u0628\u0648\u0631 \u06CC\u06A9 \u062C\u0631\u06CC\u0627\u0646 \u0631\u0627 \u062F\u0631 \u0686\u0646\u062F \u0628\u062E\u0634 \u0634\u0628\u06A9\u0647 \u0628\u0634\u0645\u0627\u0631\u0646\u062F\u061B \u0628\u0627 \u0647\u0645 \u062C\u0645\u0639\u200C\u0634\u062F\u0646 \u0622\u0646\u200C\u0647\u0627 \u0628\u0647 \u0645\u0639\u0646\u06CC \u062A\u0631\u0627\u0641\u06CC\u06A9 \u06CC\u06A9\u062A\u0627\u06CC \u06A9\u0627\u0631\u0628\u0631\u0627\u0646 \u0646\u06CC\u0633\u062A. \u0646\u0631\u062E \u0633\u0631\u0648\u0631\u0647\u0627 \u0627\u0632 \u0646\u0645\u0648\u0646\u0647\u0654 \u0632\u0646\u062F\u0647\u0654 \u06A9\u0627\u0631\u062A \u0634\u0628\u06A9\u0647 \u0627\u0633\u062A.</p>`;
+}
+
 // web/src/panel/mesh-maintenance.ts
 function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
   const applyButton = document.querySelector("#meshRoutedApply");
@@ -3005,7 +3046,10 @@ function applyResourceItems(items) {
   const merged = new Map(state.serverStatus.map((status) => [status.id, status]));
   for (const item of items || []) merged.set(item.id, { ...merged.get(item.id) || {}, ...item });
   state.serverStatus = [...merged.values()];
-  if (!$("#app").hidden) renderOverviewResources();
+  if (!$("#app").hidden) {
+    renderOverviewResources();
+    renderTrafficDashboard(state);
+  }
 }
 function startResourceEvents() {
   if (resourceEvents || ["mfa_setup", "mfa_verify"].includes(state.role)) return;
@@ -3379,6 +3423,7 @@ function render() {
   $("#tunnelUp").textContent = up;
   $("#serverCount").textContent = topologyServers().length;
   $("#serverUp").textContent = state.serverStatus.filter((s) => s.id !== "local" && s.reachable).length;
+  renderTrafficDashboard(state);
   renderTunnelCards();
   renderTunnelRows();
   renderMeshGraph();
