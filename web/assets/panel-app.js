@@ -2826,6 +2826,21 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
 }
 
 // web/src/panel/mesh-status.ts
+function parseRoutedMeshEnvelope(value) {
+  if (!value || typeof value !== "object") throw new Error("\u067E\u0627\u0633\u062E cache \u0648\u0636\u0639\u06CC\u062A Mesh \u0633\u0627\u062E\u062A\u0627\u0631 \u0645\u0639\u062A\u0628\u0631\u06CC \u0646\u062F\u0627\u0631\u062F.");
+  const envelope = value;
+  if (typeof envelope.stale !== "boolean" || typeof envelope.refreshing !== "boolean" || envelope.status !== null && (!envelope.status || !Array.isArray(envelope.status.nodes))) {
+    throw new Error("\u067E\u0627\u0633\u062E cache \u0648\u0636\u0639\u06CC\u062A Mesh \u0633\u0627\u062E\u062A\u0627\u0631 \u0645\u0639\u062A\u0628\u0631\u06CC \u0646\u062F\u0627\u0631\u062F.");
+  }
+  return {
+    status: envelope.status ?? null,
+    stale: envelope.stale,
+    refreshing: envelope.refreshing,
+    updated_at: envelope.updated_at ?? null,
+    age_seconds: envelope.age_seconds ?? null,
+    last_error: envelope.last_error ?? null
+  };
+}
 var sleep = (milliseconds) => new Promise((resolve) => window.setTimeout(resolve, milliseconds));
 async function readRoutedMeshStatus(api2, onProgress) {
   let operation = await api2("/api/v1/mesh/routed-status", {
@@ -3066,9 +3081,10 @@ var page = createPageNavigator(state, {
   onPageChange: () => {
     void refreshSelfRoute();
     if (state.page === "traffic") renderTrafficDashboard(state);
+    if (state.page === "mesh") void loadRoutedMeshSnapshot();
   },
   refreshRoutedMeshStatus: () => {
-    void refreshRoutedMeshStatus();
+    if (state.page === "mesh") void loadRoutedMeshSnapshot();
   },
   renderOverviewGlobe: () => renderOverviewGlobe(),
   loadMfaSecurity: () => {
@@ -3188,7 +3204,7 @@ $("#meshRefresh").onclick = () => {
 $("#tunnelRefresh").onclick = refreshAll;
 var routedMeshCard = document.createElement("div");
 routedMeshCard.className = "card mesh-routed-card";
-routedMeshCard.innerHTML = '<div class="mesh-routed-head"><div class="mesh-routed-copy"><h2>\u0645\u0633\u06CC\u0631\u06CC\u0627\u0628\u06CC \u0628\u06CC\u0646 \u0633\u0631\u0648\u0631\u0647\u0627</h2><p>\u0645\u0633\u06CC\u0631\u0647\u0627\u06CC Mesh \u0631\u0648\u06CC \u062A\u0648\u0646\u0644\u200C\u0647\u0627\u06CC \u0641\u0639\u0627\u0644 \u0645\u0648\u062C\u0648\u062F \u0645\u062D\u0627\u0633\u0628\u0647 \u0648 \u0628\u0627 IPsec \u0648 BGP \u0627\u0639\u0645\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.</p></div><div class="mesh-routed-actions"><button class="ghost" id="meshRoutedStatus">\u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC Mesh</button><button class="ghost" id="meshRoutedPlan">\u0633\u0627\u062E\u062A \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0645\u0633\u06CC\u0631</button><button id="meshRoutedApply" hidden>\u0627\u0639\u0645\u0627\u0644 Mesh \u0631\u0648\u06CC \u0633\u0631\u0648\u0631\u0647\u0627</button><button class="ghost" id="meshApplyJob" hidden>\u067E\u06CC\u06AF\u06CC\u0631\u06CC \u0639\u0645\u0644\u06CC\u0627\u062A Mesh</button><button class="danger" id="meshRoutedDelete" hidden>\u062D\u0630\u0641 \u06A9\u0627\u0645\u0644 Mesh</button></div></div><div id="meshRoutedPlanResult" class="mesh-routed-result">\u0628\u0631\u0627\u06CC \u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u0632\u0646\u062F\u0647\u060C \xAB\u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC Mesh\xBB \u0631\u0627 \u0628\u0632\u0646. \u0622\u062E\u0631\u06CC\u0646 \u0648\u0636\u0639\u06CC\u062A \u0645\u0648\u0641\u0642 \u0627\u06CC\u0646 \u0645\u0631\u0648\u0631\u06AF\u0631 \u067E\u0633 \u0627\u0632 \u0628\u0627\u0632\u0634\u062F\u0646 \u0646\u0642\u0634\u0647 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.</div>';
+routedMeshCard.innerHTML = '<div class="mesh-routed-head"><div class="mesh-routed-copy"><h2>\u0645\u0633\u06CC\u0631\u06CC\u0627\u0628\u06CC \u0628\u06CC\u0646 \u0633\u0631\u0648\u0631\u0647\u0627</h2><p>\u0645\u0633\u06CC\u0631\u0647\u0627\u06CC Mesh \u0631\u0648\u06CC \u062A\u0648\u0646\u0644\u200C\u0647\u0627\u06CC \u0641\u0639\u0627\u0644 \u0645\u0648\u062C\u0648\u062F \u0645\u062D\u0627\u0633\u0628\u0647 \u0648 \u0628\u0627 IPsec \u0648 BGP \u0627\u0639\u0645\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.</p></div><div class="mesh-routed-actions"><button class="ghost" id="meshRoutedStatus">\u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC Mesh</button><button class="ghost" id="meshRoutedPlan">\u0633\u0627\u062E\u062A \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0645\u0633\u06CC\u0631</button><button id="meshRoutedApply" hidden>\u0627\u0639\u0645\u0627\u0644 Mesh \u0631\u0648\u06CC \u0633\u0631\u0648\u0631\u0647\u0627</button><button class="ghost" id="meshApplyJob" hidden>\u067E\u06CC\u06AF\u06CC\u0631\u06CC \u0639\u0645\u0644\u06CC\u0627\u062A Mesh</button><button class="danger" id="meshRoutedDelete" hidden>\u062D\u0630\u0641 \u06A9\u0627\u0645\u0644 Mesh</button></div></div><div id="meshRoutedPlanResult" class="mesh-routed-result">\u0628\u0631\u0627\u06CC \u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u0632\u0646\u062F\u0647\u060C \xAB\u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC Mesh\xBB \u0631\u0627 \u0628\u0632\u0646. \u0622\u062E\u0631\u06CC\u0646 snapshot \u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC \u0647\u0646\u06AF\u0627\u0645 \u0628\u0627\u0632\u0634\u062F\u0646 \u0646\u0642\u0634\u0647 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.</div>';
 var meshSection = document.querySelector('[data-page-view="mesh"] .mesh-redesign');
 if (meshSection) {
   const meshWorkspace = meshSection.querySelector(".mesh-workspace");
@@ -3239,13 +3255,72 @@ function renderRoutedMeshStatus(status, cached = false) {
       output.className = "mesh-routed-result is-incomplete";
       output.innerHTML = `<div class="mesh-routed-overview"><b>Mesh \u067E\u0627\u06A9 \u0634\u062F\u0647 \u0627\u0633\u062A</b><span>\u0647\u06CC\u0686 \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 Mesh \u0631\u0648\u06CC \u0633\u0631\u0648\u0631\u0647\u0627 \u0628\u0627\u0642\u06CC \u0646\u0645\u0627\u0646\u062F\u0647</span>${cached ? "<span>\u0622\u062E\u0631\u06CC\u0646 \u0648\u0636\u0639\u06CC\u062A \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 \u062F\u0631 \u0627\u06CC\u0646 \u0645\u0631\u0648\u0631\u06AF\u0631</span>" : ""}</div>`;
     } else if (Array.isArray(status.nodes)) {
-      const nodeCards = status.nodes.map((node) => `<div class="mesh-routed-node"><b>${escapeHtml(node.id)}</b><code>${escapeHtml(node.mesh_ip)}</code><span class="pill ${node.active ? "up" : "down"}">${node.active ? "\u0641\u0639\u0627\u0644" : "route \u0642\u0637\u0639"}</span></div>`).join(""), stale = status.stale_profiles?.length || 0, routeDrift = status.nodes.filter((node) => !node.configured).length, drift = stale ? `${stale} \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 \u0642\u062F\u06CC\u0645\u06CC \u0628\u0631\u0627\u06CC \u067E\u0627\u06A9\u0633\u0627\u0632\u06CC` : routeDrift ? `\u067E\u06CC\u06A9\u0631\u0628\u0646\u062F\u06CC Mesh \u0631\u0648\u06CC ${routeDrift} \u0633\u0631\u0648\u0631 \u0628\u0627 \u0637\u0631\u062D \u0641\u0639\u0644\u06CC \u0647\u0645\u06AF\u0627\u0645 \u0646\u06CC\u0633\u062A` : "";
-      output.className = `mesh-routed-result ${status.applied ? "is-ready" : "is-incomplete"}`;
-      output.innerHTML = `<div class="mesh-routed-overview"><b>${status.applied ? "Mesh \u0641\u0639\u0627\u0644 \u0627\u0633\u062A" : "\u0648\u0636\u0639\u06CC\u062A Mesh \u0646\u0627\u0642\u0635 \u0627\u0633\u062A"}</b><span>${status.node_count ?? status.nodes.length} \u0633\u0631\u0648\u0631</span><span>${status.active_link_count ?? 0} \u0627\u0632 ${status.link_count ?? status.links?.length ?? 0} \u0644\u06CC\u0646\u06A9 Mesh</span><span>${status.route_count ?? 0} \u0645\u0633\u06CC\u0631</span>${cached ? "<span>\u0622\u062E\u0631\u06CC\u0646 \u0648\u0636\u0639\u06CC\u062A \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 \u062F\u0631 \u0627\u06CC\u0646 \u0645\u0631\u0648\u0631\u06AF\u0631</span>" : ""}${drift ? `<span class="mesh-routed-drift">${escapeHtml(drift)}</span>` : ""}</div>${meshStatusRepairHtml(status)}<div class="mesh-routed-nodes">${nodeCards}</div>`;
+      const nodeCards = status.nodes.map((node) => `<div class="mesh-routed-node"><b>${escapeHtml(node.id)}</b><code>${escapeHtml(node.mesh_ip)}</code><span class="pill ${node.active ? "up" : "down"}">${node.active ? "\u0641\u0639\u0627\u0644" : "route \u0642\u0637\u0639"}</span></div>`).join(""), stale = status.stale_profiles?.length || 0, routeDrift = status.nodes.filter((node) => !node.configured).length, drift = stale ? `${stale} \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 \u0642\u062F\u06CC\u0645\u06CC \u0628\u0631\u0627\u06CC \u067E\u0627\u06A9\u0633\u0627\u0632\u06CC` : routeDrift ? `\u067E\u06CC\u06A9\u0631\u0628\u0646\u062F\u06CC Mesh \u0631\u0648\u06CC ${routeDrift} \u0633\u0631\u0648\u0631 \u0628\u0627 \u0637\u0631\u062D \u0641\u0639\u0644\u06CC \u0647\u0645\u06AF\u0627\u0645 \u0646\u06CC\u0633\u062A` : "", age = status.age_seconds == null ? "" : `${Math.floor(status.age_seconds / 60)} \u062F\u0642\u06CC\u0642\u0647 \u067E\u06CC\u0634`, freshness = status.refreshing ? "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u062F\u0631 \u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC\u2026" : status.stale ? "\u062F\u0627\u062F\u0647\u0654 \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 \u0642\u062F\u06CC\u0645\u06CC \u0627\u0633\u062A" : status.updated_at ? `\u0622\u062E\u0631\u06CC\u0646 \u0628\u0631\u0631\u0633\u06CC ${age || "\u0647\u0645\u06CC\u0646 \u062D\u0627\u0644\u0627"}` : "";
+      output.className = `mesh-routed-result ${status.applied ? "is-ready" : "is-incomplete"}${status.stale ? " is-stale" : ""}`;
+      output.innerHTML = `<div class="mesh-routed-overview"><b>${status.applied ? "Mesh \u0641\u0639\u0627\u0644 \u0627\u0633\u062A" : "\u0648\u0636\u0639\u06CC\u062A Mesh \u0646\u0627\u0642\u0635 \u0627\u0633\u062A"}</b><span>${status.node_count ?? status.nodes.length} \u0633\u0631\u0648\u0631</span><span>${status.active_link_count ?? 0} \u0627\u0632 ${status.link_count ?? status.links?.length ?? 0} \u0644\u06CC\u0646\u06A9 Mesh</span><span>${status.route_count ?? 0} \u0645\u0633\u06CC\u0631</span>${freshness ? `<span>${escapeHtml(freshness)}</span>` : ""}${status.last_error ? `<span class="mesh-routed-drift">\u062E\u0637\u0627\u06CC \u0622\u062E\u0631\u06CC\u0646 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC: ${escapeHtml(status.last_error)}</span>` : ""}${cached ? "<span>\u0622\u062E\u0631\u06CC\u0646 \u0648\u0636\u0639\u06CC\u062A \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 \u062F\u0631 \u0627\u06CC\u0646 \u0645\u0631\u0648\u0631\u06AF\u0631</span>" : ""}${drift ? `<span class="mesh-routed-drift">${escapeHtml(drift)}</span>` : ""}</div>${meshStatusRepairHtml(status)}<div class="mesh-routed-nodes">${nodeCards}</div>`;
     }
   }
   renderMeshGraph();
   if (state.page === "forwards") renderForwards();
+}
+var meshSnapshotRequest = null;
+function loadRoutedMeshSnapshot() {
+  if (meshSnapshotRequest) return meshSnapshotRequest;
+  meshSnapshotRequest = (async () => {
+    const output = $("#meshRoutedPlanResult");
+    try {
+      const snapshot = parseRoutedMeshEnvelope(await api("/api/v1/mesh/routed-status"));
+      if (snapshot.status && Array.isArray(snapshot.status.nodes)) {
+        state.routedMesh = { ...snapshot.status, stale: snapshot.stale, refreshing: snapshot.refreshing, updated_at: snapshot.updated_at ?? void 0, age_seconds: snapshot.age_seconds, last_error: snapshot.last_error };
+        saveCachedRoutedMeshStatus(state.routedMesh);
+        renderRoutedMeshStatus(state.routedMesh);
+        if (snapshot.refreshing) void pollRoutedMeshCache();
+      } else if (output) {
+        output.className = "mesh-routed-result";
+        output.textContent = snapshot.refreshing ? "\u062F\u0631 \u062D\u0627\u0644 \u0622\u0645\u0627\u062F\u0647\u200C\u0633\u0627\u0632\u06CC \u0646\u0642\u0634\u0647\u0654 Mesh \u062F\u0631 \u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC\u2026" : "\u0647\u0646\u0648\u0632 snapshot\u06CC \u0622\u0645\u0627\u062F\u0647 \u0646\u06CC\u0633\u062A\u061B \u062E\u0648\u0627\u0646\u062F\u0646 \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647 \u0622\u063A\u0627\u0632 \u0634\u062F.";
+        if (snapshot.refreshing) void pollRoutedMeshCache();
+      }
+      return true;
+    } catch (error) {
+      if (state.routedMesh) {
+        state.routedMesh = { ...state.routedMesh, stale: true };
+        renderRoutedMeshStatus(state.routedMesh, true);
+      }
+      if (output) {
+        output.className = state.routedMesh ? "mesh-routed-result is-incomplete is-stale" : "mesh-routed-result is-error";
+        if (!state.routedMesh) output.textContent = `\u062F\u0631\u06CC\u0627\u0641\u062A snapshot Mesh \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F: ${errorMessage(error)}`;
+      }
+      return false;
+    }
+  })();
+  meshSnapshotRequest = meshSnapshotRequest.finally(() => {
+    meshSnapshotRequest = null;
+  });
+  return meshSnapshotRequest;
+}
+var meshCachePollRequest = null;
+function pollRoutedMeshCache() {
+  if (meshCachePollRequest) return meshCachePollRequest;
+  meshCachePollRequest = (async () => {
+    for (let attempt = 0; attempt < 30 && state.page === "mesh"; attempt++) {
+      await new Promise((resolve) => window.setTimeout(resolve, 2e3));
+      try {
+        const snapshot = parseRoutedMeshEnvelope(await api("/api/v1/mesh/routed-status"));
+        if (snapshot.status && Array.isArray(snapshot.status.nodes)) {
+          state.routedMesh = { ...snapshot.status, stale: snapshot.stale, refreshing: snapshot.refreshing, updated_at: snapshot.updated_at ?? void 0, age_seconds: snapshot.age_seconds, last_error: snapshot.last_error };
+          saveCachedRoutedMeshStatus(state.routedMesh);
+          renderRoutedMeshStatus(state.routedMesh);
+        }
+        if (!snapshot.refreshing) return;
+      } catch {
+        return;
+      }
+    }
+  })();
+  meshCachePollRequest = meshCachePollRequest.finally(() => {
+    meshCachePollRequest = null;
+  });
+  return meshCachePollRequest;
 }
 async function refreshRoutedMeshStatus(verifiedStatus, live = true) {
   if (!live) {
@@ -3253,29 +3328,41 @@ async function refreshRoutedMeshStatus(verifiedStatus, live = true) {
     renderRoutedMeshStatus(state.routedMesh, !!state.routedMesh);
     return;
   }
-  while (verifiedStatus && state.routedMeshBusy) await new Promise((resolve) => window.setTimeout(resolve, 50));
   if (state.routedMeshBusy) return;
   const button = $("#meshRoutedStatus"), output = $("#meshRoutedPlanResult");
   state.routedMeshBusy = true;
   if (button) button.disabled = true;
-  if (!verifiedStatus && output && !meshMaintenance.isDeleting()) output.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u0644\u06CC\u0646\u06A9\u200C\u0647\u0627\u06CC Mesh \u0627\u0632 \u0633\u0631\u0648\u0631\u0647\u0627\u2026";
-  let lastProgress = "", lastProgressAt = 0;
+  if (!verifiedStatus && output && !meshMaintenance.isDeleting()) output.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062A\u0627\u0632\u0647\u200C\u0633\u0627\u0632\u06CC cache Mesh \u0627\u0632 \u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC\u2026";
   try {
-    const status = verifiedStatus || await readRoutedMeshStatus(api, (phase) => {
-      const now = Date.now();
-      if (!output || meshMaintenance.isDeleting() || phase === lastProgress || now - lastProgressAt < 1500) return;
-      lastProgress = phase || "";
-      lastProgressAt = now;
-      output.textContent = `\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u0632\u0646\u062F\u0647\u0654 Mesh: ${meshStatusPhaseLabel(phase)}\u2026`;
-    });
-    if (!Array.isArray(status?.nodes)) throw Error(status?.error || "\u067E\u0627\u0633\u062E \u0648\u0636\u0639\u06CC\u062A Mesh \u0633\u0627\u062E\u062A\u0627\u0631 \u0645\u0639\u062A\u0628\u0631\u06CC \u0646\u062F\u0627\u0631\u062F.");
-    state.routedMesh = status;
-    saveCachedRoutedMeshStatus(status);
-    renderRoutedMeshStatus(status);
+    if (verifiedStatus) {
+      state.routedMesh = verifiedStatus;
+      saveCachedRoutedMeshStatus(verifiedStatus);
+      renderRoutedMeshStatus(verifiedStatus);
+    } else {
+      try {
+        await api("/api/v1/mesh/routed-status", { method: "POST", body: "{}" });
+        const loaded = await loadRoutedMeshSnapshot();
+        if (!loaded) {
+          const status = await readRoutedMeshStatus(api, (phase) => {
+            if (output && !meshMaintenance.isDeleting()) output.textContent = `\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A Mesh: ${meshStatusPhaseLabel(phase)}\u2026`;
+          });
+          state.routedMesh = { ...status, stale: false, refreshing: false, updated_at: Math.floor(Date.now() / 1e3), age_seconds: 0, last_error: null };
+          saveCachedRoutedMeshStatus(state.routedMesh);
+          renderRoutedMeshStatus(state.routedMesh);
+        } else if (state.page === "mesh") await pollRoutedMeshCache();
+      } catch (error) {
+        const status = await readRoutedMeshStatus(api, (phase) => {
+          if (output && !meshMaintenance.isDeleting()) output.textContent = `\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A Mesh: ${meshStatusPhaseLabel(phase)}\u2026`;
+        });
+        state.routedMesh = { ...status, stale: false, refreshing: false, updated_at: Math.floor(Date.now() / 1e3), age_seconds: 0, last_error: null };
+        saveCachedRoutedMeshStatus(state.routedMesh);
+        renderRoutedMeshStatus(state.routedMesh);
+      }
+    }
   } catch (error) {
     if (output && !meshMaintenance.isDeleting()) {
-      output.className = state.routedMesh ? "mesh-routed-result is-incomplete" : "mesh-routed-result is-error";
-      output.textContent = `\u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A Mesh \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F: ${errorMessage(error)}${state.routedMesh ? " \xB7 \u0622\u062E\u0631\u06CC\u0646 \u0648\u0636\u0639\u06CC\u062A \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F." : ""}`;
+      output.className = state.routedMesh ? "mesh-routed-result is-incomplete is-stale" : "mesh-routed-result is-error";
+      output.textContent = `\u062A\u0627\u0632\u0647\u200C\u0633\u0627\u0632\u06CC \u0648\u0636\u0639\u06CC\u062A Mesh \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F: ${errorMessage(error)}${state.routedMesh ? " \xB7 cache \u0645\u0648\u062C\u0648\u062F \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F." : ""}`;
     }
     renderMeshGraph();
     if (state.page === "forwards") renderForwards();

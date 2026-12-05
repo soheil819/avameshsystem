@@ -12,7 +12,38 @@ export type RoutedMeshStatus = {
   link_count?: number;
   route_count?: number;
   error?: string;
+  stale?: boolean;
+  refreshing?: boolean;
+  updated_at?: number;
+  age_seconds?: number | null;
+  last_error?: string | null;
 };
+
+export type RoutedMeshEnvelope = {
+  status: RoutedMeshStatus | null;
+  stale: boolean;
+  refreshing: boolean;
+  updated_at: number | null;
+  age_seconds: number | null;
+  last_error: string | null;
+};
+
+export function parseRoutedMeshEnvelope(value: unknown): RoutedMeshEnvelope {
+  if (!value || typeof value !== 'object') throw new Error('پاسخ cache وضعیت Mesh ساختار معتبری ندارد.');
+  const envelope = value as Partial<RoutedMeshEnvelope>;
+  if (typeof envelope.stale !== 'boolean' || typeof envelope.refreshing !== 'boolean'
+    || (envelope.status !== null && (!envelope.status || !Array.isArray(envelope.status.nodes)))) {
+    throw new Error('پاسخ cache وضعیت Mesh ساختار معتبری ندارد.');
+  }
+  return {
+    status: envelope.status ?? null,
+    stale: envelope.stale,
+    refreshing: envelope.refreshing,
+    updated_at: envelope.updated_at ?? null,
+    age_seconds: envelope.age_seconds ?? null,
+    last_error: envelope.last_error ?? null,
+  };
+}
 
 type Operation = {
   state: 'idle' | 'queued' | 'running' | 'completed' | 'failed';

@@ -22,6 +22,23 @@ import { createForwardModel } from '../work/forward-model.mjs';
 import { endpointUrl, makePeerConfig, nextHealthPort, validIPv4 } from '../work/tunnel-config.mjs';
 import { speedTestEligible, statusPill, tunnelEndpointIp, tunnelInactiveReason, tunnelSpeedTestText, tunnelType } from '../work/tunnel-presenters.mjs';
 import { renderTrafficDashboard } from '../work/traffic-dashboard.mjs';
+import { parseRoutedMeshEnvelope } from '../work/mesh-status.mjs';
+
+test('parses the central Mesh cache envelope and rejects malformed status', () => {
+  const envelope = parseRoutedMeshEnvelope({
+    status: { nodes: [{ id: 'central', active: true }] },
+    stale: true,
+    refreshing: true,
+    updated_at: 1700000000,
+    age_seconds: 140,
+    last_error: null,
+  });
+  assert.equal(envelope.status.nodes[0].id, 'central');
+  assert.equal(envelope.stale, true);
+  assert.equal(envelope.refreshing, true);
+  assert.equal(envelope.age_seconds, 140);
+  assert.throws(() => parseRoutedMeshEnvelope({ status: { nodes: [] }, stale: 'yes' }));
+});
 
 test('formats byte totals and rates at unit boundaries', () => {
   assert.equal(formatBytes(0), '0 B');

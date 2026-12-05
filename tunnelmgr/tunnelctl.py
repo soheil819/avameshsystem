@@ -35,7 +35,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="delta.05"
+APP_VERSION="delta.06"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -62,14 +62,51 @@ ROUTED_MESH_DELETE_OPERATION=MeshApplyOperation(
     name='routed-mesh-delete',phase_prefix='mesh.delete')
 SHARED_MESH_STATUS_LOCK=threading.Lock()
 SHARED_MESH_STATUS={}
+SHARED_MESH_STATUS_UPDATED_AT=0
+SHARED_MESH_STATUS_LAST_ERROR=None
+SHARED_MESH_STATUS_LAST_ATTEMPT=0.0
+SHARED_MESH_STATUS_REFRESH_LOCK=threading.Lock()
+SHARED_MESH_STATUS_MAX_AGE_SECONDS=120
+SHARED_MESH_STATUS_RETRY_SECONDS=15
 
 def cache_shared_mesh_status(result):
-    global MONITOR_TUNNELS_REVISION
+    global MONITOR_TUNNELS_REVISION,SHARED_MESH_STATUS_UPDATED_AT,SHARED_MESH_STATUS_LAST_ERROR
     with SHARED_MESH_STATUS_LOCK:
         SHARED_MESH_STATUS.clear();SHARED_MESH_STATUS.update(result)
+        SHARED_MESH_STATUS_UPDATED_AT=int(time.time())
+        SHARED_MESH_STATUS_LAST_ERROR=None
     with MONITOR_TUNNELS_CONDITION:
         MONITOR_TUNNELS_REVISION+=1
         MONITOR_TUNNELS_CONDITION.notify_all()
+
+def request_mesh_status_refresh(force=False):
+    """Coalesce refresh requests and suppress rapid retries after read failures."""
+    global SHARED_MESH_STATUS_LAST_ATTEMPT
+    with SHARED_MESH_STATUS_REFRESH_LOCK:
+        operation=ROUTED_MESH_STATUS_OPERATION.status()
+        if operation.get('state') in ('queued','running'):
+            return operation
+        now=time.monotonic()
+        if not force and now-SHARED_MESH_STATUS_LAST_ATTEMPT<SHARED_MESH_STATUS_RETRY_SECONDS:
+            return operation
+        SHARED_MESH_STATUS_LAST_ATTEMPT=now
+        return ROUTED_MESH_STATUS_OPERATION.start(routed_mesh_status_async_worker)
+
+def routed_mesh_status_snapshot(trigger_stale_refresh=True):
+    """Return the central cache immediately, with freshness and refresh metadata."""
+    with SHARED_MESH_STATUS_LOCK:
+        status=dict(SHARED_MESH_STATUS)
+        updated_at=SHARED_MESH_STATUS_UPDATED_AT
+        last_error=SHARED_MESH_STATUS_LAST_ERROR
+    age=max(0,int(time.time())-updated_at) if updated_at else None
+    stale=age is None or age>SHARED_MESH_STATUS_MAX_AGE_SECONDS or status.get('stale') is True
+    operation=ROUTED_MESH_STATUS_OPERATION.status()
+    if trigger_stale_refresh and stale and server_rows():
+        operation=request_mesh_status_refresh()
+    return {'status':status or None,'updated_at':updated_at or None,'age_seconds':age,
+        'stale':stale,'refreshing':operation.get('state') in ('queued','running'),
+        'last_error':last_error or (operation.get('error') if operation.get('state')=='failed' else None),
+        'refresh':operation}
 
 def mark_shared_mesh_tunnel_loss(server_ids,reason):
     """Fail closed for cached Mesh links when a base tunnel disappears or drops."""
@@ -1745,12 +1782,17 @@ def routed_mesh_status(progress=None):
 def routed_mesh_status_async_worker(report_progress):
     """Refresh live Mesh state in a worker so slow SSH reads cannot hold HTTP open."""
     report_progress('mesh.status.phase.check_topology')
-    result=routed_mesh_status(progress=report_progress)
-    if not isinstance(result,dict) or not isinstance(result.get('nodes'),list):
-        keys=','.join(sorted(result)) if isinstance(result,dict) else type(result).__name__
-        raise RuntimeError(f'پاسخ داخلی وضعیت Mesh معتبر نیست؛ فیلدها: {keys}')
-    report_progress('mesh.status.phase.completed')
-    return result
+    try:
+        result=routed_mesh_status(progress=report_progress)
+        if not isinstance(result,dict) or not isinstance(result.get('nodes'),list):
+            keys=','.join(sorted(result)) if isinstance(result,dict) else type(result).__name__
+            raise RuntimeError(f'پاسخ داخلی وضعیت Mesh معتبر نیست؛ فیلدها: {keys}')
+        report_progress('mesh.status.phase.completed')
+        return result
+    except Exception as error:
+        global SHARED_MESH_STATUS_LAST_ERROR
+        with SHARED_MESH_STATUS_LOCK:SHARED_MESH_STATUS_LAST_ERROR=str(error)[:500]
+        raise
 
 def shared_mesh_view_snapshot():
     """Build a secret-free display snapshot of the central Mesh topology."""
@@ -2455,7 +2497,7 @@ def mesh_reconcile_loop():
             print(f'routed Mesh reconciliation: {error}',file=sys.stderr,flush=True)
 
 def mesh_status_warmup():
-    """Populate the cached Mesh status after a panel restart for fast consumers."""
+    """Start a coalesced initial status read once the server monitor is ready."""
     servers=server_rows()
     if not servers:return
     expected={'local',*(server['id'] for server in servers)}
@@ -2467,14 +2509,35 @@ def mesh_status_warmup():
         print('routed Mesh status warmup: server inventory did not finish loading',file=sys.stderr,flush=True)
         return
     try:
-        status=routed_mesh_status()
-        print(f"routed Mesh status cache warmed: {status.get('active_link_count',0)}/{status.get('link_count',0)} links",
+        operation=request_mesh_status_refresh(force=True)
+        print(f"routed Mesh status warmup started: {operation.get('id','already running')}",
               file=sys.stderr,flush=True)
-        if status.get('installed') and status.get('ready') and (
-                not status.get('applied') or status.get('retryable_links')):
-            queue_mesh_reconcile('startup-mesh-drift')
+        # Preserve startup drift repair while the slow read itself remains coalesced.
+        deadline=time.monotonic()+360
+        while time.monotonic()<deadline:
+            operation=ROUTED_MESH_STATUS_OPERATION.status()
+            if operation.get('state')=='completed':
+                status=operation.get('result') or {}
+                if status.get('installed') and status.get('ready') and (
+                        not status.get('applied') or status.get('retryable_links')):
+                    queue_mesh_reconcile('startup-mesh-drift')
+                break
+            if operation.get('state')=='failed':break
+            time.sleep(1)
     except Exception as error:
         print(f'routed Mesh status warmup: {error}',file=sys.stderr,flush=True)
+
+def mesh_status_refresh_loop():
+    """Refresh Mesh state centrally on a bounded cadence, independent of clients."""
+    while True:
+        time.sleep(SHARED_MESH_STATUS_MAX_AGE_SECONDS)
+        try:
+            if not server_rows():continue
+            with MONITOR_LOCK:
+                if not MONITOR_SERVERS:continue
+            request_mesh_status_refresh()
+        except Exception as error:
+            print(f'routed Mesh status refresh: {error}',file=sys.stderr,flush=True)
 
 SLAVE_SYNC_PACKAGES=("ca-certificates","curl","python3","iproute2","haproxy","wireguard-tools","openvpn","iperf3","strongswan-swanctl","charon-systemd","libstrongswan-extra-plugins","libcharon-extra-plugins","bird2","openssl","certbot","kmod","qrencode","openssh-client","python3-cryptography")
 
@@ -4541,6 +4604,10 @@ def server(host,port):
             if route=="/api/v1/mesh/routed-apply-status":
                 if role!="admin":return self.send(403,{"error":"admin role required"})
                 return self.send(200,ROUTED_MESH_APPLY_OPERATION.status())
+            if route=="/api/v1/mesh/routed-status":
+                if server_rows():return self.send(200,routed_mesh_status_snapshot())
+                return self.send(200,{'status':None,'updated_at':None,'age_seconds':None,
+                    'stale':False,'refreshing':False,'last_error':None,'refresh':{'state':'idle'}})
             if route=="/api/v1/mesh/layout":
                 if server_rows():return self.send(200,load_mesh_layout())
                 shared_path=BASE/"shared-mesh-view.json"
@@ -5063,7 +5130,7 @@ def server(host,port):
                 if self.path=="/api/v1/mesh/routed-inventory-plan-operation":
                     return self.send(200,ROUTED_MESH_PLAN_OPERATION.status())
                 if self.path=="/api/v1/mesh/routed-status":
-                    return self.send(202,ROUTED_MESH_STATUS_OPERATION.start(routed_mesh_status_async_worker))
+                    return self.send(202,request_mesh_status_refresh(force=True))
                 if self.path=="/api/v1/mesh/routed-status-operation":
                     return self.send(200,ROUTED_MESH_STATUS_OPERATION.status())
                 if self.path=="/api/v1/mesh/routed-apply":
@@ -5162,6 +5229,7 @@ def server(host,port):
     threading.Thread(target=resource_monitor_loop,name="resource-monitor",daemon=True).start()
     threading.Thread(target=mesh_reconcile_loop,name="mesh-auto-reconcile",daemon=True).start()
     threading.Thread(target=mesh_status_warmup,name="mesh-status-warmup",daemon=True).start()
+    threading.Thread(target=mesh_status_refresh_loop,name="mesh-status-refresh",daemon=True).start()
     threading.Thread(target=mesh_view_sync_loop,name="mesh-view-sync",daemon=True).start()
     ThreadingHTTPServer((host,port),H).serve_forever()
 

@@ -189,6 +189,17 @@ def main():
                 cookie = headers['Set-Cookie'].split(';')[0]
                 assert request(port,'/api/v1/mesh/shared-view',cookie=cookie)[2] == {'available':False,'reason':'central'}
                 assert len(request(port,'/api/v1/servers',cookie=cookie)[2]['items']) == 2
+                cached={'nodes':[{'id':'local'}],'links':[]}
+                with patch.object(panel,'SHARED_MESH_STATUS',cached), \
+                     patch.object(panel,'SHARED_MESH_STATUS_UPDATED_AT',int(time.time())):
+                    status,_,envelope=request(port,'/api/v1/mesh/routed-status',cookie=cookie)
+                    assert status==200 and envelope['status']==cached and envelope['stale'] is False
+                with patch.object(panel,'SHARED_MESH_STATUS',cached), \
+                     patch.object(panel,'SHARED_MESH_STATUS_UPDATED_AT',0), \
+                     patch.object(panel,'request_mesh_status_refresh',return_value={'state':'queued','id':'fixture'}):
+                    status,_,envelope=request(port,'/api/v1/mesh/routed-status',cookie=cookie)
+                    assert status==200 and envelope['status']==cached and envelope['stale'] is True
+                    assert envelope['refreshing'] is True and envelope['refresh']['id']=='fixture'
                 assert request(port,'/api/v1/servers/self-route',cookie=cookie)[2] == {'managed':False,'available':False}
 
         (base / 'shared-mesh-view.json').write_text(json.dumps({**snapshot,'recipient_id':'edge-1'}))
