@@ -3,11 +3,17 @@ from __future__ import annotations
 
 import json
 import ipaddress
+import fcntl
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import time
+
+
+XFRM_DELETE_TIMEOUT = 5.0
+XFRM_DELETE_POLL_INTERVAL = 0.1
+XFRM_LOCK_DIR = Path("/run/lock")
 
 
 def _run(command: list[str], *, timeout: int = 20, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -56,6 +62,24 @@ def _child_sa_is_installed(connection_name: str, child_name: str) -> bool:
     return False
 
 
+def _connection_sa_is_present(connection_name: str) -> bool:
+    """Return whether strongSwan still reports an IKE or CHILD SA for a peer."""
+    output = _run(["/usr/sbin/swanctl", "--list-sas"], timeout=15).stdout
+    prefix = f"{connection_name}: #"
+    return any(line.startswith(prefix) for line in output.splitlines())
+
+
+def _wait_for_connection_sas_to_close(connection_name: str, timeout: float = 20) -> None:
+    deadline = time.monotonic() + timeout
+    while True:
+        if not _connection_sa_is_present(connection_name):
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError(f"strongSwan still reports an IKE/CHILD SA for {connection_name} after {timeout:g}s; XFRM interface was left intact")
+        time.sleep(min(0.25, remaining))
+
+
 def mesh_ipsec_status(profile: dict) -> dict[str, bool]:
     """Report the negotiated Mesh CHILD_SA, not just an active systemd unit."""
     return {
@@ -73,18 +97,39 @@ def prepare_ipsec_xfrm(profile: dict, profile_name: str) -> None:
     _run(["/usr/sbin/swanctl", "--load-all"], timeout=25)
 
 
-def apply_ipsec_xfrm(profile: dict, up: bool, profile_name: str) -> None:
+def _apply_ipsec_xfrm_locked(profile: dict, up: bool, profile_name: str) -> None:
     interface = profile["interface"]
     if_id = int(profile["if_id"])
     conf_path = Path("/etc/swanctl/conf.d") / f"tunnelmgr-{profile_name}.conf"
     interface_path = Path("/sys/class/net") / interface
     if not up:
-        _run(["/usr/sbin/swanctl", "--terminate", "--ike", profile["connection_name"]], check=False, timeout=12)
-        conf_path.unlink(missing_ok=True)
-        _run(["/usr/sbin/swanctl", "--load-all"], check=False, timeout=20)
+        termination = _run(["/usr/sbin/swanctl", "--terminate", "--ike", profile["connection_name"]], check=False, timeout=12)
+        _wait_for_connection_sas_to_close(profile["connection_name"])
+        if termination.returncode and _connection_sa_is_present(profile["connection_name"]):
+            raise RuntimeError((termination.stderr or termination.stdout).strip() or f"could not terminate Mesh IPsec connection {profile['connection_name']}")
+        # Mesh routes belong to the separate routing profile. This runtime
+        # owns only the address it assigned; do not flush arbitrary routes,
+        # qdiscs, or kernel usage counters.
         if interface_path.exists():
             _verify_xfrm_interface(interface,if_id)
-            _run(["/usr/sbin/ip", "link", "del", interface])
+            address = profile.get("inner_local")
+            if address:
+                result = _run(["/usr/sbin/ip", "address", "del", address, "dev", interface], check=False, timeout=8)
+                if result.returncode and not any(
+                    marker in (result.stderr or result.stdout).lower()
+                    for marker in ("cannot assign requested address", "not found", "no such process")
+                ):
+                    raise RuntimeError((result.stderr or result.stdout).strip() or f"could not remove managed address {address} from {interface}")
+        conf_path.unlink(missing_ok=True)
+        _run(["/usr/sbin/swanctl", "--load-all"], timeout=20)
+        if interface_path.exists():
+            _verify_xfrm_interface(interface,if_id)
+            _run(["/usr/sbin/ip", "link", "del", interface], timeout=12)
+            deadline = time.monotonic() + XFRM_DELETE_TIMEOUT
+            while interface_path.exists() and time.monotonic() < deadline:
+                time.sleep(XFRM_DELETE_POLL_INTERVAL)
+            if interface_path.exists():
+                raise RuntimeError(f"XFRM interface {interface} remains registered after deletion; it may still be in use")
         return
 
     if interface_path.exists():
@@ -114,6 +159,22 @@ def apply_ipsec_xfrm(profile: dict, up: bool, profile_name: str) -> None:
          check=False, timeout=12)
     _run(["/usr/sbin/swanctl", "--initiate", "--ike", profile["connection_name"],
           "--child", profile["child_name"]], timeout=25)
+
+
+def apply_ipsec_xfrm(profile: dict, up: bool, profile_name: str) -> None:
+    """Serialize local Mesh profile start/stop across panel worker processes."""
+    if not isinstance(profile_name, str) or not profile_name or any(
+        c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for c in profile_name
+    ):
+        raise ValueError("invalid Mesh IPsec profile name")
+    lock_path = XFRM_LOCK_DIR / f"tunnelmgr-mesh-ipsec-{profile_name}.lock"
+    lock_path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        _apply_ipsec_xfrm_locked(profile, up, profile_name)
+    finally:
+        os.close(fd)
 
 
 def apply_mesh_bgp(profile: dict, up: bool) -> None:

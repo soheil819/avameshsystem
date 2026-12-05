@@ -1,3 +1,9 @@
+## delta.01 · رفع پایداری restart تونل‌های IPsec
+
+- جلوگیری از هم‌زمانی stop/start در teardown رابط‌های XFRM و انتظار محدود تا حذف واقعی رابط.
+- افزایش مهلت‌های systemd و API برای تکمیل transaction بازسازی IPsec و fail-closed در timeout.
+- اضافه‌شدن regression checks آفلاین برای cleanup، retry و timeout و گزارش بررسی مسیر restart.
+
 ## gamma.32 · نمایش نقشهٔ Mesh و اصلاح خوانایی
 
 - انتقال کارت عملیات مسیریابی به زیر نقشه تا بوم Mesh در ابتدای صفحه دیده شود.

@@ -5,12 +5,13 @@ on:
     tags:
       - 'beta.*'
       - 'gamma.*'
+      - 'delta.*'
 
 permissions: {}
 
 jobs:
   archive:
-    if: startsWith(github.ref_name, 'beta.') || startsWith(github.ref_name, 'gamma.')
+    if: startsWith(github.ref_name, 'beta.') || startsWith(github.ref_name, 'gamma.') || startsWith(github.ref_name, 'delta.')
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -7,12 +7,12 @@
     <a href="docs/guides/ru.md">Русский</a> ·
     <a href="docs/guides/zh-CN.md">简体中文</a>
   </p>
-  <p><a href="https://github.com/soheil819/avameshsystem/releases/tag/gamma.32">gamma.32 release</a> · <a href="CHANGELOG.md">Changelog</a></p>
+  <p><a href="https://github.com/soheil819/avameshsystem/releases/tag/delta.01">delta.01 release</a> · <a href="CHANGELOG.md">Changelog</a></p>
 </div>
 
 ![avameshsystem gamma.33 Atlas overview showing tunnel health and server resource cards with sample data](docs/screenshots/overview.jpg)
 
-*The local gamma.33 release candidate in Atlas mode with synthetic servers, tunnels and metrics.*
+*The local delta.01 release candidate in Atlas mode with synthetic servers, tunnels and metrics.*
 
 ## What you can manage
 
@@ -28,12 +28,12 @@ The panel manages Backhaul TUN, Pango Core, WireGuard, OpenVPN and native Linux 
 
 [View the tunnel inventory screenshot](docs/screenshots/tunnels.jpg)
 
-## Install gamma.32
+## Install delta.01
 
 Use a Debian or Ubuntu host with systemd, Python 3.11+ from APT, and root or sudo access. Linux amd64 includes the bundled Backhaul and Pango cores. The repository and release assets require GitHub access. Inside an authenticated clone, install the pinned source with:
 
 ```bash
-git clone --branch gamma.32 --depth 1 https://github.com/soheil819/avameshsystem.git
+git clone --branch delta.01 --depth 1 https://github.com/soheil819/avameshsystem.git
 cd avameshsystem
 sudo ./install.sh
 ```
