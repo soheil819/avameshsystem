@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Check and install verified avameshsystem updates from the project GitHub branch."""
+"""Check and install verified avameshsystem updates from GitHub releases."""
 import argparse
-import base64
 import json
 import os
 import pathlib
@@ -18,7 +17,7 @@ import urllib.request
 
 OWNER = 'soheil819'
 REPOSITORY = 'avameshsystem'
-REF = 'main'
+REF = 'latest-release'
 API = f'https://api.github.com/repos/{OWNER}/{REPOSITORY}'
 STATUS = pathlib.Path('/var/lib/tunnelmgr/github-update.json')
 INSTALLED_APP = pathlib.Path('/opt/tunnelmgr/tunnelmgr/tunnelctl.py')
@@ -102,19 +101,28 @@ def installed_version():
 
 
 def remote_release():
-    ref = urllib.parse.quote(REF, safe='')
-    commit_data = json.loads(request(f'{API}/commits/{ref}'))
-    commit = commit_data.get('sha', '')
-    if not re.fullmatch(r'[0-9a-f]{40}', commit):
-        raise ValueError('GitHub returned an invalid commit ID.')
-    content=json.loads(request(f'{API}/contents/tunnelmgr/tunnelctl.py?ref={urllib.parse.quote(commit,safe="")}'))
-    if content.get('encoding')!='base64' or not isinstance(content.get('content'),str):
-        raise ValueError('GitHub did not return the private source file in an expected format.')
-    source = base64.b64decode(''.join(content['content'].split()),validate=True).decode()
-    match = VERSION_RE.search(source)
-    if not match:
-        raise ValueError('GitHub branch does not contain a readable avameshsystem version.')
-    return commit, match.group(1)
+    # The release is the installable source of truth. main can lag behind its
+    # tag (delta.03 was published while main still declared delta.02).
+    release = json.loads(request(f'{API}/releases/latest'))
+    version = release.get('tag_name', '')
+    try:
+        version_tuple(version)
+    except ValueError as error:
+        raise ValueError('GitHub latest release has an unsupported avameshsystem version tag.') from error
+    if release.get('draft') or release.get('prerelease'):
+        raise ValueError('GitHub latest release is not a published stable release.')
+    tag_url = f'{API}/git/ref/tags/{urllib.parse.quote(version, safe="")}'
+    target = json.loads(request(tag_url)).get('object', {})
+    for _ in range(4):
+        if target.get('type') == 'commit':
+            break
+        if target.get('type') != 'tag' or not re.fullmatch(r'[0-9a-f]{40}', target.get('sha', '')):
+            raise ValueError('GitHub release tag does not point to a commit.')
+        target = json.loads(request(f'{API}/git/tags/{target["sha"]}')).get('object', {})
+    commit = target.get('sha', '')
+    if target.get('type') != 'commit' or not re.fullmatch(r'[0-9a-f]{40}', commit):
+        raise ValueError('GitHub returned an invalid release commit ID.')
+    return commit, version
 
 
 def release_archive(version, expected_commit):
@@ -127,7 +135,7 @@ def release_archive(version, expected_commit):
             raise ValueError('GitHub release tag does not point to a commit.')
         target = json.loads(request(f'{API}/git/tags/{target["sha"]}')).get('object', {})
     if target.get('type') != 'commit' or target.get('sha') != expected_commit:
-        raise ValueError('GitHub release tag does not match the checked main commit.')
+        raise ValueError('GitHub release tag does not match the checked release commit.')
     release = json.loads(request(f'{API}/releases/tags/{urllib.parse.quote(version, safe="")}'))
     if release.get('draft') or release.get('tag_name') != version:
         raise ValueError('A published GitHub release is not available for this version.')

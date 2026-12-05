@@ -57,7 +57,7 @@ jobs:
             }
             found { print }
           ' CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
-          if [ "$RELEASE_TAG" = "gamma.33" ]; then
+          if [[ "$RELEASE_TAG" = "gamma.33" || "$RELEASE_TAG" = delta.* ]]; then
             release_flags="--prerelease=false --latest"
           else
             release_flags="--prerelease --latest=false"

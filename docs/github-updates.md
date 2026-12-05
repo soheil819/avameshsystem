@@ -1,6 +1,6 @@
 # GitHub updates
 
-The private `soheil819/avameshsystem` repository is checked every six hours. The updater reads the `main` branch version, compares it with the installed version, and stores the result in `/var/lib/tunnelmgr/github-update.json`.
+The private `soheil819/avameshsystem` repository is checked every six hours. The updater reads the latest published GitHub release tag, compares it with the installed version, and stores the result in `/var/lib/tunnelmgr/github-update.json`. The branch can lag behind a published release, so branch contents do not determine whether an installable update exists.
 
 Admins can check immediately and install an available version from the panel update section in **Settings**. Telegram admins receive one notification for each new version; send `/update` to refresh the GitHub check, then confirm the installation.
 
@@ -10,4 +10,4 @@ Pushing a supported version tag triggers `.github/workflows/release-assets.yml`.
 
 For a clean gamma.32 deployment, use the [pinned checkout or signed archive instructions](guides/en.md#install-on-the-controller). The gamma.32 `install-from-github.sh` uses the GitHub token to list releases but does not send it on the requests for the private assets. Use the documented authenticated download with GitHub CLI if the bootstrap cannot fetch the archive.
 
-Set `APP_VERSION` to the next Greek phase code when publishing a software change. [gamma.32](https://github.com/soheil819/avameshsystem/releases/tag/gamma.32) is the published release covered by this guide. The promotion rule in the workflow at this tag still singles out `gamma.25`, so check the release settings before cutting a new version. The updater orders `alpha`, `beta`, then the remaining Greek phase names. Legacy numeric versions remain readable during the transition. Updates are offered only when the GitHub version is newer than the installed version.
+Set `APP_VERSION` to the next Greek phase code when publishing a software change. [delta.04](https://github.com/soheil819/avameshsystem/releases/tag/delta.04) is the published release covered by this guide. The updater orders `alpha`, `beta`, then the remaining Greek phase names. Legacy numeric versions remain readable during the transition. Updates are offered only when the GitHub version is newer than the installed version.
