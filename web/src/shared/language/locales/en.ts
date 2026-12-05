@@ -6,6 +6,7 @@ const en: LocaleDefinition = {
   direction: 'ltr',
   messages: {
     'nav.overview': 'Overview',
+    'nav.traffic': 'Traffic usage',
     'nav.tunnels': 'Tunnels',
     'nav.forwards': 'Port forwarding',
     'nav.proxy-lines': 'Proxy lines',

@@ -1,5 +1,6 @@
 export const labels: Record<string, string> = {
   overview: 'نمای کلی',
+  traffic: 'مصرف ترافیک',
   tunnels: 'تونل‌ها',
   forwards: 'پورت‌فوروارد',
   'proxy-lines': 'خطوط پروکسی',
@@ -12,6 +13,7 @@ export const labels: Record<string, string> = {
 
 const subtitles: Record<string, string> = {
   overview: 'وضعیت زنده تونل‌ها و گره‌های شبکه',
+  traffic: 'مصرف تجمعی سرورها، تونل‌ها و Port Forwardها',
   tunnels: 'مدیریت، سلامت و عملیات تونل‌ها',
   mesh: 'نمایش گرافیکی گره‌ها و پیوندهای شبکه',
   servers: 'ثبت، اتصال و نصب پنل روی سرورها',

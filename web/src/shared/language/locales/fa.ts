@@ -6,6 +6,7 @@ const fa: LocaleDefinition = {
   direction: 'rtl',
   messages: {
     'nav.overview': 'نمای کلی',
+    'nav.traffic': 'مصرف ترافیک',
     'nav.tunnels': 'تونل‌ها',
     'nav.forwards': 'پورت‌فوروارد',
     'nav.proxy-lines': 'خطوط پروکسی',

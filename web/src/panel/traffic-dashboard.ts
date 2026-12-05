@@ -2,40 +2,90 @@ import { escapeHtml as esc } from '../shared/html';
 import { formatBytes, formatRate } from '../shared/format';
 
 type Traffic = { received_bytes?: number; sent_bytes?: number; total_bytes?: number; server_id?: string; checked_at?: number };
-type TrafficItem = { id: string; label: string; kind: string; server: string; traffic?: Traffic };
+type TrafficItem = { id: string; kind: string; server: string; traffic: Traffic };
 type DashboardState = {
   tunnels: Array<{ id: string; server_id?: string; traffic?: Traffic }>;
   forwards: Array<{ id: string; server_id?: string; traffic?: unknown }>;
+  dashboardForwards?: Array<{ id: string; server_id?: string; traffic?: unknown }>;
   servers: Array<{ id: string; name?: string }>;
-  serverStatus?: Array<{ resources?: { download_bytes_per_sec?: number; upload_bytes_per_sec?: number } }>;
-  forwardStatusServer?: string;
+  serverStatus?: Array<{ id?: string; resources?: { download_bytes_per_sec?: number; upload_bytes_per_sec?: number } }>;
 };
 
+let selectedServers: Set<string> | null = null;
+let searchText = '';
+let sortMode = 'total';
+let eventsBound = false;
 function amount(value: unknown): number { return Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : 0; }
 function ratio(value: number, total: number): number { return total > 0 ? Math.max(0, Math.min(100, value / total * 100)) : 0; }
+function counter(traffic: Traffic | undefined): number { return amount(traffic?.received_bytes) + amount(traffic?.sent_bytes); }
 
 export function renderTrafficDashboard(state: DashboardState): void {
   const root = document.querySelector<HTMLElement>('#trafficDashboard');
   if (!root) return;
   const tunnels: TrafficItem[] = state.tunnels.filter(item => item.traffic).map(item => ({
-    id: item.id, label: item.id, kind: 'تونل', server: item.server_id || item.traffic?.server_id || 'local', traffic: item.traffic,
+    id: item.id, kind: 'تونل', server: item.server_id || item.traffic?.server_id || 'local', traffic: item.traffic!,
   }));
-  const forwards: TrafficItem[] = state.forwards.filter(item => item.traffic).map(item => ({
-    id: item.id, label: item.id, kind: 'Port Forward', server: item.server_id || state.forwardStatusServer || 'local', traffic: item.traffic as Traffic,
+  const forwards: TrafficItem[] = (state.dashboardForwards || state.forwards).filter(item => item.traffic).map(item => ({
+    id: item.id, kind: 'Port Forward', server: item.server_id || 'local', traffic: item.traffic as Traffic,
   }));
-  const items = [...tunnels, ...forwards];
-  const totalReceived = items.reduce((sum, item) => sum + amount(item.traffic?.received_bytes), 0);
-  const totalSent = items.reduce((sum, item) => sum + amount(item.traffic?.sent_bytes), 0);
-  const total = totalReceived + totalSent;
-  const serverDownload = (state.serverStatus || []).reduce((sum, server) => sum + amount(server.resources?.download_bytes_per_sec), 0);
-  const serverUpload = (state.serverStatus || []).reduce((sum, server) => sum + amount(server.resources?.upload_bytes_per_sec), 0);
-  const latest = items.map(item => amount(item.traffic?.checked_at)).filter(Boolean).sort((a, b) => b - a)[0];
+  const allItems = [...tunnels, ...forwards];
+  const serverIds = [...new Set(['local', ...state.servers.map(server => server.id), ...allItems.map(item => item.server)])];
+  if (selectedServers && [...selectedServers].some(id => !serverIds.includes(id))) selectedServers = new Set([...selectedServers].filter(id => serverIds.includes(id)));
+  const selected = selectedServers || new Set(serverIds);
+  const items = allItems.filter(item => selected.has(item.server) && (!searchText || `${item.id} ${item.kind} ${item.server}`.toLocaleLowerCase().includes(searchText)));
+  const totalReceived = items.reduce((sum, item) => sum + amount(item.traffic.received_bytes), 0);
+  const totalSent = items.reduce((sum, item) => sum + amount(item.traffic.sent_bytes), 0);
+  const liveServers = (state.serverStatus || []).filter(server => selected.has(server.id || 'local'));
+  const serverDownload = liveServers.reduce((sum, server) => sum + amount(server.resources?.download_bytes_per_sec), 0);
+  const serverUpload = liveServers.reduce((sum, server) => sum + amount(server.resources?.upload_bytes_per_sec), 0);
+  const latest = items.map(item => amount(item.traffic.checked_at)).filter(Boolean).sort((a, b) => b - a)[0];
   const sampled = latest ? new Date(latest * 1000).toLocaleString('fa-IR') : 'زمان نمونه در API ثبت نشده';
   const summary = (label: string, value: number, received: number, sent: number) => `<article class="traffic-summary-card"><span>${label}</span><b>${formatBytes(value)}</b><div class="traffic-summary-split"><span>↓ دریافت ${formatBytes(received)}</span><span>↑ ارسال ${formatBytes(sent)}</span></div></article>`;
-  const rows = items.map(item => {
-    const received = amount(item.traffic?.received_bytes), sent = amount(item.traffic?.sent_bytes), sum = received + sent;
-    const server = item.server === 'local' ? 'سرور پنل' : state.servers.find(value => value.id === item.server)?.name || item.server;
-    return `<article class="traffic-item"><div class="traffic-item-head"><div><strong>${esc(item.label)}</strong><small>${esc(item.kind)} · ${esc(server)}</small></div><b>${formatBytes(sum)}</b></div><div class="traffic-bar" role="img" aria-label="دریافت ${formatBytes(received)}، ارسال ${formatBytes(sent)}"><i class="traffic-bar-received" style="width:${ratio(received,sum)}%"></i><i class="traffic-bar-sent" style="width:${ratio(sent,sum)}%"></i></div><div class="traffic-item-foot"><span>↓ دریافت ${formatBytes(received)}</span><span>↑ ارسال ${formatBytes(sent)}</span></div></article>`;
+  const serverLabel = (id: string): string => id === 'local' ? 'سرور پنل' : state.servers.find(value => value.id === id)?.name || id;
+  const visibleServerIds = serverIds.filter(id => selected.has(id) && (!searchText || `${id} ${serverLabel(id)} ${allItems.filter(item => item.server === id).map(item => item.id).join(' ')}`.toLocaleLowerCase().includes(searchText))).sort((a, b) => sortMode === 'name' ? serverLabel(a).localeCompare(serverLabel(b), 'fa') : allItems.filter(item => item.server === b).reduce((sum, item) => sum + counter(item.traffic), 0) - allItems.filter(item => item.server === a).reduce((sum, item) => sum + counter(item.traffic), 0));
+  const grouped = visibleServerIds.map(id => {
+    const serverItems = items.filter(item => item.server === id).sort((a, b) => sortMode === 'name' ? a.id.localeCompare(b.id) : counter(b.traffic) - counter(a.traffic));
+    const serverTunnels = serverItems.filter(item => item.kind === 'تونل');
+    const serverForwards = serverItems.filter(item => item.kind !== 'تونل');
+    const status = (state.serverStatus || []).find(item => (item.id || 'local') === id);
+    const download = amount(status?.resources?.download_bytes_per_sec), upload = amount(status?.resources?.upload_bytes_per_sec);
+    const label = serverLabel(id);
+    const sum = serverItems.reduce((n, item) => n + counter(item.traffic), 0);
+    const rx = serverItems.reduce((n, item) => n + amount(item.traffic.received_bytes), 0);
+    const tx = serverItems.reduce((n, item) => n + amount(item.traffic.sent_bytes), 0);
+    return `<section class="traffic-server"><header><div><h3>${esc(label)}</h3><small dir="ltr">${esc(id)}</small></div><b>${formatBytes(sum)}</b></header><div class="traffic-server-stats"><span>شمارندهٔ موارد: ${esc(formatBytes(sum))} <small>(دریافت ${esc(formatBytes(rx))} · ارسال ${esc(formatBytes(tx))})</small></span><span>نرخ زنده: ↓ ${formatRate(download)} · ↑ ${formatRate(upload)}</span></div><div class="traffic-kind-head"><strong>تونل‌ها</strong><small>${serverTunnels.length.toLocaleString('fa-IR')} مورد</small></div><div class="traffic-items">${serverTunnels.map(item => card(item)).join('') || '<div class="traffic-empty">برای این سرور شمارندهٔ تونلی موجود نیست.</div>'}</div><div class="traffic-kind-head"><strong>Port Forwardها</strong><small>${serverForwards.length.toLocaleString('fa-IR')} مورد</small></div><div class="traffic-items">${serverForwards.map(item => card(item)).join('') || '<div class="traffic-empty">برای این سرور شمارندهٔ فوروارد موجود نیست.</div>'}</div></section>`;
   }).join('');
-  root.innerHTML = `<div class="traffic-dashboard-head"><div><span class="section-kicker">مصرف تجمعی</span><h2>ترافیک شبکه</h2><p>شمارنده‌های فعلی API؛ تاریخچهٔ زمانی در دسترس نیست.</p></div><label class="traffic-range">بازه <select aria-label="بازه زمانی" disabled><option>آخرین snapshot</option></select></label></div><div class="traffic-summary">${summary('مجموع شمارنده‌های قابل‌مشاهده', total, totalReceived, totalSent)}<article class="traffic-summary-card"><span>سرورها · سرعت فعلی شبکه</span><b>${formatRate(serverDownload + serverUpload)}</b><div class="traffic-summary-split"><span>↓ دانلود ${formatRate(serverDownload)}</span><span>↑ آپلود ${formatRate(serverUpload)}</span></div></article>${summary('تونل‌ها', tunnels.reduce((sum,item)=>sum+amount(item.traffic?.received_bytes)+amount(item.traffic?.sent_bytes),0), tunnels.reduce((sum,item)=>sum+amount(item.traffic?.received_bytes),0), tunnels.reduce((sum,item)=>sum+amount(item.traffic?.sent_bytes),0))}${summary('Port Forwardها', forwards.reduce((sum,item)=>sum+amount(item.traffic?.received_bytes)+amount(item.traffic?.sent_bytes),0), forwards.reduce((sum,item)=>sum+amount(item.traffic?.received_bytes),0), forwards.reduce((sum,item)=>sum+amount(item.traffic?.sent_bytes),0))}</div><div class="traffic-detail-head"><strong>تفکیک موارد دارای شمارنده</strong><small>آخرین نمونه: ${esc(sampled)}</small></div><div class="traffic-items">${rows || '<div class="traffic-empty">هنوز شمارندهٔ ترافیکی از API دریافت نشده است.</div>'}</div><p class="traffic-note">شمارنده‌های تونل و فوروارد، مجموع سمت‌های قابل‌مشاهده‌اند و ممکن است عبور یک جریان را در چند بخش شبکه بشمارند؛ با هم جمع‌شدن آن‌ها به معنی ترافیک یکتای کاربران نیست. نرخ سرورها از نمونهٔ زندهٔ کارت شبکه است.</p>`;
+  function card(item: TrafficItem): string {
+    if (searchText && !`${item.id} ${item.kind} ${item.server}`.toLocaleLowerCase().includes(searchText)) return '';
+    const rx = amount(item.traffic.received_bytes), tx = amount(item.traffic.sent_bytes), sum = rx + tx;
+    return `<article class="traffic-item"><div class="traffic-item-head"><div><strong>${esc(item.id)}</strong><small>${esc(item.kind)}</small></div><b>${formatBytes(sum)}</b></div><div class="traffic-bar" role="img" aria-label="دریافت ${formatBytes(rx)}، ارسال ${formatBytes(tx)}"><i class="traffic-bar-received" style="width:${ratio(rx,sum)}%"></i><i class="traffic-bar-sent" style="width:${ratio(tx,sum)}%"></i></div><div class="traffic-item-foot"><span>↓ دریافت ${formatBytes(rx)}</span><span>↑ ارسال ${formatBytes(tx)}</span></div></article>`;
+  }
+  root.innerHTML = `<div class="traffic-dashboard-head"><div><span class="section-kicker">مصرف تجمعی</span><h2 id="trafficDashboardTitle">ترافیک شبکه</h2><p>شمارنده‌های فعلی API؛ تاریخچهٔ زمانی در دسترس نیست.</p></div></div><div class="traffic-controls"><label>جست‌وجو <input id="trafficSearch" type="search" value="${esc(searchText)}" placeholder="شناسهٔ سرور، تونل یا فوروارد"></label><label>مرتب‌سازی <select id="trafficSort"><option value="total" ${sortMode === 'total' ? 'selected' : ''}>بیشترین مصرف</option><option value="name" ${sortMode === 'name' ? 'selected' : ''}>نام مورد</option></select></label><div class="traffic-server-picker"><strong>سرورها</strong><button type="button" data-traffic-all>همه</button><button type="button" data-traffic-none>پاک‌کردن</button><div>${serverIds.map(id => `<label><input type="checkbox" data-traffic-server="${esc(id)}" ${selected.has(id) ? 'checked' : ''}><span>${esc(id === 'local' ? 'سرور پنل' : state.servers.find(server => server.id === id)?.name || id)}</span></label>`).join('')}</div></div></div><div class="traffic-summary">${summary('مجموع شمارنده‌های قابل‌مشاهده · احتمال هم‌پوشانی', totalReceived + totalSent, totalReceived, totalSent)}<article class="traffic-summary-card"><span>نرخ زندهٔ سرورهای انتخاب‌شده</span><b>${formatRate(serverDownload + serverUpload)}</b><div class="traffic-summary-split"><span>↓ دریافت ${formatRate(serverDownload)}</span><span>↑ ارسال ${formatRate(serverUpload)}</span></div></article>${summary('تونل‌ها', tunnels.filter(item => selected.has(item.server)).reduce((n,item)=>n+counter(item.traffic),0), tunnels.filter(item=>selected.has(item.server)).reduce((n,item)=>n+amount(item.traffic.received_bytes),0), tunnels.filter(item=>selected.has(item.server)).reduce((n,item)=>n+amount(item.traffic.sent_bytes),0))}${summary('Port Forwardها', forwards.filter(item => selected.has(item.server)).reduce((n,item)=>n+counter(item.traffic),0), forwards.filter(item=>selected.has(item.server)).reduce((n,item)=>n+amount(item.traffic.received_bytes),0), forwards.filter(item=>selected.has(item.server)).reduce((n,item)=>n+amount(item.traffic.sent_bytes),0))}</div><div class="traffic-detail-head"><strong>تفکیک به‌ازای سرور، تونل و Port Forward</strong><small>آخرین نمونهٔ موجود: ${esc(sampled)}</small></div><div class="traffic-server-list">${grouped || '<div class="traffic-empty">سروری انتخاب نشده است.</div>'}</div><p class="traffic-note">API تاریخچهٔ زمانی یا شمارندهٔ تجمعی مستقل برای خود سرور ارائه نمی‌کند؛ نرخ سرور از نمونهٔ زندهٔ کارت شبکه است. جمع تونل‌ها و Port Forwardها ممکن است یک جریان را چند بار بشمارد. برای فورواردها فقط شمارنده‌های موجود در موجودی API نمایش داده می‌شود.</p>`;
+  if (!eventsBound) {
+    root.addEventListener('change', event => {
+      const target = event.target as HTMLInputElement | HTMLSelectElement;
+      if (target.id === 'trafficSort') sortMode = target.value;
+      if (target.matches('[data-traffic-server]')) {
+        if (!selectedServers) selectedServers = new Set(serverIds);
+        const id = (target as HTMLInputElement).dataset.trafficServer!;
+        if ((target as HTMLInputElement).checked) selectedServers.add(id); else selectedServers.delete(id);
+      }
+      renderTrafficDashboard(state);
+    });
+    root.addEventListener('input', event => {
+      const target = event.target as HTMLInputElement;
+      if (target.id !== 'trafficSearch') return;
+      searchText = target.value.trim().toLocaleLowerCase();
+      renderTrafficDashboard(state);
+      const input = root.querySelector<HTMLInputElement>('#trafficSearch'); input?.focus(); input?.setSelectionRange(searchText.length, searchText.length);
+    });
+    root.addEventListener('click', event => {
+      const target = event.target as HTMLElement;
+      if (target.closest('[data-traffic-all]')) selectedServers = null;
+      else if (target.closest('[data-traffic-none]')) selectedServers = new Set();
+      else return;
+      renderTrafficDashboard(state);
+    });
+    eventsBound = true;
+  }
 }

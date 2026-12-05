@@ -36,6 +36,7 @@
     "web/src/panel/resource-report.ts",
     "web/src/panel/overview-globe.ts",
     "web/src/panel/overview-resources.ts",
+    "web/src/panel/traffic-dashboard.ts",
     "web/src/telegram/**/*.ts"
   ]
 }

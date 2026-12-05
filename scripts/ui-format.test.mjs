@@ -21,6 +21,7 @@ import { safeGithubUrl } from '../work/panel-github.mjs';
 import { createForwardModel } from '../work/forward-model.mjs';
 import { endpointUrl, makePeerConfig, nextHealthPort, validIPv4 } from '../work/tunnel-config.mjs';
 import { speedTestEligible, statusPill, tunnelEndpointIp, tunnelInactiveReason, tunnelSpeedTestText, tunnelType } from '../work/tunnel-presenters.mjs';
+import { renderTrafficDashboard } from '../work/traffic-dashboard.mjs';
 
 test('formats byte totals and rates at unit boundaries', () => {
   assert.equal(formatBytes(0), '0 B');
@@ -259,5 +260,34 @@ test('slave route choices load independently and only a managed admin sees them'
     assert.equal(elements['#selfRouteCard'].hidden,true);
   } finally {
     globalThis.document=prev;
+  }
+});
+
+
+test('traffic dashboard filters selected servers and separates tunnel and forward counters', () => {
+  const previous = globalThis.document;
+  const listeners = new Map();
+  const root = { innerHTML: '', addEventListener: (type, callback) => listeners.set(type, callback) };
+  globalThis.document = { querySelector: selector => selector === '#trafficDashboard' ? root : null };
+  try {
+    const state = {
+      servers: [{ id: 'edge', name: 'Edge server' }],
+      serverStatus: [{ id: 'local', resources: { download_bytes_per_sec: 100 } }, { id: 'edge', resources: { upload_bytes_per_sec: 200 } }],
+      tunnels: [{ id: 'tunnel-a', server_id: 'edge', traffic: { received_bytes: 1024, sent_bytes: 512, checked_at: 1700000000 } }],
+      dashboardForwards: [{ id: 'forward-a', server_id: 'edge', traffic: { received_bytes: 2048, sent_bytes: 1024, checked_at: 1700000000 } }],
+      forwards: [],
+    };
+    renderTrafficDashboard(state);
+    assert.match(root.innerHTML, /Edge server/);
+    assert.match(root.innerHTML, /تونل‌ها/);
+    assert.match(root.innerHTML, /Port Forwardها/);
+    assert.match(root.innerHTML, /tunnel-a/);
+    assert.match(root.innerHTML, /forward-a/);
+    listeners.get('change')({ target: { id: '', matches: selector => selector === '[data-traffic-server]', dataset: { trafficServer: 'edge' }, checked: false } });
+    assert.doesNotMatch(root.innerHTML, /<h3>Edge server<\/h3>/);
+    assert.doesNotMatch(root.innerHTML, /tunnel-a|forward-a/);
+    assert.match(root.innerHTML, /سرور پنل/);
+  } finally {
+    globalThis.document = previous;
   }
 });

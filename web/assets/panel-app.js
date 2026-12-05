@@ -87,6 +87,7 @@ function createSelfRouteControls(api2, enabled, knownSlave) {
 // web/src/panel/navigation.ts
 var labels = {
   overview: "\u0646\u0645\u0627\u06CC \u06A9\u0644\u06CC",
+  traffic: "\u0645\u0635\u0631\u0641 \u062A\u0631\u0627\u0641\u06CC\u06A9",
   tunnels: "\u062A\u0648\u0646\u0644\u200C\u0647\u0627",
   forwards: "\u067E\u0648\u0631\u062A\u200C\u0641\u0648\u0631\u0648\u0627\u0631\u062F",
   "proxy-lines": "\u062E\u0637\u0648\u0637 \u067E\u0631\u0648\u06A9\u0633\u06CC",
@@ -98,6 +99,7 @@ var labels = {
 };
 var subtitles = {
   overview: "\u0648\u0636\u0639\u06CC\u062A \u0632\u0646\u062F\u0647 \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \u0648 \u06AF\u0631\u0647\u200C\u0647\u0627\u06CC \u0634\u0628\u06A9\u0647",
+  traffic: "\u0645\u0635\u0631\u0641 \u062A\u062C\u0645\u0639\u06CC \u0633\u0631\u0648\u0631\u0647\u0627\u060C \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \u0648 Port Forward\u0647\u0627",
   tunnels: "\u0645\u062F\u06CC\u0631\u06CC\u062A\u060C \u0633\u0644\u0627\u0645\u062A \u0648 \u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644\u200C\u0647\u0627",
   mesh: "\u0646\u0645\u0627\u06CC\u0634 \u06AF\u0631\u0627\u0641\u06CC\u06A9\u06CC \u06AF\u0631\u0647\u200C\u0647\u0627 \u0648 \u067E\u06CC\u0648\u0646\u062F\u0647\u0627\u06CC \u0634\u0628\u06A9\u0647",
   servers: "\u062B\u0628\u062A\u060C \u0627\u062A\u0635\u0627\u0644 \u0648 \u0646\u0635\u0628 \u067E\u0646\u0644 \u0631\u0648\u06CC \u0633\u0631\u0648\u0631\u0647\u0627",
@@ -2546,44 +2548,97 @@ function createOverviewResources({ state: state2, getPositions }) {
 }
 
 // web/src/panel/traffic-dashboard.ts
+var selectedServers = null;
+var searchText = "";
+var sortMode = "total";
+var eventsBound = false;
 function amount(value) {
   return Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : 0;
 }
 function ratio(value, total) {
   return total > 0 ? Math.max(0, Math.min(100, value / total * 100)) : 0;
 }
+function counter(traffic) {
+  return amount(traffic?.received_bytes) + amount(traffic?.sent_bytes);
+}
 function renderTrafficDashboard(state2) {
   const root = document.querySelector("#trafficDashboard");
   if (!root) return;
   const tunnels = state2.tunnels.filter((item) => item.traffic).map((item) => ({
     id: item.id,
-    label: item.id,
     kind: "\u062A\u0648\u0646\u0644",
     server: item.server_id || item.traffic?.server_id || "local",
     traffic: item.traffic
   }));
-  const forwards = state2.forwards.filter((item) => item.traffic).map((item) => ({
+  const forwards = (state2.dashboardForwards || state2.forwards).filter((item) => item.traffic).map((item) => ({
     id: item.id,
-    label: item.id,
     kind: "Port Forward",
-    server: item.server_id || state2.forwardStatusServer || "local",
+    server: item.server_id || "local",
     traffic: item.traffic
   }));
-  const items = [...tunnels, ...forwards];
-  const totalReceived = items.reduce((sum, item) => sum + amount(item.traffic?.received_bytes), 0);
-  const totalSent = items.reduce((sum, item) => sum + amount(item.traffic?.sent_bytes), 0);
-  const total = totalReceived + totalSent;
-  const serverDownload = (state2.serverStatus || []).reduce((sum, server) => sum + amount(server.resources?.download_bytes_per_sec), 0);
-  const serverUpload = (state2.serverStatus || []).reduce((sum, server) => sum + amount(server.resources?.upload_bytes_per_sec), 0);
-  const latest = items.map((item) => amount(item.traffic?.checked_at)).filter(Boolean).sort((a, b) => b - a)[0];
+  const allItems = [...tunnels, ...forwards];
+  const serverIds = [.../* @__PURE__ */ new Set(["local", ...state2.servers.map((server) => server.id), ...allItems.map((item) => item.server)])];
+  if (selectedServers && [...selectedServers].some((id) => !serverIds.includes(id))) selectedServers = new Set([...selectedServers].filter((id) => serverIds.includes(id)));
+  const selected = selectedServers || new Set(serverIds);
+  const items = allItems.filter((item) => selected.has(item.server) && (!searchText || `${item.id} ${item.kind} ${item.server}`.toLocaleLowerCase().includes(searchText)));
+  const totalReceived = items.reduce((sum, item) => sum + amount(item.traffic.received_bytes), 0);
+  const totalSent = items.reduce((sum, item) => sum + amount(item.traffic.sent_bytes), 0);
+  const liveServers = (state2.serverStatus || []).filter((server) => selected.has(server.id || "local"));
+  const serverDownload = liveServers.reduce((sum, server) => sum + amount(server.resources?.download_bytes_per_sec), 0);
+  const serverUpload = liveServers.reduce((sum, server) => sum + amount(server.resources?.upload_bytes_per_sec), 0);
+  const latest = items.map((item) => amount(item.traffic.checked_at)).filter(Boolean).sort((a, b) => b - a)[0];
   const sampled = latest ? new Date(latest * 1e3).toLocaleString("fa-IR") : "\u0632\u0645\u0627\u0646 \u0646\u0645\u0648\u0646\u0647 \u062F\u0631 API \u062B\u0628\u062A \u0646\u0634\u062F\u0647";
   const summary = (label2, value, received, sent) => `<article class="traffic-summary-card"><span>${label2}</span><b>${formatBytes(value)}</b><div class="traffic-summary-split"><span>\u2193 \u062F\u0631\u06CC\u0627\u0641\u062A ${formatBytes(received)}</span><span>\u2191 \u0627\u0631\u0633\u0627\u0644 ${formatBytes(sent)}</span></div></article>`;
-  const rows = items.map((item) => {
-    const received = amount(item.traffic?.received_bytes), sent = amount(item.traffic?.sent_bytes), sum = received + sent;
-    const server = item.server === "local" ? "\u0633\u0631\u0648\u0631 \u067E\u0646\u0644" : state2.servers.find((value) => value.id === item.server)?.name || item.server;
-    return `<article class="traffic-item"><div class="traffic-item-head"><div><strong>${escapeHtml(item.label)}</strong><small>${escapeHtml(item.kind)} \xB7 ${escapeHtml(server)}</small></div><b>${formatBytes(sum)}</b></div><div class="traffic-bar" role="img" aria-label="\u062F\u0631\u06CC\u0627\u0641\u062A ${formatBytes(received)}\u060C \u0627\u0631\u0633\u0627\u0644 ${formatBytes(sent)}"><i class="traffic-bar-received" style="width:${ratio(received, sum)}%"></i><i class="traffic-bar-sent" style="width:${ratio(sent, sum)}%"></i></div><div class="traffic-item-foot"><span>\u2193 \u062F\u0631\u06CC\u0627\u0641\u062A ${formatBytes(received)}</span><span>\u2191 \u0627\u0631\u0633\u0627\u0644 ${formatBytes(sent)}</span></div></article>`;
+  const serverLabel = (id) => id === "local" ? "\u0633\u0631\u0648\u0631 \u067E\u0646\u0644" : state2.servers.find((value) => value.id === id)?.name || id;
+  const visibleServerIds = serverIds.filter((id) => selected.has(id) && (!searchText || `${id} ${serverLabel(id)} ${allItems.filter((item) => item.server === id).map((item) => item.id).join(" ")}`.toLocaleLowerCase().includes(searchText))).sort((a, b) => sortMode === "name" ? serverLabel(a).localeCompare(serverLabel(b), "fa") : allItems.filter((item) => item.server === b).reduce((sum, item) => sum + counter(item.traffic), 0) - allItems.filter((item) => item.server === a).reduce((sum, item) => sum + counter(item.traffic), 0));
+  const grouped = visibleServerIds.map((id) => {
+    const serverItems = items.filter((item) => item.server === id).sort((a, b) => sortMode === "name" ? a.id.localeCompare(b.id) : counter(b.traffic) - counter(a.traffic));
+    const serverTunnels = serverItems.filter((item) => item.kind === "\u062A\u0648\u0646\u0644");
+    const serverForwards = serverItems.filter((item) => item.kind !== "\u062A\u0648\u0646\u0644");
+    const status = (state2.serverStatus || []).find((item) => (item.id || "local") === id);
+    const download = amount(status?.resources?.download_bytes_per_sec), upload = amount(status?.resources?.upload_bytes_per_sec);
+    const label2 = serverLabel(id);
+    const sum = serverItems.reduce((n, item) => n + counter(item.traffic), 0);
+    const rx = serverItems.reduce((n, item) => n + amount(item.traffic.received_bytes), 0);
+    const tx = serverItems.reduce((n, item) => n + amount(item.traffic.sent_bytes), 0);
+    return `<section class="traffic-server"><header><div><h3>${escapeHtml(label2)}</h3><small dir="ltr">${escapeHtml(id)}</small></div><b>${formatBytes(sum)}</b></header><div class="traffic-server-stats"><span>\u0634\u0645\u0627\u0631\u0646\u062F\u0647\u0654 \u0645\u0648\u0627\u0631\u062F: ${escapeHtml(formatBytes(sum))} <small>(\u062F\u0631\u06CC\u0627\u0641\u062A ${escapeHtml(formatBytes(rx))} \xB7 \u0627\u0631\u0633\u0627\u0644 ${escapeHtml(formatBytes(tx))})</small></span><span>\u0646\u0631\u062E \u0632\u0646\u062F\u0647: \u2193 ${formatRate(download)} \xB7 \u2191 ${formatRate(upload)}</span></div><div class="traffic-kind-head"><strong>\u062A\u0648\u0646\u0644\u200C\u0647\u0627</strong><small>${serverTunnels.length.toLocaleString("fa-IR")} \u0645\u0648\u0631\u062F</small></div><div class="traffic-items">${serverTunnels.map((item) => card(item)).join("") || '<div class="traffic-empty">\u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u0634\u0645\u0627\u0631\u0646\u062F\u0647\u0654 \u062A\u0648\u0646\u0644\u06CC \u0645\u0648\u062C\u0648\u062F \u0646\u06CC\u0633\u062A.</div>'}</div><div class="traffic-kind-head"><strong>Port Forward\u0647\u0627</strong><small>${serverForwards.length.toLocaleString("fa-IR")} \u0645\u0648\u0631\u062F</small></div><div class="traffic-items">${serverForwards.map((item) => card(item)).join("") || '<div class="traffic-empty">\u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u0634\u0645\u0627\u0631\u0646\u062F\u0647\u0654 \u0641\u0648\u0631\u0648\u0627\u0631\u062F \u0645\u0648\u062C\u0648\u062F \u0646\u06CC\u0633\u062A.</div>'}</div></section>`;
   }).join("");
-  root.innerHTML = `<div class="traffic-dashboard-head"><div><span class="section-kicker">\u0645\u0635\u0631\u0641 \u062A\u062C\u0645\u0639\u06CC</span><h2>\u062A\u0631\u0627\u0641\u06CC\u06A9 \u0634\u0628\u06A9\u0647</h2><p>\u0634\u0645\u0627\u0631\u0646\u062F\u0647\u200C\u0647\u0627\u06CC \u0641\u0639\u0644\u06CC API\u061B \u062A\u0627\u0631\u06CC\u062E\u0686\u0647\u0654 \u0632\u0645\u0627\u0646\u06CC \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A.</p></div><label class="traffic-range">\u0628\u0627\u0632\u0647 <select aria-label="\u0628\u0627\u0632\u0647 \u0632\u0645\u0627\u0646\u06CC" disabled><option>\u0622\u062E\u0631\u06CC\u0646 snapshot</option></select></label></div><div class="traffic-summary">${summary("\u0645\u062C\u0645\u0648\u0639 \u0634\u0645\u0627\u0631\u0646\u062F\u0647\u200C\u0647\u0627\u06CC \u0642\u0627\u0628\u0644\u200C\u0645\u0634\u0627\u0647\u062F\u0647", total, totalReceived, totalSent)}<article class="traffic-summary-card"><span>\u0633\u0631\u0648\u0631\u0647\u0627 \xB7 \u0633\u0631\u0639\u062A \u0641\u0639\u0644\u06CC \u0634\u0628\u06A9\u0647</span><b>${formatRate(serverDownload + serverUpload)}</b><div class="traffic-summary-split"><span>\u2193 \u062F\u0627\u0646\u0644\u0648\u062F ${formatRate(serverDownload)}</span><span>\u2191 \u0622\u067E\u0644\u0648\u062F ${formatRate(serverUpload)}</span></div></article>${summary("\u062A\u0648\u0646\u0644\u200C\u0647\u0627", tunnels.reduce((sum, item) => sum + amount(item.traffic?.received_bytes) + amount(item.traffic?.sent_bytes), 0), tunnels.reduce((sum, item) => sum + amount(item.traffic?.received_bytes), 0), tunnels.reduce((sum, item) => sum + amount(item.traffic?.sent_bytes), 0))}${summary("Port Forward\u0647\u0627", forwards.reduce((sum, item) => sum + amount(item.traffic?.received_bytes) + amount(item.traffic?.sent_bytes), 0), forwards.reduce((sum, item) => sum + amount(item.traffic?.received_bytes), 0), forwards.reduce((sum, item) => sum + amount(item.traffic?.sent_bytes), 0))}</div><div class="traffic-detail-head"><strong>\u062A\u0641\u06A9\u06CC\u06A9 \u0645\u0648\u0627\u0631\u062F \u062F\u0627\u0631\u0627\u06CC \u0634\u0645\u0627\u0631\u0646\u062F\u0647</strong><small>\u0622\u062E\u0631\u06CC\u0646 \u0646\u0645\u0648\u0646\u0647: ${escapeHtml(sampled)}</small></div><div class="traffic-items">${rows || '<div class="traffic-empty">\u0647\u0646\u0648\u0632 \u0634\u0645\u0627\u0631\u0646\u062F\u0647\u0654 \u062A\u0631\u0627\u0641\u06CC\u06A9\u06CC \u0627\u0632 API \u062F\u0631\u06CC\u0627\u0641\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</div>'}</div><p class="traffic-note">\u0634\u0645\u0627\u0631\u0646\u062F\u0647\u200C\u0647\u0627\u06CC \u062A\u0648\u0646\u0644 \u0648 \u0641\u0648\u0631\u0648\u0627\u0631\u062F\u060C \u0645\u062C\u0645\u0648\u0639 \u0633\u0645\u062A\u200C\u0647\u0627\u06CC \u0642\u0627\u0628\u0644\u200C\u0645\u0634\u0627\u0647\u062F\u0647\u200C\u0627\u0646\u062F \u0648 \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u0639\u0628\u0648\u0631 \u06CC\u06A9 \u062C\u0631\u06CC\u0627\u0646 \u0631\u0627 \u062F\u0631 \u0686\u0646\u062F \u0628\u062E\u0634 \u0634\u0628\u06A9\u0647 \u0628\u0634\u0645\u0627\u0631\u0646\u062F\u061B \u0628\u0627 \u0647\u0645 \u062C\u0645\u0639\u200C\u0634\u062F\u0646 \u0622\u0646\u200C\u0647\u0627 \u0628\u0647 \u0645\u0639\u0646\u06CC \u062A\u0631\u0627\u0641\u06CC\u06A9 \u06CC\u06A9\u062A\u0627\u06CC \u06A9\u0627\u0631\u0628\u0631\u0627\u0646 \u0646\u06CC\u0633\u062A. \u0646\u0631\u062E \u0633\u0631\u0648\u0631\u0647\u0627 \u0627\u0632 \u0646\u0645\u0648\u0646\u0647\u0654 \u0632\u0646\u062F\u0647\u0654 \u06A9\u0627\u0631\u062A \u0634\u0628\u06A9\u0647 \u0627\u0633\u062A.</p>`;
+  function card(item) {
+    if (searchText && !`${item.id} ${item.kind} ${item.server}`.toLocaleLowerCase().includes(searchText)) return "";
+    const rx = amount(item.traffic.received_bytes), tx = amount(item.traffic.sent_bytes), sum = rx + tx;
+    return `<article class="traffic-item"><div class="traffic-item-head"><div><strong>${escapeHtml(item.id)}</strong><small>${escapeHtml(item.kind)}</small></div><b>${formatBytes(sum)}</b></div><div class="traffic-bar" role="img" aria-label="\u062F\u0631\u06CC\u0627\u0641\u062A ${formatBytes(rx)}\u060C \u0627\u0631\u0633\u0627\u0644 ${formatBytes(tx)}"><i class="traffic-bar-received" style="width:${ratio(rx, sum)}%"></i><i class="traffic-bar-sent" style="width:${ratio(tx, sum)}%"></i></div><div class="traffic-item-foot"><span>\u2193 \u062F\u0631\u06CC\u0627\u0641\u062A ${formatBytes(rx)}</span><span>\u2191 \u0627\u0631\u0633\u0627\u0644 ${formatBytes(tx)}</span></div></article>`;
+  }
+  root.innerHTML = `<div class="traffic-dashboard-head"><div><span class="section-kicker">\u0645\u0635\u0631\u0641 \u062A\u062C\u0645\u0639\u06CC</span><h2 id="trafficDashboardTitle">\u062A\u0631\u0627\u0641\u06CC\u06A9 \u0634\u0628\u06A9\u0647</h2><p>\u0634\u0645\u0627\u0631\u0646\u062F\u0647\u200C\u0647\u0627\u06CC \u0641\u0639\u0644\u06CC API\u061B \u062A\u0627\u0631\u06CC\u062E\u0686\u0647\u0654 \u0632\u0645\u0627\u0646\u06CC \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A.</p></div></div><div class="traffic-controls"><label>\u062C\u0633\u062A\u200C\u0648\u062C\u0648 <input id="trafficSearch" type="search" value="${escapeHtml(searchText)}" placeholder="\u0634\u0646\u0627\u0633\u0647\u0654 \u0633\u0631\u0648\u0631\u060C \u062A\u0648\u0646\u0644 \u06CC\u0627 \u0641\u0648\u0631\u0648\u0627\u0631\u062F"></label><label>\u0645\u0631\u062A\u0628\u200C\u0633\u0627\u0632\u06CC <select id="trafficSort"><option value="total" ${sortMode === "total" ? "selected" : ""}>\u0628\u06CC\u0634\u062A\u0631\u06CC\u0646 \u0645\u0635\u0631\u0641</option><option value="name" ${sortMode === "name" ? "selected" : ""}>\u0646\u0627\u0645 \u0645\u0648\u0631\u062F</option></select></label><div class="traffic-server-picker"><strong>\u0633\u0631\u0648\u0631\u0647\u0627</strong><button type="button" data-traffic-all>\u0647\u0645\u0647</button><button type="button" data-traffic-none>\u067E\u0627\u06A9\u200C\u06A9\u0631\u062F\u0646</button><div>${serverIds.map((id) => `<label><input type="checkbox" data-traffic-server="${escapeHtml(id)}" ${selected.has(id) ? "checked" : ""}><span>${escapeHtml(id === "local" ? "\u0633\u0631\u0648\u0631 \u067E\u0646\u0644" : state2.servers.find((server) => server.id === id)?.name || id)}</span></label>`).join("")}</div></div></div><div class="traffic-summary">${summary("\u0645\u062C\u0645\u0648\u0639 \u0634\u0645\u0627\u0631\u0646\u062F\u0647\u200C\u0647\u0627\u06CC \u0642\u0627\u0628\u0644\u200C\u0645\u0634\u0627\u0647\u062F\u0647 \xB7 \u0627\u062D\u062A\u0645\u0627\u0644 \u0647\u0645\u200C\u067E\u0648\u0634\u0627\u0646\u06CC", totalReceived + totalSent, totalReceived, totalSent)}<article class="traffic-summary-card"><span>\u0646\u0631\u062E \u0632\u0646\u062F\u0647\u0654 \u0633\u0631\u0648\u0631\u0647\u0627\u06CC \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647</span><b>${formatRate(serverDownload + serverUpload)}</b><div class="traffic-summary-split"><span>\u2193 \u062F\u0631\u06CC\u0627\u0641\u062A ${formatRate(serverDownload)}</span><span>\u2191 \u0627\u0631\u0633\u0627\u0644 ${formatRate(serverUpload)}</span></div></article>${summary("\u062A\u0648\u0646\u0644\u200C\u0647\u0627", tunnels.filter((item) => selected.has(item.server)).reduce((n, item) => n + counter(item.traffic), 0), tunnels.filter((item) => selected.has(item.server)).reduce((n, item) => n + amount(item.traffic.received_bytes), 0), tunnels.filter((item) => selected.has(item.server)).reduce((n, item) => n + amount(item.traffic.sent_bytes), 0))}${summary("Port Forward\u0647\u0627", forwards.filter((item) => selected.has(item.server)).reduce((n, item) => n + counter(item.traffic), 0), forwards.filter((item) => selected.has(item.server)).reduce((n, item) => n + amount(item.traffic.received_bytes), 0), forwards.filter((item) => selected.has(item.server)).reduce((n, item) => n + amount(item.traffic.sent_bytes), 0))}</div><div class="traffic-detail-head"><strong>\u062A\u0641\u06A9\u06CC\u06A9 \u0628\u0647\u200C\u0627\u0632\u0627\u06CC \u0633\u0631\u0648\u0631\u060C \u062A\u0648\u0646\u0644 \u0648 Port Forward</strong><small>\u0622\u062E\u0631\u06CC\u0646 \u0646\u0645\u0648\u0646\u0647\u0654 \u0645\u0648\u062C\u0648\u062F: ${escapeHtml(sampled)}</small></div><div class="traffic-server-list">${grouped || '<div class="traffic-empty">\u0633\u0631\u0648\u0631\u06CC \u0627\u0646\u062A\u062E\u0627\u0628 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</div>'}</div><p class="traffic-note">API \u062A\u0627\u0631\u06CC\u062E\u0686\u0647\u0654 \u0632\u0645\u0627\u0646\u06CC \u06CC\u0627 \u0634\u0645\u0627\u0631\u0646\u062F\u0647\u0654 \u062A\u062C\u0645\u0639\u06CC \u0645\u0633\u062A\u0642\u0644 \u0628\u0631\u0627\u06CC \u062E\u0648\u062F \u0633\u0631\u0648\u0631 \u0627\u0631\u0627\u0626\u0647 \u0646\u0645\u06CC\u200C\u06A9\u0646\u062F\u061B \u0646\u0631\u062E \u0633\u0631\u0648\u0631 \u0627\u0632 \u0646\u0645\u0648\u0646\u0647\u0654 \u0632\u0646\u062F\u0647\u0654 \u06A9\u0627\u0631\u062A \u0634\u0628\u06A9\u0647 \u0627\u0633\u062A. \u062C\u0645\u0639 \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \u0648 Port Forward\u0647\u0627 \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u06CC\u06A9 \u062C\u0631\u06CC\u0627\u0646 \u0631\u0627 \u0686\u0646\u062F \u0628\u0627\u0631 \u0628\u0634\u0645\u0627\u0631\u062F. \u0628\u0631\u0627\u06CC \u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627 \u0641\u0642\u0637 \u0634\u0645\u0627\u0631\u0646\u062F\u0647\u200C\u0647\u0627\u06CC \u0645\u0648\u062C\u0648\u062F \u062F\u0631 \u0645\u0648\u062C\u0648\u062F\u06CC API \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.</p>`;
+  if (!eventsBound) {
+    root.addEventListener("change", (event) => {
+      const target = event.target;
+      if (target.id === "trafficSort") sortMode = target.value;
+      if (target.matches("[data-traffic-server]")) {
+        if (!selectedServers) selectedServers = new Set(serverIds);
+        const id = target.dataset.trafficServer;
+        if (target.checked) selectedServers.add(id);
+        else selectedServers.delete(id);
+      }
+      renderTrafficDashboard(state2);
+    });
+    root.addEventListener("input", (event) => {
+      const target = event.target;
+      if (target.id !== "trafficSearch") return;
+      searchText = target.value.trim().toLocaleLowerCase();
+      renderTrafficDashboard(state2);
+      const input = root.querySelector("#trafficSearch");
+      input?.focus();
+      input?.setSelectionRange(searchText.length, searchText.length);
+    });
+    root.addEventListener("click", (event) => {
+      const target = event.target;
+      if (target.closest("[data-traffic-all]")) selectedServers = null;
+      else if (target.closest("[data-traffic-none]")) selectedServers = /* @__PURE__ */ new Set();
+      else return;
+      renderTrafficDashboard(state2);
+    });
+    eventsBound = true;
+  }
 }
 
 // web/src/panel/mesh-maintenance.ts
@@ -3008,6 +3063,7 @@ var state = { tunnels: [], servers: [], serverStatus: [], serverUpdateProgress: 
 var page = createPageNavigator(state, {
   onPageChange: () => {
     void refreshSelfRoute();
+    if (state.page === "traffic") renderTrafficDashboard(state);
   },
   refreshRoutedMeshStatus: () => {
     void refreshRoutedMeshStatus();
@@ -3048,7 +3104,7 @@ function applyResourceItems(items) {
   state.serverStatus = [...merged.values()];
   if (!$("#app").hidden) {
     renderOverviewResources();
-    renderTrafficDashboard(state);
+    if (state.page === "traffic") renderTrafficDashboard(state);
   }
 }
 function startResourceEvents() {
@@ -3281,7 +3337,7 @@ async function refreshAll() {
     const mapOnly = state.page === "mesh";
     const proxyHost = $("#proxyForwardServer")?.value || "local";
     const forwardHost = $("#forwardServer")?.value || "local";
-    const [t, s, ss, ff, pl, pf, mf, mv, ml] = await Promise.all([api(mapOnly ? "/api/v1/tunnels/snapshot" : "/api/v1/tunnels"), api("/api/v1/servers"), api("/api/v1/servers/status").catch(() => ({ items: [] })), !mapOnly && state.role === "admin" ? api("/api/v1/forwards?view=host-status&server_id=" + encodeURIComponent(forwardHost)).catch(() => ({ items: [], service: null, failed: true })) : Promise.resolve(null), state.role === "admin" ? api(mapOnly ? "/api/v1/proxy-lines?view=map" : "/api/v1/proxy-lines?view=host-status").catch(() => ({ items: [], service: null, failed: true })) : Promise.resolve(null), !mapOnly && state.role === "admin" && proxyHost !== "local" ? api("/api/v1/proxy-forwards?server_id=" + encodeURIComponent(proxyHost)).catch(() => ({ items: [], service: { state: "unreachable" } })) : Promise.resolve(null), state.role === "admin" ? api("/api/v1/proxy-forwards?server_id=all").catch(() => ({ items: [] })) : Promise.resolve({ items: [] }), api("/api/v1/mesh/shared-view").catch(() => ({ available: false })), api("/api/v1/mesh/layout").catch(() => null)]);
+    const [t, s, ss, ff, df, pl, pf, mf, mv, ml] = await Promise.all([api(mapOnly ? "/api/v1/tunnels/snapshot" : "/api/v1/tunnels"), api("/api/v1/servers"), api("/api/v1/servers/status").catch(() => ({ items: [] })), !mapOnly && state.role === "admin" ? api("/api/v1/forwards?view=host-status&server_id=" + encodeURIComponent(forwardHost)).catch(() => ({ items: [], service: null, failed: true })) : Promise.resolve(null), !mapOnly && state.role === "admin" ? api("/api/v1/forwards").catch(() => ({ items: [] })) : Promise.resolve({ items: [] }), state.role === "admin" ? api(mapOnly ? "/api/v1/proxy-lines?view=map" : "/api/v1/proxy-lines?view=host-status").catch(() => ({ items: [], service: null, failed: true })) : Promise.resolve(null), !mapOnly && state.role === "admin" && proxyHost !== "local" ? api("/api/v1/proxy-forwards?server_id=" + encodeURIComponent(proxyHost)).catch(() => ({ items: [], service: { state: "unreachable" } })) : Promise.resolve(null), state.role === "admin" ? api("/api/v1/proxy-forwards?server_id=all").catch(() => ({ items: [] })) : Promise.resolve({ items: [] }), api("/api/v1/mesh/shared-view").catch(() => ({ available: false })), api("/api/v1/mesh/layout").catch(() => null)]);
     const local = mapOnly ? [] : await Promise.all(t.items.map(async (x) => {
       try {
         return { ...await api("/api/v1/tunnels/" + encodeURIComponent(x.id)), server_id: "local" };
@@ -3292,6 +3348,7 @@ async function refreshAll() {
     state.serverStatus = ss.items.map((x) => ({ ...x, resources: state.serverStatus.find((y) => y.id === x.id)?.resources }));
     state.tunnels = mapOnly ? t.items : [...local, ...ss.items.flatMap((x) => x.tunnels || [])];
     state.servers = s.items;
+    state.dashboardForwards = df.items || [];
     if (ff) {
       state.forwards = ff.items || [];
       state.haproxy = ff.service || null;
@@ -3423,7 +3480,7 @@ function render() {
   $("#tunnelUp").textContent = up;
   $("#serverCount").textContent = topologyServers().length;
   $("#serverUp").textContent = state.serverStatus.filter((s) => s.id !== "local" && s.reachable).length;
-  renderTrafficDashboard(state);
+  if (state.page === "traffic") renderTrafficDashboard(state);
   renderTunnelCards();
   renderTunnelRows();
   renderMeshGraph();

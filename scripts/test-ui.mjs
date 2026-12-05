@@ -14,6 +14,7 @@ for (const [entryPoint, outfile] of [
   ['web/src/panel/self-route.ts', 'work/self-route.mjs'],
   ['web/src/panel/server-rendering.ts', 'work/server-rendering.mjs'],
   ['web/src/panel/tunnel-presenters.ts', 'work/tunnel-presenters.mjs'],
+  ['web/src/panel/traffic-dashboard.ts', 'work/traffic-dashboard.mjs'],
 ]) {
   await build({
     entryPoints: [entryPoint],

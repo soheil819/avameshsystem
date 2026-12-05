@@ -5,6 +5,7 @@ var en = {
   direction: "ltr",
   messages: {
     "nav.overview": "Overview",
+    "nav.traffic": "Traffic usage",
     "nav.tunnels": "Tunnels",
     "nav.forwards": "Port forwarding",
     "nav.proxy-lines": "Proxy lines",
@@ -104,6 +105,7 @@ var fa = {
   direction: "rtl",
   messages: {
     "nav.overview": "\u0646\u0645\u0627\u06CC \u06A9\u0644\u06CC",
+    "nav.traffic": "\u0645\u0635\u0631\u0641 \u062A\u0631\u0627\u0641\u06CC\u06A9",
     "nav.tunnels": "\u062A\u0648\u0646\u0644\u200C\u0647\u0627",
     "nav.forwards": "\u067E\u0648\u0631\u062A\u200C\u0641\u0648\u0631\u0648\u0627\u0631\u062F",
     "nav.proxy-lines": "\u062E\u0637\u0648\u0637 \u067E\u0631\u0648\u06A9\u0633\u06CC",
