@@ -41,7 +41,12 @@ that config on both endpoints, including endpoints absent after an incomplete
 rollback. The pending record is removed only after both desired configs are
 created successfully. Records are atomically written with mode 0600 in a
 mode-0700 directory under the controller data directory; they can contain
-credentials and must remain private.
+credentials and must remain private. The primary inventory responses
+`GET /api/v1/tunnels`, `/api/v1/tunnels/snapshot`, and
+`GET /api/v1/servers/status` also attach a secret-free `desired_update` field
+to affected endpoints. The tunnel table shows the requested IP separately
+from the current inventory value and replaces the normal health badge with
+“IP update unapplied · runtime unverified” until retry succeeds.
 
 # Managed server address changes
 

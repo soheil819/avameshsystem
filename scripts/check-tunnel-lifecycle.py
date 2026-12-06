@@ -111,6 +111,12 @@ class RebuildChecks(unittest.TestCase):
         summary=lifecycle.pending_summary(self.api,'demo')
         self.assertEqual('10.250.0.5/30',summary['desired']['local']['inner_local'])
         self.assertNotIn('private-test-secret',json.dumps(summary))
+        inventory=lifecycle.annotate_inventory(self.api,[{'id':'demo','server_id':'local',
+            'metadata':{'inner_local':'10.250.0.1/30'},'health':{'state':'up'}}])[0]
+        self.assertEqual('10.250.0.1/30',inventory['metadata']['inner_local'])
+        self.assertEqual('10.250.0.5/30',inventory['desired_update']['desired_config']['inner_local'])
+        self.assertEqual('not_verified_up',inventory['desired_update']['runtime_state'])
+        self.assertNotIn('private-test-secret',json.dumps(inventory['desired_update']))
 
     def test_ike_timeout_and_rollback_failure_keep_desired_state_and_retry_it(self):
         new=copy.deepcopy(self.old)

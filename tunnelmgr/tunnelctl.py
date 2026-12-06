@@ -4765,9 +4765,13 @@ def server(host,port):
                     statuses=list(MONITOR_SERVERS)
                 local=attach_speedtests([dict(item,server_id="local",health=health.get(item["id"],{"state":"unknown"}),traffic=traffic_totals('tunnel',item['id'])) for item in rows()])
                 remote=attach_speedtests([dict(item,server_id=status["id"],traffic=traffic_totals('tunnel',item['id'])) for status in statuses if status["id"]!="local" for item in status.get("tunnels",[])])
-                return self.send(200,{"items":[*local,*remote]})
+                import tunnel_lifecycle
+                return self.send(200,{"items":tunnel_lifecycle.annotate_inventory(sys.modules[__name__],[*local,*remote])})
             if route=="/api/v1/tunnels/pango-capabilities":return self.send(200,pango_engine.CAPABILITIES)
-            if route=="/api/v1/tunnels":return self.send(200,{"items":attach_speedtests([dict(item,traffic=traffic_totals('tunnel',item['id'])) for item in rows()])})
+            if route=="/api/v1/tunnels":
+                import tunnel_lifecycle
+                items=attach_speedtests([dict(item,server_id='local',traffic=traffic_totals('tunnel',item['id'])) for item in rows()])
+                return self.send(200,{"items":tunnel_lifecycle.annotate_inventory(sys.modules[__name__],items)})
             if route=="/api/v1/servers":
                 settings=resource_report_settings()
                 metrics=resource_report_metrics()
@@ -4783,7 +4787,11 @@ def server(host,port):
                 status=mesh_self_route.status(BASE)
                 return self.send(200,{'managed':(BASE/'shared-mesh-view.json').is_file(),**status})
             if route=="/api/v1/servers/status":
+                import tunnel_lifecycle
                 with MONITOR_LOCK:statuses=[dict(item,tunnels=attach_speedtests(item.get("tunnels",[]))) for item in MONITOR_SERVERS]
+                for status in statuses:
+                    status['tunnels']=tunnel_lifecycle.annotate_inventory(sys.modules[__name__],
+                        [dict(tunnel,server_id=status['id']) for tunnel in status.get('tunnels',[])])
                 return self.send(200,{"items":statuses})
             if route=="/api/v1/mesh/routed-apply-status":
                 if role!="admin":return self.send(403,{"error":"admin role required"})
@@ -4859,6 +4867,9 @@ def server(host,port):
                     item["health"]=health if health is not None else tunnel_health(item)
                     item["speedtest"]=tunnel_speedtest_rows().get(ident)
                     item["traffic"]=traffic_totals('tunnel',ident)
+                    import tunnel_lifecycle
+                    item['server_id']='local'
+                    item=tunnel_lifecycle.annotate_inventory(sys.modules[__name__],[item])[0]
                     return self.send(200,item)
                 except Exception as e:return self.send(502,{"error":str(e),"item":item})
             if len(bits)==5 and bits[:3]==["api","v1","tunnels"] and bits[4]=="logs":

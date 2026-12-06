@@ -63,6 +63,34 @@ def pending_summary(t, ident):
             'rollback_errors':state.get('rollback_errors',[]),'desired':desired}
 
 
+def annotate_inventory(t, items):
+    """Attach safe desired-state metadata without replacing live/config fields."""
+    directory=t.BASE/'pending-tunnel-updates'
+    pending={}
+    try:paths=list(directory.glob('*.json'))
+    except OSError:paths=[]
+    for path in paths:
+        ident=path.stem
+        if not t.ID.fullmatch(ident):continue
+        try:summary=pending_summary(t,ident)
+        except (OSError,ValueError,RuntimeError,TypeError,json.JSONDecodeError):continue
+        if summary.get('pending'):pending[ident]=summary
+    annotated=[]
+    for item in items:
+        row=dict(item)
+        state=pending.get(str(row.get('id','')))
+        server_id=str(row.get('server_id') or 'local')
+        if not state or server_id not in state['desired']:
+            annotated.append(row);continue
+        row['desired_update']={
+            'pending':True,'applied':False,'phase':state['phase'],
+            'runtime_state':'not_verified_up',
+            'desired_config':state['desired'][server_id],
+            'desired_by_server':state['desired'],'servers':state['servers']}
+        annotated.append(row)
+    return annotated
+
+
 def retry_pending(t, ident):
     state=pending_update(t,ident)
     if state is None:raise ValueError('No pending tunnel update exists for this ID.')

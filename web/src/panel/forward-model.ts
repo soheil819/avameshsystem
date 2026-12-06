@@ -8,6 +8,7 @@ export type TunnelRecord = {
   metadata?: Record<string, any>;
   health?: Record<string, any> & { state?: string; tun_peer_ip?: string };
   live?: { active?: boolean };
+  desired_update?: { pending?: boolean; applied?: boolean; phase?: string; runtime_state?: string; desired_config?: Record<string, any>; desired_by_server?: Record<string, Record<string, any>>; servers?: string[] };
   speedtest?: Record<string, any>;
   interface_addresses?: any[];
   mtu?: number | string;

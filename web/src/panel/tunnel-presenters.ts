@@ -60,6 +60,18 @@ export function tunnelEndpointIp(tunnel: TunnelRecord | undefined): string {
   return String(address).split('/')[0];
 }
 
+export function pendingTunnelDesiredLabel(tunnels: TunnelRecord[]): string {
+  const update = tunnels.find((tunnel) => tunnel.desired_update?.pending)?.desired_update;
+  if (!update?.desired_by_server) return '';
+  const fields = ['inner_local', 'inner_peer', 'tun_local', 'tun_remote', 'local_ip', 'peer_ip', 'outer_local', 'outer_peer'];
+  const ids = update.servers?.length ? update.servers : Object.keys(update.desired_by_server);
+  return ids.map((id) => {
+    const config = update.desired_by_server?.[id] || {};
+    const addresses = [...new Set(fields.map((field) => config[field]).filter(Boolean).map(String))];
+    return addresses.length ? `${id}: ${addresses.join(' / ')}` : '';
+  }).filter(Boolean).join(' ⇄ ');
+}
+
 export function tunnelSpeedTestText(tunnels: TunnelRecord[]): string {
   const test = tunnels.map(speedTestOf).find((item): item is SpeedTest => Boolean(item));
   if (!test || test.state === 'unsupported') return '—';
