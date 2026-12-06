@@ -144,7 +144,7 @@ class ForwardRefreshChecks(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'پاسخ فهرست تونل‌های سرور edge معتبر نیست'):
                 tunnelctl.refresh_forward_inventory_for_servers({'edge'},{'edge':{'id':'edge'}})
 
-    def test_managed_server_host_change_refreshes_forwards_and_queues_mesh(self):
+    def test_managed_server_host_change_rewrites_only_exact_old_ip_forwards_and_queues_mesh(self):
         server={'id':'edge','host':'198.51.100.10','user':'root','identity':'/tmp/key',
                 'proxy_server_id':'','proxy_line_id':'','location':'abroad','auto_geoip':0,
                 'geoip_host':'','geo_country_code':None,'geo_country_name':None,'geo_city':None,
@@ -157,11 +157,12 @@ class ForwardRefreshChecks(unittest.TestCase):
              patch.object(tunnelctl.subprocess,'run',return_value=SimpleNamespace(returncode=0,stdout='',stderr='')), \
              patch.object(tunnelctl,'server_remote',return_value={'items':[]}), \
              patch.object(tunnelctl,'refresh_forward_inventory_for_servers') as refresh, \
+             patch.object(tunnelctl,'rewrite_forward_host_backends',return_value={'updated_rules':0,'updated_backends':0,'listeners':0}) as rewrite, \
              patch.object(tunnelctl,'queue_mesh_reconcile') as reconcile:
             result=tunnelctl.update_server_host('edge','203.0.113.10',auto_geoip=False)
         self.assertEqual(result['host'],'203.0.113.10')
-        refresh.assert_called_once()
-        self.assertEqual(refresh.call_args.args[0],{'edge'})
+        refresh.assert_not_called()
+        rewrite.assert_called_once_with('198.51.100.10','203.0.113.10')
         reconcile.assert_called_once_with('server-host-changed:edge',urgent=True)
 
 

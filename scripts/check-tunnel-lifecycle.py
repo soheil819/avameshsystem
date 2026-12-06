@@ -169,6 +169,45 @@ class RebuildChecks(unittest.TestCase):
             self.assertNotIn('manager',cfg)
         self.assertFalse(any(e[1]=='secret' for e in self.events))
 
+    def test_pango_pair_failure_is_journaled_and_retryable_even_if_failed_call_applied(self):
+        self.old={sid:{'id':'demo','transport':'pango','mode':mode,'pango_type':'ipsec',
+                       'pango_transport':'udp','outer_peer':'192.0.2.1','interface':'pg0',
+                       'tun_local':local,'tun_remote':peer,'psk':'private-test-secret'}
+                  for sid,mode,local,peer in [('local','client','10.250.0.1/30','10.250.0.2/30'),
+                                               ('peer','server','10.250.0.2/30','10.250.0.1/30')]}
+        self.live=copy.deepcopy(self.old)
+        self.api.create_pango_endpoint=lambda cfg,replace=False:self.call('local','create',cfg)
+        self.api.normalize_rebuild_config=t.normalize_rebuild_config
+        self.api.startup_order=lifecycle.startup_order
+        new={sid:{**cfg,'outer_peer':'198.51.100.27'} for sid,cfg in self.old.items()}
+        fail={'once':True}
+        def pango_remote(server,payload):
+            sid=server['id']
+            if payload['op']=='list':return {'items':[{'id':'demo'}]}
+            if payload['op']=='config':return copy.deepcopy(self.live[sid])
+            if payload['op']=='validate':return {'ok':True}
+            if payload['op']=='pango' and payload['action']=='create':
+                cfg=copy.deepcopy(payload['config'])
+                self.events.append((sid,'create',cfg))
+                self.live[sid]=cfg
+                if sid=='peer' and cfg['outer_peer']=='198.51.100.27' and fail['once']:
+                    fail['once']=False
+                    raise RuntimeError('Pango acknowledgement lost after apply')
+                return {'ok':True}
+            raise AssertionError(payload)
+        self.api.server_remote=pango_remote
+        self.api.validate_tunnel_config=lambda cfg:{'ok':True}
+        with self.assertRaisesRegex(RuntimeError,'remains pending'):
+            lifecycle.rebuild(self.api,'demo',['local','peer'],new,'update')
+        pending=lifecycle.pending_update(self.api,'demo')
+        self.assertEqual('runtime_failed',pending['phase'])
+        self.assertEqual('198.51.100.27',pending['desired']['local']['outer_peer'])
+        self.assertEqual(self.old,self.live)
+        retried=lifecycle.retry_pending(self.api,'demo')
+        self.assertTrue(retried['ok'])
+        self.assertEqual(new,self.live)
+        self.assertIsNone(lifecycle.pending_update(self.api,'demo'))
+
     def test_duplicate_or_missing_endpoint_is_rejected(self):
         for ids in ([],['local'],['local','local'],['local','other'],['local',{}]):
             with self.assertRaises(ValueError):lifecycle.rebuild(self.api,'demo',ids)

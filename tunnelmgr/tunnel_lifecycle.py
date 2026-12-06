@@ -18,10 +18,17 @@ def _pending_path(t, ident):
     return t.BASE/'pending-tunnel-updates'/(ident+'.json')
 
 
+def _fsync_directory(path):
+    directory_fd=os.open(path,os.O_RDONLY)
+    try:os.fsync(directory_fd)
+    finally:os.close(directory_fd)
+
+
 def _write_pending(t, ident, state):
     directory=t.BASE/'pending-tunnel-updates'
     directory.mkdir(mode=0o700,parents=True,exist_ok=True)
     os.chmod(directory,0o700)
+    _fsync_directory(t.BASE)
     path=_pending_path(t,ident)
     with tempfile.NamedTemporaryFile('w',dir=directory,delete=False) as f:
         pending=f.name
@@ -30,6 +37,7 @@ def _write_pending(t, ident, state):
             json.dump(state,f,ensure_ascii=False,separators=(',',':'))
             f.flush();os.fsync(f.fileno())
             os.replace(pending,path)
+            _fsync_directory(directory)
         finally:
             if os.path.exists(pending):os.unlink(pending)
 
@@ -156,17 +164,31 @@ def rebuild(t, ident, server_ids, configs=None, operation='restart', *, previous
                     call(sid,'restart');restarted.append(sid)
                 return {'ok':True,'id':ident,'operation':'restart','servers':server_ids,'lifecycle':'systemd-restart'}
             for sid in server_ids:call(sid,'validate',desired[sid])
-            updated=[]
+            pango_pending=None
+            if operation=='update':
+                pango_pending={'id':ident,'operation':'update','servers':server_ids,
+                               'previous':previous,'desired':desired,'phase':'applying',
+                               'updated_at':int(time.time())}
+                _write_pending(t,ident,pango_pending)
+            attempted=[]
             try:
                 for sid in t.startup_order(desired):
-                    call(sid,'create',desired[sid]);updated.append(sid)
+                    attempted.append(sid)
+                    call(sid,'create',desired[sid])
             except Exception as error:
                 rollback_errors=[]
-                for sid in reversed(updated):
+                for sid in reversed(attempted):
                     try:call(sid,'create',previous[sid])
                     except Exception as rollback:rollback_errors.append(sid+': '+str(rollback))
                 suffix=(' Pango rollback incomplete: '+' | '.join(rollback_errors)) if rollback_errors else ' Previous Pango configuration was restored.'
+                if pango_pending is not None:
+                    pango_pending.update(phase='rollback_incomplete' if rollback_errors else 'runtime_failed',
+                                         error=str(error)[:1200],rollback_errors=rollback_errors,
+                                         updated_at=int(time.time()))
+                    _write_pending(t,ident,pango_pending)
+                    suffix+=' Desired configuration remains pending and can be retried with /api/v1/tunnels/'+ident+'/retry-update.'
                 raise RuntimeError('Pango pair update failed: '+str(error)+suffix) from error
+            if pango_pending is not None:_pending_path(t,ident).unlink(missing_ok=True)
             return {'ok':True,'id':ident,'operation':operation,'servers':server_ids,'lifecycle':'atomic-config-replace'}
         if configs and all(configs[sid].get('transport')=='backhaul' and configs[sid].get('carrier')=='tun' for sid in server_ids) and any(not configs[sid].get('tun_local') or not configs[sid].get('tun_remote') for sid in server_ids):
             interface,local,peer=t.allocate_pair_resources([t.allocation_snapshot(sid,servers) for sid in server_ids],prefix='bh')
@@ -187,7 +209,8 @@ def rebuild(t, ident, server_ids, configs=None, operation='restart', *, previous
         for key in ('psk','preshared_key'):
             if a.get(key) and b.get(key) and a[key]!=b[key]:raise ValueError('The peers must use the same shared key')
         for sid in server_ids:call(sid,'validate',desired[sid])
-        journal_dir=t.BASE/'rebuild-journals';journal_dir.mkdir(mode=0o700,parents=True,exist_ok=True)
+        journal_dir=t.BASE/'rebuild-journals';journal_dir.mkdir(mode=0o700,parents=True,exist_ok=True);os.chmod(journal_dir,0o700)
+        _fsync_directory(t.BASE)
         journal=journal_dir/(ident+'-'+secrets.token_hex(8)+'.json')
         state={'id':ident,'operation':operation,'servers':server_ids,'previous':previous,'desired':desired,'phase':'prepared'}
         def checkpoint(phase):
@@ -195,8 +218,10 @@ def rebuild(t, ident, server_ids, configs=None, operation='restart', *, previous
             with tempfile.NamedTemporaryFile('w',dir=journal_dir,delete=False) as f:
                 pending=f.name
                 try:
+                    os.fchmod(f.fileno(),0o600)
                     json.dump(state,f);f.flush();os.fsync(f.fileno())
                     os.replace(pending,journal)
+                    _fsync_directory(journal_dir)
                 finally:
                     if os.path.exists(pending):os.unlink(pending)
         checkpoint('prepared')

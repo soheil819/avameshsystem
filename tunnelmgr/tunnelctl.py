@@ -35,7 +35,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="delta.12"
+APP_VERSION="delta.13"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -2947,6 +2947,54 @@ def apply_forward_set(server_id,rules,strict_rule_ids=None):
     if not result.get("ok"):raise RuntimeError(result.get("error",result.get("status","HAProxy apply failed")))
     return result
 
+def rewrite_forward_host_backends(old_host,new_host):
+    with FORWARD_LOCK:return _rewrite_forward_host_backends_locked(old_host,new_host)
+
+def _rewrite_forward_host_backends_locked(old_host,new_host):
+    """Rewrite exact old-IP tunnel/custom backends; mesh-node addresses are topology-owned."""
+    try:old_ip=ipaddress.ip_address(str(old_host).strip('[]'))
+    except (TypeError,ValueError):return {'updated_rules':0,'updated_backends':0,'listeners':0}
+    current=forward_rows();groups={};changed_rules={};updated_backends=0
+    for rule in current:groups.setdefault(rule.get('server_id','local'),[]).append(rule)
+    desired_by_listener={}
+    for listener,rules in groups.items():
+        desired=[];listener_changed=False
+        for rule in rules:
+            backends=[];changed=False
+            for backend in rule.get('backends',[]):
+                if backend.get('target_type')=='mesh' or backend.get('node_id'):
+                    backends.append(backend);continue
+                try:matches=ipaddress.ip_address(str(backend.get('address','')).strip('[]'))==old_ip
+                except (TypeError,ValueError):matches=False
+                if matches:
+                    try:new_ip=ipaddress.ip_address(str(new_host).strip('[]'))
+                    except (TypeError,ValueError) as error:raise RuntimeError('IP جدید برای جایگزینی مقصد فوروارد، آدرس IP معتبر نیست') from error
+                    if new_ip.version!=old_ip.version:raise RuntimeError('نسخهٔ IP جدید با مقصد فعلی فوروارد سازگار نیست')
+                    backends.append({**backend,'address':str(new_ip)});changed=True;updated_backends+=1
+                else:backends.append(backend)
+            updated={**rule,'backends':backends} if changed else rule
+            desired.append(updated)
+            if changed:changed_rules[rule['id']]=updated;listener_changed=True
+        if listener_changed:desired_by_listener[listener]=desired
+    if not changed_rules:return {'updated_rules':0,'updated_backends':0,'listeners':0}
+    previous_by_listener={listener:groups[listener] for listener in desired_by_listener}
+    updated_listeners=[]
+    for listener,desired in desired_by_listener.items():
+        previous=previous_by_listener[listener]
+        try:apply_forward_set(listener,desired,strict_rule_ids=[])
+        except Exception as error:raise RuntimeError(f'اعمال مقصد IP جدید روی فورواردهای سرور {listener} ناموفق بود: {error}') from error
+        try:
+            with db() as c:
+                for rule in desired:
+                    if rule['id'] in changed_rules:
+                        c.execute('UPDATE port_forwards SET config=? WHERE id=?',(json.dumps(rule),rule['id']))
+        except Exception as error:
+            try:apply_forward_set(listener,previous,strict_rule_ids=[])
+            except Exception as rollback:raise RuntimeError(f'ذخیرهٔ مقصدهای فوروارد پس از اعمال ناموفق شد؛ بازگردانی runtime هم ناموفق بود: {error} · {rollback}') from error
+            raise RuntimeError(f'ذخیرهٔ مقصدهای فوروارد پس از اعمال ناموفق شد؛ runtime به پیکربندی قبلی برگشت: {error}') from error
+        updated_listeners.append(listener)
+    return {'updated_rules':len(changed_rules),'updated_backends':updated_backends,'listeners':len(updated_listeners)}
+
 def _remove_forward_backends_locked(server_id,tunnel_ids):
     current=forward_rows();updated={};removed=[];removed_backends=0
     for rule in current:
@@ -4338,12 +4386,12 @@ def remove_tunnel_endpoint(ident,delete_secret=False):
     with db() as connection:connection.execute('DELETE FROM tunnels WHERE id=?',(ident,))
     return {'ok':True,'id':ident}
 
-def rebuild_tunnel_pair(ident,server_ids=None,configs=None,operation='restart'):
+def rebuild_tunnel_pair(ident,server_ids=None,configs=None,operation='restart',*,previous_configs=None):
     import tunnel_lifecycle
     if server_ids is None:
         with MONITOR_LOCK:statuses=list(MONITOR_SERVERS)
         server_ids=(['local'] if find(ident) else [])+[s['id'] for s in statuses if s.get('id')!='local' and any(t.get('id')==ident for t in s.get('tunnels',[]))]
-    return tunnel_lifecycle.rebuild(sys.modules[__name__],ident,server_ids,configs,operation)
+    return tunnel_lifecycle.rebuild(sys.modules[__name__],ident,server_ids,configs,operation,previous_configs=previous_configs)
 
 def restart_ipsec_pair(ident):
     return rebuild_tunnel_pair(ident)
@@ -4405,39 +4453,83 @@ def pending_server_host_rewrites(server_id=None):
             rows=c.execute("SELECT server_id,old_host,new_host,status,phase,error,attempts,updated_at FROM server_host_rewrites ORDER BY updated_at").fetchall()
     return [dict(row) for row in rows]
 
+def _host_change_tunnel_jobs(old_host,new_host,servers):
+    """Collect complete tunnel pairs whose outer endpoint uses the old host."""
+    import tunnel_lifecycle
+    pending_jobs={}
+    pending_directory=BASE/'pending-tunnel-updates'
+    if pending_directory.is_dir():
+        for path in sorted(pending_directory.glob('*.json')):
+            ident=path.stem
+            if not ID.fullmatch(ident):continue
+            state=tunnel_lifecycle.pending_update(sys.modules[__name__],ident)
+            if not state:continue
+            previous=state.get('previous',{});desired=state.get('desired',{});server_ids=state.get('servers',[])
+            if len(server_ids)!=2 or set(previous)!=set(server_ids) or set(desired)!=set(server_ids):continue
+            matches=False;desired_after={}
+            for sid in server_ids:
+                before=previous.get(sid);after=desired.get(sid)
+                if not isinstance(before,dict) or not isinstance(after,dict):continue
+                _,changed=_rewrite_tunnel_host(before,old_host,new_host)
+                desired_after[sid],_=_rewrite_tunnel_host(after,old_host,new_host)
+                matches=matches or changed
+            if matches:pending_jobs[ident]=(ident,sorted(server_ids),desired_after,previous)
+    endpoints={}
+    local_items=rows()
+    for item in local_items:
+        ident=item.get('id')
+        if not ident or ident in pending_jobs:continue
+        config=tunnel_config(ident)
+        endpoints.setdefault(ident,{})['local']=config
+    for sid,srv in servers.items():
+        try:listing=server_remote(srv,{'op':'list'})
+        except Exception:
+            if any(sid in job[1] for job in pending_jobs.values()):continue
+            raise
+        if not isinstance(listing,dict) or not isinstance(listing.get('items'),list):
+            if any(sid in job[1] for job in pending_jobs.values()):continue
+            raise RuntimeError(f'فهرست تونل‌های سرور {sid} معتبر نیست')
+        for item in listing['items']:
+            ident=item.get('id') if isinstance(item,dict) else None
+            if not ident or ident in pending_jobs:continue
+            endpoints.setdefault(ident,{})[sid]=server_remote(srv,{'op':'config','id':ident})
+    jobs=list(pending_jobs.values())
+    for ident,configs in endpoints.items():
+        if ident in pending_jobs:continue
+        desired={};changed=False
+        for sid,config in configs.items():
+            patched,did=_rewrite_tunnel_host(config,old_host,new_host)
+            desired[sid]=patched
+            changed=changed or did
+        if not changed:continue
+        if len(configs)!=2:
+            raise RuntimeError(f'دو سمت تونل {ident} برای بازسازی تغییر IP پیدا نشد')
+        jobs.append((ident,sorted(configs),desired,None))
+    return jobs
+
 def retry_server_host_rewrite(server_id):
     with db() as c:
         job=c.execute("SELECT server_id,old_host,new_host,attempts FROM server_host_rewrites WHERE server_id=?",(server_id,)).fetchone()
     if not job:raise ValueError('برای این سرور بازنویسی معوقی وجود ندارد')
     old_host,new_host=job['old_host'],job['new_host']
-    endpoints=[];applied=0;phase='discovering';servers={s['id']:s for s in server_rows()}
+    applied=0;jobs=[];forward_result={'updated_rules':0,'updated_backends':0,'listeners':0};phase='discovering';servers={s['id']:s for s in server_rows()}
     try:
-        for item in rows():
-            config=tunnel_config(item['id']);patched,changed=_rewrite_tunnel_host(config,old_host,new_host)
-            if changed:endpoints.append(('local',None,item['id'],patched))
-        for sid,srv in servers.items():
-            listing=server_remote(srv,{'op':'list'})
-            for item in listing.get('items',[]):
-                tid=item.get('id')
-                if not tid:continue
-                config=server_remote(srv,{'op':'config','id':tid});patched,changed=_rewrite_tunnel_host(config,old_host,new_host)
-                if changed:endpoints.append((sid,srv,tid,patched))
+        jobs=_host_change_tunnel_jobs(old_host,new_host,servers)
         phase='rewriting'
-        for sid,srv,tid,patched in endpoints:
-            data={**patched,'id':tid}
-            if sid=='local':update_tunnel(data)
-            else:server_remote(srv,{'op':'update','data':data})
+        for ident,server_ids,desired,previous in jobs:
+            try:rebuild_tunnel_pair(ident,server_ids,desired,operation='update',previous_configs=previous)
+            except Exception as error:raise RuntimeError(f'بازسازی جفت تونل {ident} ناموفق بود: {error}') from error
             applied+=1
-        phase='refreshing_forwards'
-        refresh_forward_inventory_for_servers({server_id,*(endpoint[0] for endpoint in endpoints)},servers)
+        phase='rewriting_forwards'
+        forward_result=rewrite_forward_host_backends(old_host,new_host)
         phase='mesh_reconcile'
         queue_mesh_reconcile('server-host-changed:'+server_id,urgent=True)
     except Exception as error:
         message=str(error)[:1200]
         with db() as c:c.execute("UPDATE server_host_rewrites SET status='pending',phase=?,error=?,attempts=attempts+1,updated_at=CURRENT_TIMESTAMP WHERE server_id=?",(phase,message,server_id))
-        return {'ok':True,'server':server_id,'host':new_host,'rewrite_state':'pending','phase':phase,'updated_endpoints':applied,'pending_endpoints':max(0,len(endpoints)-applied),'error':message,'attempts':job['attempts']+1}
+        return {'ok':True,'server':server_id,'host':new_host,'rewrite_state':'pending','phase':phase,'updated_pairs':applied,'updated_endpoints':2*applied,'pending_pairs':max(0,len(jobs)-applied),'pending_endpoints':2*max(0,len(jobs)-applied),'updated_forwards':forward_result,'error':message,'attempts':job['attempts']+1}
     with db() as c:c.execute('DELETE FROM server_host_rewrites WHERE server_id=?',(server_id,))
-    return {'ok':True,'server':server_id,'host':new_host,'rewrite_state':'complete','phase':'complete','updated_endpoints':len(endpoints),'recovered':True}
+    return {'ok':True,'server':server_id,'host':new_host,'rewrite_state':'complete','phase':'complete','updated_pairs':applied,'updated_endpoints':2*applied,'updated_forwards':forward_result,'recovered':True}
 
 def update_server_host(server_id,new_host,new_user=None,new_proxy_id=None,password="",new_location=None,auto_geoip=True,new_proxy_line_id=None):
     servers={s["id"]:s for s in server_rows()}
@@ -4507,48 +4599,16 @@ def update_server_host(server_id,new_host,new_user=None,new_proxy_id=None,passwo
             c.execute("INSERT INTO server_host_rewrites(server_id,old_host,new_host,status,phase,error,attempts) VALUES(?,?,?,'pending','discovering','',0) ON CONFLICT(server_id) DO UPDATE SET old_host=excluded.old_host,new_host=excluded.new_host,status='pending',phase='discovering',error='',attempts=0,updated_at=CURRENT_TIMESTAMP",(server_id,old_host,new_host))
     if new_host!=old_host:
         result=retry_server_host_rewrite(server_id)
-        return {**result,'old_host':old_host,'user':new_user,'proxy_server_id':new_proxy_id,'proxy_line_id':new_proxy_line_id,'location':new_location,'geoip':geoip_result,'geoip_error':geoip_error,'updated_tunnels':0,'restarted_endpoints':result.get('updated_endpoints',0),'unavailable_servers':[]}
-    endpoints=[];applied=[]
+        return {**result,'old_host':old_host,'user':new_user,'proxy_server_id':new_proxy_id,'proxy_line_id':new_proxy_line_id,'location':new_location,'geoip':geoip_result,'geoip_error':geoip_error,'updated_tunnels':result.get('updated_pairs',0),'restarted_endpoints':result.get('updated_endpoints',0),'unavailable_servers':[]}
     try:
         servers={s["id"]:s for s in server_rows()}
         for dependent in dependents:
             result=subprocess.run(ssh_argv(servers[dependent["id"]])+["true"],capture_output=True,text=True,timeout=25)
             if result.returncode:raise RuntimeError(f"تغییر اتصال {server_id} دسترسی سرور عبوری {dependent['id']} را قطع می‌کند: "+(result.stderr or result.stdout)[-600:])
-        if new_host!=old_host:
-            for item in rows():
-                try:config=tunnel_config(item["id"])
-                except Exception as e:raise RuntimeError(f"خواندن تنظیم تونل {item['id']} ناموفق بود: {e}")
-                patched,changed=_rewrite_tunnel_host(config,old_host,new_host)
-                if changed:endpoints.append(("local",None,item["id"],config,patched))
-            for sid,srv in servers.items():
-                try:
-                    listing=server_remote(srv,{"op":"list"})
-                    for item in listing.get("items",[]):
-                        tid=item.get("id")
-                        if not tid:continue
-                        config=server_remote(srv,{"op":"config","id":tid})
-                        patched,changed=_rewrite_tunnel_host(config,old_host,new_host)
-                        if changed:endpoints.append((sid,srv,tid,config,patched))
-                except Exception as e:
-                    raise RuntimeError(f"وضعیت تونل‌های سرور {sid} بررسی نشد؛ برای جلوگیری از باقی‌ماندن IP قدیمی، تغییر اتصال برگردانده شد: {e}")
-        for sid,srv,tid,before,after in endpoints:
-            data={**after,"id":tid}
-            if sid=="local":update_tunnel(data)
-            else:server_remote(srv,{"op":"update","data":data})
-            applied.append((sid,srv,tid,before))
-        if new_host!=old_host:
-            refresh_forward_inventory_for_servers({server_id,*(endpoint[0] for endpoint in endpoints)},servers)
     except Exception as error:
-        rollback_errors=[]
-        for sid,srv,tid,before in reversed(applied):
-            try:
-                if sid=="local":update_tunnel({**before,"id":tid})
-                else:server_remote(srv,{"op":"update","data":{**before,"id":tid}})
-            except Exception as rollback:rollback_errors.append(f"{sid}/{tid}: {rollback}")
         with db() as c:c.execute("UPDATE servers SET host=?,user=?,proxy_server_id=?,proxy_line_id=?,location=?,auto_geoip=?,geoip_host=?,geo_country_code=?,geo_country_name=?,geo_city=?,geo_latitude=?,geo_longitude=? WHERE id=?",(previous_connection["host"],previous_connection["user"],previous_connection["proxy_server_id"],previous_connection["proxy_line_id"],previous_connection["location"],previous_connection["auto_geoip"],previous_connection["geoip_host"],previous_connection["geo_country_code"],previous_connection["geo_country_name"],previous_connection["geo_city"],previous_connection["geo_latitude"],previous_connection["geo_longitude"],server_id))
-        suffix=("؛ بازگردانی ناقص: "+" | ".join(rollback_errors)) if rollback_errors else ""
-        raise RuntimeError("به‌روزرسانی اتصال سرور ناموفق شد؛ تغییر اتصال و تونل‌های انجام‌شده برگردانده شدند: "+str(error)+suffix)
-    return {"ok":True,"server":server_id,"old_host":old_host,"host":new_host,"user":new_user,"proxy_server_id":new_proxy_id,'proxy_line_id':new_proxy_line_id,"location":new_location,"geoip":geoip_result,"geoip_error":geoip_error,"updated_tunnels":len({x[2] for x in endpoints}),"updated_endpoints":len(endpoints),"restarted_endpoints":len(endpoints),"unavailable_servers":[]}
+        raise RuntimeError("به‌روزرسانی اطلاعات اتصال سرور ناموفق شد؛ اتصال قبلی حفظ شد: "+str(error))
+    return {"ok":True,"server":server_id,"old_host":old_host,"host":new_host,"user":new_user,"proxy_server_id":new_proxy_id,'proxy_line_id':new_proxy_line_id,"location":new_location,"geoip":geoip_result,"geoip_error":geoip_error,"updated_tunnels":0,"updated_endpoints":0,"restarted_endpoints":0,"unavailable_servers":[]}
 
 def server(host,port):
     global MESH_EVENT_COORDINATOR
