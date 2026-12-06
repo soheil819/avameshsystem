@@ -4,6 +4,7 @@ import os
 import secrets
 import ipaddress
 import tempfile
+import time
 
 
 def startup_order(configs):
@@ -13,7 +14,73 @@ def startup_order(configs):
     return sorted(configs,key=order)
 
 
-def rebuild(t, ident, server_ids, configs=None, operation='restart'):
+def _pending_path(t, ident):
+    return t.BASE/'pending-tunnel-updates'/(ident+'.json')
+
+
+def _write_pending(t, ident, state):
+    directory=t.BASE/'pending-tunnel-updates'
+    directory.mkdir(mode=0o700,parents=True,exist_ok=True)
+    os.chmod(directory,0o700)
+    path=_pending_path(t,ident)
+    with tempfile.NamedTemporaryFile('w',dir=directory,delete=False) as f:
+        pending=f.name
+        try:
+            os.fchmod(f.fileno(),0o600)
+            json.dump(state,f,ensure_ascii=False,separators=(',',':'))
+            f.flush();os.fsync(f.fileno())
+            os.replace(pending,path)
+        finally:
+            if os.path.exists(pending):os.unlink(pending)
+
+
+def _clear_recovery_journals(t, ident):
+    directory=t.BASE/'rebuild-journals'
+    for path in directory.glob(ident+'-*.json'):
+        path.unlink(missing_ok=True)
+
+
+def pending_update(t, ident):
+    if not isinstance(ident,str) or not t.ID.fullmatch(ident):raise ValueError('invalid tunnel id')
+    path=_pending_path(t,ident)
+    try:state=json.loads(path.read_text())
+    except FileNotFoundError:return None
+    if not isinstance(state,dict) or state.get('id')!=ident or not isinstance(state.get('desired'),dict):
+        raise RuntimeError('Pending tunnel update record is invalid; inspect the protected recovery data before retrying.')
+    return state
+
+
+def pending_summary(t, ident):
+    state=pending_update(t,ident)
+    if state is None:return {'pending':False,'id':ident}
+    visible=('transport','mode','role','outer_local','outer_peer','peer','listen','endpoint',
+             'inner_local','inner_peer','tun_local','tun_remote','local_ip','peer_ip','interface')
+    desired={sid:{key:cfg[key] for key in visible if key in cfg}
+             for sid,cfg in state['desired'].items() if isinstance(cfg,dict)}
+    return {'pending':True,'id':ident,'operation':state.get('operation'),
+            'servers':state.get('servers',[]),'phase':state.get('phase'),
+            'updated_at':state.get('updated_at'),'error':state.get('error'),
+            'rollback_errors':state.get('rollback_errors',[]),'desired':desired}
+
+
+def retry_pending(t, ident):
+    state=pending_update(t,ident)
+    if state is None:raise ValueError('No pending tunnel update exists for this ID.')
+    servers={item['id']:item for item in t.server_rows()}
+    fallback={}
+    for sid in state.get('servers',[]):
+        if sid=='local':
+            if not t.find(ident):fallback[sid]=state['previous'][sid]
+            continue
+        inventory=t.server_remote(servers[sid],{'op':'list'})
+        if not isinstance(inventory,dict) or not isinstance(inventory.get('items'),list):
+            raise RuntimeError(f'Could not verify the current tunnel inventory on {sid}; desired config remains pending.')
+        if not any(item.get('id')==ident for item in inventory['items'] if isinstance(item,dict)):
+            fallback[sid]=state['previous'][sid]
+    return rebuild(t,ident,state.get('servers'),state['desired'],'update',previous_configs=fallback)
+
+
+def rebuild(t, ident, server_ids, configs=None, operation='restart', *, previous_configs=None):
     if not isinstance(ident,str) or not t.ID.fullmatch(ident):raise ValueError('invalid tunnel id')
     if operation not in ('restart','update'):raise ValueError('invalid rebuild operation')
     if not isinstance(server_ids,list) or any(not isinstance(sid,str) for sid in server_ids) or len(server_ids)!=2 or len(set(server_ids))!=2:
@@ -49,7 +116,8 @@ def rebuild(t, ident, server_ids, configs=None, operation='restart'):
         return result
     with t.NATIVE_PAIR_LOCK:
         # Read and validate *all* endpoints before the first destructive call.
-        previous={sid:call(sid,'config') for sid in server_ids}
+        previous={sid:(previous_configs[sid] if previous_configs and sid in previous_configs
+                       else call(sid,'config')) for sid in server_ids}
         if all((previous[sid] or {}).get('transport')=='pango' for sid in server_ids):
             desired={sid:t.normalize_rebuild_config(ident,(configs or previous)[sid],previous[sid]) for sid in server_ids}
             if len({cfg.get('pango_transport') for cfg in desired.values()})!=1 or len({cfg.get('pango_type') for cfg in desired.values()})!=1:
@@ -104,6 +172,11 @@ def rebuild(t, ident, server_ids, configs=None, operation='restart'):
                 finally:
                     if os.path.exists(pending):os.unlink(pending)
         checkpoint('prepared')
+        pending=None
+        if operation=='update':
+            pending={'id':ident,'operation':'update','servers':server_ids,'previous':previous,
+                     'desired':desired,'phase':'applying','updated_at':int(time.time())}
+            _write_pending(t,ident,pending)
         touched=[];created=[]
         try:
             for sid in server_ids:
@@ -136,7 +209,16 @@ def rebuild(t, ident, server_ids, configs=None, operation='restart'):
             else:
                 journal.unlink(missing_ok=True)
                 suffix='تنظیمات قبلی هر دو سمت بازگردانده شد.'
+            if pending is not None:
+                pending.update(phase='rollback_incomplete' if rollback_errors else 'runtime_failed',
+                               error=str(error)[:1200],rollback_errors=rollback_errors,
+                               updated_at=int(time.time()))
+                _write_pending(t,ident,pending)
+                suffix+=' تنظیم IP دلخواه برای سرور مرکزی امن ذخیره شد؛ وضعیت تونل ممکن است ناقص باشد و بالا بودن آن تأیید نشده است. پس از رفع خطا می‌توان با /api/v1/tunnels/'+ident+'/retry-update دوباره اعمال کرد.'
             raise RuntimeError('بازسازی تونل ناموفق بود: '+str(error)+' · '+suffix) from error
         journal.unlink(missing_ok=True)
+        if operation=='update':
+            _pending_path(t,ident).unlink(missing_ok=True)
+            _clear_recovery_journals(t,ident)
         return {'ok':True,'id':ident,'operation':operation,'servers':server_ids,
                 'lifecycle':'remove-both-then-create','startup_order':startup_order(desired)}

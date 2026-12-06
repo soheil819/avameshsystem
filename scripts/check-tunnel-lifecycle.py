@@ -93,6 +93,48 @@ class RebuildChecks(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'هر دو سمت بازگردانده'):self.rebuild(new)
         self.assertEqual(self.old,self.live)
 
+    def test_ike_timeout_keeps_desired_addresses_for_retry_after_successful_rollback(self):
+        new=copy.deepcopy(self.old)
+        new['local']['inner_local']='10.250.0.5/30';new['local']['inner_peer']='10.250.0.6/30'
+        new['peer']['inner_local']='10.250.0.6/30';new['peer']['inner_peer']='10.250.0.5/30'
+        new['local']['psk']=new['peer']['psk']='private-test-secret'
+        self.fail=lambda sid,op,cfg:(_ for _ in ()).throw(RuntimeError('IKE_INIT timed out after 45s')) if op=='create' and cfg.get('inner_local')=='10.250.0.5/30' and sid=='local' else None
+        with self.assertRaisesRegex(RuntimeError,'تنظیم IP دلخواه برای سرور مرکزی امن ذخیره شد'):
+            self.rebuild(new)
+        self.assertEqual(self.old,self.live)
+        pending=lifecycle.pending_update(self.api,'demo')
+        self.assertEqual('runtime_failed',pending['phase'])
+        self.assertEqual('10.250.0.5/30',pending['desired']['local']['inner_local'])
+        self.assertEqual(0o700,(self.api.BASE/'pending-tunnel-updates').stat().st_mode&0o777)
+        path=self.api.BASE/'pending-tunnel-updates/demo.json'
+        self.assertEqual(0o600,path.stat().st_mode&0o777)
+        summary=lifecycle.pending_summary(self.api,'demo')
+        self.assertEqual('10.250.0.5/30',summary['desired']['local']['inner_local'])
+        self.assertNotIn('private-test-secret',json.dumps(summary))
+
+    def test_ike_timeout_and_rollback_failure_keep_desired_state_and_retry_it(self):
+        new=copy.deepcopy(self.old)
+        new['local']['inner_local']='10.250.0.5/30';new['local']['inner_peer']='10.250.0.6/30'
+        new['peer']['inner_local']='10.250.0.6/30';new['peer']['inner_peer']='10.250.0.5/30'
+        def fail(sid,op,cfg):
+            if op=='create' and cfg.get('inner_local')=='10.250.0.5/30':raise RuntimeError('IKE_INIT timed out after 45s')
+            if op=='create' and cfg.get('inner_local')=='10.250.0.2/30' and sid=='peer':raise RuntimeError('Cannot assign requested address')
+        self.fail=fail
+        with self.assertRaisesRegex(RuntimeError,'بازگردانی ناقص') as raised:self.rebuild(new)
+        self.assertIn('تنظیم IP دلخواه برای سرور مرکزی امن ذخیره شد',str(raised.exception))
+        pending=lifecycle.pending_update(self.api,'demo')
+        self.assertEqual('rollback_incomplete',pending['phase'])
+        self.assertEqual('10.250.0.5/30',pending['desired']['local']['inner_local'])
+        self.assertTrue(pending['rollback_errors'])
+        # A retry starts from the actual current endpoint state and removes the
+        # durable pending record only after both desired endpoints are created.
+        self.fail=None
+        retried=lifecycle.retry_pending(self.api,'demo')
+        self.assertTrue(retried['ok'])
+        self.assertEqual(new,self.live)
+        self.assertIsNone(lifecycle.pending_update(self.api,'demo'))
+        self.assertFalse(list((self.api.BASE/'rebuild-journals').glob('demo-*.json')))
+
     def test_failed_cleanup_never_starts_new_configuration(self):
         count=[0]
         def fail(sid,op,cfg):

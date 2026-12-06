@@ -15,7 +15,11 @@ configuration while preserving credentials when appropriate.
 5. Create both endpoints from scratch, responder before initiator when roles
    apply, and register their new state.
 6. On failure, remove attempted replacements and restore both saved configs.
-   A failed rollback retains the recovery journal and reports the failed sides.
+   An unsuccessful rollback retains the recovery journal and reports the failed sides.
+   For edits, the submitted desired state also remains in a separate private
+   `pending-tunnel-updates` record, even when rollback succeeds. This record is
+   the controller's desired config; runtime health remains unknown/down until a
+   retry succeeds and health verification confirms it.
 
 Backhaul secrets are reused and are not deleted during rebuild. A restart never
 reuses a running interface: it recreates the device using its saved name and IPs.
@@ -28,6 +32,16 @@ The web UI uses `/api/v1/tunnels/rebuild` for paired config/MTU edits and
 The central API also coordinates links whose endpoints are both remote.
 Each endpoint needs the updated lifecycle code and privileged helper. An old or
 unreachable endpoint fails validation before teardown starts.
+
+If an update fails after validation, the response reports a partial apply and
+does not claim the tunnel is up. The admin-only
+`GET /api/v1/tunnels/ID/pending-update` returns the pending phase and a
+secret-redacted desired config. `POST /api/v1/tunnels/ID/retry-update` retries
+that config on both endpoints, including endpoints absent after an incomplete
+rollback. The pending record is removed only after both desired configs are
+created successfully. Records are atomically written with mode 0600 in a
+mode-0700 directory under the controller data directory; they can contain
+credentials and must remain private.
 
 # Managed server address changes
 

@@ -35,7 +35,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="delta.10"
+APP_VERSION="delta.11"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -4647,6 +4647,13 @@ def server(host,port):
             if not role:return self.send(401,{"error":"sign in required"})
             if role in ('mfa_setup','mfa_verify') and route not in ('/api/v1/auth/mfa','/api/v1/settings/panel-tls'):
                 return self.send(403,{"error":"Complete multi-factor authentication before using the panel"})
+            pending_match=re.fullmatch(r"/api/v1/tunnels/([a-z0-9][a-z0-9_-]{0,47})/pending-update",route)
+            if pending_match:
+                if role!='admin':return self.send(403,{'error':'admin role required'})
+                try:
+                    import tunnel_lifecycle
+                    return self.send(200,tunnel_lifecycle.pending_summary(sys.modules[__name__],pending_match[1]))
+                except (OSError,ValueError,RuntimeError,TypeError) as error:return self.send(400,{'error':str(error)[:500]})
             if route=="/api/v1/servers/resources/events":
                 self.send_response(200);self.send_header('Content-Type','text/event-stream; charset=utf-8');self.send_header('Cache-Control','no-cache, no-store');self.send_header('Connection','keep-alive');self.send_header('X-Accel-Buffering','no')
                 self.send_hsts()
@@ -4925,6 +4932,16 @@ def server(host,port):
             if not role:return self.send(401,{"error":"unauthorized"})
             if role in ('mfa_setup','mfa_verify') and self.path!='/api/v1/auth/mfa' and not (role=='mfa_setup' and self.path=='/api/v1/settings/panel-tls'):
                 return self.send(403,{'error':'Complete multi-factor authentication before using the panel'})
+            retry_match=re.fullmatch(r"/api/v1/tunnels/([a-z0-9][a-z0-9_-]{0,47})/retry-update",self.path)
+            if retry_match:
+                if role!='admin':return self.send(403,{'error':'admin role required'})
+                try:
+                    import tunnel_lifecycle
+                    result=tunnel_lifecycle.retry_pending(sys.modules[__name__],retry_match[1])
+                    queue_mesh_reconcile('tunnel-changed:'+retry_match[1],urgent=True)
+                    return self.send(200,result)
+                except Exception as error:return self.send(409,{'ok':False,'error':str(error)[:1200],
+                    'runtime_state':'not_verified_up','pending_update':True})
             if self.path=="/api/v1/mesh/layout":
                 if role not in ('admin','operator'):return self.send(403,{'error':'insufficient permissions'})
                 if not server_rows():return self.send(403,{'error':'Mesh layout is managed by the central panel'})
