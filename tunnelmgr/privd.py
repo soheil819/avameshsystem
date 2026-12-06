@@ -239,6 +239,17 @@ def haproxy_apply(req):
     finally:
         fcntl.flock(fd,fcntl.LOCK_UN);os.close(fd)
 
+def forward_route_get(req):
+    """Read the route selected for an IP on the HAProxy host."""
+    try:address=ipaddress.ip_address(req.get('address',''))
+    except ValueError as error:raise ValueError('invalid route target address') from error
+    ipbin=shutil.which('ip') or '/usr/sbin/ip';family='-6' if address.version==6 else '-4'
+    route=subprocess.run([ipbin,family,'-json','route','get',str(address)],capture_output=True,text=True,timeout=8)
+    if route.returncode:return {'ok':True,'reachable':False,'dev':None}
+    try:routes=json.loads(route.stdout or '[]')
+    except ValueError as error:raise ValueError('could not parse route lookup') from error
+    return {'ok':True,'reachable':bool(routes),'dev':routes[0].get('dev') if routes else None}
+
 def _haproxy_apply(req):
     action=req.get('action','status')
     if action=='status':
@@ -761,6 +772,8 @@ def handle(c):
             if action=='delete':return send(c,pango_manager.delete(ident))
             if action in ('start','stop','restart'):return send(c,pango_manager.operate(ident,action))
             return send(c,{'error':'invalid Pango action'})
+        if op=='forward-route-get':
+            return send(c,forward_route_get(req))
         if op=='haproxy':return send(c,haproxy_apply(req))
         if op=='panel-tls':
             action=req.get('action')

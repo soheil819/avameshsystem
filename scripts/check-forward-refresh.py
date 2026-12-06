@@ -6,6 +6,9 @@ from unittest.mock import patch
 
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/'tunnelmgr'))
 import tunnelctl
+import pwd
+with patch.object(pwd,'getpwnam',return_value=SimpleNamespace(pw_uid=1000,pw_gid=1000)):
+    import privd
 
 
 class ForwardRefreshChecks(unittest.TestCase):
@@ -52,11 +55,39 @@ class ForwardRefreshChecks(unittest.TestCase):
 
     def test_custom_ipx_target_is_preserved_when_peer_changes(self):
         custom_rule={**self.rules[0],'backends':[{'tunnel_id':'toger1','address':'10.9.0.50','weight':7,'role':'backup'}]}
-        with patch.object(tunnelctl,'forward_rows',return_value=[custom_rule]):
+        with patch.object(tunnelctl,'forward_rows',return_value=[custom_rule]), \
+             patch.object(tunnelctl,'_forward_route_device',side_effect=lambda sid,ip:'bhdf7f9b183ab2'):
             result=tunnelctl.refresh_forward_backends_locked('edge',self.inventory,prune_missing=False,
                                                                previous_peer_ips={'toger1':'10.9.0.2'})
         self.assertEqual(result['refreshed_backends'],0)
         self.assertEqual(self.applied,[])
+
+    def test_two_legacy_ipx_rules_heal_from_route_without_inventory_transition(self):
+        first={**self.rules[0],'backends':[{'tunnel_id':'toger1','address':'10.9.0.2','weight':7,'role':'backup'}]}
+        second={**self.rules[0],'id':'rule2','listen_port':443,'backend_port':8443,
+                'backends':[{'tunnel_id':'toger1','address':'10.9.0.2','weight':1,'role':'primary'}]}
+        devices={'10.9.0.2':'eth0','10.9.0.3':'bhdf7f9b183ab2'}
+        with patch.object(tunnelctl,'forward_rows',return_value=[first,second]), \
+             patch.object(tunnelctl,'_forward_route_device',side_effect=lambda sid,ip:devices.get(ip)):
+            result=tunnelctl.refresh_forward_backends_locked('edge',self.inventory,prune_missing=False,
+                                                               previous_peer_ips={})
+        self.assertEqual(result['refreshed_backends'],2)
+        self.assertEqual([x['backends'][0]['address'] for x in self.applied[0][1]],['10.9.0.3','10.9.0.3'])
+
+    def test_delete_edit_path_can_reapply_other_stale_rule_after_refresh(self):
+        first={**self.rules[0],'backends':[{'tunnel_id':'toger1','address':'10.9.0.2','weight':7,'role':'backup'}]}
+        second={**self.rules[0],'id':'rule2','listen_port':443,'backend_port':8443,
+                'backends':[{'tunnel_id':'toger1','address':'10.9.0.2','weight':1,'role':'primary'}]}
+        devices={'10.9.0.2':'eth0','10.9.0.3':'bhdf7f9b183ab2'}
+        with patch.object(tunnelctl,'forward_rows',return_value=[first,second]), \
+             patch.object(tunnelctl,'_forward_route_device',side_effect=lambda sid,ip:devices.get(ip)):
+            tunnelctl.refresh_forward_backends_locked('edge',self.inventory,prune_missing=False)
+        healed=self.applied[0][1]
+        desired=[item for item in healed if item['id']!='rule1']
+        tunnelctl.apply_forward_set('edge',desired)
+        self.assertEqual([item['id'] for item in self.applied[-1][1]],['rule2'])
+        self.assertEqual(self.applied[-1][1][0]['backends'][0]['address'],'10.9.0.3')
+
 
     def test_legacy_backend_refreshes_only_when_it_matches_previous_peer(self):
         legacy={**self.rules[0],'backends':[{'tunnel_id':'toger1','address':'10.9.0.2','weight':7,'role':'backup'}]}
@@ -85,6 +116,16 @@ class ForwardRefreshChecks(unittest.TestCase):
         refresh.assert_called_once_with('edge',remote,previous_peer_ips={})
         self.assertEqual(result,{'edge':{'refreshed_backends':1}})
 
+    def test_write_refresh_reads_inventory_even_without_transition(self):
+        with patch.object(tunnelctl,'server_rows',return_value=[{'id':'edge'}]), \
+             patch.object(tunnelctl,'server_remote',return_value={'items':self.inventory}) as remote, \
+             patch.object(tunnelctl,'refresh_forward_backends_locked',return_value={'refreshed_backends':2}) as refresh:
+            result=tunnelctl.refresh_forward_server_before_write_locked('edge')
+        remote.assert_called_once_with({'id':'edge'},{'op':'list'})
+        refresh.assert_called_once()
+        self.assertEqual(refresh.call_args.kwargs['prune_missing'],False)
+        self.assertEqual(result,{'refreshed_backends':2})
+
     def test_managed_server_host_change_refreshes_forwards_and_queues_mesh(self):
         server={'id':'edge','host':'198.51.100.10','user':'root','identity':'/tmp/key',
                 'proxy_server_id':'','proxy_line_id':'','location':'abroad','auto_geoip':0,
@@ -104,6 +145,25 @@ class ForwardRefreshChecks(unittest.TestCase):
         refresh.assert_called_once()
         self.assertEqual(refresh.call_args.args[0],{'edge'})
         reconcile.assert_called_once_with('server-host-changed:edge',urgent=True)
+
+
+class ForwardRouteLookupChecks(unittest.TestCase):
+    def test_route_lookup_returns_interface_for_valid_ip(self):
+        completed=SimpleNamespace(returncode=0,stdout='[{"dev":"bhdf7f9b183ab2"}]')
+        with patch.object(privd.shutil,'which',return_value='/usr/sbin/ip'), \
+             patch.object(privd.subprocess,'run',return_value=completed) as run:
+            result=privd.forward_route_get({'address':'192.168.246.5'})
+        self.assertEqual(result,{'ok':True,'reachable':True,'dev':'bhdf7f9b183ab2'})
+        self.assertEqual(run.call_args.args[0],['/usr/sbin/ip','-4','-json','route','get','192.168.246.5'])
+
+    def test_route_lookup_treats_no_route_as_unreachable(self):
+        with patch.object(privd.subprocess,'run',return_value=SimpleNamespace(returncode=2,stdout='')):
+            self.assertEqual(privd.forward_route_get({'address':'192.168.247.41'}),
+                             {'ok':True,'reachable':False,'dev':None})
+
+    def test_route_lookup_rejects_non_ip_input(self):
+        with self.assertRaisesRegex(ValueError,'invalid route target address'):
+            privd.forward_route_get({'address':'not-an-ip'})
 
 
 if __name__=='__main__':unittest.main()

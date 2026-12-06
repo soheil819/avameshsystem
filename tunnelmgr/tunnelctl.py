@@ -35,7 +35,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="delta.07"
+APP_VERSION="delta.08"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -1316,6 +1316,7 @@ def server_remote(server,payload):
     import inspect
     code="import sys,json,subprocess,os,pathlib,shutil,time,ipaddress;sys.path.insert(0,'/opt/tunnelmgr/tunnelmgr');import tunnelctl as t;d=json.load(sys.stdin);op=d.get('op');out=None\nif op=='list':\n out=[]\n for x in t.rows():\n  try:\n   m=x['metadata'];native=m.get('native_profile');r=t.privileged({'op':'profile','group':'network','id':native,'action':'status'} if native else {'op':'status','id':x['id']});x['live']={'active':'ActiveState=active' in r.get('output','')} if native else r.get('status',{});ipsec=m.get('transport') in ('ipsec-ikev2','ipsec-esp-udp','esp');interface=m.get('tun_name') if m.get('manager')=='Backhaul' else (None if ipsec else t.tunnel_interface(x));x['interface_addresses']=t.interface_ip_addresses(interface) if interface else [];x['tun_addresses']=x['interface_addresses'];x['health']={'state':'monitor-only','reachable':None,'checked_at':int(time.time()),'probe_error':'waiting for central TUN peer probe'} if m.get('carrier')=='tun' and m.get('encapsulation')=='ipx' else t.tunnel_health(x)\n  except Exception as e:x['live']={'active':False};x['health']={'state':'error','error':str(e)}\n  x['server_id']="+repr(server['id'])+";out.append(x)\n services=[subprocess.run(['/usr/bin/systemctl','is-active',u],capture_output=True,text=True).stdout.strip() for u in ('tunnelmgr.service','tunnelmgr-privd.service')];out={'items':out,'services':services}\nelif op=='probe':\n out=t.privileged({'op':'probe','id':d['id'],'peer':d['peer'],'interface':d.get('interface'),'local':d.get('local')})\nelif op=='resources':\n out=t.resource_snapshot()\nelif op=='network-info':\n out=t.network_snapshot()\nelif op=='allocation-snapshot':\n out={'items':t.rows(),'network':t.network_snapshot()}\n if d.get('include_network_profiles'):\n  out['network_profiles']=[]\n  listed=t.privileged({'op':'profile','group':'network','id':'inventory','action':'list'})\n  if listed.get('error') or not isinstance(listed.get('items'),list):raise RuntimeError('Could not safely inspect saved network profiles.')\n  for profile_id in listed.get('items',[]):\n   result=t.privileged({'op':'profile','group':'network','id':profile_id,'action':'read'})\n   if result.get('error'):raise RuntimeError('Could not safely inspect saved network profiles.')\n   config=result.get('config')\n   if not config:raise RuntimeError('A network profile changed during allocation; retry after it finishes.')\n   out['network_profiles'].append({'profile_id':profile_id,**{key:config[key] for key in ('kind','interface','vni','port','inner_local','inner_peer') if key in config}})\n if d.get('include_l2tp'):\n  out['l2tp_profiles']=[]\n  for item in out['items']:\n   meta=item.get('metadata') or {};profile=meta.get('native_profile')\n   if meta.get('transport')!='l2tpv3' or not profile:continue\n   result=t.privileged({'op':'profile','group':'network','id':profile,'action':'read'})\n   if not result.get('config'):raise RuntimeError(result.get('error','could not read managed L2TPv3 profile'))\n   out['l2tp_profiles'].append(result['config'])\nelif op=='native-config':\n x=t.find(d['id']);n=x['metadata'].get('native_profile') if x else None\n out=t.privileged({'op':'profile','group':'network','id':n,'action':'read'}) if n else {'error':'native tunnel is missing'}\nelif op=='interface-stats':\n out=t.privileged({'op':'interface-stats','id':d['id'],'interface':d['interface']})\nelif op=='mtu-probe':\n out=t.path_mtu_probe(d['host'])\nelif op=='create':\n out=t.create_instance(d['data']) if d['data'].get('transport')=='backhaul' else t.create_native(d['data'])\nelif op=='config':\n out=t.tunnel_config(d['id'])\nelif op=='validate':\n out=t.validate_tunnel_config(d['data'])\nelif op=='update':\n out=t.update_tunnel(d['data'])\nelif op=='forward-apply':\n out=t.privileged({'op':'haproxy','id':'forwards','action':'apply','rules':d['rules']})\nelif op=='xray-config':\n out=t.privileged({'op':'xray-config','id':'xray','action':d.get('action','apply'),'config':d.get('config')})\nelif op=='forward-status':\n out=t.privileged({'op':'haproxy','id':'forwards','action':'status'})\nelif op=='secret':\n out=t.privileged({'op':'secret','id':d['id'],'action':d['action'],'kind':d.get('kind','token'),'value':d.get('value')})\nelif op=='operate':\n x=t.find(d['id'])\n if not x:raise ValueError('unknown tunnel')\n if d['action']=='delete':\n  out=t.remove_tunnel_endpoint(d['id'],delete_secret=True)\n else:\n  n=x['metadata'].get('native_profile');out=t.privileged({'op':'profile','group':'network','id':n,'action':d['action']} if n else {'op':d['action'],'id':d['id']})\nprint(json.dumps(out,ensure_ascii=False))"
     code=code.replace("('kind','interface','vni','port','inner_local','inner_peer')","('kind','interface','vni','port','fou_port','inner_local','inner_peer','mesh_pool')",1)
+    code=code.replace("elif op=='forward-status':\\n out=t.privileged({'op':'haproxy','id':'forwards','action':'status'})","elif op=='forward-route-get':\\n out=t.privileged({'op':'forward-route-get','address':d.get('address','')})\\nelif op=='forward-status':\\n out=t.privileged({'op':'haproxy','id':'forwards','action':'status'})",1)
     code=code.replace("m=x['metadata'];native=m.get('native_profile');r=t.privileged(","m=x['metadata'];pango=m.get('manager')=='Pango';native=m.get('native_profile');r=t.privileged({'op':'pango','id':x['id'],'action':'status'} if pango else ",1)
     code=code.replace("x['live']={'active':'ActiveState=active' in r.get('output','')} if native else r.get('status',{})","x['live']={'active':r.get('active',False)} if pango else {'active':'ActiveState=active' in r.get('output','')} if native else r.get('status',{})",1)
     code=code.replace("m.get('manager')=='Backhaul' else (None if ipsec else t.tunnel_interface(x))","m.get('manager') in ('Backhaul','Pango') else (None if ipsec else t.tunnel_interface(x))",1)
@@ -2984,6 +2985,18 @@ def _forward_peer_address(tunnel):
             except (TypeError,ValueError):continue
     return None
 
+def _forward_route_device(server_id,address):
+    """Return the route device as seen by the HAProxy host, or None if absent."""
+    try:
+        if server_id=='local':result=privileged({'op':'forward-route-get','address':address})
+        else:
+            server=next((item for item in server_rows() if item.get('id')==server_id),None)
+            if not server:return None
+            result=server_remote(server,{'op':'forward-route-get','address':address})
+        return result.get('dev') if result.get('ok') and result.get('reachable') else None
+    except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):
+        return None
+
 def _merge_monitored_tunnel_health(server_id,items):
     with MONITOR_LOCK:
         if server_id=='local':health=dict(MONITOR_TUNNELS)
@@ -2995,9 +3008,9 @@ def _merge_monitored_tunnel_health(server_id,items):
 def refresh_forward_backends_locked(server_id,available_tunnels,prune_missing=True,previous_peer_ips=None):
     """Refresh tunnel-bound IPX peer targets, pruning disappeared tunnel IDs.
 
-    IPX backends are user supplied addresses, so only change them when live
-    inventory exposes the tunnel's peer address. Other backend fields and
-    non-IPX targets remain untouched.
+    Follow tracked/known peers directly. For legacy untracked IPX targets,
+    update only when their route no longer uses the tunnel interface and the
+    live peer does. Valid custom targets on that interface remain unchanged.
     """
     tunnel_map={item.get('id'):item for item in available_tunnels if isinstance(item,dict) and isinstance(item.get('id'),str)}
     previous_peer_ips=previous_peer_ips or {}
@@ -3019,6 +3032,14 @@ def refresh_forward_backends_locked(server_id,available_tunnels,prune_missing=Tr
                 try:old=str(ipaddress.ip_address(backend.get('address','')))
                 except (TypeError,ValueError):old=None
                 follows_peer=backend.get('track_peer_ip') is True or (old is not None and old==previous_peer_ips.get(tunnel_id))
+                interface=metadata.get('tun_name')
+                if not interface and metadata.get('manager')=='Pango':interface=metadata.get('interface')
+                if not follows_peer and old and interface and old!=peer:
+                    # Preserve a custom destination only when the live route
+                    # proves it still traverses this same managed TUN.
+                    old_dev=_forward_route_device(server_id,old)
+                    peer_dev=_forward_route_device(server_id,peer)
+                    follows_peer=old_dev!=interface and peer_dev==interface
                 if follows_peer and old!=peer:
                     backend={**backend,'address':peer,'track_peer_ip':True};changed=True;refreshed+=1
             backends.append(backend)
@@ -3083,6 +3104,16 @@ def refresh_forward_inventory_for_servers(server_ids,servers=None):
         old_peers={item.get('id'):_forward_peer_address(item) for item in previous.get(server_id,[]) if isinstance(item,dict) and item.get('id')}
         with FORWARD_LOCK:refreshed[server_id]=refresh_forward_backends_locked(server_id,available,previous_peer_ips=old_peers)
     return refreshed
+
+def refresh_forward_server_before_write_locked(server_id):
+    """Refresh peer targets from a fresh inventory before editing its rules."""
+    if server_id=='local':available=rows()
+    else:
+        server=next((item for item in server_rows() if item.get('id')==server_id),None)
+        if not server:raise ValueError("سرور شنود در فهرست مدیریت‌شده‌ها نیست")
+        result=server_remote(server,{'op':'list'});available=result.get('items')
+        if not isinstance(available,list):raise ValueError("فهرست تونل‌های سرور انتخاب‌شده معتبر نیست")
+    return refresh_forward_backends_locked(server_id,_merge_monitored_tunnel_health(server_id,available),prune_missing=False)
 
 def set_forward_enabled(ident, server_id, enabled):
     if type(enabled) is not bool:
@@ -5022,15 +5053,12 @@ def server(host,port):
                     data=self.body();action=data.get("action");ident=data.get("id","");server_id=data.get("server_id","local")
                     if not isinstance(server_id,str) or (server_id!="local" and not ID.fullmatch(server_id)):raise ValueError("شناسهٔ سرور شنود نامعتبر است")
                     if server_id!="local" and not any(s["id"]==server_id for s in server_rows()):raise ValueError("سرور شنود در فهرست مدیریت‌شده‌ها نیست")
+                    cleanup={"removed_backends":0,"removed_rules":0,"refreshed_backends":0}
+                    if action in ("create","update","delete","set-enabled"):
+                        cleanup=refresh_forward_server_before_write_locked(server_id)
                     if action=="set-enabled":
                         return self.send(200,set_forward_enabled(ident,server_id,data.get("enabled")))
                     if action in ("create","update"):
-                        if server_id=="local":available_tunnels=rows()
-                        else:
-                            target=next(s for s in server_rows() if s["id"]==server_id)
-                            available_tunnels=server_remote(target,{"op":"list"}).get("items",[])
-                            if not isinstance(available_tunnels,list):raise ValueError("فهرست تونل‌های سرور انتخاب‌شده معتبر نیست")
-                        cleanup=refresh_forward_backends_locked(server_id,_merge_monitored_tunnel_health(server_id,available_tunnels))
                         config=normalize_forward(data,server_id,allow_missing_backends=action=="update")
                         current=forward_rows();exists=next((x for x in current if x["id"]==config["id"]),None)
                         if action=="create" and exists:raise ValueError("این شناسه از قبل ثبت شده است")
