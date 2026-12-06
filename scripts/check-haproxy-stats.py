@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check managed HAProxy stats/exporter without using host configuration."""
-import pathlib,sys,tempfile,types,unittest
+import json,pathlib,sys,tempfile,types,unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock, patch
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/'tunnelmgr'))
@@ -154,6 +154,62 @@ class StatsChecks(unittest.TestCase):
                 privd.haproxy_apply({'action':'apply','rules':[],'known_rule_ids':[]})
             commit.assert_not_called()
         self.assertEqual(cfg.read_text(),INSTALLED_RULE)
+
+    def test_edit_can_drop_an_unmodified_unreachable_ipx_rule(self):
+        cfg=self.root/'haproxy.cfg';cfg.write_text('global\n  daemon\n')
+        path=lambda value:cfg if str(value)=='/etc/haproxy/haproxy.cfg' else pathlib.Path(value)
+        metadata={
+            'toger1':{'carrier':'tun','encapsulation':'ipx','tun_name':'bhdf7f9b183ab2'},
+            'regular':{'transport':'wireguard','tun_remote':'10.8.0.2/30'},
+        }
+        class FakeDB:
+            def __enter__(self):return self
+            def __exit__(self,*args):return False
+            def execute(self,query,params):self.ident=params[0];return self
+            def fetchone(self):return (json.dumps(metadata[self.ident]),)
+        rules=[
+            {'id':'edited','listen_ip':'0.0.0.0','listen_port':443,'backend_port':8443,
+             'algorithm':'leastconn','backends':[{'tunnel_id':'regular','address':'10.8.0.2'}]},
+            {'id':'other','listen_ip':'0.0.0.0','listen_port':444,'backend_port':8444,
+             'algorithm':'leastconn','backends':[{'tunnel_id':'toger1','address':'192.168.247.41'}]},
+        ]
+        def run(args,**kwargs):
+            if 'route' in args:return types.SimpleNamespace(returncode=0,stdout='[{"dev":"eth0"}]',stderr='')
+            return types.SimpleNamespace(returncode=1,stdout='',stderr='')
+        with patch.object(privd,'Path',side_effect=path), \
+             patch.object(privd.shutil,'which',side_effect=lambda name:'/usr/sbin/haproxy' if name=='haproxy' else '/usr/sbin/ip'), \
+             patch.object(privd.subprocess,'run',side_effect=run), \
+             patch.object(privd.sqlite3,'connect',side_effect=lambda *args,**kwargs:FakeDB()), \
+             patch.object(privd,'haproxy_commit') as commit:
+            result=privd._haproxy_apply({'action':'apply','rules':rules,'strict_rule_ids':['edited']})
+        generated=commit.call_args.args[0]
+        self.assertIn('frontend tm_fwd_edited',generated)
+        self.assertIn('server path1_regular 10.8.0.2:8443',generated)
+        self.assertNotIn('frontend tm_fwd_other',generated)
+        self.assertEqual(result['skipped_ipx_backends'],[
+            {'rule_id':'other','tunnel_id':'toger1','address':'192.168.247.41'}])
+
+    def test_selected_current_ipx_peer_still_requires_a_route_through_tun(self):
+        cfg=self.root/'haproxy.cfg';cfg.write_text('global\n  daemon\n')
+        path=lambda value:cfg if str(value)=='/etc/haproxy/haproxy.cfg' else pathlib.Path(value)
+        class FakeDB:
+            def __enter__(self):return self
+            def __exit__(self,*args):return False
+            def execute(self,*args):return self
+            def fetchone(self):return (json.dumps({'carrier':'tun','encapsulation':'ipx','tun_name':'bhdf7f9b183ab2'}),)
+        def run(args,**kwargs):
+            if 'route' in args:return types.SimpleNamespace(returncode=0,stdout='[{"dev":"eth0"}]',stderr='')
+            return types.SimpleNamespace(returncode=1,stdout='',stderr='')
+        rules=[{'id':'edited','listen_ip':'0.0.0.0','listen_port':443,'backend_port':8443,
+                'algorithm':'leastconn','backends':[{'tunnel_id':'toger1','address':'192.168.246.5'}]}]
+        with patch.object(privd,'Path',side_effect=path), \
+             patch.object(privd.shutil,'which',side_effect=lambda name:'/usr/sbin/haproxy' if name=='haproxy' else '/usr/sbin/ip'), \
+             patch.object(privd.subprocess,'run',side_effect=run), \
+             patch.object(privd.sqlite3,'connect',side_effect=lambda *args,**kwargs:FakeDB()), \
+             patch.object(privd,'haproxy_commit') as commit:
+            with self.assertRaisesRegex(ValueError,'must be reachable through tunnel interface bhdf7f9b183ab2'):
+                privd._haproxy_apply({'action':'apply','rules':rules,'strict_rule_ids':['edited']})
+        commit.assert_not_called()
 
     def test_panel_status_scopes_rules_and_only_adds_installed_rows_locally(self):
         configured=[{'id':'local-only','server_id':'local'},

@@ -241,9 +241,14 @@ export function createForwardFeature({ state, api, refreshAll, renderProxyLines,
     button.disabled = true;
     message.textContent = 'در حال اعتبارسنجی و اعمال HAProxy روی سرور انتخاب‌شده…';
     try {
-      await api('/api/v1/forwards', { method: 'POST', body: JSON.stringify(data) });
+      const saved = await api('/api/v1/forwards', { method: 'POST', body: JSON.stringify(data) }) as { ha_apply?: { skipped_ipx_backends?: Array<{ rule_id: string; tunnel_id: string }> } };
       resetForwardForm();
       await refreshAll();
+      const skipped = saved.ha_apply?.skipped_ipx_backends || [];
+      if (skipped.length) {
+        const routes = skipped.map((item) => `${item.rule_id}/${item.tunnel_id}`).join('، ');
+        message.textContent = `تغییر ذخیره شد؛ ${skipped.length} مسیر IPX بدون route امن در HAProxy فعال نشد (${routes}). پس از اصلاح route و ذخیرهٔ دوباره فعال می‌شود.`;
+      }
     } catch (error) {
       message.textContent = messageFrom(error);
     } finally { renderForwards(); }

@@ -1298,9 +1298,14 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
     button.disabled = true;
     message.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC \u0648 \u0627\u0639\u0645\u0627\u0644 HAProxy \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647\u2026";
     try {
-      await api2("/api/v1/forwards", { method: "POST", body: JSON.stringify(data) });
+      const saved = await api2("/api/v1/forwards", { method: "POST", body: JSON.stringify(data) });
       resetForwardForm();
       await refreshAll2();
+      const skipped = saved.ha_apply?.skipped_ipx_backends || [];
+      if (skipped.length) {
+        const routes = skipped.map((item) => `${item.rule_id}/${item.tunnel_id}`).join("\u060C ");
+        message.textContent = `\u062A\u063A\u06CC\u06CC\u0631 \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u061B ${skipped.length} \u0645\u0633\u06CC\u0631 IPX \u0628\u062F\u0648\u0646 route \u0627\u0645\u0646 \u062F\u0631 HAProxy \u0641\u0639\u0627\u0644 \u0646\u0634\u062F (${routes}). \u067E\u0633 \u0627\u0632 \u0627\u0635\u0644\u0627\u062D route \u0648 \u0630\u062E\u06CC\u0631\u0647\u0654 \u062F\u0648\u0628\u0627\u0631\u0647 \u0641\u0639\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F.`;
+      }
     } catch (error) {
       message.textContent = messageFrom6(error);
     } finally {

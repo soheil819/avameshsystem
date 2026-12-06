@@ -35,7 +35,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="delta.09"
+APP_VERSION="delta.10"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -1316,12 +1316,15 @@ def server_remote(server,payload):
     import inspect
     code="import sys,json,subprocess,os,pathlib,shutil,time,ipaddress;sys.path.insert(0,'/opt/tunnelmgr/tunnelmgr');import tunnelctl as t;d=json.load(sys.stdin);op=d.get('op');out=None\nif op=='list':\n out=[]\n for x in t.rows():\n  try:\n   m=x['metadata'];native=m.get('native_profile');r=t.privileged({'op':'profile','group':'network','id':native,'action':'status'} if native else {'op':'status','id':x['id']});x['live']={'active':'ActiveState=active' in r.get('output','')} if native else r.get('status',{});ipsec=m.get('transport') in ('ipsec-ikev2','ipsec-esp-udp','esp');interface=m.get('tun_name') if m.get('manager')=='Backhaul' else (None if ipsec else t.tunnel_interface(x));x['interface_addresses']=t.interface_ip_addresses(interface) if interface else [];x['tun_addresses']=x['interface_addresses'];x['health']={'state':'monitor-only','reachable':None,'checked_at':int(time.time()),'probe_error':'waiting for central TUN peer probe'} if m.get('carrier')=='tun' and m.get('encapsulation')=='ipx' else t.tunnel_health(x)\n  except Exception as e:x['live']={'active':False};x['health']={'state':'error','error':str(e)}\n  x['server_id']="+repr(server['id'])+";out.append(x)\n services=[subprocess.run(['/usr/bin/systemctl','is-active',u],capture_output=True,text=True).stdout.strip() for u in ('tunnelmgr.service','tunnelmgr-privd.service')];out={'items':out,'services':services}\nelif op=='probe':\n out=t.privileged({'op':'probe','id':d['id'],'peer':d['peer'],'interface':d.get('interface'),'local':d.get('local')})\nelif op=='resources':\n out=t.resource_snapshot()\nelif op=='network-info':\n out=t.network_snapshot()\nelif op=='allocation-snapshot':\n out={'items':t.rows(),'network':t.network_snapshot()}\n if d.get('include_network_profiles'):\n  out['network_profiles']=[]\n  listed=t.privileged({'op':'profile','group':'network','id':'inventory','action':'list'})\n  if listed.get('error') or not isinstance(listed.get('items'),list):raise RuntimeError('Could not safely inspect saved network profiles.')\n  for profile_id in listed.get('items',[]):\n   result=t.privileged({'op':'profile','group':'network','id':profile_id,'action':'read'})\n   if result.get('error'):raise RuntimeError('Could not safely inspect saved network profiles.')\n   config=result.get('config')\n   if not config:raise RuntimeError('A network profile changed during allocation; retry after it finishes.')\n   out['network_profiles'].append({'profile_id':profile_id,**{key:config[key] for key in ('kind','interface','vni','port','inner_local','inner_peer') if key in config}})\n if d.get('include_l2tp'):\n  out['l2tp_profiles']=[]\n  for item in out['items']:\n   meta=item.get('metadata') or {};profile=meta.get('native_profile')\n   if meta.get('transport')!='l2tpv3' or not profile:continue\n   result=t.privileged({'op':'profile','group':'network','id':profile,'action':'read'})\n   if not result.get('config'):raise RuntimeError(result.get('error','could not read managed L2TPv3 profile'))\n   out['l2tp_profiles'].append(result['config'])\nelif op=='native-config':\n x=t.find(d['id']);n=x['metadata'].get('native_profile') if x else None\n out=t.privileged({'op':'profile','group':'network','id':n,'action':'read'}) if n else {'error':'native tunnel is missing'}\nelif op=='interface-stats':\n out=t.privileged({'op':'interface-stats','id':d['id'],'interface':d['interface']})\nelif op=='mtu-probe':\n out=t.path_mtu_probe(d['host'])\nelif op=='create':\n out=t.create_instance(d['data']) if d['data'].get('transport')=='backhaul' else t.create_native(d['data'])\nelif op=='config':\n out=t.tunnel_config(d['id'])\nelif op=='validate':\n out=t.validate_tunnel_config(d['data'])\nelif op=='update':\n out=t.update_tunnel(d['data'])\nelif op=='forward-apply':\n out=t.privileged({'op':'haproxy','id':'forwards','action':'apply','rules':d['rules']})\nelif op=='xray-config':\n out=t.privileged({'op':'xray-config','id':'xray','action':d.get('action','apply'),'config':d.get('config')})\nelif op=='forward-status':\n out=t.privileged({'op':'haproxy','id':'forwards','action':'status'})\nelif op=='secret':\n out=t.privileged({'op':'secret','id':d['id'],'action':d['action'],'kind':d.get('kind','token'),'value':d.get('value')})\nelif op=='operate':\n x=t.find(d['id'])\n if not x:raise ValueError('unknown tunnel')\n if d['action']=='delete':\n  out=t.remove_tunnel_endpoint(d['id'],delete_secret=True)\n else:\n  n=x['metadata'].get('native_profile');out=t.privileged({'op':'profile','group':'network','id':n,'action':d['action']} if n else {'op':d['action'],'id':d['id']})\nprint(json.dumps(out,ensure_ascii=False))"
     code=code.replace("('kind','interface','vni','port','inner_local','inner_peer')","('kind','interface','vni','port','fou_port','inner_local','inner_peer','mesh_pool')",1)
-    code=code.replace("elif op=='forward-status':\\n out=t.privileged({'op':'haproxy','id':'forwards','action':'status'})","elif op=='forward-route-get':\\n out=t.privileged({'op':'forward-route-get','address':d.get('address','')})\\nelif op=='forward-status':\\n out=t.privileged({'op':'haproxy','id':'forwards','action':'status'})",1)
     code=code.replace("m=x['metadata'];native=m.get('native_profile');r=t.privileged(","m=x['metadata'];pango=m.get('manager')=='Pango';native=m.get('native_profile');r=t.privileged({'op':'pango','id':x['id'],'action':'status'} if pango else ",1)
     code=code.replace("x['live']={'active':'ActiveState=active' in r.get('output','')} if native else r.get('status',{})","x['live']={'active':r.get('active',False)} if pango else {'active':'ActiveState=active' in r.get('output','')} if native else r.get('status',{})",1)
     code=code.replace("m.get('manager')=='Backhaul' else (None if ipsec else t.tunnel_interface(x))","m.get('manager') in ('Backhaul','Pango') else (None if ipsec else t.tunnel_interface(x))",1)
     code=code.replace("out=t.create_instance(d['data']) if d['data'].get('transport')=='backhaul' else t.create_native(d['data'])","out=t.create_instance(d['data']) if d['data'].get('transport') in ('backhaul','pango') else t.create_native(d['data'])",1)
     nl=chr(10)
+    code=code.replace("elif op=='forward-apply':"+nl+" out=t.privileged({'op':'haproxy','id':'forwards','action':'apply','rules':d['rules']})",
+        "elif op=='forward-apply':"+nl+" request={'op':'haproxy','id':'forwards','action':'apply','rules':d['rules']}"+nl+" if 'strict_rule_ids' in d:request['strict_rule_ids']=d['strict_rule_ids']"+nl+" out=t.privileged(request)",1)
+    code=code.replace("elif op=='forward-status':"+nl+" out=t.privileged({'op':'haproxy','id':'forwards','action':'status'})",
+        "elif op=='forward-route-get':"+nl+" out=t.privileged({'op':'forward-route-get','address':d.get('address','')})"+nl+"elif op=='forward-status':"+nl+" out=t.privileged({'op':'haproxy','id':'forwards','action':'status'})",1)
     code=code.replace("elif op=='probe':"+nl+" out=t.privileged(","elif op=='pango':"+nl+" action=d['action'];cfg=dict(d.get('config') or {});cfg.update(id=d['id'],transport='pango');out=t.create_pango_endpoint(cfg,replace=d.get('replace',False)) if action=='create' else t.remove_tunnel_endpoint(d['id']) if action=='delete' else t.validate_tunnel_config(cfg) if action=='validate' else t.privileged({'op':'pango','id':d['id'],'action':action})"+nl+"elif op=='probe':"+nl+" out=t.privileged(",1)
     code=code.replace("n=x['metadata'].get('native_profile');out=t.privileged({'op':'profile','group':'network','id':n,'action':d['action']} if n else {'op':d['action'],'id':d['id']})","meta=x['metadata'];n=meta.get('native_profile');out=t.privileged({'op':'pango','id':d['id'],'action':d['action']} if meta.get('manager')=='Pango' else {'op':'profile','group':'network','id':n,'action':d['action']} if n else {'op':d['action'],'id':d['id']})",1)
     code=code.replace("elif op=='config':","elif op=='logs':"+nl+" x=t.find(d['id']);meta=(x or {}).get('metadata',{});out=t.privileged({'op':'pango','id':d['id'],'action':'logs'} if meta.get('manager')=='Pango' else {'op':'logs','id':d['id']})"+nl+"elif op=='config':",1)
@@ -2918,20 +2921,26 @@ def normalize_forward(data,server_id,allow_missing_backends=False):
     if type(enabled) is not bool:raise ValueError("وضعیت فعال بودن قانون نامعتبر است")
     return {"enabled":enabled,"id":ident,"server_id":server_id,"listen_ip":listen,"listen_port":listen_port,"backend_port":backend_port,"algorithm":algorithm,"proxy_protocol":proxy_protocol,"check_send_proxy":check_send_proxy,"shutdown_sessions":shutdown_sessions,"backends":backends}
 
-def apply_forward_set(server_id,rules):
+def apply_forward_set(server_id,rules,strict_rule_ids=None):
     payload=[]
     for rule in rules:
         if not rule.get('enabled',True):continue
         item={k:v for k,v in rule.items() if k not in ('server_id','enabled')}
         item['backends']=[{key:value for key,value in backend.items() if key!='track_peer_ip'} for backend in rule.get('backends',[])]
         payload.append(item)
+    if strict_rule_ids is not None:payload_policy=sorted(set(strict_rule_ids))
+    else:payload_policy=None
     if server_id=="local":
         known=[rule['id'] for rule in forward_rows() if rule.get('server_id','local')=='local']
-        result=privileged({"op":"haproxy","id":"forwards","action":"apply","rules":payload,"known_rule_ids":known})
+        request={"op":"haproxy","id":"forwards","action":"apply","rules":payload,"known_rule_ids":known}
+        if payload_policy is not None:request['strict_rule_ids']=payload_policy
+        result=privileged(request)
     else:
         server=next((s for s in server_rows() if s["id"]==server_id),None)
         if not server:raise ValueError("سرور شنود در فهرست مدیریت‌شده‌ها نیست")
-        result=server_remote(server,{"op":"forward-apply","rules":payload})
+        request={"op":"forward-apply","rules":payload}
+        if payload_policy is not None:request['strict_rule_ids']=payload_policy
+        result=server_remote(server,request)
     if not result.get("ok"):raise RuntimeError(result.get("error",result.get("status","HAProxy apply failed")))
     return result
 
@@ -2952,7 +2961,7 @@ def _remove_forward_backends_locked(server_id,tunnel_ids):
     if not removed_backends:return {"removed_backends":0,"removed_rules":0}
     previous=[rule for rule in current if rule.get("server_id","local")==server_id]
     desired=[updated.get(rule["id"],rule) for rule in previous if rule["id"] not in removed]
-    apply_forward_set(server_id,desired)
+    apply_forward_set(server_id,desired,strict_rule_ids=[])
     try:
         with db() as connection:
             for ident,rule in updated.items():
@@ -2960,7 +2969,7 @@ def _remove_forward_backends_locked(server_id,tunnel_ids):
             for ident in removed:
                 connection.execute("DELETE FROM port_forwards WHERE id=?",(ident,))
     except Exception:
-        try:apply_forward_set(server_id,previous)
+        try:apply_forward_set(server_id,previous,strict_rule_ids=[])
         except Exception:pass
         raise
     return {"removed_backends":removed_backends,"removed_rules":len(removed)}
@@ -3058,13 +3067,13 @@ def refresh_forward_backends_locked(server_id,available_tunnels,prune_missing=Tr
             candidate={**candidate,'backends':remaining};persisted[rule['id']]=candidate
         desired.append(candidate)
     previous=[rule for rule in current if rule.get('server_id','local')==server_id]
-    apply_forward_set(server_id,desired)
+    apply_forward_set(server_id,desired,strict_rule_ids=[])
     try:
         with db() as connection:
             for ident,rule in persisted.items():connection.execute('UPDATE port_forwards SET config=? WHERE id=?',(json.dumps(rule),ident))
             for ident in removed:connection.execute('DELETE FROM port_forwards WHERE id=?',(ident,))
     except Exception:
-        try:apply_forward_set(server_id,previous)
+        try:apply_forward_set(server_id,previous,strict_rule_ids=[])
         except Exception:pass
         raise
     return {'removed_backends':removed_count,'removed_rules':len(removed),'refreshed_backends':refreshed}
@@ -3136,12 +3145,12 @@ def set_forward_enabled(ident, server_id, enabled):
     updated = {**existing, "enabled": enabled}
     previous = [item for item in current if item.get("server_id", "local") == server_id]
     desired = [updated if item["id"] == ident else item for item in previous]
-    apply_forward_set(server_id, desired)
+    apply_forward_set(server_id, desired, strict_rule_ids=[ident] if enabled else [])
     try:
         with db() as connection:
             connection.execute("UPDATE port_forwards SET config=? WHERE id=?", (json.dumps(updated), ident))
     except Exception:
-        apply_forward_set(server_id, previous)
+        apply_forward_set(server_id, previous, strict_rule_ids=[])
         raise
     return {"ok": True, "item": updated}
 
@@ -5076,17 +5085,17 @@ def server(host,port):
                         if action=="update" and (not exists or exists.get("server_id","local")!=server_id):raise ValueError("قانون پورت‌فوروارد روی این سرور پیدا نشد")
                         if exists and "enabled" not in data:config["enabled"]=exists.get("enabled",True)
                         desired=[x for x in current if x.get("server_id","local")==server_id and x["id"]!=config["id"]]+[config]
-                        apply_forward_set(server_id,desired)
+                        applied=apply_forward_set(server_id,desired,strict_rule_ids=[config["id"]])
                         with db() as c:c.execute("INSERT INTO port_forwards(id,config) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET config=excluded.config",(config["id"],json.dumps(config)))
-                        return self.send(201 if action=="create" else 200,{"ok":True,"item":config,"ha_cleanup":cleanup})
+                        return self.send(201 if action=="create" else 200,{"ok":True,"item":config,"ha_cleanup":cleanup,"ha_apply":applied})
                     if action=="delete":
                         if not isinstance(ident,str) or not ID.fullmatch(ident):raise ValueError("شناسهٔ قانون نامعتبر است")
                         current=forward_rows();existing=next((x for x in current if x["id"]==ident),None)
                         if not existing or existing.get("server_id","local")!=server_id:raise ValueError("قانون پورت‌فوروارد روی این سرور پیدا نشد")
                         desired=[x for x in current if x.get("server_id","local")==server_id and x["id"]!=ident]
-                        apply_forward_set(server_id,desired)
+                        applied=apply_forward_set(server_id,desired,strict_rule_ids=[])
                         with db() as c:c.execute("DELETE FROM port_forwards WHERE id=?",(ident,))
-                        return self.send(200,{"ok":True})
+                        return self.send(200,{"ok":True,"ha_apply":applied})
                     raise ValueError("عملیات پورت‌فوروارد نامعتبر است")
                 except Exception as e:return self.send(400,{"error":str(e)})
                 finally:FORWARD_LOCK.release()

@@ -35,7 +35,7 @@ class ForwardRefreshChecks(unittest.TestCase):
         ]
         self.applied=[]
         self.rows_patch=patch.object(tunnelctl,'forward_rows',return_value=self.rules);self.rows_patch.start()
-        self.apply_patch=patch.object(tunnelctl,'apply_forward_set',side_effect=lambda sid,rules:self.applied.append((sid,rules)));self.apply_patch.start()
+        self.apply_patch=patch.object(tunnelctl,'apply_forward_set',side_effect=lambda sid,rules,**kwargs:self.applied.append((sid,rules)));self.apply_patch.start()
 
     def tearDown(self):
         self.apply_patch.stop();self.rows_patch.stop();self.db_patch.stop();self.base_patch.stop();self.tmp.cleanup()
@@ -170,6 +170,18 @@ class ForwardRouteLookupChecks(unittest.TestCase):
         with patch.object(tunnelctl,'server_rows',return_value=[{'id':'edge'}]), \
              patch.object(tunnelctl,'server_remote',return_value=None):
             self.assertIsNone(tunnelctl._forward_route_device('edge','192.168.247.41'))
+
+    def test_remote_apply_transmits_strict_rule_ids_to_host_validator(self):
+        captured={}
+        def run(argv,**kwargs):
+            captured['remote']=argv[-1]
+            return SimpleNamespace(returncode=0,stdout='{"ok":true}',stderr='')
+        with patch.object(tunnelctl,'ssh_argv',return_value=['ssh']), \
+             patch.object(tunnelctl.subprocess,'run',side_effect=run):
+            result=tunnelctl.server_remote({'id':'edge','host':'example','user':'root'},
+                                           {'op':'forward-apply','rules':[],'strict_rule_ids':['edited']})
+        self.assertTrue(result['ok'])
+        self.assertIn('strict_rule_ids',captured['remote'])
 
     def test_route_lookup_returns_interface_for_valid_ip(self):
         completed=SimpleNamespace(returncode=0,stdout='[{"dev":"bhdf7f9b183ab2"}]')
