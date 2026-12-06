@@ -10,6 +10,7 @@ type Server = {
   auto_geoip?: boolean;
   proxy_server_id?: string;
   proxy_line_id?: string;
+  host_rewrite?: { state: string; old_host: string; new_host: string; error?: string; attempts?: number } | null;
 };
 type ServerStatus = {
   id: string;
@@ -143,8 +144,13 @@ export function createServerManagement({ state, api, refreshAll, runPanelUpdate,
     const request = api('/api/v1/servers', { method: 'POST', body: JSON.stringify({ action: 'update-connection', id, host, user, location, auto_geoip: autoGeoIp, proxy_server_id: proxyServerId, proxy_line_id: proxyLineId, ssh_password: password }) });
     (form.elements.namedItem('ssh_password') as HTMLInputElement).value = '';
     try {
-      const result = await request as { geoip?: { country_name?: string; country_code?: string }; geoip_error?: string; updated_tunnels?: number; restarted_endpoints?: number };
+      const result = await request as { geoip?: { country_name?: string; country_code?: string }; geoip_error?: string; updated_tunnels?: number; restarted_endpoints?: number; rewrite_state?: string; error?: string };
       const geo = result.geoip ? ` GeoIP: ${result.geoip.country_name || ''} · ${result.geoip.country_code || ''}.` : result.geoip_error ? ` GeoIP تشخیص نداد: ${result.geoip_error}` : '';
+      if (result.rewrite_state === 'pending') {
+        message.textContent = `IP جدید ذخیره شد، اما بازنویسی تونل/فوروارد/Mesh کامل نشد و وضعیت سرویس تأیید نشده است. خطا: ${result.error || 'نامشخص'} · از ردیف سرور «تلاش دوباره» را بزن.${geo}`;
+        await refreshAll();
+        return;
+      }
       message.textContent = `اتصال ذخیره شد. ${result.updated_tunnels || 0} تونل به‌روزرسانی و ${result.restarted_endpoints || 0} سمت راه‌اندازی مجدد شد.${geo}`;
       await refreshAll();
       setTimeout(() => { if (element<HTMLDialogElement>('#serverEditDialog')?.open) closeServerEdit(); }, 1200);
@@ -197,6 +203,10 @@ export function createServerManagement({ state, api, refreshAll, runPanelUpdate,
     if (action === 'install') { await runServerUpdate(id, button); return; }
     button.disabled = true;
     try {
+      if (action === 'host-rewrite-retry') {
+        const result = await api(`/api/v1/servers/${encodeURIComponent(id)}/host-rewrite/retry`, { method: 'POST', body: '{}' }) as { rewrite_state?: string; error?: string };
+        if (result.rewrite_state === 'pending') window.alert(`بازنویسی هنوز معوق است و IP ثبت‌شده حفظ شده است. خطا: ${result.error || 'نامشخص'}`);
+      }
       if (action === 'delete') {
         const result = await api('/api/v1/servers', { method: 'POST', body: JSON.stringify({ action: 'delete', id }) });
         if (Array.isArray(result?.detached_proxy_servers) && result.detached_proxy_servers.length) {
@@ -205,8 +215,7 @@ export function createServerManagement({ state, api, refreshAll, runPanelUpdate,
         if (Array.isArray(result?.cleanup_warnings) && result.cleanup_warnings.length) {
           window.alert(`سرور حذف شد؛ پاک‌سازی چند سرویس کامل نشد:\n${result.cleanup_warnings.join('\n')}`);
         }
-      }
-      else {
+      } else if (action !== 'host-rewrite-retry') {
         await api(`/api/v1/servers/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: '{}' });
         showServerUpdateDialog({ title: 'اتصال SSH برقرار است', subtitle: id, body: 'دسترسی SSH سرور تأیید شد.' });
       }

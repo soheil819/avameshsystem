@@ -165,6 +165,9 @@ def db():
     for column,definition in (("totp_secret","TEXT NOT NULL DEFAULT ''"),("totp_pending","TEXT NOT NULL DEFAULT ''"),("totp_pending_at","INTEGER NOT NULL DEFAULT 0"),("totp_enabled","INTEGER NOT NULL DEFAULT 0"),("totp_last_step","INTEGER NOT NULL DEFAULT -1"),("recovery_codes","TEXT NOT NULL DEFAULT '[]'"),("theme_palette","TEXT NOT NULL DEFAULT 'teal'"),("layout_theme","TEXT NOT NULL DEFAULT 'classic'")):
         if column not in account_columns:c.execute(f"ALTER TABLE accounts ADD COLUMN {column} {definition}")
     c.execute("CREATE TABLE IF NOT EXISTS mesh_self_route_results(server_id TEXT PRIMARY KEY,request_id TEXT NOT NULL,result TEXT NOT NULL)")
+    c.execute("CREATE TABLE IF NOT EXISTS server_host_rewrites(server_id TEXT PRIMARY KEY,old_host TEXT NOT NULL,new_host TEXT NOT NULL,status TEXT NOT NULL,phase TEXT NOT NULL DEFAULT 'discovering',error TEXT NOT NULL DEFAULT '',attempts INTEGER NOT NULL DEFAULT 0,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+    rewrite_columns={r[1] for r in c.execute("PRAGMA table_info(server_host_rewrites)")}
+    if 'phase' not in rewrite_columns:c.execute("ALTER TABLE server_host_rewrites ADD COLUMN phase TEXT NOT NULL DEFAULT 'discovering'")
     c.execute("CREATE TABLE IF NOT EXISTS servers(id TEXT PRIMARY KEY,host TEXT NOT NULL,user TEXT NOT NULL,identity TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
     server_columns={r[1] for r in c.execute("PRAGMA table_info(servers)")}
     if "proxy_server_id" not in server_columns:c.execute("ALTER TABLE servers ADD COLUMN proxy_server_id TEXT NOT NULL DEFAULT ''")
@@ -4394,6 +4397,48 @@ def _rewrite_tunnel_host(config,old,new):
                 except (ValueError,KeyError):pass
     return updated,changed
 
+def pending_server_host_rewrites(server_id=None):
+    with db() as c:
+        if server_id:
+            rows=c.execute("SELECT server_id,old_host,new_host,status,phase,error,attempts,updated_at FROM server_host_rewrites WHERE server_id=?",(server_id,)).fetchall()
+        else:
+            rows=c.execute("SELECT server_id,old_host,new_host,status,phase,error,attempts,updated_at FROM server_host_rewrites ORDER BY updated_at").fetchall()
+    return [dict(row) for row in rows]
+
+def retry_server_host_rewrite(server_id):
+    with db() as c:
+        job=c.execute("SELECT server_id,old_host,new_host,attempts FROM server_host_rewrites WHERE server_id=?",(server_id,)).fetchone()
+    if not job:raise ValueError('برای این سرور بازنویسی معوقی وجود ندارد')
+    old_host,new_host=job['old_host'],job['new_host']
+    endpoints=[];applied=0;phase='discovering';servers={s['id']:s for s in server_rows()}
+    try:
+        for item in rows():
+            config=tunnel_config(item['id']);patched,changed=_rewrite_tunnel_host(config,old_host,new_host)
+            if changed:endpoints.append(('local',None,item['id'],patched))
+        for sid,srv in servers.items():
+            listing=server_remote(srv,{'op':'list'})
+            for item in listing.get('items',[]):
+                tid=item.get('id')
+                if not tid:continue
+                config=server_remote(srv,{'op':'config','id':tid});patched,changed=_rewrite_tunnel_host(config,old_host,new_host)
+                if changed:endpoints.append((sid,srv,tid,patched))
+        phase='rewriting'
+        for sid,srv,tid,patched in endpoints:
+            data={**patched,'id':tid}
+            if sid=='local':update_tunnel(data)
+            else:server_remote(srv,{'op':'update','data':data})
+            applied+=1
+        phase='refreshing_forwards'
+        refresh_forward_inventory_for_servers({server_id,*(endpoint[0] for endpoint in endpoints)},servers)
+        phase='mesh_reconcile'
+        queue_mesh_reconcile('server-host-changed:'+server_id,urgent=True)
+    except Exception as error:
+        message=str(error)[:1200]
+        with db() as c:c.execute("UPDATE server_host_rewrites SET status='pending',phase=?,error=?,attempts=attempts+1,updated_at=CURRENT_TIMESTAMP WHERE server_id=?",(phase,message,server_id))
+        return {'ok':True,'server':server_id,'host':new_host,'rewrite_state':'pending','phase':phase,'updated_endpoints':applied,'pending_endpoints':max(0,len(endpoints)-applied),'error':message,'attempts':job['attempts']+1}
+    with db() as c:c.execute('DELETE FROM server_host_rewrites WHERE server_id=?',(server_id,))
+    return {'ok':True,'server':server_id,'host':new_host,'rewrite_state':'complete','phase':'complete','updated_endpoints':len(endpoints),'recovered':True}
+
 def update_server_host(server_id,new_host,new_user=None,new_proxy_id=None,password="",new_location=None,auto_geoip=True,new_proxy_line_id=None):
     servers={s["id"]:s for s in server_rows()}
     current=servers.get(server_id)
@@ -4405,6 +4450,8 @@ def update_server_host(server_id,new_host,new_user=None,new_proxy_id=None,passwo
     new_location=current.get("location","abroad") if new_location is None else new_location
     geoip_result=None;geoip_error=""
     if not isinstance(new_host,str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.:-]{0,252}",new_host):raise ValueError("آدرس سرور نامعتبر است")
+    if new_host!=old_host and pending_server_host_rewrites(server_id):
+        raise RuntimeError('بازنویسی IP قبلی هنوز معوق است؛ ابتدا آن را از ردیف سرور دوباره اجرا کن')
     if not isinstance(new_user,str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,31}",new_user):raise ValueError("نام کاربری SSH نامعتبر است")
     if not isinstance(new_proxy_id,str):raise ValueError("سرور پروکسی نامعتبر است")
     if not isinstance(new_proxy_line_id,str):raise ValueError('خط پروکسی نامعتبر است')
@@ -4449,8 +4496,18 @@ def update_server_host(server_id,new_host,new_user=None,new_proxy_id=None,passwo
     probe=subprocess.run(ssh_argv(candidate)+["true"],capture_output=True,text=True,timeout=25)
     if probe.returncode:raise RuntimeError("اتصال SSH با IP، کاربر و پراکسی جدید برقرار نشد؛ اطلاعات ذخیره نشدند: "+(probe.stderr or probe.stdout)[-800:])
     dependents=[s for s in servers.values() if s["id"]!=server_id and s.get("proxy_server_id")==server_id]
+    if new_host!=old_host:
+        for dependent in dependents:
+            result=subprocess.run(ssh_argv(dependent)+["true"],capture_output=True,text=True,timeout=25)
+            if result.returncode:raise RuntimeError(f"تغییر اتصال {server_id} دسترسی سرور عبوری {dependent['id']} را قطع می‌کند؛ اطلاعات ذخیره نشدند: "+(result.stderr or result.stdout)[-600:])
     previous_connection={k:current.get(k,"") for k in ("host","user","proxy_server_id","proxy_line_id","location","auto_geoip","geoip_host","geo_country_code","geo_country_name","geo_city","geo_latitude","geo_longitude")}
-    with db() as c:c.execute("UPDATE servers SET host=?,user=?,proxy_server_id=?,proxy_line_id=?,location=?,auto_geoip=?,geoip_host=?,geo_country_code=?,geo_country_name=?,geo_city=?,geo_latitude=?,geo_longitude=? WHERE id=?",(new_host,new_user,new_proxy_id,new_proxy_line_id,new_location,int(auto_geoip),geoip_host,*geo_values,server_id))
+    with db() as c:
+        c.execute("UPDATE servers SET host=?,user=?,proxy_server_id=?,proxy_line_id=?,location=?,auto_geoip=?,geoip_host=?,geo_country_code=?,geo_country_name=?,geo_city=?,geo_latitude=?,geo_longitude=? WHERE id=?",(new_host,new_user,new_proxy_id,new_proxy_line_id,new_location,int(auto_geoip),geoip_host,*geo_values,server_id))
+        if new_host!=old_host:
+            c.execute("INSERT INTO server_host_rewrites(server_id,old_host,new_host,status,phase,error,attempts) VALUES(?,?,?,'pending','discovering','',0) ON CONFLICT(server_id) DO UPDATE SET old_host=excluded.old_host,new_host=excluded.new_host,status='pending',phase='discovering',error='',attempts=0,updated_at=CURRENT_TIMESTAMP",(server_id,old_host,new_host))
+    if new_host!=old_host:
+        result=retry_server_host_rewrite(server_id)
+        return {**result,'old_host':old_host,'user':new_user,'proxy_server_id':new_proxy_id,'proxy_line_id':new_proxy_line_id,'location':new_location,'geoip':geoip_result,'geoip_error':geoip_error,'updated_tunnels':0,'restarted_endpoints':result.get('updated_endpoints',0),'unavailable_servers':[]}
     endpoints=[];applied=[]
     try:
         servers={s["id"]:s for s in server_rows()}
@@ -4491,7 +4548,6 @@ def update_server_host(server_id,new_host,new_user=None,new_proxy_id=None,passwo
         with db() as c:c.execute("UPDATE servers SET host=?,user=?,proxy_server_id=?,proxy_line_id=?,location=?,auto_geoip=?,geoip_host=?,geo_country_code=?,geo_country_name=?,geo_city=?,geo_latitude=?,geo_longitude=? WHERE id=?",(previous_connection["host"],previous_connection["user"],previous_connection["proxy_server_id"],previous_connection["proxy_line_id"],previous_connection["location"],previous_connection["auto_geoip"],previous_connection["geoip_host"],previous_connection["geo_country_code"],previous_connection["geo_country_name"],previous_connection["geo_city"],previous_connection["geo_latitude"],previous_connection["geo_longitude"],server_id))
         suffix=("؛ بازگردانی ناقص: "+" | ".join(rollback_errors)) if rollback_errors else ""
         raise RuntimeError("به‌روزرسانی اتصال سرور ناموفق شد؛ تغییر اتصال و تونل‌های انجام‌شده برگردانده شدند: "+str(error)+suffix)
-    if new_host!=old_host:queue_mesh_reconcile('server-host-changed:'+server_id,urgent=True)
     return {"ok":True,"server":server_id,"old_host":old_host,"host":new_host,"user":new_user,"proxy_server_id":new_proxy_id,'proxy_line_id':new_proxy_line_id,"location":new_location,"geoip":geoip_result,"geoip_error":geoip_error,"updated_tunnels":len({x[2] for x in endpoints}),"updated_endpoints":len(endpoints),"restarted_endpoints":len(endpoints),"unavailable_servers":[]}
 
 def server(host,port):
@@ -4654,6 +4710,9 @@ def server(host,port):
                     import tunnel_lifecycle
                     return self.send(200,tunnel_lifecycle.pending_summary(sys.modules[__name__],pending_match[1]))
                 except (OSError,ValueError,RuntimeError,TypeError) as error:return self.send(400,{'error':str(error)[:500]})
+            if route=="/api/v1/servers/host-rewrites":
+                if role!='admin':return self.send(403,{'error':'admin role required'})
+                return self.send(200,{'items':pending_server_host_rewrites()})
             if route=="/api/v1/servers/resources/events":
                 self.send_response(200);self.send_header('Content-Type','text/event-stream; charset=utf-8');self.send_header('Cache-Control','no-cache, no-store');self.send_header('Connection','keep-alive');self.send_header('X-Accel-Buffering','no')
                 self.send_hsts()
@@ -4775,7 +4834,8 @@ def server(host,port):
             if route=="/api/v1/servers":
                 settings=resource_report_settings()
                 metrics=resource_report_metrics()
-                return self.send(200,{"items":[{k:v for k,v in s.items() if k!="identity"}|{"has_identity":bool(s.get("identity")),"telegram_resources_enabled":settings.get(s['id'],True),"telegram_resource_metrics":metrics.get(s['id'],list(RESOURCE_REPORT_METRICS))} for s in server_rows()]})
+                rewrites={item['server_id']:item for item in pending_server_host_rewrites()}
+                return self.send(200,{"items":[{k:v for k,v in s.items() if k!="identity"}|{"has_identity":bool(s.get("identity")),"telegram_resources_enabled":settings.get(s['id'],True),"telegram_resource_metrics":metrics.get(s['id'],list(RESOURCE_REPORT_METRICS)),"host_rewrite":({"state":rewrites[s['id']]['status'],"phase":rewrites[s['id']]['phase'],"old_host":rewrites[s['id']]['old_host'],"new_host":rewrites[s['id']]['new_host'],"error":rewrites[s['id']]['error'],"attempts":rewrites[s['id']]['attempts']} if s['id'] in rewrites else None)} for s in server_rows()]})
             if route=="/api/v1/geoip/local":
                 try:
                     result=geoip_location()
@@ -5185,6 +5245,11 @@ def server(host,port):
                 if role!="admin" or server_rows():return self.send(403,{'error':'managed slave admin required'})
                 try:return self.send(202,mesh_self_route.enqueue(BASE,self.body()))
                 except (OSError,ValueError,TypeError) as error:return self.send(400,{'error':str(error)[:180]})
+            host_rewrite_retry=re.fullmatch(r"/api/v1/servers/([a-z0-9][a-z0-9_-]{0,47})/host-rewrite/retry",self.path)
+            if host_rewrite_retry:
+                if role!='admin':return self.send(403,{'error':'admin role required'})
+                try:return self.send(200,retry_server_host_rewrite(host_rewrite_retry[1]))
+                except (OSError,ValueError,RuntimeError,TypeError) as error:return self.send(400,{'error':str(error)[:500]})
             if self.path=="/api/v1/servers":
                 if role!="admin":return self.send(403,{"error":"admin role required"})
                 try:

@@ -54,10 +54,24 @@ from the current inventory value and replaces the normal health badge with
 `"update-connection"` changes a managed server's SSH host after validating the
 new connection. When the host value changes, the panel scans tunnel
 configurations on the local manager and every managed server, rewrites matching
-old host addresses, and updates/recreates each affected endpoint. It rolls back
-the saved server connection and successfully changed endpoints if an endpoint
-update fails. This is an explicit panel update path; the monitor does not
-discover an external public-IP change by itself.
+old host addresses, and updates/recreates each affected endpoint. SSH preflight
+for the new host and dependent SSH paths runs before the central connection
+record is accepted. After acceptance, endpoint, forward refresh, or Mesh
+reconciliation failures never restore the old host and never roll back
+successful endpoint rewrites. A private central `server_host_rewrites` record
+keeps the old and desired addresses, pending phase, last error, and attempt
+count; it contains no tunnel credentials. Server connection inventory continues
+to show the accepted desired host while this record exists. This is an explicit
+panel update path; the monitor does not discover an external public-IP change by
+itself.
+
+`GET /api/v1/servers/host-rewrites` lists pending rewrite diagnostics (admin
+only), and `POST /api/v1/servers/{server_id}/host-rewrite/retry` rediscovers and
+applies remaining endpoint, forward-inventory, and Mesh work. The retry endpoint
+is idempotent and removes the pending record only after all steps finish. The
+update response returns `rewrite_state: "pending"` and an error when the new
+host was accepted but follow-up work remains; this state does not assert tunnel
+or service health.
 
 After endpoint changes, the panel probes the fresh tunnel inventory, refreshes
 matching HAProxy tunnel backend peer addresses, and queues routed Mesh

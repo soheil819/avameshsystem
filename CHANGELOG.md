@@ -1,8 +1,10 @@
-## delta.11 · نگهداری پیکربندی دلخواه تونل پس از شکست اعمال
+## delta.11 · نگهداری پیکربندی دلخواه تونل و IP سرور پس از شکست اعمال
 
-- IP دلخواه و پیکربندی هر دو endpoint پیش از اعمال به‌صورت مرکزی و با مجوزهای فایل خصوصی ثبت می‌شود؛ خطای IKE یا rollback دیگر آن را از دست نمی‌دهد.
-- پاسخ خطا partial apply را روشن می‌کند و بالا بودن تونل را ادعا نمی‌کند؛ موجودی اصلی API و جدول تونل IP مطلوب را جدا از IP موجود نشان می‌دهند و مسیر مدیر برای دیدن desired state بدون secrets و retry کردن آن اضافه شد.
-- آزمون‌های regression برای timeout در IKE، شکست rollback با `Cannot assign requested address`، حفظ IP و retry موفق.
+- IP دلخواه تونل و پیکربندی هر دو endpoint پیش از اعمال به‌صورت مرکزی و با مجوزهای فایل خصوصی ثبت می‌شود؛ خطای IKE یا rollback دیگر آن را از دست نمی‌دهد.
+- پس از preflight موفق SSH، IP جدید سرور پس از ثبت در پایگاه مرکزی دیگر با خطای endpoint، forward یا Mesh rollback نمی‌شود؛ endpointهای موفق هم rollback نمی‌شوند تا همگرایی با retry ادامه پیدا کند.
+- خطاهای rewrite به‌صورت pending و بدون ذخیرهٔ secret ثبت می‌شوند؛ API تشخیصی و retry مدیر، وضعیت سرور در پنل و دکمهٔ تلاش دوباره اضافه شد و runtime در حالت pending تأییدشده نشان داده نمی‌شود.
+- پاسخ خطا partial apply را روشن می‌کند و بالا بودن تونل را ادعا نمی‌کند؛ موجودی اصلی API و جدول تونل IP مطلوب را جدا از IP موجود نشان می‌دهند.
+- آزمون regression برای timeout در IKE، شکست rollback با `Cannot assign requested address`، خرابی endpoint دوم، حفظ IP پس از خطای rewrite، retry موفق و رد IP مقصدی که SSH preflight را نگذرانده است.
 
 ## delta.10 · حذف امن مسیرهای IPX نامعتبر
 

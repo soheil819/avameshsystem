@@ -1866,6 +1866,11 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
     try {
       const result = await request;
       const geo = result.geoip ? ` GeoIP: ${result.geoip.country_name || ""} \xB7 ${result.geoip.country_code || ""}.` : result.geoip_error ? ` GeoIP \u062A\u0634\u062E\u06CC\u0635 \u0646\u062F\u0627\u062F: ${result.geoip_error}` : "";
+      if (result.rewrite_state === "pending") {
+        message.textContent = `IP \u062C\u062F\u06CC\u062F \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u060C \u0627\u0645\u0627 \u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC \u062A\u0648\u0646\u0644/\u0641\u0648\u0631\u0648\u0627\u0631\u062F/Mesh \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F \u0648 \u0648\u0636\u0639\u06CC\u062A \u0633\u0631\u0648\u06CC\u0633 \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F\u0647 \u0627\u0633\u062A. \u062E\u0637\u0627: ${result.error || "\u0646\u0627\u0645\u0634\u062E\u0635"} \xB7 \u0627\u0632 \u0631\u062F\u06CC\u0641 \u0633\u0631\u0648\u0631 \xAB\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647\xBB \u0631\u0627 \u0628\u0632\u0646.${geo}`;
+        await refreshAll2();
+        return;
+      }
       message.textContent = `\u0627\u062A\u0635\u0627\u0644 \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F. ${result.updated_tunnels || 0} \u062A\u0648\u0646\u0644 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0648 ${result.restarted_endpoints || 0} \u0633\u0645\u062A \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0634\u062F.${geo}`;
       await refreshAll2();
       setTimeout(() => {
@@ -1937,6 +1942,10 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
     }
     button.disabled = true;
     try {
+      if (action === "host-rewrite-retry") {
+        const result = await api2(`/api/v1/servers/${encodeURIComponent(id)}/host-rewrite/retry`, { method: "POST", body: "{}" });
+        if (result.rewrite_state === "pending") window.alert(`\u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC \u0647\u0646\u0648\u0632 \u0645\u0639\u0648\u0642 \u0627\u0633\u062A \u0648 IP \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u062D\u0641\u0638 \u0634\u062F\u0647 \u0627\u0633\u062A. \u062E\u0637\u0627: ${result.error || "\u0646\u0627\u0645\u0634\u062E\u0635"}`);
+      }
       if (action === "delete") {
         const result = await api2("/api/v1/servers", { method: "POST", body: JSON.stringify({ action: "delete", id }) });
         if (Array.isArray(result?.detached_proxy_servers) && result.detached_proxy_servers.length) {
@@ -1947,7 +1956,7 @@ ${result.detached_proxy_servers.join("\n")}`);
           window.alert(`\u0633\u0631\u0648\u0631 \u062D\u0630\u0641 \u0634\u062F\u061B \u067E\u0627\u06A9\u200C\u0633\u0627\u0632\u06CC \u0686\u0646\u062F \u0633\u0631\u0648\u06CC\u0633 \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F:
 ${result.cleanup_warnings.join("\n")}`);
         }
-      } else {
+      } else if (action !== "host-rewrite-retry") {
         await api2(`/api/v1/servers/${encodeURIComponent(id)}/${action}`, { method: "POST", body: "{}" });
         showServerUpdateDialog2({ title: "\u0627\u062A\u0635\u0627\u0644 SSH \u0628\u0631\u0642\u0631\u0627\u0631 \u0627\u0633\u062A", subtitle: id, body: "\u062F\u0633\u062A\u0631\u0633\u06CC SSH \u0633\u0631\u0648\u0631 \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F." });
       }
@@ -2047,12 +2056,13 @@ function createServerRenderer(state2, panelVersion2) {
       const updateProgress = state2.serverUpdateProgress[server.id];
       const proxyRoute = server.proxy_server_id ? `<br><small>\u0627\u0632 \u0645\u0633\u06CC\u0631 SSH ${escapeHtml(server.proxy_server_id)}</small>` : "";
       const proxyLine = server.proxy_line_id ? `<br><small>\u0627\u0632 \u062E\u0637 Xray ${escapeHtml(server.proxy_line_id)}</small>` : "";
-      const actions = isAdmin ? `<button class="ghost" data-server-action="test" data-id="${escapeHtml(server.id)}">\u062A\u0633\u062A SSH</button> <button class="ghost server-install-btn${updateProgress?.phase === "running" ? " is-running" : ""}" data-server-action="install" data-id="${escapeHtml(server.id)}" data-idle-label="${escapeHtml(updateProgress?.idleLabel || `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0628\u0647 ${currentVersion}`)}" ${updateProgress ? "disabled" : ""}><span class="server-install-fill" aria-hidden="true"${updateProgress?.phase === "done" ? ` style="width:100%;${updateProgress.succeeded ? "background:linear-gradient(90deg,#087f78,#20b89f)" : "background:linear-gradient(90deg,#a83d44,#e35c64)"}"` : ""}></span><span class="server-install-label">${escapeHtml(updateProgress?.label || `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0628\u0647 ${currentVersion}`)}</span></button> <button class="ghost" data-server-action="edit" data-id="${escapeHtml(server.id)}">\u0648\u06CC\u0631\u0627\u06CC\u0634 \u0627\u062A\u0635\u0627\u0644</button> <button class="danger" data-server-action="delete" data-id="${escapeHtml(server.id)}">\u062D\u0630\u0641</button>` : "\u0641\u0642\u0637 \u0645\u0634\u0627\u0647\u062F\u0647";
+      const rewrite = server.host_rewrite?.state === "pending" ? `<br><span class="pill warn" title="${escapeHtml(server.host_rewrite.error || "\u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC \u0647\u0646\u0648\u0632 \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A")}">\u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC IP \u0645\u0639\u0648\u0642 \xB7 \u0633\u0631\u0648\u06CC\u0633 \u062A\u0623\u06CC\u06CC\u062F\u0646\u0634\u062F\u0647</span>` : "";
+      const actions = isAdmin ? `${server.host_rewrite?.state === "pending" ? `<button class="ghost" data-server-action="host-rewrite-retry" data-id="${escapeHtml(server.id)}">\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647\u0654 \u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC</button> ` : ""}<button class="ghost" data-server-action="test" data-id="${escapeHtml(server.id)}">\u062A\u0633\u062A SSH</button> <button class="ghost server-install-btn${updateProgress?.phase === "running" ? " is-running" : ""}" data-server-action="install" data-id="${escapeHtml(server.id)}" data-idle-label="${escapeHtml(updateProgress?.idleLabel || `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0628\u0647 ${currentVersion}`)}" ${updateProgress ? "disabled" : ""}><span class="server-install-fill" aria-hidden="true"${updateProgress?.phase === "done" ? ` style="width:100%;${updateProgress.succeeded ? "background:linear-gradient(90deg,#087f78,#20b89f)" : "background:linear-gradient(90deg,#a83d44,#e35c64)"}"` : ""}></span><span class="server-install-label">${escapeHtml(updateProgress?.label || `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0628\u0647 ${currentVersion}`)}</span></button> <button class="ghost" data-server-action="edit" data-id="${escapeHtml(server.id)}">\u0648\u06CC\u0631\u0627\u06CC\u0634 \u0627\u062A\u0635\u0627\u0644</button> <button class="danger" data-server-action="delete" data-id="${escapeHtml(server.id)}">\u062D\u0630\u0641</button>` : "\u0641\u0642\u0637 \u0645\u0634\u0627\u0647\u062F\u0647";
       const appVersion = status?.app_version || "\u0646\u0627\u0645\u0634\u062E\u0635";
       const updateNotice = status?.app_version && status.app_version !== currentVersion ? " \xB7 \u0646\u06CC\u0627\u0632 \u0628\u0647 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC" : "";
-      const serviceLabel = servicesActive ? '<span class="pill up">\u0641\u0639\u0627\u0644</span>' : status?.reachable ? '<span class="pill warn">\u0628\u0631\u0631\u0633\u06CC \u0634\u0648\u062F</span>' : "\u2014";
+      const serviceLabel = server.host_rewrite?.state === "pending" ? '<span class="pill warn">\u0648\u0636\u0639\u06CC\u062A runtime \u062A\u0623\u06CC\u06CC\u062F\u0646\u0634\u062F\u0647</span>' : servicesActive ? '<span class="pill up">\u0641\u0639\u0627\u0644</span>' : status?.reachable ? '<span class="pill warn">\u0628\u0631\u0631\u0633\u06CC \u0634\u0648\u062F</span>' : "\u2014";
       const sshLabel = status?.reachable ? '<span class="pill up">SSH \u0645\u062A\u0635\u0644</span>' : '<span class="pill down">\u062F\u0631\u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A</span>';
-      return `<tr><td>${escapeHtml(server.id)}</td><td class="code">${escapeHtml(server.user || "root")}@${escapeHtml(server.host)}<br><small class="pill">${location2}</small>${proxyRoute}${proxyLine}</td><td>${sshLabel}</td><td>${serviceLabel}</td><td>${status?.tunnels?.length ?? "\u2014"}</td><td><span class="pill">${escapeHtml(appVersion)}${updateNotice}</span></td><td>${report}</td><td>${actions}</td></tr>`;
+      return `<tr><td>${escapeHtml(server.id)}</td><td class="code">${escapeHtml(server.user || "root")}@${escapeHtml(server.host)}<br><small class="pill">${location2}</small>${proxyRoute}${proxyLine}${rewrite}</td><td>${sshLabel}</td><td>${serviceLabel}</td><td>${status?.tunnels?.length ?? "\u2014"}</td><td><span class="pill">${escapeHtml(appVersion)}${updateNotice}</span></td><td>${report}</td><td>${actions}</td></tr>`;
     }).join("");
     const rows = element10("#serverRows");
     if (rows) rows.innerHTML = localRow + (remoteRows || '<tr><td colspan="8" class="empty">\u0647\u0646\u0648\u0632 \u0633\u0631\u0648\u0631 \u0645\u062F\u06CC\u0631\u06CC\u062A\u200C\u0634\u062F\u0647\u200C\u0627\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</td></tr>');
