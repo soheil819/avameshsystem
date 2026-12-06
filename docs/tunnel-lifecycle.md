@@ -29,10 +29,31 @@ The central API also coordinates links whose endpoints are both remote.
 Each endpoint needs the updated lifecycle code and privileged helper. An old or
 unreachable endpoint fails validation before teardown starts.
 
+# Managed server address changes
+
+`POST /api/v1/servers` with `action: "update-host"` or
+`"update-connection"` changes a managed server's SSH host after validating the
+new connection. When the host value changes, the panel scans tunnel
+configurations on the local manager and every managed server, rewrites matching
+old host addresses, and updates/recreates each affected endpoint. It rolls back
+the saved server connection and successfully changed endpoints if an endpoint
+update fails. This is an explicit panel update path; the monitor does not
+discover an external public-IP change by itself.
+
+After endpoint changes, the panel probes the fresh tunnel inventory, refreshes
+matching HAProxy tunnel backend peer addresses, and queues routed Mesh
+reconciliation. The regular inventory monitor also refreshes HAProxy peer
+addresses when it observes a changed live peer IP. Tunnel-backed rules remain
+bound by server and tunnel ID; a disappeared ID is pruned when an administrator
+creates or updates a forward. A replacement ID has no safe automatic match in
+the current tunnel metadata, so it is not guessed from an interface name or
+transport alone.
+
 Checks:
 
 ```sh
 python3 scripts/check-tunnel-lifecycle.py
+python3 scripts/check-forward-refresh.py
 python3 scripts/check-telegram.py
 # Root on Linux; uses disposable namespaces and no live tunnel profiles:
 python3 scripts/check-tunnel-lifecycle-netns.py

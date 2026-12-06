@@ -35,7 +35,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="delta.06"
+APP_VERSION="delta.07"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -1214,6 +1214,8 @@ def monitor_loop():
             servers=server_rows()
             with ThreadPoolExecutor(max_workers=min(8,max(1,len(servers)))) as pool:remote=list(pool.map(server_probe,servers))
             probe_tunnel_links(current,remote,{server['id']:server for server in servers})
+            try:refresh_forwards_from_inventory(current,remote,previous_local,previous_servers)
+            except Exception as error:print(f"forward inventory refresh: {error}",file=sys.stderr,flush=True)
             update_tunnel_traffic(current,remote)
             local_forwards=privileged({'op':'haproxy','id':'forwards','action':'status'})
             update_forward_traffic('local',local_forwards.get('forwards',{}))
@@ -2837,7 +2839,7 @@ def normalize_forward(data,server_id,allow_missing_backends=False):
     else:
         server=next(s for s in server_rows() if s["id"]==server_id)
         result=server_remote(server,{"op":"list"});available=result.get("items",[])
-    tunnel_map={item["id"]:item for item in available}
+    tunnel_map={item["id"]:item for item in _merge_monitored_tunnel_health(server_id,available)}
     mesh_nodes=None
     backends=[]
     used=set()
@@ -2901,7 +2903,11 @@ def normalize_forward(data,server_id,allow_missing_backends=False):
                     raise ValueError(f"IP مقصد برای تونل {tunnel_id} باید از نوع {family} باشد")
                 address=str(address_ip)
             else:address=str(peer_address)
-        backends.append({"tunnel_id":tunnel_id,"address":address,"weight":weight,"role":role})
+        backend={"tunnel_id":tunnel_id,"address":address,"weight":weight,"role":role}
+        if ipx:
+            live_peer=_forward_peer_address(item)
+            if live_peer:backend['track_peer_ip']=address==live_peer
+        backends.append(backend)
     if not backends:raise ValueError("هیچ مسیر تونلی معتبری باقی نمانده؛ قانون HAProxy را حذف یا مسیر تازه اضافه کن")
     if allow_missing_backends and algorithm=="first" and not any(backend["role"]=="primary" for backend in backends):
         backends[0]={**backends[0],"role":"primary"}
@@ -2912,7 +2918,12 @@ def normalize_forward(data,server_id,allow_missing_backends=False):
     return {"enabled":enabled,"id":ident,"server_id":server_id,"listen_ip":listen,"listen_port":listen_port,"backend_port":backend_port,"algorithm":algorithm,"proxy_protocol":proxy_protocol,"check_send_proxy":check_send_proxy,"shutdown_sessions":shutdown_sessions,"backends":backends}
 
 def apply_forward_set(server_id,rules):
-    payload=[{k:v for k,v in rule.items() if k not in ("server_id","enabled")} for rule in rules if rule.get("enabled",True)]
+    payload=[]
+    for rule in rules:
+        if not rule.get('enabled',True):continue
+        item={k:v for k,v in rule.items() if k not in ('server_id','enabled')}
+        item['backends']=[{key:value for key,value in backend.items() if key!='track_peer_ip'} for backend in rule.get('backends',[])]
+        payload.append(item)
     if server_id=="local":
         known=[rule['id'] for rule in forward_rows() if rule.get('server_id','local')=='local']
         result=privileged({"op":"haproxy","id":"forwards","action":"apply","rules":payload,"known_rule_ids":known})
@@ -2960,6 +2971,118 @@ def prune_missing_forward_backends_locked(server_id,available_tunnel_ids):
     available_tunnel_ids=set(available_tunnel_ids)
     stale={backend.get("tunnel_id") for rule in forward_rows() if rule.get("server_id","local")==server_id for backend in rule.get("backends",[]) if backend.get('target_type','tunnel')=='tunnel' and backend.get("tunnel_id") not in available_tunnel_ids}
     return _remove_forward_backends_locked(server_id,stale)
+
+def _forward_peer_address(tunnel):
+    """Return a live peer address when inventory exposes one."""
+    metadata=tunnel.get('metadata') or {}
+    health=tunnel.get('health') or {}
+    for value in (health.get('interface_peer_ip'),health.get('tun_peer_ip'),metadata.get('tun_remote')):
+        if not value:continue
+        try:return str(ipaddress.ip_interface(value).ip)
+        except (TypeError,ValueError):
+            try:return str(ipaddress.ip_address(value))
+            except (TypeError,ValueError):continue
+    return None
+
+def _merge_monitored_tunnel_health(server_id,items):
+    with MONITOR_LOCK:
+        if server_id=='local':health=dict(MONITOR_TUNNELS)
+        else:
+            status=next((item for item in MONITOR_SERVERS if item.get('id')==server_id),{})
+            health={item.get('id'):item.get('health') or {} for item in status.get('tunnels',[]) if item.get('id')}
+    return [dict(item,health=health.get(item.get('id'),item.get('health') or {})) for item in items]
+
+def refresh_forward_backends_locked(server_id,available_tunnels,prune_missing=True,previous_peer_ips=None):
+    """Refresh tunnel-bound IPX peer targets, pruning disappeared tunnel IDs.
+
+    IPX backends are user supplied addresses, so only change them when live
+    inventory exposes the tunnel's peer address. Other backend fields and
+    non-IPX targets remain untouched.
+    """
+    tunnel_map={item.get('id'):item for item in available_tunnels if isinstance(item,dict) and isinstance(item.get('id'),str)}
+    previous_peer_ips=previous_peer_ips or {}
+    current=forward_rows();updated={};stale=set();refreshed=0
+    for rule in current:
+        if rule.get('server_id','local')!=server_id:continue
+        backends=[];changed=False
+        for backend in rule.get('backends',[]):
+            if backend.get('target_type','tunnel')!='tunnel':
+                backends.append(backend);continue
+            tunnel_id=backend.get('tunnel_id');tunnel=tunnel_map.get(tunnel_id)
+            if tunnel is None:
+                if prune_missing:stale.add(tunnel_id)
+                backends.append(backend);continue
+            metadata=tunnel.get('metadata') or {}
+            ipx=(metadata.get('carrier')=='tun' and metadata.get('encapsulation')=='ipx') or (metadata.get('manager')=='Pango' and metadata.get('pango_transport')=='ipx')
+            peer=_forward_peer_address(tunnel) if ipx else None
+            if peer:
+                try:old=str(ipaddress.ip_address(backend.get('address','')))
+                except (TypeError,ValueError):old=None
+                follows_peer=backend.get('track_peer_ip') is True or (old is not None and old==previous_peer_ips.get(tunnel_id))
+                if follows_peer and old!=peer:
+                    backend={**backend,'address':peer,'track_peer_ip':True};changed=True;refreshed+=1
+            backends.append(backend)
+        if changed:updated[rule['id']]={**rule,'backends':backends}
+    if not updated and not stale:return {'removed_backends':0,'removed_rules':0,'refreshed_backends':0}
+    desired=[];removed=[];removed_count=0;persisted={}
+    for rule in current:
+        if rule.get('server_id','local')!=server_id:continue
+        candidate=updated.get(rule['id'],rule)
+        remaining=[backend for backend in candidate.get('backends',[]) if backend.get('target_type','tunnel')!='tunnel' or backend.get('tunnel_id') not in stale]
+        dropped=len(candidate.get('backends',[]))-len(remaining);removed_count+=dropped
+        if not remaining:removed.append(rule['id']);continue
+        if dropped and candidate.get('algorithm')=='first' and not any(backend.get('role','primary')=='primary' for backend in remaining):remaining[0]={**remaining[0],'role':'primary'}
+        if dropped or candidate is not rule or candidate.get('backends')!=remaining:
+            candidate={**candidate,'backends':remaining};persisted[rule['id']]=candidate
+        desired.append(candidate)
+    previous=[rule for rule in current if rule.get('server_id','local')==server_id]
+    apply_forward_set(server_id,desired)
+    try:
+        with db() as connection:
+            for ident,rule in persisted.items():connection.execute('UPDATE port_forwards SET config=? WHERE id=?',(json.dumps(rule),ident))
+            for ident in removed:connection.execute('DELETE FROM port_forwards WHERE id=?',(ident,))
+    except Exception:
+        try:apply_forward_set(server_id,previous)
+        except Exception:pass
+        raise
+    return {'removed_backends':removed_count,'removed_rules':len(removed),'refreshed_backends':refreshed}
+
+def refresh_forwards_from_inventory(local_items,remote_statuses,previous_local=None,previous_servers=None):
+    """Apply live peer-IP changes from a successful monitor inventory pass."""
+    results={};inventories={'local':local_items}
+    inventories.update({row.get('id'):row.get('tunnels',[]) for row in remote_statuses if row.get('id')})
+    previous={'local':[]};old_local=previous_local or {}
+    for item in local_items:
+        if item.get('id') in old_local:previous['local'].append(dict(item,health=old_local[item['id']]))
+    previous.update({row.get('id'):row.get('tunnels',[]) for row in (previous_servers or []) if row.get('id')!='local'})
+    for server_id,items in inventories.items():
+        old_peers={item.get('id'):_forward_peer_address(item) for item in previous.get(server_id,[]) if isinstance(item,dict) and item.get('id')}
+        with FORWARD_LOCK:results[server_id]=refresh_forward_backends_locked(server_id,items,prune_missing=False,previous_peer_ips=old_peers)
+    return results
+
+def refresh_forward_inventory_for_servers(server_ids,servers=None):
+    """Refresh tunnel-bound forwards after tunnel recreation or endpoint edits."""
+    servers=servers or {item['id']:item for item in server_rows()}
+    with MONITOR_LOCK:
+        previous_local=dict(MONITOR_TUNNELS)
+        previous_servers=[dict(row,tunnels=list(row.get('tunnels',[]))) for row in MONITOR_SERVERS]
+    local_items=rows();remote_statuses=[]
+    for server_id,server in servers.items():
+        result=server_remote(server,{'op':'list'});items=result.get('items')
+        if not isinstance(items,list):raise RuntimeError(f"فهرست تونل‌های سرور {server_id} معتبر نیست")
+        remote_statuses.append({'id':server_id,'tunnels':items})
+    probe_tunnel_links(local_items,remote_statuses,servers)
+    previous={'local':[]}
+    for item in local_items:
+        if item.get('id') in previous_local:previous['local'].append(dict(item,health=previous_local[item['id']]))
+    previous.update({row.get('id'):row.get('tunnels',[]) for row in previous_servers if row.get('id')!='local'})
+    refreshed={}
+    for server_id in sorted(set(server_ids)):
+        available=local_items if server_id=='local' else next((row['tunnels'] for row in remote_statuses if row['id']==server_id),None)
+        if available is None:continue
+        old_peers={item.get('id'):_forward_peer_address(item) for item in previous.get(server_id,[]) if isinstance(item,dict) and item.get('id')}
+        with FORWARD_LOCK:refreshed[server_id]=refresh_forward_backends_locked(server_id,available,previous_peer_ips=old_peers)
+    return refreshed
 
 def set_forward_enabled(ident, server_id, enabled):
     if type(enabled) is not bool:
@@ -4305,6 +4428,8 @@ def update_server_host(server_id,new_host,new_user=None,new_proxy_id=None,passwo
             if sid=="local":update_tunnel(data)
             else:server_remote(srv,{"op":"update","data":data})
             applied.append((sid,srv,tid,before))
+        if new_host!=old_host:
+            refresh_forward_inventory_for_servers({server_id,*(endpoint[0] for endpoint in endpoints)},servers)
     except Exception as error:
         rollback_errors=[]
         for sid,srv,tid,before in reversed(applied):
@@ -4315,6 +4440,7 @@ def update_server_host(server_id,new_host,new_user=None,new_proxy_id=None,passwo
         with db() as c:c.execute("UPDATE servers SET host=?,user=?,proxy_server_id=?,proxy_line_id=?,location=?,auto_geoip=?,geoip_host=?,geo_country_code=?,geo_country_name=?,geo_city=?,geo_latitude=?,geo_longitude=? WHERE id=?",(previous_connection["host"],previous_connection["user"],previous_connection["proxy_server_id"],previous_connection["proxy_line_id"],previous_connection["location"],previous_connection["auto_geoip"],previous_connection["geoip_host"],previous_connection["geo_country_code"],previous_connection["geo_country_name"],previous_connection["geo_city"],previous_connection["geo_latitude"],previous_connection["geo_longitude"],server_id))
         suffix=("؛ بازگردانی ناقص: "+" | ".join(rollback_errors)) if rollback_errors else ""
         raise RuntimeError("به‌روزرسانی اتصال سرور ناموفق شد؛ تغییر اتصال و تونل‌های انجام‌شده برگردانده شدند: "+str(error)+suffix)
+    if new_host!=old_host:queue_mesh_reconcile('server-host-changed:'+server_id,urgent=True)
     return {"ok":True,"server":server_id,"old_host":old_host,"host":new_host,"user":new_user,"proxy_server_id":new_proxy_id,'proxy_line_id':new_proxy_line_id,"location":new_location,"geoip":geoip_result,"geoip_error":geoip_error,"updated_tunnels":len({x[2] for x in endpoints}),"updated_endpoints":len(endpoints),"restarted_endpoints":len(endpoints),"unavailable_servers":[]}
 
 def server(host,port):
@@ -4904,7 +5030,7 @@ def server(host,port):
                             target=next(s for s in server_rows() if s["id"]==server_id)
                             available_tunnels=server_remote(target,{"op":"list"}).get("items",[])
                             if not isinstance(available_tunnels,list):raise ValueError("فهرست تونل‌های سرور انتخاب‌شده معتبر نیست")
-                        cleanup=prune_missing_forward_backends_locked(server_id,{item.get("id") for item in available_tunnels if isinstance(item,dict)})
+                        cleanup=refresh_forward_backends_locked(server_id,_merge_monitored_tunnel_health(server_id,available_tunnels))
                         config=normalize_forward(data,server_id,allow_missing_backends=action=="update")
                         current=forward_rows();exists=next((x for x in current if x["id"]==config["id"]),None)
                         if action=="create" and exists:raise ValueError("این شناسه از قبل ثبت شده است")
