@@ -35,7 +35,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="delta.08"
+APP_VERSION="delta.09"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -2993,6 +2993,7 @@ def _forward_route_device(server_id,address):
             server=next((item for item in server_rows() if item.get('id')==server_id),None)
             if not server:return None
             result=server_remote(server,{'op':'forward-route-get','address':address})
+        if not isinstance(result,dict):return None
         return result.get('dev') if result.get('ok') and result.get('reachable') else None
     except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):
         return None
@@ -3089,7 +3090,9 @@ def refresh_forward_inventory_for_servers(server_ids,servers=None):
         previous_servers=[dict(row,tunnels=list(row.get('tunnels',[]))) for row in MONITOR_SERVERS]
     local_items=rows();remote_statuses=[]
     for server_id,server in servers.items():
-        result=server_remote(server,{'op':'list'});items=result.get('items')
+        result=server_remote(server,{'op':'list'})
+        if not isinstance(result,dict):raise RuntimeError(f"پاسخ فهرست تونل‌های سرور {server_id} معتبر نیست")
+        items=result.get('items')
         if not isinstance(items,list):raise RuntimeError(f"فهرست تونل‌های سرور {server_id} معتبر نیست")
         remote_statuses.append({'id':server_id,'tunnels':items})
     probe_tunnel_links(local_items,remote_statuses,servers)
@@ -3111,7 +3114,15 @@ def refresh_forward_server_before_write_locked(server_id):
     else:
         server=next((item for item in server_rows() if item.get('id')==server_id),None)
         if not server:raise ValueError("سرور شنود در فهرست مدیریت‌شده‌ها نیست")
-        result=server_remote(server,{'op':'list'});available=result.get('items')
+        result=server_remote(server,{'op':'list'})
+        if result is None:
+            # Inventory is an optimization for repairing old peer addresses.
+            # Allow the requested edit/delete to proceed against saved rules;
+            # HAProxy validation still protects the resulting configuration.
+            return {'removed_backends':0,'removed_rules':0,'refreshed_backends':0,
+                    'refresh_skipped':'inventory_unavailable'}
+        if not isinstance(result,dict):raise ValueError("پاسخ فهرست تونل‌های سرور انتخاب‌شده معتبر نیست")
+        available=result.get('items')
         if not isinstance(available,list):raise ValueError("فهرست تونل‌های سرور انتخاب‌شده معتبر نیست")
     return refresh_forward_backends_locked(server_id,_merge_monitored_tunnel_health(server_id,available),prune_missing=False)
 

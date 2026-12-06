@@ -126,6 +126,24 @@ class ForwardRefreshChecks(unittest.TestCase):
         self.assertEqual(refresh.call_args.kwargs['prune_missing'],False)
         self.assertEqual(result,{'refreshed_backends':2})
 
+    def test_delete_can_continue_when_remote_inventory_reply_is_none(self):
+        server={'id':'edge'}
+        with patch.object(tunnelctl,'server_rows',return_value=[server]), \
+             patch.object(tunnelctl,'server_remote',return_value=None):
+            cleanup=tunnelctl.refresh_forward_server_before_write_locked('edge')
+        self.assertEqual(cleanup['refresh_skipped'],'inventory_unavailable')
+        # The delete handler applies only the surviving saved rule; it does not
+        # need to dereference the missing inventory response.
+        desired=[rule for rule in self.rules if rule['server_id']=='edge' and rule['id']!='rule1']
+        tunnelctl.apply_forward_set('edge',desired)
+        self.assertEqual([rule['id'] for rule in self.applied[-1][1]],['rule2'])
+
+    def test_inventory_refresh_reports_none_response_without_attribute_error(self):
+        with patch.object(tunnelctl,'rows',return_value=[]), \
+             patch.object(tunnelctl,'server_remote',return_value=None):
+            with self.assertRaisesRegex(RuntimeError,'پاسخ فهرست تونل‌های سرور edge معتبر نیست'):
+                tunnelctl.refresh_forward_inventory_for_servers({'edge'},{'edge':{'id':'edge'}})
+
     def test_managed_server_host_change_refreshes_forwards_and_queues_mesh(self):
         server={'id':'edge','host':'198.51.100.10','user':'root','identity':'/tmp/key',
                 'proxy_server_id':'','proxy_line_id':'','location':'abroad','auto_geoip':0,
@@ -148,6 +166,11 @@ class ForwardRefreshChecks(unittest.TestCase):
 
 
 class ForwardRouteLookupChecks(unittest.TestCase):
+    def test_remote_none_route_response_is_treated_as_unknown_route(self):
+        with patch.object(tunnelctl,'server_rows',return_value=[{'id':'edge'}]), \
+             patch.object(tunnelctl,'server_remote',return_value=None):
+            self.assertIsNone(tunnelctl._forward_route_device('edge','192.168.247.41'))
+
     def test_route_lookup_returns_interface_for_valid_ip(self):
         completed=SimpleNamespace(returncode=0,stdout='[{"dev":"bhdf7f9b183ab2"}]')
         with patch.object(privd.shutil,'which',return_value='/usr/sbin/ip'), \
