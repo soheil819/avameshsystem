@@ -299,6 +299,14 @@ class LegacyUpgrade(unittest.TestCase):
                 esac
                 exit 0''',
             'systemd-run': 'echo "systemd-run $*" >> "$TRACE"; [ "${FAIL_SYSTEMD_RUN:-0}" = 0 ]',
+            'mktemp': f'''case "$*" in
+                */run/tunnelmgr-update-bootstrap.*)
+                    if [ "${{FAIL_BOOTSTRAP_MKTEMP:-0}}" = 1 ]; then
+                      echo "mktemp protected updater stage failure" >> "$TRACE"
+                      exit 1
+                    fi;;
+                esac
+                exec {shlex.quote(shutil.which('mktemp'))} "$@"''',
             'touch': f'''{shlex.quote(shutil.which('touch'))} "$@" || exit
                 case "$1" in
                   */tunnelmgr-backhaul-upgrade-skipped)
@@ -633,6 +641,23 @@ raise SystemExit(result.returncode)
         self.assertIn('service is not active', result.stderr)
         self.assertEqual(self.snapshot(), before)
         self.assertNotIn('systemd-run ', self.trace.read_text())
+
+    def test_delta19_bootstrap_staging_directory_failure_stops_before_copy(self):
+        self.release_fixture()
+        self.panel.write_text('APP_VERSION="delta.19"\n')
+        original_unit = self.update_unit.read_bytes()
+        (self.app / 'scripts/github-update.py').write_text(
+            "subprocess.run(['/bin/sh', 'update-release.sh'], timeout=1100)\n")
+        before_panel = self.panel.read_bytes()
+        result = self.run_release(FAIL_BOOTSTRAP_MKTEMP='1')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Could not create the protected updater staging directory.', result.stderr)
+        self.assertEqual(self.panel.read_bytes(), before_panel)
+        self.assertEqual(self.update_unit.read_bytes(), original_unit)
+        trace = self.trace.read_text()
+        self.assertIn('mktemp protected updater stage failure', trace)
+        self.assertNotIn('systemd-run ', trace)
+        self.assertFalse(any((self.root / 'run').glob('tunnelmgr-update-bootstrap.*')))
 
     def test_delta19_bootstrap_schedule_failure_restores_unit_and_files(self):
         self.release_fixture()

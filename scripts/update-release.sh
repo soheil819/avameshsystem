@@ -153,8 +153,16 @@ queue_legacy_updater_bootstrap(){
  esac
  # /run is root-owned; the verified executable is therefore not replaceable
  # by tunnelmgr between verification and systemd's root execution.
- stage=$(mktemp -d /run/tunnelmgr-update-bootstrap.XXXXXX)
- chmod 0700 "$stage"
+ stage=
+ if ! stage=$(mktemp -d /run/tunnelmgr-update-bootstrap.XXXXXX) || [ -z "$stage" ]; then
+   echo 'Could not create the protected updater staging directory.' >&2
+   return 1
+ fi
+ if ! chmod 0700 "$stage"; then
+   rm -rf -- "$stage" || :
+   echo 'Could not secure the updater staging directory.' >&2
+   return 1
+ fi
  bootstrap_handoff=0
  bootstrap_unit_replaced=0
  bootstrap_restore(){
@@ -235,6 +243,8 @@ PY
  if [ -z "$unit_temp" ] ||
     ! install -o root -g root -m 0644 "$stage/tunnelmgr-github-update.service" "$unit_temp" ||
     { bootstrap_unit_replaced=1; ! mv -f "$unit_temp" "$unit"; }; then
+   # A failed same-filesystem rename leaves the original unit entry intact.
+   bootstrap_unit_replaced=0
    [ -z "$unit_temp" ] || rm -f -- "$unit_temp" || :
    bootstrap_restore || echo 'Could not restore the updater unit after replacement failed.' >&2
    trap - EXIT TERM HUP INT
