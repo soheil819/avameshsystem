@@ -210,7 +210,9 @@ class HostRewriteChecks(unittest.TestCase):
 
     def test_forward_apply_failure_keeps_server_ip_and_pending_retry(self):
         self.add_forward_rule()
-        with patch.object(t,'_host_change_tunnel_jobs',return_value=[]), \
+        pair=('pair-tun',['edge','local'],{'edge':{'id':'pair-tun','transport':'gre'},'local':{'id':'pair-tun','transport':'gre'}},None)
+        with patch.object(t,'_host_change_tunnel_jobs',return_value=[pair]), \
+             patch.object(t,'rebuild_tunnel_pair',return_value={'ok':True}), \
              patch.object(t,'apply_forward_set',side_effect=RuntimeError('HAProxy validation failed')):
             result=t.update_server_host('edge','198.51.100.27',auto_geoip=False)
         self.assertEqual('198.51.100.27',t.server_rows()[0]['host'])
@@ -218,7 +220,7 @@ class HostRewriteChecks(unittest.TestCase):
         self.assertEqual('rewriting_forwards',result['phase'])
         self.assertEqual('192.0.2.10',next(rule for rule in t.forward_rows() if rule['id']=='web')['backends'][0]['address'])
         self.assertEqual('pending',t.pending_server_host_rewrites('edge')[0]['status'])
-        with patch.object(t,'_host_change_tunnel_jobs',return_value=[]), \
+        with patch.object(t,'rebuild_tunnel_pair',return_value={'ok':True}), \
              patch.object(t,'apply_forward_set',return_value={'ok':True}):
             recovered=t.retry_server_host_rewrite('edge')
         self.assertEqual('complete',recovered['rewrite_state'])

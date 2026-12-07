@@ -162,7 +162,7 @@ class ForwardRefreshChecks(unittest.TestCase):
             result=tunnelctl.update_server_host('edge','203.0.113.10',auto_geoip=False)
         self.assertEqual(result['host'],'203.0.113.10')
         refresh.assert_not_called()
-        rewrite.assert_called_once_with('198.51.100.10','203.0.113.10')
+        rewrite.assert_called_once_with('198.51.100.10','203.0.113.10',set(),set(),set())
         reconcile.assert_called_once_with('server-host-changed:edge',urgent=True)
 
 

@@ -11,7 +11,7 @@ type Server = {
   auto_geoip?: boolean;
   proxy_server_id?: string;
   proxy_line_id?: string;
-  host_rewrite?: { state: string; old_host: string; new_host: string; error?: string; attempts?: number } | null;
+  host_rewrite?: { state: string; phase?: string; old_host: string; new_host: string; error?: string; attempts?: number } | null;
 };
 type ServerStatus = {
   id: string;

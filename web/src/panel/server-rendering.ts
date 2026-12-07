@@ -1,7 +1,7 @@
 import { escapeHtml } from '../shared/html';
 import type { TunnelRecord } from './forward-model';
 
-type Server = { id: string; name?: string; host: string; user?: string; location?: string; proxy_server_id?: string; proxy_line_id?: string; host_rewrite?: { state: string; old_host: string; new_host: string; error?: string; attempts?: number } | null };
+type Server = { id: string; name?: string; host: string; user?: string; location?: string; proxy_server_id?: string; proxy_line_id?: string; host_rewrite?: { state: string; phase?: string; old_host: string; new_host: string; error?: string; attempts?: number } | null };
 type ServerStatus = {
   id: string;
   app_version?: string;
@@ -41,6 +41,14 @@ function updateOptions(select: HTMLSelectElement, html: string): void {
   const selected = select.value;
   select.innerHTML = html;
   select.value = selected;
+}
+function rewritePhaseLabel(phase?: string): string {
+  const labels: Record<string, string> = {
+    discovering: 'شناسایی تونل‌ها و مقصدهای مرتبط',
+    rewriting_forwards: 'بازنویسی فورواردها',
+    mesh_reconcile: 'هماهنگ‌سازی Mesh (شامل Pango)',
+  };
+  return phase ? labels[phase] || `مرحلهٔ گزارش‌شده: ${phase}` : 'مرحله از سرور گزارش نشده';
 }
 
 export function renderSharedServerRows(view: SharedServerView): string {
@@ -127,9 +135,11 @@ export function createServerRenderer(state: ServerRenderState, panelVersion: () 
       const updateProgress = state.serverUpdateProgress[server.id];
       const proxyRoute = server.proxy_server_id ? `<br><small>از مسیر SSH ${escapeHtml(server.proxy_server_id)}</small>` : '';
       const proxyLine = server.proxy_line_id ? `<br><small>از خط Xray ${escapeHtml(server.proxy_line_id)}</small>` : '';
-      const rewrite = server.host_rewrite?.state === 'pending' ? `<br><span class="pill warn" title="${escapeHtml(server.host_rewrite.error || 'بازنویسی هنوز کامل نشده است')}">بازنویسی IP معوق · سرویس تأییدنشده</span>` : '';
+      const rewriteInfo = server.host_rewrite;
+      const rewrite = rewriteInfo?.state === 'pending'
+        ? `<br><small>IP قبلی: <span class="code">${escapeHtml(rewriteInfo.old_host || '—')}</span> ← IP جدید: <span class="code">${escapeHtml(rewriteInfo.new_host || server.host)}</span></small><br><span class="pill warn">بازنویسی معوق · سرویس تأییدنشده</span><small> مرحله: ${escapeHtml(rewritePhaseLabel(rewriteInfo.phase))}</small>${rewriteInfo.error ? `<br><small>خطا: ${escapeHtml(rewriteInfo.error)}</small>` : ''}<small> · تلاش‌ها: ${Number.isFinite(rewriteInfo.attempts) ? rewriteInfo.attempts : 0}</small>` : '';
       const actions = isAdmin
-        ? `${server.host_rewrite?.state === 'pending' ? `<button class="ghost" data-server-action="host-rewrite-retry" data-id="${escapeHtml(server.id)}">تلاش دوبارهٔ بازنویسی</button> ` : ''}<button class="ghost" data-server-action="test" data-id="${escapeHtml(server.id)}">تست SSH</button> <button class="ghost server-install-btn${updateProgress?.phase === 'running' ? ' is-running' : ''}" data-server-action="install" data-id="${escapeHtml(server.id)}" data-idle-label="${escapeHtml(updateProgress?.idleLabel || `به‌روزرسانی به ${currentVersion}`)}" ${updateProgress ? 'disabled' : ''}><span class="server-install-fill" aria-hidden="true"${updateProgress?.phase === 'done' ? ` style="width:100%;${updateProgress.succeeded ? 'background:linear-gradient(90deg,#087f78,#20b89f)' : 'background:linear-gradient(90deg,#a83d44,#e35c64)'}"` : ''}></span><span class="server-install-label">${escapeHtml(updateProgress?.label || `به‌روزرسانی به ${currentVersion}`)}</span></button> <button class="ghost" data-server-action="edit" data-id="${escapeHtml(server.id)}">ویرایش اتصال</button> <button class="danger" data-server-action="delete" data-id="${escapeHtml(server.id)}">حذف</button>`
+        ? `${rewriteInfo?.state === 'pending' ? `<button class="ghost" data-server-action="host-rewrite-retry" data-id="${escapeHtml(server.id)}">تلاش دوبارهٔ بازنویسی (${Number.isFinite(rewriteInfo.attempts) ? rewriteInfo.attempts : 0})</button> ` : ''}<button class="ghost" data-server-action="test" data-id="${escapeHtml(server.id)}">تست SSH</button> <button class="ghost server-install-btn${updateProgress?.phase === 'running' ? ' is-running' : ''}" data-server-action="install" data-id="${escapeHtml(server.id)}" data-idle-label="${escapeHtml(updateProgress?.idleLabel || `به‌روزرسانی به ${currentVersion}`)}" ${updateProgress ? 'disabled' : ''}><span class="server-install-fill" aria-hidden="true"${updateProgress?.phase === 'done' ? ` style="width:100%;${updateProgress.succeeded ? 'background:linear-gradient(90deg,#087f78,#20b89f)' : 'background:linear-gradient(90deg,#a83d44,#e35c64)'}"` : ''}></span><span class="server-install-label">${escapeHtml(updateProgress?.label || `به‌روزرسانی به ${currentVersion}`)}</span></button> <button class="ghost" data-server-action="edit" data-id="${escapeHtml(server.id)}">ویرایش اتصال</button> <button class="danger" data-server-action="delete" data-id="${escapeHtml(server.id)}">حذف</button>`
         : 'فقط مشاهده';
       const appVersion = status?.app_version || 'نامشخص';
       const updateNotice = status?.app_version && status.app_version !== currentVersion ? ' · نیاز به به‌روزرسانی' : '';

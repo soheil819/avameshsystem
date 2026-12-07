@@ -2949,11 +2949,11 @@ def apply_forward_set(server_id,rules,strict_rule_ids=None):
     if not result.get("ok"):raise RuntimeError(result.get("error",result.get("status","HAProxy apply failed")))
     return result
 
-def rewrite_forward_host_backends(old_host,new_host):
-    with FORWARD_LOCK:return _rewrite_forward_host_backends_locked(old_host,new_host)
+def rewrite_forward_host_backends(old_host,new_host,tunnel_ids=None,rule_ids=None,forward_targets=None):
+    with FORWARD_LOCK:return _rewrite_forward_host_backends_locked(old_host,new_host,tunnel_ids,rule_ids,forward_targets)
 
-def _rewrite_forward_host_backends_locked(old_host,new_host):
-    """Rewrite exact old-IP tunnel/custom backends; mesh-node addresses are topology-owned."""
+def _rewrite_forward_host_backends_locked(old_host,new_host,tunnel_ids=None,rule_ids=None,forward_targets=None):
+    """Rewrite only tunnel backends attached to the snapshotted pairs."""
     try:old_ip=ipaddress.ip_address(str(old_host).strip('[]'))
     except (TypeError,ValueError):return {'updated_rules':0,'updated_backends':0,'listeners':0}
     current=forward_rows();groups={};changed_rules={};updated_backends=0
@@ -2964,7 +2964,11 @@ def _rewrite_forward_host_backends_locked(old_host,new_host):
         for rule in rules:
             backends=[];changed=False
             for backend in rule.get('backends',[]):
-                if backend.get('target_type')=='mesh' or backend.get('node_id'):
+                if (backend.get('target_type','tunnel')!='tunnel' or backend.get('node_id') or
+                    backend.get('track_peer_ip') is False or
+                    (rule_ids is not None and rule['id'] not in rule_ids) or
+                    (tunnel_ids is not None and backend.get('tunnel_id') not in tunnel_ids) or
+                    (forward_targets is not None and (rule['id'],listener,backend.get('tunnel_id'),backend.get('address')) not in forward_targets)):
                     backends.append(backend);continue
                 try:matches=ipaddress.ip_address(str(backend.get('address','')).strip('[]'))==old_ip
                 except (TypeError,ValueError):matches=False
@@ -4455,7 +4459,7 @@ def pending_server_host_rewrites(server_id=None):
             rows=c.execute("SELECT server_id,old_host,new_host,status,phase,error,attempts,updated_at FROM server_host_rewrites ORDER BY updated_at").fetchall()
     return [dict(row) for row in rows]
 
-def _host_change_tunnel_jobs(old_host,new_host,servers):
+def _host_change_tunnel_jobs(old_host,new_host,servers,capture_previous=False,server_id=None):
     """Collect complete tunnel pairs whose outer endpoint uses the old host."""
     import tunnel_lifecycle
     pending_jobs={}
@@ -4467,7 +4471,8 @@ def _host_change_tunnel_jobs(old_host,new_host,servers):
             state=tunnel_lifecycle.pending_update(sys.modules[__name__],ident)
             if not state:continue
             previous=state.get('previous',{});desired=state.get('desired',{});server_ids=state.get('servers',[])
-            if len(server_ids)!=2 or set(previous)!=set(server_ids) or set(desired)!=set(server_ids):continue
+            if (len(server_ids)!=2 or set(previous)!=set(server_ids) or set(desired)!=set(server_ids) or
+                (server_id is not None and server_id not in server_ids)):continue
             matches=False;desired_after={}
             for sid in server_ids:
                 before=previous.get(sid);after=desired.get(sid)
@@ -4497,7 +4502,7 @@ def _host_change_tunnel_jobs(old_host,new_host,servers):
             endpoints.setdefault(ident,{})[sid]=server_remote(srv,{'op':'config','id':ident})
     jobs=list(pending_jobs.values())
     for ident,configs in endpoints.items():
-        if ident in pending_jobs:continue
+        if ident in pending_jobs or (server_id is not None and server_id not in configs):continue
         desired={};changed=False
         for sid,config in configs.items():
             patched,did=_rewrite_tunnel_host(config,old_host,new_host)
@@ -4506,8 +4511,128 @@ def _host_change_tunnel_jobs(old_host,new_host,servers):
         if not changed:continue
         if len(configs)!=2:
             raise RuntimeError(f'دو سمت تونل {ident} برای بازسازی تغییر IP پیدا نشد')
-        jobs.append((ident,sorted(configs),desired,None))
+        jobs.append((ident,sorted(configs),desired,configs if capture_previous else None))
     return jobs
+
+def _verify_host_rewrite_pairs(jobs,servers):
+    """Keep the host rewrite pending until changed fields exist on both endpoints."""
+    for ident,server_ids,desired,previous in jobs:
+        if not previous:continue  # Compatibility with pre-snapshot pending pair records.
+        for sid in server_ids:
+            inventory=rows() if sid=='local' else server_remote(servers[sid],{'op':'list'}).get('items')
+            if not isinstance(inventory,list) or not any(item.get('id')==ident for item in inventory if isinstance(item,dict)):
+                raise RuntimeError(f'Rebuilt tunnel {ident} is absent from fresh inventory on {sid}')
+            actual=tunnel_config(ident) if sid=='local' else server_remote(servers[sid],{'op':'config','id':ident})
+            if not isinstance(actual,dict):raise RuntimeError(f'Could not verify rebuilt tunnel {ident} on {sid}')
+            for key,expected in desired[sid].items():
+                if previous[sid].get(key)!=expected and actual.get(key)!=expected:
+                    raise RuntimeError(f'Rebuilt tunnel {ident} has an unexpected {key} value on {sid}')
+
+def _refresh_host_forward_peer_addresses(jobs,servers,rule_ids=None,forward_targets=None):
+    """Follow changed internal peer IPs only for snapshotted tunnel backends."""
+    rules=forward_rows()
+    candidates={}
+    for ident,server_ids,_desired,configs in jobs:
+        for sid in server_ids:
+            config=(configs or {}).get(sid) or {}
+            value=config.get('tun_remote') or config.get('inner_peer')
+            if not value:continue
+            try:old=str(ipaddress.ip_interface(value).ip)
+            except ValueError:raise RuntimeError('Invalid saved tunnel peer address for '+ident)
+            if any(rule.get('server_id','local')==sid and (rule_ids is None or rule['id'] in rule_ids)
+                   and any(backend.get('target_type','tunnel')=='tunnel' and backend.get('tunnel_id')==ident
+                           and backend.get('track_peer_ip') is not False and backend.get('address')==old
+                           and (forward_targets is None or (rule['id'],sid,ident,old) in forward_targets)
+                           for backend in rule.get('backends',[])) for rule in rules):
+                candidates[(sid,ident)]=old
+    if not candidates:return {'updated_rules':0,'updated_backends':0,'listeners':0}
+    current={}
+    for sid,ident in candidates:
+        inventory=rows() if sid=='local' else server_remote(servers[sid],{'op':'list'}).get('items')
+        if not isinstance(inventory,list) or not any(item.get('id')==ident for item in inventory if isinstance(item,dict)):
+            raise RuntimeError(f'Rebuilt tunnel {ident} is absent from fresh inventory on {sid}')
+        config=tunnel_config(ident) if sid=='local' else server_remote(servers[sid],{'op':'config','id':ident})
+        value=config.get('tun_remote') or config.get('inner_peer') if isinstance(config,dict) else None
+        if not value:raise RuntimeError(f'Could not inspect fresh tunnel peer address on {sid}/{ident}')
+        try:current[(sid,ident)]=str(ipaddress.ip_interface(value).ip)
+        except ValueError:raise RuntimeError(f'Invalid fresh tunnel peer address on {sid}/{ident}')
+    mapping={key:(old,current[key]) for key,old in candidates.items() if old!=current[key]}
+    if not mapping:return {'updated_rules':0,'updated_backends':0,'listeners':0}
+    with FORWARD_LOCK:
+        grouped={}
+        for rule in forward_rows():grouped.setdefault(rule.get('server_id','local'),[]).append(rule)
+        changed_rules=0;changed_backends=0;changed_listeners=0
+        for sid,rules in grouped.items():
+            desired=[];updates=[]
+            for rule in rules:
+                backends=[];changed=False
+                for backend in rule.get('backends',[]):
+                    key=(sid,backend.get('tunnel_id'))
+                    old_new=mapping.get(key)
+                    if (backend.get('target_type','tunnel')=='tunnel' and old_new and
+                        (rule_ids is None or rule['id'] in rule_ids) and
+                        backend.get('track_peer_ip') is not False and backend.get('address')==old_new[0] and
+                        (forward_targets is None or (rule['id'],sid,backend.get('tunnel_id'),old_new[0]) in forward_targets)):
+                        backend={**backend,'address':old_new[1],'track_peer_ip':True}
+                        changed=True;changed_backends+=1
+                    backends.append(backend)
+                updated={**rule,'backends':backends} if changed else rule
+                desired.append(updated)
+                if changed:updates.append(updated)
+            if not updates:continue
+            apply_forward_set(sid,desired,strict_rule_ids=[])
+            try:
+                with db() as c:
+                    for rule in updates:c.execute('UPDATE port_forwards SET config=? WHERE id=?',(json.dumps(rule),rule['id']))
+            except Exception as error:
+                try:apply_forward_set(sid,rules,strict_rule_ids=[])
+                except Exception as rollback:raise RuntimeError(f'HAProxy persistence and rollback failed on {sid}: {error}; {rollback}') from error
+                raise
+            changed_rules+=len(updates);changed_listeners+=1
+        return {'updated_rules':changed_rules,'updated_backends':changed_backends,'listeners':changed_listeners}
+
+def _host_rewrite_journal_path(server_id):
+    if not isinstance(server_id,str) or not ID.fullmatch(server_id):raise ValueError('invalid server ID')
+    return BASE/'server-host-rewrites'/(server_id+'.json')
+
+def _write_host_rewrite_journal(server_id,state):
+    directory=BASE/'server-host-rewrites'
+    directory.mkdir(mode=0o700,parents=True,exist_ok=True)
+    os.chmod(directory,0o700)
+    with tempfile.NamedTemporaryFile('w',dir=directory,delete=False) as file:
+        temporary=file.name
+        try:
+            os.fchmod(file.fileno(),0o600)
+            json.dump(state,file,ensure_ascii=False,separators=(',',':'))
+            file.flush();os.fsync(file.fileno())
+            os.replace(temporary,_host_rewrite_journal_path(server_id))
+            directory_fd=os.open(directory,os.O_RDONLY)
+            try:os.fsync(directory_fd)
+            finally:os.close(directory_fd)
+        finally:
+            if os.path.exists(temporary):os.unlink(temporary)
+
+def _read_host_rewrite_journal(server_id,old_host,new_host):
+    try:state=json.loads(_host_rewrite_journal_path(server_id).read_text())
+    except (OSError,ValueError) as error:raise RuntimeError('Host rewrite snapshot is missing or invalid; inspect recovery data before retrying') from error
+    if (not isinstance(state,dict) or state.get('server_id')!=server_id or
+        state.get('old_host')!=old_host or state.get('new_host')!=new_host or
+        not isinstance(state.get('jobs'),list) or not isinstance(state.get('forward_targets'),list)):
+        raise RuntimeError('Host rewrite snapshot does not match the pending server change')
+    pairs={}
+    for item in state['jobs']:
+        if (not isinstance(item,list) or len(item)!=4 or not isinstance(item[0],str) or
+            not ID.fullmatch(item[0]) or not isinstance(item[1],list) or len(item[1])!=2 or
+            len(set(item[1]))!=2 or server_id not in item[1] or
+            not isinstance(item[2],dict) or set(item[2])!=set(item[1])):
+            raise RuntimeError('Host rewrite snapshot contains an unrelated or invalid tunnel pair')
+        pairs[item[0]]=set(item[1])
+    for target in state['forward_targets']:
+        if (not isinstance(target,list) or len(target)!=4 or
+            not isinstance(target[0],str) or not isinstance(target[1],str) or
+            target[1] not in pairs.get(target[2],set())):
+            raise RuntimeError('Host rewrite snapshot contains an unrelated forward target')
+    return state
 
 def retry_server_host_rewrite(server_id):
     # The HTTP server handles requests on separate threads. Serialize retries for
@@ -4527,14 +4652,21 @@ def _retry_server_host_rewrite_locked(server_id):
     old_host,new_host=job['old_host'],job['new_host']
     applied=0;jobs=[];forward_result={'updated_rules':0,'updated_backends':0,'listeners':0};phase='discovering';servers={s['id']:s for s in server_rows()}
     try:
-        jobs=_host_change_tunnel_jobs(old_host,new_host,servers)
+        snapshot=_read_host_rewrite_journal(server_id,old_host,new_host)
+        jobs=snapshot['jobs']
         phase='rewriting'
         for ident,server_ids,desired,previous in jobs:
             try:rebuild_tunnel_pair(ident,server_ids,desired,operation='update',previous_configs=previous)
             except Exception as error:raise RuntimeError(f'بازسازی جفت تونل {ident} ناموفق بود: {error}') from error
             applied+=1
         phase='rewriting_forwards'
-        forward_result=rewrite_forward_host_backends(old_host,new_host)
+        forward_targets={tuple(target) for target in snapshot.get('forward_targets',[])}
+        rule_ids={target[0] for target in forward_targets}
+        internal_result=_refresh_host_forward_peer_addresses(jobs,servers,rule_ids,forward_targets)
+        external_result=rewrite_forward_host_backends(old_host,new_host,{job[0] for job in jobs},rule_ids,forward_targets)
+        forward_result={key:internal_result[key]+external_result[key] for key in ('updated_rules','updated_backends','listeners')}
+        phase='verifying'
+        _verify_host_rewrite_pairs(jobs,servers)
         phase='mesh_reconcile'
         queue_mesh_reconcile('server-host-changed:'+server_id,urgent=True)
     except Exception as error:
@@ -4542,9 +4674,16 @@ def _retry_server_host_rewrite_locked(server_id):
         with db() as c:c.execute("UPDATE server_host_rewrites SET status='pending',phase=?,error=?,attempts=attempts+1,updated_at=CURRENT_TIMESTAMP WHERE server_id=?",(phase,message,server_id))
         return {'ok':True,'server':server_id,'host':new_host,'rewrite_state':'pending','phase':phase,'updated_pairs':applied,'updated_endpoints':2*applied,'pending_pairs':max(0,len(jobs)-applied),'pending_endpoints':2*max(0,len(jobs)-applied),'updated_forwards':forward_result,'error':message,'attempts':job['attempts']+1}
     with db() as c:c.execute('DELETE FROM server_host_rewrites WHERE server_id=?',(server_id,))
+    _host_rewrite_journal_path(server_id).unlink(missing_ok=True)
     return {'ok':True,'server':server_id,'host':new_host,'rewrite_state':'complete','phase':'complete','updated_pairs':applied,'updated_endpoints':2*applied,'updated_forwards':forward_result,'recovered':True}
 
 def update_server_host(server_id,new_host,new_user=None,new_proxy_id=None,password="",new_location=None,auto_geoip=True,new_proxy_line_id=None):
+    with SERVER_HOST_REWRITE_LOCKS_GUARD:
+        lock=SERVER_HOST_REWRITE_LOCKS.setdefault(server_id,threading.RLock())
+    with lock:
+        return _update_server_host_locked(server_id,new_host,new_user,new_proxy_id,password,new_location,auto_geoip,new_proxy_line_id)
+
+def _update_server_host_locked(server_id,new_host,new_user=None,new_proxy_id=None,password="",new_location=None,auto_geoip=True,new_proxy_line_id=None):
     servers={s["id"]:s for s in server_rows()}
     current=servers.get(server_id)
     if not current:raise ValueError("server not found")
@@ -4605,6 +4744,31 @@ def update_server_host(server_id,new_host,new_user=None,new_proxy_id=None,passwo
         for dependent in dependents:
             result=subprocess.run(ssh_argv(dependent)+["true"],capture_output=True,text=True,timeout=25)
             if result.returncode:raise RuntimeError(f"تغییر اتصال {server_id} دسترسی سرور عبوری {dependent['id']} را قطع می‌کند؛ اطلاعات ذخیره نشدند: "+(result.stderr or result.stdout)[-600:])
+    if new_host!=old_host:
+        # Freeze the exact dependent pairs while both connection details are available.
+        # A retry must never discover a different, newly created tunnel by old IP.
+        snapshot_servers={**servers,server_id:candidate}
+        snapshot_jobs=_host_change_tunnel_jobs(old_host,new_host,snapshot_servers,capture_previous=True,server_id=server_id)
+        peer_targets={}
+        allowed_pairs={ident:set(server_ids) for ident,server_ids,_desired,_previous in snapshot_jobs}
+        for ident,server_ids,_desired,previous in snapshot_jobs:
+            for sid in server_ids:
+                config=(previous or {}).get(sid) or {}
+                value=config.get('tun_remote') or config.get('inner_peer')
+                if value:
+                    try:peer_targets[(sid,ident)]=str(ipaddress.ip_interface(value).ip)
+                    except ValueError:raise RuntimeError('Invalid saved peer address for '+ident)
+        forward_targets=[(rule['id'],rule.get('server_id','local'),backend.get('tunnel_id'),backend.get('address'))
+            for rule in forward_rows() for backend in rule.get('backends',[])
+            if backend.get('target_type','tunnel')=='tunnel' and backend.get('track_peer_ip') is not False
+            and rule.get('server_id','local') in allowed_pairs.get(backend.get('tunnel_id'),set())
+            and (backend.get('address')==old_host or
+                 backend.get('address')==peer_targets.get((rule.get('server_id','local'),backend.get('tunnel_id'))))]
+        _write_host_rewrite_journal(server_id,{'server_id':server_id,'old_host':old_host,
+            'new_host':new_host,'jobs':snapshot_jobs,
+            'forward_targets':forward_targets,
+            'forward_rule_ids':sorted({target[0] for target in forward_targets}),
+            'created_at':int(time.time())})
     previous_connection={k:current.get(k,"") for k in ("host","user","proxy_server_id","proxy_line_id","location","auto_geoip","geoip_host","geo_country_code","geo_country_name","geo_city","geo_latitude","geo_longitude")}
     with db() as c:
         c.execute("UPDATE servers SET host=?,user=?,proxy_server_id=?,proxy_line_id=?,location=?,auto_geoip=?,geoip_host=?,geo_country_code=?,geo_country_name=?,geo_city=?,geo_latitude=?,geo_longitude=? WHERE id=?",(new_host,new_user,new_proxy_id,new_proxy_line_id,new_location,int(auto_geoip),geoip_host,*geo_values,server_id))
