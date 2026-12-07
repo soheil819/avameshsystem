@@ -20,7 +20,7 @@ import { legacyPalettes, palettes } from '../work/palette-registry.mjs';
 import { safeGithubUrl } from '../work/panel-github.mjs';
 import { createForwardModel } from '../work/forward-model.mjs';
 import { endpointUrl, makePeerConfig, nextHealthPort, validIPv4 } from '../work/tunnel-config.mjs';
-import { speedTestEligible, statusPill, tunnelEndpointIp, tunnelInactiveReason, tunnelSpeedTestText, tunnelType } from '../work/tunnel-presenters.mjs';
+import { pendingTunnelDesiredLabel, speedTestEligible, statusPill, tunnelEndpointIp, tunnelInactiveReason, tunnelSpeedTestText, tunnelType } from '../work/tunnel-presenters.mjs';
 import { renderTrafficDashboard } from '../work/traffic-dashboard.mjs';
 import { parseRoutedMeshEnvelope } from '../work/mesh-status.mjs';
 
@@ -183,6 +183,13 @@ test('presents tunnel types, endpoints, and health without exposing markup input
   assert.equal(speedTestEligible([pangoIpx]), false);
   assert.equal(speedTestEligible([pangoL4]), false);
   assert.equal(tunnelEndpointIp(tunnel), '10.0.0.2');
+  assert.equal(pendingTunnelDesiredLabel([{
+    id: 'site', server_id: 'local', metadata: { inner_local: '10.0.0.1/30' },
+    desired_update: { pending: true, servers: ['local', 'edge'], desired_by_server: {
+      local: { inner_local: '10.0.1.1/30', inner_peer: '10.0.1.2/30', psk: 'hidden' },
+      edge: { inner_local: '10.0.1.2/30', inner_peer: '10.0.1.1/30' },
+    } },
+  }]), 'local: 10.0.1.1/30 / 10.0.1.2/30 ⇄ edge: 10.0.1.2/30 / 10.0.1.1/30');
   assert.equal(tunnelSpeedTestText([{ ...tunnel, speedtest: { state: 'unsupported' } }]), '—');
   assert.match(statusPill({ state: 'down' }, false, '<edge>'), /&lt;edge&gt;/);
   assert.equal(tunnelInactiveReason([{ id: 'edge', metadata: { transport: 'sit-isatap', outer_local: '192.0.2.1', outer_peer: '192.0.2.2' } }, { id: 'six', metadata: { transport: 'sit-6to4', outer_local: '192.0.2.2', outer_peer: '192.0.2.1' }, live: { active: true } }]), 'تداخل SIT با تونل فعال six');

@@ -239,6 +239,17 @@ def haproxy_apply(req):
     finally:
         fcntl.flock(fd,fcntl.LOCK_UN);os.close(fd)
 
+def forward_route_get(req):
+    """Read the route selected for an IP on the HAProxy host."""
+    try:address=ipaddress.ip_address(req.get('address',''))
+    except ValueError as error:raise ValueError('invalid route target address') from error
+    ipbin=shutil.which('ip') or '/usr/sbin/ip';family='-6' if address.version==6 else '-4'
+    route=subprocess.run([ipbin,family,'-json','route','get',str(address)],capture_output=True,text=True,timeout=8)
+    if route.returncode:return {'ok':True,'reachable':False,'dev':None}
+    try:routes=json.loads(route.stdout or '[]')
+    except ValueError as error:raise ValueError('could not parse route lookup') from error
+    return {'ok':True,'reachable':bool(routes),'dev':routes[0].get('dev') if routes else None}
+
 def _haproxy_apply(req):
     action=req.get('action','status')
     if action=='status':
@@ -289,6 +300,11 @@ def _haproxy_apply(req):
     if action!='apply':raise ValueError('invalid HAProxy action')
     rules=req.get('rules')
     if not isinstance(rules,list) or len(rules)>100:raise ValueError('invalid HAProxy rule list')
+    strict_rule_ids=req.get('strict_rule_ids')
+    if strict_rule_ids is not None and (not isinstance(strict_rule_ids,list) or any(not isinstance(ident,str) or not ID.fullmatch(ident) for ident in strict_rule_ids)):
+        raise ValueError('invalid strict HAProxy rule inventory')
+    strict_rule_ids=set(strict_rule_ids) if strict_rule_ids is not None else None
+    skipped_ipx_backends=[]
     cfg=Path('/etc/haproxy/haproxy.cfg')
     if not shutil.which('haproxy'):raise ValueError('HAProxy is not installed on the panel server')
     if not cfg.is_file():raise ValueError('HAProxy configuration file is missing')
@@ -343,19 +359,19 @@ def _haproxy_apply(req):
         if algorithm=='first' and sum(1 for b in backends if isinstance(b,dict) and b.get('role','primary')=='primary')!=1:raise ValueError('failover requires exactly one primary backend')
         ipbin=shutil.which('ip') or '/usr/sbin/ip'
         bind=f'[{listen}]:{port}' if listen.version==6 else f'{listen}:{port}'
-        lines += ['',f'frontend tm_fwd_{ident}','    mode tcp',f'    bind {bind}']
-        if add_loopback_bind:lines.append(f'    bind 127.0.0.1:{port}')
-        if algorithm=='first':lines.append('    option clitcpka')
+        rule_lines=['',f'frontend tm_fwd_{ident}','    mode tcp',f'    bind {bind}']
+        if add_loopback_bind:rule_lines.append(f'    bind 127.0.0.1:{port}')
+        if algorithm=='first':rule_lines.append('    option clitcpka')
         balance_directives=haproxy_balance_directives(algorithm)
-        lines += [f'    default_backend tm_pool_{ident}',f'backend tm_pool_{ident}','    mode tcp']
-        lines += [f'    {directive}' for directive in balance_directives]
-        lines.append('    option tcp-check')
+        rule_lines += [f'    default_backend tm_pool_{ident}',f'backend tm_pool_{ident}','    mode tcp']
+        rule_lines += [f'    {directive}' for directive in balance_directives]
+        rule_lines.append('    option tcp-check')
         if algorithm=='first':
-            lines += ['    option redispatch 1','    option srvtcpka','    retries 1']
+            rule_lines += ['    option redispatch 1','    option srvtcpka','    retries 1']
             default_server='    default-server inter 1200ms fastinter 600ms downinter 5s fall 2 rise 2'
             if check_send_proxy:default_server+=' check-send-proxy'
-            lines.append(default_server)
-        path_names=set();used_tunnels=set();stable_server_ids=set()
+            rule_lines.append(default_server)
+        path_names=set();used_tunnels=set();stable_server_ids=set();valid_backend_roles=[]
         for idx,backend in enumerate(backends,1):
             if not isinstance(backend,dict):raise ValueError('invalid backend entry')
             if backend.get('role','primary') not in ('primary','backup'):raise ValueError('invalid backend role')
@@ -385,10 +401,17 @@ def _haproxy_apply(req):
                     if not isinstance(interface,str) or not NAME.fullmatch(interface):raise ValueError('IPX tunnel interface is invalid')
                     family='-6' if address.version==6 else '-4'
                     route=subprocess.run([ipbin,family,'-json','route','get',str(address)],capture_output=True,text=True,timeout=8)
-                    if route.returncode:raise ValueError('IPX backend address has no route through its TUN interface')
-                    try:routes=json.loads(route.stdout or '[]')
-                    except ValueError as e:raise ValueError('could not verify IPX backend route') from e
-                    if not routes or routes[0].get('dev')!=interface:raise ValueError('IPX backend address must be reachable through tunnel interface '+interface)
+                    routes=[]
+                    if not route.returncode:
+                        try:routes=json.loads(route.stdout or '[]')
+                        except ValueError as e:raise ValueError('could not verify IPX backend route') from e
+                    reachable=bool(routes) and routes[0].get('dev')==interface
+                    if not reachable:
+                        if strict_rule_ids is not None and ident not in strict_rule_ids:
+                            skipped_ipx_backends.append({'rule_id':ident,'tunnel_id':tunnel,'address':str(address)})
+                            continue
+                        if route.returncode:raise ValueError('IPX backend address has no route through its TUN interface')
+                        raise ValueError('IPX backend address must be reachable through tunnel interface '+interface)
                 elif not peer or str(ipaddress.ip_interface(peer).ip)!=str(address):raise ValueError('backend address does not match an eligible tunnel peer')
             else:raise ValueError('invalid backend target type')
             if identity in used_tunnels:raise ValueError('duplicate backend path')
@@ -409,11 +432,23 @@ def _haproxy_apply(req):
             if proxy_protocol=='send-proxy-v2':options.append('send-proxy-v2')
             if algorithm!='first':options += ['inter','2s','fall','3','rise','2','weight',str(weight)]
             if shutdown_sessions:options += ['on-marked-down','shutdown-sessions']
-            lines.append(f'    server {name} {target} '+' '.join(options))
+            rule_lines.append(f'    server {name} {target} '+' '.join(options))
+            valid_backend_roles.append(backend.get('role','primary'))
+        # Do not let an invalid, unchanged IPX path block unrelated edits. An
+        # unusable rule is omitted from HAProxy until its route is repaired;
+        # the controller keeps its desired rule for a later retry.
+        if algorithm=='first' and valid_backend_roles and 'primary' not in valid_backend_roles:
+            for index,line in enumerate(rule_lines):
+                if line.startswith('    server '):
+                    rule_lines[index]=' '.join(part for part in line.split() if part!='backup')
+                    break
+        if any(line.startswith('    server ') for line in rule_lines):lines.extend(rule_lines)
     lines.append(HAPROXY_MARKER_END)
     content=base.rstrip()+'\n\n'+'\n'.join(lines)+'\n'
     haproxy_commit(append_stats(content),previous,active)
-    return {'ok':True,'active':True,'status':'active'}
+    result={'ok':True,'active':True,'status':'active'}
+    if skipped_ipx_backends:result['skipped_ipx_backends']=skipped_ipx_backends
+    return result
 
 def xray_bound_sockets():
     rows=[]
@@ -761,6 +796,8 @@ def handle(c):
             if action=='delete':return send(c,pango_manager.delete(ident))
             if action in ('start','stop','restart'):return send(c,pango_manager.operate(ident,action))
             return send(c,{'error':'invalid Pango action'})
+        if op=='forward-route-get':
+            return send(c,forward_route_get(req))
         if op=='haproxy':return send(c,haproxy_apply(req))
         if op=='panel-tls':
             action=req.get('action')
@@ -865,6 +902,10 @@ def handle(c):
             secret_kind=req.get('delete_secret_kind')
             if secret_kind is not None and secret_kind not in ('token','psk'):raise ValueError('invalid managed Backhaul secret kind')
             return send(c,delete_backhaul(ident,secret_kind))
+        if op=='reconcile-backhaul':
+            p=invoke(['reconcile',ident],timeout=45)
+            if p.returncode:raise RuntimeError((p.stdout+p.stderr)[-1500:])
+            return send(c,{'ok':True})
         if op=='status':
             p=invoke(['status',ident],10)
             if p.returncode:return send(c,{'error':p.stderr[-2000:]})

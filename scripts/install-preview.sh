@@ -2,8 +2,39 @@
 set -eu
 [ "$(id -u)" -eq 0 ] || { echo 'Run as root' >&2; exit 1; }
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+command -v sha256sum >/dev/null 2>&1 || { echo 'sha256sum is required to verify the Backhaul bundle.' >&2; exit 1; }
+(cd "$ROOT/vendor/backhaul" && sha256sum --strict --check SHA256SUMS) || {
+    echo 'Backhaul bundle checksum verification failed; installation was not started.' >&2
+    exit 1
+}
+
+install_backhaul() {
+    notice=/opt/tunnelmgr-backhaul-upgrade-skipped
+    if [ "$(uname -m)" != x86_64 ]; then
+        printf 'Backhaul TUN core is bundled for amd64; skipped on %s.\n' "$(uname -m)"
+        return 0
+    fi
+    status=$(python3 "$ROOT/vendor/backhaul/scripts/backhaul-manager.py" install \
+        --binary "$ROOT/vendor/backhaul/bin/backhaul" \
+        --manifest "$ROOT/vendor/backhaul/SHA256SUMS" \
+        --manifest-entry bin/backhaul --preserve-legacy) || return 1
+    case "$status" in
+        'Backhaul upgrade skipped:'*) touch "$notice" || return 1 ;;
+        *) rm -f -- "$notice" || printf 'Could not clear the previous Backhaul upgrade notice.\n' >&2 || : ;;
+    esac
+    printf '%s\n' "$status" || :
+}
+
+# On a release update, the caller commits Backhaul after panel health passes.
+if [ "${1:-}" = --commit-backhaul ]; then
+    install_backhaul
+    exit
+fi
+
 command -v apt-get >/dev/null 2>&1 || { echo 'apt-get is required to prepare this server.' >&2; exit 1; }
 export DEBIAN_FRONTEND=noninteractive
+# Report processes using old libraries without restarting unrelated services.
+export NEEDRESTART_MODE=l
 apt_with_lock_retry() {
     APT_RETRY_WAITED=0
     APT_RETRY_LIMIT=${AVATUN_APT_LOCK_WAIT_SECONDS:-480}
@@ -33,49 +64,39 @@ apt_with_lock_retry() {
         APT_RETRY_WAITED=$((APT_RETRY_WAITED + 5))
     done
 }
-apt_with_lock_retry update
-apt_with_lock_retry upgrade -y
-apt_with_lock_retry install -y python3
-command -v python3 >/dev/null 2>&1 || { echo 'Python 3 could not be installed from the configured apt repositories.' >&2; exit 1; }
-python3 -c 'import sys; sys.version_info >= (3,11) or sys.exit("avameshsystem requires Python 3.11 or newer; the configured apt repositories still provide Python %s.%s" % sys.version_info[:2])'
+# Fetch the GitHub CLI key before changing package state. On an existing panel,
+# Python can fetch the key even when curl has been removed.
+keyring=$(mktemp)
+trap 'rm -f -- "$keyring"' EXIT
+keyring_url=https://cli.github.com/packages/githubcli-archive-keyring.gpg
+if command -v curl >/dev/null 2>&1; then
+    curl --fail --location --silent --show-error "$keyring_url" -o "$keyring"
+elif command -v python3 >/dev/null 2>&1; then
+    python3 - "$keyring_url" "$keyring" <<'PY'
+import shutil
+import sys
+import urllib.request
 
-# The updater verifies release provenance with GitHub CLI. Install it from
-# GitHub's signed apt repository so old system packages cannot skip new checks.
-if ! command -v curl >/dev/null 2>&1; then
-    apt_with_lock_retry update
-    apt_with_lock_retry install -y ca-certificates curl
+with urllib.request.urlopen(sys.argv[1], timeout=30) as source, open(sys.argv[2], 'wb') as target:
+    shutil.copyfileobj(source, target)
+PY
+else
+    echo 'curl or Python 3 is required to download the GitHub CLI signing key before preparing packages.' >&2
+    exit 1
 fi
+apt_with_lock_retry update
+if ! python3 -c 'import sys; sys.exit(sys.version_info < (3,11))' 2>/dev/null; then
+    apt_with_lock_retry install -y python3
+fi
+python3 -c 'import sys; sys.version_info >= (3,11) or sys.exit("avameshsystem requires Python 3.11 or newer; the configured apt repositories still provide Python %s.%s" % sys.version_info[:2])'
 install -d -m 0755 /etc/apt/keyrings
-curl --fail --location --silent --show-error https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /etc/apt/keyrings/githubcli-archive-keyring.gpg
-chmod 0644 /etc/apt/keyrings/githubcli-archive-keyring.gpg
+install -m 0644 "$keyring" /etc/apt/keyrings/githubcli-archive-keyring.gpg
+rm -f -- "$keyring"
+trap - EXIT
 printf 'deb [arch=%s signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n' "$(dpkg --print-architecture)" > /etc/apt/sources.list.d/github-cli.list
 
-install -d -o root -g root -m 0755 /usr/local/bin /etc/backhaul /var/lib/backhaul-manager
+mkdir -p /usr/local/bin
 install -o root -g root -m 0755 "$ROOT/scripts/tunnelmgr" /usr/local/bin/tunnelmgr
-# Backhaul TUN is shipped as a manifest-verified amd64 core. The manager owns
-# the transactional upgrade: it backs up and detaches managed tunnel files,
-# swaps the core, restores configs, validates them, and brings enabled tunnels
-# back online. Do not stop services or remove the old core here.
-if [ "$(uname -m)" = x86_64 ]; then
-    install_args=""
-    if [ -f /usr/local/bin/backhaul ]; then
-        previous_sha256=$(sha256sum /usr/local/bin/backhaul | awk '{print $1}')
-        install_args="--replace-existing --previous-sha256 $previous_sha256"
-    fi
-    # Word splitting is intentional: install_args contains only these fixed
-    # options and a hexadecimal digest computed from the existing executable.
-    # shellcheck disable=SC2086
-    python3 "$ROOT/vendor/backhaul/scripts/backhaul-manager.py" install \
-        --binary "$ROOT/vendor/backhaul/bin/backhaul" \
-        --manifest "$ROOT/vendor/backhaul/SHA256SUMS" \
-        --manifest-entry bin/backhaul $install_args
-    for old_core in /usr/bin/backhaul /usr/local/sbin/backhaul /usr/sbin/backhaul /root/backhaul-core/backhaul_premium; do
-        [ ! -f "$old_core" ] || rm -f -- "$old_core"
-    done
-    echo 'Installed the manifest-verified Backhaul core; managed tunnels were restored.'
-else
-    echo "Backhaul TUN core is bundled for amd64; skipped on $(uname -m)."
-fi
 
 # Keep small-memory servers installable. Do not resize, replace, or disable
 # existing swap; only add this managed 512 MiB file when no swap is active.
@@ -259,7 +280,12 @@ if [ -f "$ROOT/runtime/haproxy-stats.json" ]; then
     install -o root -g root -m 0600 "$ROOT/runtime/haproxy-stats.json" /etc/avatun/haproxy-stats.json
 fi
 install -o root -g root -m 0644 "$ROOT/packaging/systemd/tunnelmgr-privd.service" /etc/systemd/system/tunnelmgr-privd.service
-install -o root -g root -m 0644 "$ROOT/packaging/systemd/tunnelmgr-github-update.service" "$ROOT/packaging/systemd/tunnelmgr-github-update-check.service" /etc/systemd/system/
+if [ "${AVATUN_UPDATER_BOOTSTRAP:-0}" = "1" ]; then
+    install -o root -g root -m 0644 "$ROOT/packaging/systemd/tunnelmgr-github-update-check.service" /etc/systemd/system/
+else
+    install -o root -g root -m 0644 "$ROOT/packaging/systemd/tunnelmgr-github-update.service" /etc/systemd/system/
+    install -o root -g root -m 0644 "$ROOT/packaging/systemd/tunnelmgr-github-update-check.service" /etc/systemd/system/
+fi
 install -o root -g root -m 0644 "$ROOT/packaging/systemd/tunnelmgr-github-update-check.timer" /etc/systemd/system/
 install -o root -g root -m 0644 "$ROOT"/packaging/systemd/*.service /opt/tunnelmgr/packaging/systemd/
 install -o root -g root -m 0644 "$ROOT"/packaging/systemd/*.timer /opt/tunnelmgr/packaging/systemd/
@@ -287,7 +313,11 @@ if [ -f /var/lib/tunnelmgr/panel-tls-status.json ]; then
 fi
 install -d -o root -g root -m 0700 /etc/tunnelmgr/network
 # Paths listed in tunnelmgr-privd.service ReadWritePaths must exist before systemd starts it.
-install -d -o root -g root -m 0755 /etc/backhaul /var/lib/backhaul-manager /etc/pengutunnel/avatun /var/lib/tunnelmgr/pango /etc/swanctl/conf.d
+if [ ! -L /etc/backhaul ]; then
+    mkdir -p /etc/backhaul
+fi
+mkdir -p /var/lib/backhaul-manager
+install -d -o root -g root -m 0755 /etc/pengutunnel/avatun /var/lib/tunnelmgr/pango /etc/swanctl/conf.d
 install -d -o root -g root -m 0755 /var/lib/letsencrypt /var/log/letsencrypt /var/cache/letsencrypt /etc/tunnelmgr/mesh
 install -m 0644 "$ROOT/tunnelmgr/network.py" /opt/tunnelmgr/tunnelmgr/
 install -m 0644 "$ROOT/tunnelmgr/xray_profiles.py" "$ROOT/tunnelmgr/xray_runtime.py" /opt/tunnelmgr/tunnelmgr/
@@ -307,10 +337,11 @@ install -d -o root -g root -m 0700 /etc/tunnelmgr/openconnect
 install -d -m 0700 /etc/tunnelmgr/mesh
 install -d -m 0755 /opt/tunnelmgr/scripts
 install -m 0755 "$ROOT/scripts/mesh-worker.py" "$ROOT/scripts/mesh-deploy.py" "$ROOT/scripts/github-update.py" "$ROOT/scripts/sync-dependencies.py" "$ROOT/scripts/install-preview.sh" "$ROOT/scripts/tunnelmgr" /opt/tunnelmgr/scripts/
-install -d -o root -g root -m 0755 /opt/tunnelmgr/vendor/backhaul/bin /opt/tunnelmgr/vendor/backhaul/scripts
-install -o root -g root -m 0755 "$ROOT/vendor/backhaul/bin/backhaul" /opt/tunnelmgr/vendor/backhaul/bin/backhaul
-install -o root -g root -m 0755 "$ROOT/vendor/backhaul/scripts/backhaul-manager.py" /opt/tunnelmgr/vendor/backhaul/scripts/backhaul-manager.py
-install -o root -g root -m 0644 "$ROOT/vendor/backhaul/SHA256SUMS" "$ROOT/vendor/backhaul/LICENSE" "$ROOT/vendor/backhaul/THIRD_PARTY.txt" /opt/tunnelmgr/vendor/backhaul/
+# Keep the distribution copy separate from the old bundle a service may execute.
+install -d -o root -g root -m 0755 /opt/tunnelmgr/vendor/backhaul-release/bin /opt/tunnelmgr/vendor/backhaul-release/scripts
+install -o root -g root -m 0644 "$ROOT/vendor/backhaul/bin/backhaul" /opt/tunnelmgr/vendor/backhaul-release/bin/backhaul
+install -o root -g root -m 0755 "$ROOT/vendor/backhaul/scripts/backhaul-manager.py" /opt/tunnelmgr/vendor/backhaul-release/scripts/backhaul-manager.py
+install -o root -g root -m 0644 "$ROOT/vendor/backhaul/SHA256SUMS" "$ROOT/vendor/backhaul/LICENSE" "$ROOT/vendor/backhaul/README.md" "$ROOT/vendor/backhaul/THIRD_PARTY.txt" /opt/tunnelmgr/vendor/backhaul-release/
 if [ "$(uname -m)" = x86_64 ]; then
     install -d -o root -g root -m 0755 /opt/tunnelmgr/vendor/pango/bin
     install -o root -g root -m 0755 "$ROOT/vendor/pango/bin/pangutunnel" /opt/tunnelmgr/vendor/pango/bin/pangutunnel
@@ -366,4 +397,7 @@ if [ "${AVATUN_INSTALL_DEFER_START:-0}" != "1" ]; then
         systemctl restart avatun-telegram.service
     fi
     systemctl --no-pager status tunnelmgr.service
+fi
+if [ "${AVATUN_INSTALL_DEFER_BACKHAUL:-0}" != "1" ]; then
+    install_backhaul
 fi

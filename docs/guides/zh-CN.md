@@ -63,9 +63,11 @@ sudo ./install.sh
   tag=gamma.32
   work_dir=$(mktemp -d)
   trap 'rm -rf "$work_dir"' EXIT
-  archive="avaTUN-$tag.tar.gz"
-  gh release download "$tag" --repo soheil819/avameshsystem \
-    --pattern "$archive" --pattern "$archive.sig" --dir "$work_dir"
+  archive="avameshsystem-$tag.tar.gz"
+  if ! gh release download "$tag" --repo soheil819/avameshsystem --pattern "$archive" --pattern "$archive.sig" --dir "$work_dir"; then
+    archive="avaTUN-$tag.tar.gz"
+    gh release download "$tag" --repo soheil819/avameshsystem --pattern "$archive" --pattern "$archive.sig" --dir "$work_dir"
+  fi
   ssh-keygen -Y verify -f packaging/avaTUN-release-allowed-signers \
     -I release@avameshsystem -n avaTUN-release@avameshsystem \
     -s "$work_dir/$archive.sig" < "$work_dir/$archive"

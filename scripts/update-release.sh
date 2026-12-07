@@ -3,8 +3,10 @@
 set -eu
 [ "$(id -u)" -eq 0 ]
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-exec 9>/run/lock/tunnelmgr-update.lock
-flock -n 9
+if [ "${AVATUN_UPDATE_LOCK_HELD:-0}" != 1 ]; then
+ exec 9>/run/lock/tunnelmgr-update.lock
+ flock -n 9
+fi
 data_dir=/var/lib/tunnelmgr
 snapshot_mfa_state(){
  snapshot=$1
@@ -42,9 +44,9 @@ restore_mfa_state(){
  snapshot=$1
  [ -f "$snapshot/accounts.json" ] || return 0
  if [ -f "$snapshot/mfa.key" ]; then
-   install -o tunnelmgr -g tunnelmgr -m 0600 "$snapshot/mfa.key" "$data_dir/mfa.key"
+   install -o tunnelmgr -g tunnelmgr -m 0600 "$snapshot/mfa.key" "$data_dir/mfa.key" || return 1
  fi
- python3 - "$data_dir/state.sqlite3" "$snapshot/accounts.json" <<'PY'
+ python3 - "$data_dir/state.sqlite3" "$snapshot/accounts.json" <<'PY' || return 1
 import json,os,sqlite3,sys
 database,snapshot=sys.argv[1:]
 if not os.path.isfile(database):
@@ -69,23 +71,63 @@ if selected:
         raise SystemExit('enabled MFA accounts are missing after update: '+', '.join(sorted(missing)))
 connection.commit();connection.close()
 PY
- chown tunnelmgr:tunnelmgr "$data_dir/state.sqlite3"
+ chown tunnelmgr:tunnelmgr "$data_dir/state.sqlite3" || return 1
  chmod 0600 "$data_dir/state.sqlite3"
+}
+publish_rollback_backhaul_notice(){
+ # Older handlers serve this file unchanged, even after their next version check.
+ python3 - /opt/tunnelmgr/web/index.html /opt/tunnelmgr-backhaul-upgrade-skipped <<'PY'
+import os
+import pathlib
+import sys
+import tempfile
+
+index, marker = map(pathlib.Path, sys.argv[1:])
+notice = b'<!-- tunnelmgr:backhaul-upgrade-skipped -->\n'
+original = index.read_bytes()
+content = original.removeprefix(notice)
+if marker.is_file():
+    content = notice + content
+if content != original:
+    fd, filename = tempfile.mkstemp(dir=index.parent, prefix='.index.')
+    temp = pathlib.Path(filename)
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            os.fchmod(stream.fileno(), index.stat().st_mode & 0o777)
+            stream.write(content)
+        temp.replace(index)
+    finally:
+        temp.unlink(missing_ok=True)
+PY
 }
 restore(){
  backup=$1
- [ -f "$backup/ready" ]
- cp -a "$backup/app/." /opt/tunnelmgr/
+ restore_result=0
+ restore_failed(){
+   printf 'Rollback step failed: %s\n' "$*" >&2
+   restore_result=1
+ }
+ if [ ! -f "$backup/ready" ]; then
+   echo 'Rollback snapshot is incomplete.' >&2
+   return 1
+ fi
+ cp -a "$backup/app/." /opt/tunnelmgr/ || restore_failed 'restore application files'
+ publish_rollback_backhaul_notice || restore_failed 'publish the Backhaul notice'
  for src in "$root"/packaging/systemd/*.service "$root"/packaging/systemd/*.timer; do
    name=$(basename "$src")
-   if [ -f "$backup/$name" ]; then cp -a "$backup/$name" "/etc/systemd/system/$name"; else rm -f "/etc/systemd/system/$name"; fi
+   if [ -f "$backup/$name" ]; then
+     cp -a "$backup/$name" "/etc/systemd/system/$name" || restore_failed "restore unit $name"
+   else
+     rm -f "/etc/systemd/system/$name" || restore_failed "remove new unit $name"
+   fi
  done
- restore_mfa_state "$backup/panel-data"
- systemctl daemon-reload
- systemctl restart tunnelmgr-privd tunnelmgr
+ restore_mfa_state "$backup/panel-data" || restore_failed 'restore MFA state'
+ systemctl daemon-reload || restore_failed 'reload systemd units'
+ systemctl restart tunnelmgr-privd tunnelmgr || restore_failed 'restart panel services'
  if [ -f /etc/avatun/telegram.json ] && systemctl is-enabled --quiet avatun-telegram.service; then
-   systemctl restart avatun-telegram.service
+   systemctl restart avatun-telegram.service || restore_failed 'restart Telegram service'
  fi
+ return "$restore_result"
 }
 case "${1:-update}" in
  rollback) restore "${2:?provide snapshot path}"; exit;;
@@ -93,17 +135,247 @@ case "${1:-update}" in
  *) exit 2;;
 esac
 [ -d /opt/tunnelmgr ]
+# A delta.19 updater has already loaded its 1100s subprocess timeout before it
+# downloads this installer. Hand off to a separate systemd service with a safe
+# unit so the old service cannot remain active if the runner never starts.
+queue_legacy_updater_bootstrap(){
+ unit=/etc/systemd/system/tunnelmgr-github-update.service
+ if [ ! -f "$unit" ] || ! command -v systemd-run >/dev/null 2>&1; then
+   echo 'Cannot safely bootstrap the installed updater; its active systemd service is unavailable.' >&2
+   return 1
+ fi
+ unit_state=$(systemctl show -p ActiveState --value tunnelmgr-github-update.service 2>/dev/null || :)
+ case "$unit_state" in
+   active|activating) ;;
+   *)
+     echo 'Cannot safely bootstrap the installed updater; its systemd service is not active.' >&2
+     return 1;;
+ esac
+ # /run is root-owned; the verified executable is therefore not replaceable
+ # by tunnelmgr between verification and systemd's root execution.
+ stage=
+ if ! stage=$(mktemp -d /run/tunnelmgr-update-bootstrap.XXXXXX) || [ -z "$stage" ]; then
+   echo 'Could not create the protected updater staging directory.' >&2
+   return 1
+ fi
+ if ! chmod 0700 "$stage"; then
+   rm -rf -- "$stage" || :
+   echo 'Could not secure the updater staging directory.' >&2
+   return 1
+ fi
+ bootstrap_handoff=0
+ bootstrap_unit_replaced=0
+ bootstrap_restore(){
+   bootstrap_restore_result=0
+   rm -f -- "$unit.new" || bootstrap_restore_result=1
+   if [ "$bootstrap_unit_replaced" -eq 1 ]; then
+     restore_temp=$(mktemp /etc/systemd/system/.tunnelmgr-github-update-restore.XXXXXX) || restore_temp=
+     if [ -n "$restore_temp" ]; then
+       if install -o root -g root -m 0644 "$stage/recovery-update.service" "$restore_temp" &&
+          mv -f "$restore_temp" "$unit"; then
+         if systemctl daemon-reload; then
+           bootstrap_unit_replaced=0
+         else
+           bootstrap_restore_result=1
+         fi
+       else
+         rm -f -- "$restore_temp" || bootstrap_restore_result=1
+         bootstrap_restore_result=1
+       fi
+     else
+       bootstrap_restore_result=1
+     fi
+   fi
+   if [ "$bootstrap_restore_result" -eq 0 ]; then
+     rm -rf -- "$stage" || bootstrap_restore_result=1
+   else
+     printf 'Updater unit recovery failed; protected recovery files remain in %s.\n' "$stage" >&2
+   fi
+   return "$bootstrap_restore_result"
+ }
+ bootstrap_exit(){
+   bootstrap_result=$?
+   trap - EXIT
+   if [ "$bootstrap_handoff" -ne 1 ]; then
+     bootstrap_restore || bootstrap_result=1
+   fi
+   exit "$bootstrap_result"
+ }
+ bootstrap_signal(){
+   bootstrap_restore || echo 'Could not restore the updater service after an interrupted bootstrap.' >&2
+   trap - EXIT
+   exit 143
+ }
+ trap bootstrap_exit EXIT
+ trap bootstrap_signal TERM HUP INT
+ if ! cp "$root/scripts/github-update.py" "$stage/github-update.py" ||
+    ! cp "$root/scripts/github-update-bootstrap.sh" "$stage/run.sh" ||
+    ! cp "$root/packaging/systemd/tunnelmgr-github-update.service" "$stage/tunnelmgr-github-update.service" ||
+    ! cp -p "$unit" "$stage/previous-update.service" ||
+    ! cp -p "$unit" "$stage/recovery-update.service"; then
+   bootstrap_restore || :
+   trap - EXIT TERM HUP INT
+   echo 'Could not stage the verified updater bootstrap.' >&2
+   return 1
+ fi
+ if ! python3 - "$stage/recovery-update.service" <<'PY'
+import pathlib, re, sys
+path=pathlib.Path(sys.argv[1])
+lines=path.read_text().splitlines()
+path.write_text('\n'.join(line for line in lines if not re.match(
+    r'^\s*RemainAfterExit\s*=\s*(yes|true|1)\s*$', line, re.I))+'\n')
+PY
+ then
+   bootstrap_restore || echo 'Could not restore the updater unit after preparing its backup.' >&2
+   trap - EXIT TERM HUP INT
+   echo 'Could not prepare the previous updater unit for safe recovery.' >&2
+   return 1
+ fi
+ if ! chmod 0700 "$stage/github-update.py" "$stage/run.sh"; then
+   bootstrap_restore || echo 'Could not restore the updater unit after chmod failed.' >&2
+   trap - EXIT TERM HUP INT
+   echo 'Could not protect the staged updater files.' >&2
+   return 1
+ fi
+ # Replace the legacy unit atomically before the old oneshot exits. This also
+ # clears a RemainAfterExit left by an earlier interrupted handoff.
+ unit_temp=$(mktemp /etc/systemd/system/.tunnelmgr-github-update.XXXXXX) || unit_temp=
+ if [ -z "$unit_temp" ] ||
+    ! install -o root -g root -m 0644 "$stage/tunnelmgr-github-update.service" "$unit_temp" ||
+    { bootstrap_unit_replaced=1; ! mv -f "$unit_temp" "$unit"; }; then
+   # A failed same-filesystem rename leaves the original unit entry intact.
+   bootstrap_unit_replaced=0
+   [ -z "$unit_temp" ] || rm -f -- "$unit_temp" || :
+   bootstrap_restore || echo 'Could not restore the updater unit after replacement failed.' >&2
+   trap - EXIT TERM HUP INT
+   echo 'Could not atomically replace the updater unit.' >&2
+   return 1
+ fi
+ if ! systemctl daemon-reload; then
+   bootstrap_restore || echo 'Could not restore the updater unit after daemon-reload failed.' >&2
+   trap - EXIT TERM HUP INT
+   echo 'Could not load the replacement updater unit.' >&2
+   return 1
+ fi
+ bootstrap_unit="tunnelmgr-github-update-bootstrap-$$"
+ if systemd-run --unit="$bootstrap_unit" --no-block --collect \
+      --property=Type=oneshot --property=TimeoutStartSec=2700 \
+      --property=TimeoutStopSec=900 --property=PrivateTmp=true \
+      --property=ProtectHome=true --property=Environment=HOME=/var/lib/tunnelmgr \
+      --property=After=tunnelmgr-github-update.service \
+      --property=Environment=XDG_CACHE_HOME=/var/lib/tunnelmgr/.cache \
+      --property='RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_PACKET' \
+      /bin/sh "$stage/run.sh" "$stage"; then
+   bootstrap_handoff=1
+   trap - EXIT TERM HUP INT
+   printf 'Updater bootstrap queued for delta.20.\n'
+   # delta.19 treats a zero child status as a completed release. Report a
+   # deliberate handoff error so it cannot record the old version as updated
+   # if the queued runner never starts. The bootstrap process later writes the
+   # actual result.
+   return 75
+ fi
+ bootstrap_restore || :
+ trap - EXIT TERM HUP INT
+ echo 'Could not schedule the updater bootstrap; the panel and installed files remain unchanged.' >&2
+ return 1
+}
+if [ -r /opt/tunnelmgr/scripts/github-update.py ] &&
+   grep -Eq 'timeout[[:space:]]*=[[:space:]]*1100([^0-9]|$)' /opt/tunnelmgr/scripts/github-update.py &&
+   [ "${AVATUN_UPDATER_BOOTSTRAP:-0}" != 1 ]; then
+ if queue_legacy_updater_bootstrap; then
+   exit 0
+ else
+   bootstrap_status=$?
+   exit "$bootstrap_status"
+ fi
+fi
 install -d -m 0700 /var/backups/tunnelmgr
 backup=$(mktemp -d /var/backups/tunnelmgr/release.XXXXXX)
 cp -a /opt/tunnelmgr "$backup/app"
+# The installer no longer writes this bundle. A standalone Backhaul service
+# can execute files there, so exclude it from the application restore.
+if [ -d "$backup/app/vendor" ] && [ ! -L "$backup/app/vendor" ]; then
+ rm -rf -- "$backup/app/vendor/backhaul"
+fi
 for src in "$root"/packaging/systemd/*.service "$root"/packaging/systemd/*.timer; do
  name=$(basename "$src"); if [ -f "/etc/systemd/system/$name" ]; then cp -a "/etc/systemd/system/$name" "$backup/"; fi
 done
 touch "$backup/ready"
 snapshot_mfa_state "$backup/panel-data"
+diagnostics=$(mktemp)
+transaction_active=0
+transaction_success=0
+
+report_update_failure(){
+ if [ -f /opt/tunnelmgr-backhaul-upgrade-skipped ]; then
+   # The delta.18 updater keeps only a bounded part of the installer error.
+   # Put the marker-derived notice first, followed by the last diagnostic.
+   printf 'Backhaul upgrade skipped: existing runtime preserved.\n' >&2
+   python3 - "$diagnostics" <<'PY' >&2
+import pathlib,sys
+with pathlib.Path(sys.argv[1]).open(encoding='utf-8',errors='replace') as stream:
+    detail=stream.read().rstrip()[-220:].lstrip()
+print(detail or 'Release installer returned an error.')
+PY
+ else
+   cat "$diagnostics" >&2
+ fi
+}
+
+finish_release(){
+ result=$?
+ trap - EXIT INT TERM
+ rollback_completed=0
+ if [ "$transaction_active" -eq 1 ] && [ "$transaction_success" -ne 1 ]; then
+   if ! restore "$backup" 2>>"$diagnostics"; then
+     printf 'Rollback could not fully restore the previous panel state.\n' >>"$diagnostics"
+     result=1
+   else
+     rollback_completed=1
+   fi
+ fi
+ if [ "$result" -ne 0 ]; then
+   report_update_failure
+ fi
+ rm -f -- "$diagnostics"
+ if [ "$rollback_completed" -eq 1 ]; then
+   printf 'AVATUN_ROLLBACK_COMPLETED\n'
+ fi
+ exit "$result"
+}
+trap finish_release EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+
+# Keep the Backhaul runtime at its old version until every panel check passes.
+# The manager handles rollback if its own transaction fails.
+transaction_active=1
 systemctl stop avatun-telegram.service tunnelmgr.service tunnelmgr-privd.service 2>/dev/null || true
-if AVATUN_INSTALL_DEFER_START=1 sh "$root/scripts/install-preview.sh" && restore_mfa_state "$backup/panel-data" && systemctl enable --now tunnelmgr-privd.service tunnelmgr.service tunnelmgr-github-update-check.timer && systemctl restart tunnelmgr-privd.service tunnelmgr.service && { [ ! -f /etc/avatun/telegram.json ] || ! systemctl is-enabled --quiet avatun-telegram.service || systemctl restart avatun-telegram.service; } && curl -fsS --retry 4 --retry-connrefused http://127.0.0.1:8765/health && systemctl is-active --quiet tunnelmgr-privd; then
- echo "Rollback snapshot: $backup"
+if { AVATUN_INSTALL_DEFER_START=1 AVATUN_INSTALL_DEFER_BACKHAUL=1 sh "$root/scripts/install-preview.sh" &&
+   restore_mfa_state "$backup/panel-data" &&
+   systemctl enable --now tunnelmgr-privd.service tunnelmgr.service tunnelmgr-github-update-check.timer &&
+   systemctl restart tunnelmgr-privd.service tunnelmgr.service &&
+   { [ ! -f /etc/avatun/telegram.json ] || ! systemctl is-enabled --quiet avatun-telegram.service || systemctl restart avatun-telegram.service; } &&
+   health_attempt=0 && health_ok=0 &&
+   while :; do
+     health_attempt=$((health_attempt + 1))
+     if health_error=$(curl -fsS --connect-timeout 2 --max-time 5 http://127.0.0.1:8765/health 2>&1); then
+       health_ok=1
+       break
+     fi
+     if [ "$health_attempt" -ge 30 ]; then
+       printf '%s\n' "$health_error" >&2
+       printf 'Panel health check failed after %s attempts.\n' "$health_attempt" >&2
+       break
+     fi
+     sleep 2
+   done && [ "$health_ok" -eq 1 ] &&
+   systemctl is-active --quiet tunnelmgr-privd &&
+   sh "$root/scripts/install-preview.sh" --commit-backhaul; } 2>"$diagnostics"; then
+ transaction_success=1
+ cat "$diagnostics" >&2 || :
+ printf 'Rollback snapshot: %s\n' "$backup" || :
 else
- restore "$backup"; exit 1
+ exit 1
 fi

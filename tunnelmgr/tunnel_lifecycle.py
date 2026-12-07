@@ -4,6 +4,7 @@ import os
 import secrets
 import ipaddress
 import tempfile
+import time
 
 
 def startup_order(configs):
@@ -13,7 +14,109 @@ def startup_order(configs):
     return sorted(configs,key=order)
 
 
-def rebuild(t, ident, server_ids, configs=None, operation='restart'):
+def _pending_path(t, ident):
+    return t.BASE/'pending-tunnel-updates'/(ident+'.json')
+
+
+def _fsync_directory(path):
+    directory_fd=os.open(path,os.O_RDONLY)
+    try:os.fsync(directory_fd)
+    finally:os.close(directory_fd)
+
+
+def _write_pending(t, ident, state):
+    directory=t.BASE/'pending-tunnel-updates'
+    directory.mkdir(mode=0o700,parents=True,exist_ok=True)
+    os.chmod(directory,0o700)
+    _fsync_directory(t.BASE)
+    path=_pending_path(t,ident)
+    with tempfile.NamedTemporaryFile('w',dir=directory,delete=False) as f:
+        pending=f.name
+        try:
+            os.fchmod(f.fileno(),0o600)
+            json.dump(state,f,ensure_ascii=False,separators=(',',':'))
+            f.flush();os.fsync(f.fileno())
+            os.replace(pending,path)
+            _fsync_directory(directory)
+        finally:
+            if os.path.exists(pending):os.unlink(pending)
+
+
+def _clear_recovery_journals(t, ident):
+    directory=t.BASE/'rebuild-journals'
+    for path in directory.glob(ident+'-*.json'):
+        path.unlink(missing_ok=True)
+
+
+def pending_update(t, ident):
+    if not isinstance(ident,str) or not t.ID.fullmatch(ident):raise ValueError('invalid tunnel id')
+    path=_pending_path(t,ident)
+    try:state=json.loads(path.read_text())
+    except FileNotFoundError:return None
+    if not isinstance(state,dict) or state.get('id')!=ident or not isinstance(state.get('desired'),dict):
+        raise RuntimeError('Pending tunnel update record is invalid; inspect the protected recovery data before retrying.')
+    return state
+
+
+def pending_summary(t, ident):
+    state=pending_update(t,ident)
+    if state is None:return {'pending':False,'id':ident}
+    visible=('transport','mode','role','outer_local','outer_peer','peer','listen','endpoint',
+             'inner_local','inner_peer','tun_local','tun_remote','local_ip','peer_ip','interface')
+    desired={sid:{key:cfg[key] for key in visible if key in cfg}
+             for sid,cfg in state['desired'].items() if isinstance(cfg,dict)}
+    return {'pending':True,'id':ident,'operation':state.get('operation'),
+            'servers':state.get('servers',[]),'phase':state.get('phase'),
+            'updated_at':state.get('updated_at'),'error':state.get('error'),
+            'rollback_errors':state.get('rollback_errors',[]),'desired':desired}
+
+
+def annotate_inventory(t, items):
+    """Attach safe desired-state metadata without replacing live/config fields."""
+    directory=t.BASE/'pending-tunnel-updates'
+    pending={}
+    try:paths=list(directory.glob('*.json'))
+    except OSError:paths=[]
+    for path in paths:
+        ident=path.stem
+        if not t.ID.fullmatch(ident):continue
+        try:summary=pending_summary(t,ident)
+        except (OSError,ValueError,RuntimeError,TypeError,json.JSONDecodeError):continue
+        if summary.get('pending'):pending[ident]=summary
+    annotated=[]
+    for item in items:
+        row=dict(item)
+        state=pending.get(str(row.get('id','')))
+        server_id=str(row.get('server_id') or 'local')
+        if not state or server_id not in state['desired']:
+            annotated.append(row);continue
+        row['desired_update']={
+            'pending':True,'applied':False,'phase':state['phase'],
+            'runtime_state':'not_verified_up',
+            'desired_config':state['desired'][server_id],
+            'desired_by_server':state['desired'],'servers':state['servers']}
+        annotated.append(row)
+    return annotated
+
+
+def retry_pending(t, ident):
+    state=pending_update(t,ident)
+    if state is None:raise ValueError('No pending tunnel update exists for this ID.')
+    servers={item['id']:item for item in t.server_rows()}
+    fallback={}
+    for sid in state.get('servers',[]):
+        if sid=='local':
+            if not t.find(ident):fallback[sid]=state['previous'][sid]
+            continue
+        inventory=t.server_remote(servers[sid],{'op':'list'})
+        if not isinstance(inventory,dict) or not isinstance(inventory.get('items'),list):
+            raise RuntimeError(f'Could not verify the current tunnel inventory on {sid}; desired config remains pending.')
+        if not any(item.get('id')==ident for item in inventory['items'] if isinstance(item,dict)):
+            fallback[sid]=state['previous'][sid]
+    return rebuild(t,ident,state.get('servers'),state['desired'],'update',previous_configs=fallback)
+
+
+def rebuild(t, ident, server_ids, configs=None, operation='restart', *, previous_configs=None):
     if not isinstance(ident,str) or not t.ID.fullmatch(ident):raise ValueError('invalid tunnel id')
     if operation not in ('restart','update'):raise ValueError('invalid rebuild operation')
     if not isinstance(server_ids,list) or any(not isinstance(sid,str) for sid in server_ids) or len(server_ids)!=2 or len(set(server_ids))!=2:
@@ -27,7 +130,7 @@ def rebuild(t, ident, server_ids, configs=None, operation='restart'):
         if sid=='local':
             if op=='config':return t.tunnel_config(ident)
             if op=='validate':return t.validate_tunnel_config(config)
-            if op=='delete':return t.remove_tunnel_endpoint(ident)
+            if op=='delete':return t.remove_tunnel_endpoint(ident,for_rebuild=True)
             if op=='restart':return t.privileged({'op':'pango','id':ident,'action':'restart'})
             if op=='create' and config.get('transport')=='pango':return t.create_pango_endpoint(config,replace=True)
             return t.create_instance(config) if config['transport']=='backhaul' else t.create_native(config)
@@ -42,36 +145,25 @@ def rebuild(t, ident, server_ids, configs=None, operation='restart'):
             return result
         payload={'op':op,'id':ident}
         if config is not None:payload['data']=config
-        if op=='delete':payload={'op':'operate','id':ident,'action':'delete'}
+        if op=='delete':
+            inventory=t.server_remote(servers[sid],{'op':'list'})
+            if not isinstance(inventory,dict) or not isinstance(inventory.get('items'),list):
+                raise RuntimeError('Could not inspect remote endpoint before removal')
+            if not any(item.get('id')==ident for item in inventory['items'] if isinstance(item,dict)):
+                return {'ok':True,'already_removed':True}
+            payload={'op':'operate','id':ident,'action':'delete'}
+            if previous[sid].get('transport')=='backhaul':payload['for_rebuild']=True
         result=t.server_remote(servers[sid],payload)
         if isinstance(result,dict) and result.get('ok') is False:
             raise RuntimeError(result.get('error') or result.get('output') or op+' failed')
         return result
     with t.NATIVE_PAIR_LOCK:
         # Read and validate *all* endpoints before the first destructive call.
-        previous={sid:call(sid,'config') for sid in server_ids}
-        if all((previous[sid] or {}).get('transport')=='pango' for sid in server_ids):
-            desired={sid:t.normalize_rebuild_config(ident,(configs or previous)[sid],previous[sid]) for sid in server_ids}
-            if len({cfg.get('pango_transport') for cfg in desired.values()})!=1 or len({cfg.get('pango_type') for cfg in desired.values()})!=1:
-                raise ValueError('Both Pango endpoints must use the same mode and transport')
-            if operation=='restart' and configs is None:
-                restarted=[]
-                for sid in server_ids:
-                    call(sid,'restart');restarted.append(sid)
-                return {'ok':True,'id':ident,'operation':'restart','servers':server_ids,'lifecycle':'systemd-restart'}
-            for sid in server_ids:call(sid,'validate',desired[sid])
-            updated=[]
-            try:
-                for sid in t.startup_order(desired):
-                    call(sid,'create',desired[sid]);updated.append(sid)
-            except Exception as error:
-                rollback_errors=[]
-                for sid in reversed(updated):
-                    try:call(sid,'create',previous[sid])
-                    except Exception as rollback:rollback_errors.append(sid+': '+str(rollback))
-                suffix=(' Pango rollback incomplete: '+' | '.join(rollback_errors)) if rollback_errors else ' Previous Pango configuration was restored.'
-                raise RuntimeError('Pango pair update failed: '+str(error)+suffix) from error
-            return {'ok':True,'id':ident,'operation':operation,'servers':server_ids,'lifecycle':'atomic-config-replace'}
+        previous={sid:(previous_configs[sid] if previous_configs and sid in previous_configs
+                       else call(sid,'config')) for sid in server_ids}
+        if operation=='restart' and configs is None and all((previous[sid] or {}).get('transport')=='pango' for sid in server_ids):
+            for sid in server_ids:call(sid,'restart')
+            return {'ok':True,'id':ident,'operation':'restart','servers':server_ids,'lifecycle':'systemd-restart'}
         if configs and all(configs[sid].get('transport')=='backhaul' and configs[sid].get('carrier')=='tun' for sid in server_ids) and any(not configs[sid].get('tun_local') or not configs[sid].get('tun_remote') for sid in server_ids):
             interface,local,peer=t.allocate_pair_resources([t.allocation_snapshot(sid,servers) for sid in server_ids],prefix='bh')
             configs={sid:dict(configs[sid]) for sid in server_ids}
@@ -79,6 +171,8 @@ def rebuild(t, ident, server_ids, configs=None, operation='restart'):
             configs[server_ids[1]].update(tun_name=interface,tun_local=peer,tun_remote=local)
         desired={sid:t.normalize_rebuild_config(ident,(configs or previous)[sid],previous[sid]) for sid in server_ids}
         a,b=[desired[sid] for sid in server_ids]
+        if a['transport']=='pango' and (a.get('pango_transport')!=b.get('pango_transport') or a.get('pango_type')!=b.get('pango_type')):
+            raise ValueError('Both Pango endpoints must use the same mode and transport')
         if a['transport']!=b['transport']:raise ValueError('Both tunnel endpoints must use the same transport')
         if a['transport'] in ('backhaul','openvpn','ipsec-ikev2','ipsec-esp-udp'):
             roles={cfg.get('role',cfg.get('mode')) for cfg in (a,b)}
@@ -91,7 +185,8 @@ def rebuild(t, ident, server_ids, configs=None, operation='restart'):
         for key in ('psk','preshared_key'):
             if a.get(key) and b.get(key) and a[key]!=b[key]:raise ValueError('The peers must use the same shared key')
         for sid in server_ids:call(sid,'validate',desired[sid])
-        journal_dir=t.BASE/'rebuild-journals';journal_dir.mkdir(mode=0o700,parents=True,exist_ok=True)
+        journal_dir=t.BASE/'rebuild-journals';journal_dir.mkdir(mode=0o700,parents=True,exist_ok=True);os.chmod(journal_dir,0o700)
+        _fsync_directory(t.BASE)
         journal=journal_dir/(ident+'-'+secrets.token_hex(8)+'.json')
         state={'id':ident,'operation':operation,'servers':server_ids,'previous':previous,'desired':desired,'phase':'prepared'}
         def checkpoint(phase):
@@ -99,11 +194,18 @@ def rebuild(t, ident, server_ids, configs=None, operation='restart'):
             with tempfile.NamedTemporaryFile('w',dir=journal_dir,delete=False) as f:
                 pending=f.name
                 try:
+                    os.fchmod(f.fileno(),0o600)
                     json.dump(state,f);f.flush();os.fsync(f.fileno())
                     os.replace(pending,journal)
+                    _fsync_directory(journal_dir)
                 finally:
                     if os.path.exists(pending):os.unlink(pending)
         checkpoint('prepared')
+        pending=None
+        if operation=='update':
+            pending={'id':ident,'operation':'update','servers':server_ids,'previous':previous,
+                     'desired':desired,'phase':'applying','updated_at':int(time.time())}
+            _write_pending(t,ident,pending)
         touched=[];created=[]
         try:
             for sid in server_ids:
@@ -136,7 +238,16 @@ def rebuild(t, ident, server_ids, configs=None, operation='restart'):
             else:
                 journal.unlink(missing_ok=True)
                 suffix='تنظیمات قبلی هر دو سمت بازگردانده شد.'
+            if pending is not None:
+                pending.update(phase='rollback_incomplete' if rollback_errors else 'runtime_failed',
+                               error=str(error)[:1200],rollback_errors=rollback_errors,
+                               updated_at=int(time.time()))
+                _write_pending(t,ident,pending)
+                suffix+=' تنظیم IP دلخواه برای سرور مرکزی امن ذخیره شد؛ وضعیت تونل ممکن است ناقص باشد و بالا بودن آن تأیید نشده است. پس از رفع خطا می‌توان با /api/v1/tunnels/'+ident+'/retry-update دوباره اعمال کرد.'
             raise RuntimeError('بازسازی تونل ناموفق بود: '+str(error)+' · '+suffix) from error
         journal.unlink(missing_ok=True)
+        if operation=='update':
+            _pending_path(t,ident).unlink(missing_ok=True)
+            _clear_recovery_journals(t,ident)
         return {'ok':True,'id':ident,'operation':operation,'servers':server_ids,
                 'lifecycle':'remove-both-then-create','startup_order':startup_order(desired)}

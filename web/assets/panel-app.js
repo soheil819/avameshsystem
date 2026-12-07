@@ -361,6 +361,11 @@ async function requestJson(path2, options = {}, onHttpError) {
 }
 
 // web/src/panel/github.ts
+var backhaulUpgradeNotice = "\u0646\u0633\u062E\u0647\u0654 \u0645\u0648\u062C\u0648\u062F Backhaul \u062D\u0641\u0638 \u0634\u062F. \u0628\u0631\u0627\u06CC \u0627\u0631\u062A\u0642\u0627\u06CC \u0622\u0646\u060C \u0627\u0628\u062A\u062F\u0627 \u0645\u0627\u0644\u06A9\u06CC\u062A \u0633\u0631\u0648\u06CC\u0633 \u0648 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F.";
+var legacyBackhaulErrorPrefix = "RuntimeError: Backhaul upgrade skipped: existing runtime preserved.\n";
+function hasLegacyBackhaulNotice(data) {
+  return data.error?.startsWith(legacyBackhaulErrorPrefix) === true;
+}
 function messageFrom2(error) {
   return error instanceof Error ? error.message : String(error);
 }
@@ -372,7 +377,26 @@ function safeGithubUrl(value, fallback) {
   return url.startsWith("https://github.com/") ? url : fallback;
 }
 function createGithubFeatures({ state: state2, api: api2, page: page2, panelVersion: panelVersion2, refreshAll: refreshAll2, renderServers: renderServers2 }) {
+  async function readGithubUpdate() {
+    const data = await api2("/api/v1/updates");
+    if (state2.role !== "admin" || data.backhaul_upgrade_skipped !== void 0 || data.state === "installing") return data;
+    try {
+      const response = await fetch("/", { cache: "no-store" });
+      if (response.ok && response.headers.get("Content-Type")?.startsWith("text/html")) {
+        const html = await response.text();
+        data.backhaul_upgrade_skipped = html.startsWith("<!-- tunnelmgr:backhaul-upgrade-skipped -->\n") || hasLegacyBackhaulNotice(data);
+      }
+    } catch {
+    }
+    return data;
+  }
   function renderGithubUpdate2(data) {
+    const legacyNotice = hasLegacyBackhaulNotice(data);
+    data = {
+      ...data,
+      error: legacyNotice ? data.error?.slice(legacyBackhaulErrorPrefix.length) : data.error,
+      backhaul_upgrade_skipped: data.backhaul_upgrade_skipped ?? (legacyNotice || state2.panelUpdateStatus?.backhaul_upgrade_skipped)
+    };
     state2.panelUpdateStatus = data;
     const pill = element("#githubUpdateState");
     const message = element("#githubUpdateMessage");
@@ -396,8 +420,8 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
       pill.textContent = "\u0628\u0631\u0631\u0633\u06CC \u0646\u0627\u0645\u0648\u0641\u0642";
       message.textContent = data.error || "\u0627\u062A\u0635\u0627\u0644 \u0628\u0647 GitHub \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.";
     } else if (data.state === "current" || data.state === "updated") {
-      pill.className = "pill up";
-      pill.textContent = "\u0628\u0647\u200C\u0631\u0648\u0632";
+      pill.className = data.backhaul_upgrade_skipped ? "pill warn" : "pill up";
+      pill.textContent = data.backhaul_upgrade_skipped ? "\u067E\u0646\u0644 \u0628\u0647\u200C\u0631\u0648\u0632 \u0627\u0633\u062A" : "\u0628\u0647\u200C\u0631\u0648\u0632";
       message.textContent = `\u0646\u0633\u062E\u0647\u0654 ${data.current_version || ""} \u0646\u0635\u0628 \u0627\u0633\u062A.`;
     } else {
       pill.className = "pill";
@@ -405,13 +429,18 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
       message.textContent = "\u0628\u0631\u0631\u0633\u06CC \u0646\u0633\u062E\u0647\u0654 GitHub \u062F\u0631 \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647 \u0627\u0646\u062C\u0627\u0645 \u0645\u06CC\u200C\u0634\u0648\u062F.";
     }
     const available = state2.role === "admin" && data.update_available === true && data.state === "available";
-    notice.hidden = !available;
-    if (available) noticeText.textContent = `\u0646\u0633\u062E\u0647\u0654 ${data.latest_version} \u0627\u0632 GitHub \u0622\u0645\u0627\u062F\u0647 \u0627\u0633\u062A\u061B \u0646\u0633\u062E\u0647\u0654 \u0641\u0639\u0644\u06CC \u067E\u0646\u0644 ${data.current_version} \u0627\u0633\u062A.`;
+    const showBackhaulNotice = state2.role === "admin" && data.backhaul_upgrade_skipped && data.state !== "installing";
+    notice.hidden = !available && !showBackhaulNotice;
+    const noticeButton = element("#panelUpdateNoticeButton");
+    if (noticeButton) noticeButton.hidden = !available;
+    if (showBackhaulNotice) message.textContent += ` ${backhaulUpgradeNotice}`;
+    if (available) noticeText.textContent = `\u0646\u0633\u062E\u0647\u0654 ${data.latest_version} \u0627\u0632 GitHub \u0622\u0645\u0627\u062F\u0647 \u0627\u0633\u062A\u061B \u0646\u0633\u062E\u0647\u0654 \u0641\u0639\u0644\u06CC \u067E\u0646\u0644 ${data.current_version} \u0627\u0633\u062A.${showBackhaulNotice ? ` ${backhaulUpgradeNotice}` : ""}`;
+    else if (showBackhaulNotice) noticeText.textContent = backhaulUpgradeNotice;
     if (state2.page === "servers" && data.state !== "checking" && data.state !== "installing") renderServers2();
   }
   async function loadGithubUpdate2() {
     try {
-      renderGithubUpdate2(await api2("/api/v1/updates"));
+      renderGithubUpdate2(await readGithubUpdate());
     } catch (error) {
       renderGithubUpdate2({ state: "error", current_version: panelVersion2(), update_available: false, error: messageFrom2(error) });
     }
@@ -484,13 +513,14 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
     }
   }
   async function checkPanelGithubUpdate2() {
-    const beforeResponse = await api2("/api/v1/updates");
+    const beforeResponse = await readGithubUpdate();
+    if (beforeResponse.backhaul_upgrade_skipped || hasLegacyBackhaulNotice(beforeResponse)) renderGithubUpdate2(beforeResponse);
     const before = Number(beforeResponse.checked_at) || 0;
     await api2("/api/v1/updates", { method: "POST", body: JSON.stringify({ action: "check" }) });
     let data = null;
     for (let index = 0; index < 45; index += 1) {
       await new Promise((resolve) => setTimeout(resolve, 1e3));
-      data = await api2("/api/v1/updates");
+      data = await readGithubUpdate();
       if ((Number(data.checked_at) || 0) > before || data.state === "error") break;
     }
     if (!data || !data.checked_at || Number(data.checked_at) <= before && data.state !== "error") {
@@ -530,20 +560,27 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
       renderGithubUpdate2({ ...data, state: "installing" });
       const output = element("#globalError");
       if (output) output.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0646\u0635\u0628 \u0646\u0633\u062E\u0647\u0654 \u062C\u062F\u06CC\u062F\u061B \u0627\u06CC\u0646 \u0635\u0641\u062D\u0647 \u0648\u0636\u0639\u06CC\u062A \u0646\u0635\u0628 \u0631\u0627 \u062F\u0646\u0628\u0627\u0644 \u0645\u06CC\u200C\u06A9\u0646\u062F.";
+      let sawTargetInstalling = false;
       for (let index = 0; index < 600; index += 1) {
         await new Promise((resolve) => setTimeout(resolve, 2e3));
         try {
-          const status = await api2("/api/v1/updates");
+          const status = await readGithubUpdate();
           renderGithubUpdate2(status);
           if (status.state === "updated") {
             installing = false;
-            if (output) output.textContent = `avameshsystem ${status.current_version} \u0646\u0635\u0628 \u0634\u062F.`;
+            if (output) output.textContent = `avameshsystem ${status.current_version} \u0646\u0635\u0628 \u0634\u062F.${state2.panelUpdateStatus?.backhaul_upgrade_skipped ? ` ${backhaulUpgradeNotice}` : ""}`;
             await refreshAll2();
             break;
           }
           if (status.state === "error") {
             installing = false;
-            throw new Error(status.error || "\u0646\u0635\u0628 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
+            throw new Error(state2.panelUpdateStatus?.error || "\u0646\u0635\u0628 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
+          }
+          if (status.state === "installing" && status.current_version === data.latest_version) sawTargetInstalling = true;
+          if (sawTargetInstalling && status.state !== "installing" && status.current_version && status.current_version !== data.latest_version) {
+            installing = false;
+            if (output) output.textContent = `\u0646\u0635\u0628 \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F. \u067E\u0646\u0644 \u0628\u0647 \u0646\u0633\u062E\u0647\u0654 ${status.current_version} \u0628\u0627\u0632\u06AF\u0634\u062A.${state2.panelUpdateStatus?.backhaul_upgrade_skipped ? ` ${backhaulUpgradeNotice}` : ""}`;
+            break;
           }
         } catch (error) {
           if (!(error instanceof TypeError)) throw error;
@@ -555,7 +592,7 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
       const message = messageFrom2(error);
       renderGithubUpdate2({ state: "error", current_version: panelVersion2(), update_available: false, error: message });
       const output = element("#globalError");
-      if (output) output.textContent = message;
+      if (output) output.textContent = state2.panelUpdateStatus?.backhaul_upgrade_skipped ? `${message} ${backhaulUpgradeNotice}` : message;
     } finally {
       buttons().forEach((button) => {
         button.disabled = installing;
@@ -1298,9 +1335,14 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
     button.disabled = true;
     message.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC \u0648 \u0627\u0639\u0645\u0627\u0644 HAProxy \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647\u2026";
     try {
-      await api2("/api/v1/forwards", { method: "POST", body: JSON.stringify(data) });
+      const saved = await api2("/api/v1/forwards", { method: "POST", body: JSON.stringify(data) });
       resetForwardForm();
       await refreshAll2();
+      const skipped = saved.ha_apply?.skipped_ipx_backends || [];
+      if (skipped.length) {
+        const routes = skipped.map((item) => `${item.rule_id}/${item.tunnel_id}`).join("\u060C ");
+        message.textContent = `\u062A\u063A\u06CC\u06CC\u0631 \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u061B ${skipped.length} \u0645\u0633\u06CC\u0631 IPX \u0628\u062F\u0648\u0646 route \u0627\u0645\u0646 \u062F\u0631 HAProxy \u0641\u0639\u0627\u0644 \u0646\u0634\u062F (${routes}). \u067E\u0633 \u0627\u0632 \u0627\u0635\u0644\u0627\u062D route \u0648 \u0630\u062E\u06CC\u0631\u0647\u0654 \u062F\u0648\u0628\u0627\u0631\u0647 \u0641\u0639\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F.`;
+      }
     } catch (error) {
       message.textContent = messageFrom6(error);
     } finally {
@@ -1861,6 +1903,11 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
     try {
       const result = await request;
       const geo = result.geoip ? ` GeoIP: ${result.geoip.country_name || ""} \xB7 ${result.geoip.country_code || ""}.` : result.geoip_error ? ` GeoIP \u062A\u0634\u062E\u06CC\u0635 \u0646\u062F\u0627\u062F: ${result.geoip_error}` : "";
+      if (result.rewrite_state === "pending") {
+        message.textContent = `IP \u062C\u062F\u06CC\u062F \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u060C \u0627\u0645\u0627 \u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC \u062A\u0648\u0646\u0644/\u0641\u0648\u0631\u0648\u0627\u0631\u062F/Mesh \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F \u0648 \u0648\u0636\u0639\u06CC\u062A \u0633\u0631\u0648\u06CC\u0633 \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F\u0647 \u0627\u0633\u062A. \u062E\u0637\u0627: ${result.error || "\u0646\u0627\u0645\u0634\u062E\u0635"} \xB7 \u0627\u0632 \u0631\u062F\u06CC\u0641 \u0633\u0631\u0648\u0631 \xAB\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647\xBB \u0631\u0627 \u0628\u0632\u0646.${geo}`;
+        await refreshAll2();
+        return;
+      }
       message.textContent = `\u0627\u062A\u0635\u0627\u0644 \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F. ${result.updated_tunnels || 0} \u062A\u0648\u0646\u0644 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0648 ${result.restarted_endpoints || 0} \u0633\u0645\u062A \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0634\u062F.${geo}`;
       await refreshAll2();
       setTimeout(() => {
@@ -1932,6 +1979,10 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
     }
     button.disabled = true;
     try {
+      if (action === "host-rewrite-retry") {
+        const result = await api2(`/api/v1/servers/${encodeURIComponent(id)}/host-rewrite/retry`, { method: "POST", body: "{}" });
+        if (result.rewrite_state === "pending") window.alert(`\u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC \u0647\u0646\u0648\u0632 \u0645\u0639\u0648\u0642 \u0627\u0633\u062A \u0648 IP \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u062D\u0641\u0638 \u0634\u062F\u0647 \u0627\u0633\u062A. \u062E\u0637\u0627: ${result.error || "\u0646\u0627\u0645\u0634\u062E\u0635"}`);
+      }
       if (action === "delete") {
         const result = await api2("/api/v1/servers", { method: "POST", body: JSON.stringify({ action: "delete", id }) });
         if (Array.isArray(result?.detached_proxy_servers) && result.detached_proxy_servers.length) {
@@ -1942,13 +1993,23 @@ ${result.detached_proxy_servers.join("\n")}`);
           window.alert(`\u0633\u0631\u0648\u0631 \u062D\u0630\u0641 \u0634\u062F\u061B \u067E\u0627\u06A9\u200C\u0633\u0627\u0632\u06CC \u0686\u0646\u062F \u0633\u0631\u0648\u06CC\u0633 \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F:
 ${result.cleanup_warnings.join("\n")}`);
         }
-      } else {
+      } else if (action !== "host-rewrite-retry") {
         await api2(`/api/v1/servers/${encodeURIComponent(id)}/${action}`, { method: "POST", body: "{}" });
         showServerUpdateDialog2({ title: "\u0627\u062A\u0635\u0627\u0644 SSH \u0628\u0631\u0642\u0631\u0627\u0631 \u0627\u0633\u062A", subtitle: id, body: "\u062F\u0633\u062A\u0631\u0633\u06CC SSH \u0633\u0631\u0648\u0631 \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F." });
       }
       await refreshAll2();
     } catch (error) {
-      window.alert(messageFrom11(error));
+      if (action === "host-rewrite-retry" && error instanceof ApiNetworkError) {
+        let refreshed = false;
+        try {
+          await refreshAll2();
+          refreshed = true;
+        } catch {
+        }
+        window.alert(`\u067E\u0627\u0633\u062E \u0633\u0631\u0648\u0631 \u0628\u0647 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC \u0646\u0631\u0633\u06CC\u062F\u061B \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u0639\u0645\u0644\u06CC\u0627\u062A \u06A9\u0627\u0645\u0644 \u0634\u062F\u0647 \u0628\u0627\u0634\u062F \u06CC\u0627 \u0647\u0646\u0648\u0632 \u062F\u0631 \u062D\u0627\u0644 \u0627\u062C\u0631\u0627 \u0628\u0627\u0634\u062F. ${refreshed ? "\u0648\u0636\u0639\u06CC\u062A \u0633\u0631\u0648\u0631 \u062A\u0627\u0632\u0647 \u0634\u062F\u061B \u0627\u06AF\u0631 \u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC \u0647\u0646\u0648\u0632 \u0645\u0639\u0648\u0642 \u0628\u0627\u0634\u062F\u060C \u062F\u06A9\u0645\u0647\u0654 \u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647 \u0628\u0627\u0642\u06CC \u0645\u06CC\u200C\u0645\u0627\u0646\u062F." : "\u062A\u0627\u0632\u0647\u200C\u0633\u0627\u0632\u06CC \u0648\u0636\u0639\u06CC\u062A \u0647\u0645 \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F\u061B \u0627\u0632 \xAB\u0628\u0631\u0631\u0633\u06CC \u0648\u0636\u0639\u06CC\u062A\u200C\u0647\u0627\xBB \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646."} \u0627\u0631\u0633\u0627\u0644 \u062F\u0648\u0628\u0627\u0631\u0647 \u0627\u0645\u0646 \u0627\u0633\u062A \u0648 \u062F\u0631 \u0633\u0645\u062A \u0633\u0631\u0648\u0631 \u0647\u0645\u200C\u0632\u0645\u0627\u0646 \u0627\u062C\u0631\u0627 \u0646\u0645\u06CC\u200C\u0634\u0648\u062F.`);
+      } else {
+        window.alert(messageFrom11(error));
+      }
     } finally {
       button.disabled = false;
     }
@@ -1967,6 +2028,14 @@ function updateOptions(select, html) {
   const selected = select.value;
   select.innerHTML = html;
   select.value = selected;
+}
+function rewritePhaseLabel(phase) {
+  const labels2 = {
+    discovering: "\u0634\u0646\u0627\u0633\u0627\u06CC\u06CC \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \u0648 \u0645\u0642\u0635\u062F\u0647\u0627\u06CC \u0645\u0631\u062A\u0628\u0637",
+    rewriting_forwards: "\u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC \u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627",
+    mesh_reconcile: "\u0647\u0645\u0627\u0647\u0646\u06AF\u200C\u0633\u0627\u0632\u06CC Mesh (\u0634\u0627\u0645\u0644 Pango)"
+  };
+  return phase ? labels2[phase] || `\u0645\u0631\u062D\u0644\u0647\u0654 \u06AF\u0632\u0627\u0631\u0634\u200C\u0634\u062F\u0647: ${phase}` : "\u0645\u0631\u062D\u0644\u0647 \u0627\u0632 \u0633\u0631\u0648\u0631 \u06AF\u0632\u0627\u0631\u0634 \u0646\u0634\u062F\u0647";
 }
 function renderSharedServerRows(view) {
   const listed = new Map((view.nodes || []).map((node) => [node.id, node]));
@@ -2042,12 +2111,14 @@ function createServerRenderer(state2, panelVersion2) {
       const updateProgress = state2.serverUpdateProgress[server.id];
       const proxyRoute = server.proxy_server_id ? `<br><small>\u0627\u0632 \u0645\u0633\u06CC\u0631 SSH ${escapeHtml(server.proxy_server_id)}</small>` : "";
       const proxyLine = server.proxy_line_id ? `<br><small>\u0627\u0632 \u062E\u0637 Xray ${escapeHtml(server.proxy_line_id)}</small>` : "";
-      const actions = isAdmin ? `<button class="ghost" data-server-action="test" data-id="${escapeHtml(server.id)}">\u062A\u0633\u062A SSH</button> <button class="ghost server-install-btn${updateProgress?.phase === "running" ? " is-running" : ""}" data-server-action="install" data-id="${escapeHtml(server.id)}" data-idle-label="${escapeHtml(updateProgress?.idleLabel || `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0628\u0647 ${currentVersion}`)}" ${updateProgress ? "disabled" : ""}><span class="server-install-fill" aria-hidden="true"${updateProgress?.phase === "done" ? ` style="width:100%;${updateProgress.succeeded ? "background:linear-gradient(90deg,#087f78,#20b89f)" : "background:linear-gradient(90deg,#a83d44,#e35c64)"}"` : ""}></span><span class="server-install-label">${escapeHtml(updateProgress?.label || `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0628\u0647 ${currentVersion}`)}</span></button> <button class="ghost" data-server-action="edit" data-id="${escapeHtml(server.id)}">\u0648\u06CC\u0631\u0627\u06CC\u0634 \u0627\u062A\u0635\u0627\u0644</button> <button class="danger" data-server-action="delete" data-id="${escapeHtml(server.id)}">\u062D\u0630\u0641</button>` : "\u0641\u0642\u0637 \u0645\u0634\u0627\u0647\u062F\u0647";
+      const rewriteInfo = server.host_rewrite;
+      const rewrite = rewriteInfo?.state === "pending" ? `<br><small>IP \u0642\u0628\u0644\u06CC: <span class="code">${escapeHtml(rewriteInfo.old_host || "\u2014")}</span> \u2190 IP \u062C\u062F\u06CC\u062F: <span class="code">${escapeHtml(rewriteInfo.new_host || server.host)}</span></small><br><span class="pill warn">\u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC \u0645\u0639\u0648\u0642 \xB7 \u0633\u0631\u0648\u06CC\u0633 \u062A\u0623\u06CC\u06CC\u062F\u0646\u0634\u062F\u0647</span><small> \u0645\u0631\u062D\u0644\u0647: ${escapeHtml(rewritePhaseLabel(rewriteInfo.phase))}</small>${rewriteInfo.error ? `<br><small>\u062E\u0637\u0627: ${escapeHtml(rewriteInfo.error)}</small>` : ""}<small> \xB7 \u062A\u0644\u0627\u0634\u200C\u0647\u0627: ${Number.isFinite(rewriteInfo.attempts) ? rewriteInfo.attempts : 0}</small>` : "";
+      const actions = isAdmin ? `${rewriteInfo?.state === "pending" ? `<button class="ghost" data-server-action="host-rewrite-retry" data-id="${escapeHtml(server.id)}">\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647\u0654 \u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC (${Number.isFinite(rewriteInfo.attempts) ? rewriteInfo.attempts : 0})</button> ` : ""}<button class="ghost" data-server-action="test" data-id="${escapeHtml(server.id)}">\u062A\u0633\u062A SSH</button> <button class="ghost server-install-btn${updateProgress?.phase === "running" ? " is-running" : ""}" data-server-action="install" data-id="${escapeHtml(server.id)}" data-idle-label="${escapeHtml(updateProgress?.idleLabel || `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0628\u0647 ${currentVersion}`)}" ${updateProgress ? "disabled" : ""}><span class="server-install-fill" aria-hidden="true"${updateProgress?.phase === "done" ? ` style="width:100%;${updateProgress.succeeded ? "background:linear-gradient(90deg,#087f78,#20b89f)" : "background:linear-gradient(90deg,#a83d44,#e35c64)"}"` : ""}></span><span class="server-install-label">${escapeHtml(updateProgress?.label || `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0628\u0647 ${currentVersion}`)}</span></button> <button class="ghost" data-server-action="edit" data-id="${escapeHtml(server.id)}">\u0648\u06CC\u0631\u0627\u06CC\u0634 \u0627\u062A\u0635\u0627\u0644</button> <button class="danger" data-server-action="delete" data-id="${escapeHtml(server.id)}">\u062D\u0630\u0641</button>` : "\u0641\u0642\u0637 \u0645\u0634\u0627\u0647\u062F\u0647";
       const appVersion = status?.app_version || "\u0646\u0627\u0645\u0634\u062E\u0635";
       const updateNotice = status?.app_version && status.app_version !== currentVersion ? " \xB7 \u0646\u06CC\u0627\u0632 \u0628\u0647 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC" : "";
-      const serviceLabel = servicesActive ? '<span class="pill up">\u0641\u0639\u0627\u0644</span>' : status?.reachable ? '<span class="pill warn">\u0628\u0631\u0631\u0633\u06CC \u0634\u0648\u062F</span>' : "\u2014";
+      const serviceLabel = server.host_rewrite?.state === "pending" ? '<span class="pill warn">\u0648\u0636\u0639\u06CC\u062A runtime \u062A\u0623\u06CC\u06CC\u062F\u0646\u0634\u062F\u0647</span>' : servicesActive ? '<span class="pill up">\u0641\u0639\u0627\u0644</span>' : status?.reachable ? '<span class="pill warn">\u0628\u0631\u0631\u0633\u06CC \u0634\u0648\u062F</span>' : "\u2014";
       const sshLabel = status?.reachable ? '<span class="pill up">SSH \u0645\u062A\u0635\u0644</span>' : '<span class="pill down">\u062F\u0631\u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A</span>';
-      return `<tr><td>${escapeHtml(server.id)}</td><td class="code">${escapeHtml(server.user || "root")}@${escapeHtml(server.host)}<br><small class="pill">${location2}</small>${proxyRoute}${proxyLine}</td><td>${sshLabel}</td><td>${serviceLabel}</td><td>${status?.tunnels?.length ?? "\u2014"}</td><td><span class="pill">${escapeHtml(appVersion)}${updateNotice}</span></td><td>${report}</td><td>${actions}</td></tr>`;
+      return `<tr><td>${escapeHtml(server.id)}</td><td class="code">${escapeHtml(server.user || "root")}@${escapeHtml(server.host)}<br><small class="pill">${location2}</small>${proxyRoute}${proxyLine}${rewrite}</td><td>${sshLabel}</td><td>${serviceLabel}</td><td>${status?.tunnels?.length ?? "\u2014"}</td><td><span class="pill">${escapeHtml(appVersion)}${updateNotice}</span></td><td>${report}</td><td>${actions}</td></tr>`;
     }).join("");
     const rows = element10("#serverRows");
     if (rows) rows.innerHTML = localRow + (remoteRows || '<tr><td colspan="8" class="empty">\u0647\u0646\u0648\u0632 \u0633\u0631\u0648\u0631 \u0645\u062F\u06CC\u0631\u06CC\u062A\u200C\u0634\u062F\u0647\u200C\u0627\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</td></tr>');
@@ -3043,6 +3114,17 @@ function tunnelEndpointIp(tunnel) {
   const address = tunnel?.metadata?.tun_local || tunnel?.health?.interface_local_ip || tunnel?.health?.tun_local_ip || fromSpeed || interfaceAddresses?.find((item) => item.local)?.local || tunAddresses?.find((item) => item.local)?.local || "";
   return String(address).split("/")[0];
 }
+function pendingTunnelDesiredLabel(tunnels) {
+  const update = tunnels.find((tunnel) => tunnel.desired_update?.pending)?.desired_update;
+  if (!update?.desired_by_server) return "";
+  const fields = ["inner_local", "inner_peer", "tun_local", "tun_remote", "local_ip", "peer_ip", "outer_local", "outer_peer"];
+  const ids = update.servers?.length ? update.servers : Object.keys(update.desired_by_server);
+  return ids.map((id) => {
+    const config = update.desired_by_server?.[id] || {};
+    const addresses = [...new Set(fields.map((field) => config[field]).filter(Boolean).map(String))];
+    return addresses.length ? `${id}: ${addresses.join(" / ")}` : "";
+  }).filter(Boolean).join(" \u21C4 ");
+}
 function tunnelSpeedTestText(tunnels) {
   const test = tunnels.map(speedTestOf).find((item) => Boolean(item));
   if (!test || test.state === "unsupported") return "\u2014";
@@ -3410,7 +3492,7 @@ function applyTunnelLiveSnapshot(snapshot) {
     if (!meshMaintenance.isDeleting() && !state.routedMeshBusy && !$("#meshRoutedApply")?.disabled) renderRoutedMeshStatus(state.routedMesh);
   }
   $("#tunnelCount").textContent = String(new Set(state.tunnels.map((tunnel) => tunnel.id)).size);
-  $("#tunnelUp").textContent = String(new Set(state.tunnels.filter((tunnel) => tunnel.health?.state === "up").map((tunnel) => tunnel.id)).size);
+  $("#tunnelUp").textContent = String(new Set(state.tunnels.filter((tunnel) => !tunnel.desired_update?.pending && tunnel.health?.state === "up").map((tunnel) => tunnel.id)).size);
   $("#serverUp").textContent = String(state.serverStatus.filter((server) => server.id !== "local" && server.reachable).length);
   renderTunnelCards();
   renderTunnelRows();
@@ -3563,8 +3645,13 @@ function renderProxyLines() {
     return `<tr><td class="code">${escapeHtml(item.id)}</td><td>${escapeHtml(serverId === "local" ? "\u0627\u06CC\u0646 \u0633\u0631\u0648\u0631" : serverId)}</td><td class="code">${escapeHtml(endpoint2(item.listen_ip, item.listen_port))} \xB7 ${escapeHtml(String(item.network || "").toUpperCase())}</td><td class="code">${escapeHtml(endpoint2(item.target_host, item.target_port))}</td><td>${escapeHtml(item.line_id)}</td><td>${status(item, forwardService)}</td><td>${readOnly ? "<small>\u0641\u0642\u0637 \u0646\u0645\u0627\u06CC\u0634</small>" : `<button class="danger" data-proxy-forward-delete="${escapeHtml(item.id)}" data-server="${escapeHtml(serverId)}">\u062D\u0630\u0641</button>`}</td></tr>`;
   }).join("") || `<tr><td colspan="7" class="empty">${!selected ? "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0641\u0647\u0631\u0633\u062A\u2026" : (serverSelect.value === "local" ? state.proxyStatusError : !forwardService || forwardService.state === "unreachable") ? "\u0641\u0647\u0631\u0633\u062A \u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A." : "\u0631\u0648\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u0641\u0648\u0631\u0648\u0627\u0631\u062F Xray \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A."}</td></tr>`;
 }
+function pendingFailureNotice(id) {
+  const label2 = pendingTunnelDesiredLabel(state.tunnels.filter((tunnel) => tunnel.id === id));
+  return label2 ? `
+IP \u0645\u0637\u0644\u0648\u0628 (\u0647\u0646\u0648\u0632 \u0627\u0639\u0645\u0627\u0644\u200C\u0646\u0634\u062F\u0647): ${label2} \xB7 runtime \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.` : "";
+}
 function render() {
-  const linkCount = new Set(state.tunnels.map((t) => t.id)).size, up = new Set(state.tunnels.filter((t) => t.health?.state === "up").map((t) => t.id)).size;
+  const linkCount = new Set(state.tunnels.map((t) => t.id)).size, up = new Set(state.tunnels.filter((t) => !t.desired_update?.pending && t.health?.state === "up").map((t) => t.id)).size;
   $("#tunnelCount").textContent = linkCount;
   $("#tunnelUp").textContent = up;
   $("#serverCount").textContent = topologyServers().length;
@@ -3581,7 +3668,7 @@ function render() {
       groups.set(t.id, a);
     }
     const rows = [...groups].slice(0, 6).map(([id, all]) => {
-      const peer = all.find((t) => String(t.server_id || "local") !== "local"), server = peer && state.servers.find((x) => x.id === peer.server_id), label2 = server?.id || peer?.server_id || all.find((t) => t.server_id === "local")?.metadata?.outer_peer || "\u0633\u0631\u0648\u0631 \u0645\u0642\u0627\u0628\u0644", host = server?.host || peer?.metadata?.outer_local || "", type = [...new Set(all.map(tunnelType))].join(" + "), ok = all.filter((t) => t.health?.state === "up").length, erSpan = all.some((t) => t.metadata?.transport === "erspan"), monitorOnly = all.every((t) => t.health?.state === "monitor-only"), active = all.every((t) => t.live?.active !== false), health = ok === all.length || erSpan && ok > 0 ? statusPill({ state: "up" }, active) : monitorOnly ? statusPill({ state: "monitor-only" }, active) : ok ? '<span class="pill warn">\u067E\u0627\u06CC\u0634 \u06CC\u06A9\u200C\u0637\u0631\u0641\u0647</span>' : statusPill({ state: "down" }, active, tunnelInactiveReason(all)), rtt = all.map((t) => t.health?.rtt_ms).filter((x) => x != null);
+      const peer = all.find((t) => String(t.server_id || "local") !== "local"), server = peer && state.servers.find((x) => x.id === peer.server_id), label2 = server?.id || peer?.server_id || all.find((t) => t.server_id === "local")?.metadata?.outer_peer || "\u0633\u0631\u0648\u0631 \u0645\u0642\u0627\u0628\u0644", host = server?.host || peer?.metadata?.outer_local || "", type = [...new Set(all.map(tunnelType))].join(" + "), ok = all.filter((t) => t.health?.state === "up").length, erSpan = all.some((t) => t.metadata?.transport === "erspan"), monitorOnly = all.every((t) => t.health?.state === "monitor-only"), active = all.every((t) => t.live?.active !== false), health = all.some((t) => t.desired_update?.pending) ? '<span class="pill warn">IP \u0645\u0637\u0644\u0648\u0628 \u0627\u0639\u0645\u0627\u0644\u200C\u0646\u0634\u062F\u0647 \xB7 runtime \u062A\u0623\u06CC\u06CC\u062F\u0646\u0634\u062F\u0647</span>' : ok === all.length || erSpan && ok > 0 ? statusPill({ state: "up" }, active) : monitorOnly ? statusPill({ state: "monitor-only" }, active) : ok ? '<span class="pill warn">\u067E\u0627\u06CC\u0634 \u06CC\u06A9\u200C\u0637\u0631\u0641\u0647</span>' : statusPill({ state: "down" }, active, tunnelInactiveReason(all)), rtt = all.map((t) => t.health?.rtt_ms).filter((x) => x != null);
       return `<tr><td class="code">${escapeHtml(id)}</td><td>${escapeHtml(type)}</td><td>${escapeHtml(label2)}${host ? `<br><small class="code">${escapeHtml(host)}</small>` : ""}</td><td>${health}</td><td class="code">${rtt.length ? escapeHtml(Math.max(...rtt)) + " ms" : "\u2014"}</td></tr>`;
     });
     return rows.join("") || '<tr><td colspan="5" class="empty">\u062A\u0648\u0646\u0644\u06CC \u0628\u0631\u0627\u06CC \u067E\u0627\u06CC\u0634 \u0646\u06CC\u0633\u062A.</td></tr>';
@@ -3615,8 +3702,8 @@ function renderTunnelCards() {
     groups.set(id, list);
   }
   const query = ($("#meshSearch")?.value || "").trim().toLocaleLowerCase("fa-IR"), cards = [...groups].filter(([id, all]) => !query || `${id} ${all.map(tunnelType).join(" ")} ${all.map((t) => state.servers.find((server) => server.id === t.server_id)?.name || t.server_id || "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC").join(" ")} ${all.map((t) => t.metadata?.peer || t.metadata?.outer_peer || "").join(" ")}`.toLocaleLowerCase("fa-IR").includes(query)).map(([id, all]) => {
-    const nodes = [...new Map(all.map((t) => [String(t.server_id || "local"), t])).values()], local = nodes.find((t) => String(t.server_id || "local") === "local") || nodes[0], remote = nodes.find((t) => t !== local), server = remote && state.servers.find((s) => s.id === remote.server_id), host = server?.host || remote?.metadata?.outer_local || remote?.metadata?.peer || local?.metadata?.outer_peer || local?.metadata?.peer || "\u0645\u0642\u0635\u062F \u062B\u0628\u062A\u200C\u0634\u062F\u0647", serverName = server?.name || server?.id || remote?.server_id || "\u0645\u0642\u0635\u062F \u062A\u0648\u0646\u0644", pairKey = remote ? [String(local?.server_id || "local"), String(remote.server_id || "local")].sort().join("|") : "", type = [...new Set(all.map(tunnelType))].join(" + "), isUp = all.some((t) => t.health?.state === "up"), live = all.every((t) => t.live?.active !== false), rtts = all.map((t) => t.health?.rtt_ms).filter((x) => x != null), rtt = rtts.length ? Math.max(...rtts) : null, localIp = tunnelEndpointIp(local) || "\u2014", remoteIp = tunnelEndpointIp(remote) || local?.health?.interface_peer_ip || local?.health?.tun_peer_ip || "\u2014", direction = tunnelType(local).startsWith("Backhaul") ? local?.mode === "client" ? "\u062F\u0627\u06CC\u0631\u06A9\u062A" : "\u0631\u06CC\u0648\u0631\u0633" : "\u062F\u0648\u0637\u0631\u0641\u0647", status = statusPill({ state: isUp ? "up" : all.some((t) => t.health?.state === "down") ? "down" : "monitor-only" }, live, tunnelInactiveReason(all)), menus = `<select aria-label="\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644 ${escapeHtml(id)} \u0631\u0648\u06CC \u0647\u0645\u0647 \u0633\u0631\u0648\u0631\u0647\u0627" data-tunnel="${escapeHtml(id)}"><option value="">\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644</option><option value="edit">\u0648\u06CC\u0631\u0627\u06CC\u0634 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A</option><option value="logs">\u06AF\u0632\u0627\u0631\u0634 \u0633\u0631\u0648\u06CC\u0633</option><option value="start">\u0634\u0631\u0648\u0639 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="restart">\u0628\u0627\u0632\u0633\u0627\u0632\u06CC \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="stop">\u062A\u0648\u0642\u0641 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="delete">\u062D\u0630\u0641 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option></select>`;
-    return `<article class="tunnel-card ${isUp ? "" : "is-down"}"><div class="tunnel-card-top"><button type="button" class="tunnel-peer mesh-pair-select" ${pairKey ? `data-mesh-select-pair="${escapeHtml(pairKey)}"` : "disabled"}><span class="tunnel-led"></span><span class="tunnel-peer-name">${escapeHtml(serverName)}</span><span class="tunnel-peer-host">${escapeHtml(host)}</span></button><div class="tunnel-badges"><span class="tunnel-badge">${escapeHtml(type)}</span><span class="tunnel-badge type">${escapeHtml(direction)}</span></div></div><div class="tunnel-card-bottom"><div class="tunnel-metrics">${status}<span>${rtt === null ? "\u2014" : escapeHtml(rtt) + " ms"}</span><span class="muted">${escapeHtml(id)}</span></div><div class="tunnel-detail"><b>\u062F\u0627\u062E\u0644\u06CC:</b> <span dir="ltr">${escapeHtml(localIp)}</span> \u21C4 <span dir="ltr">${escapeHtml(remoteIp)}</span></div></div><div class="tunnel-card-actions">${menus}</div></article>`;
+    const nodes = [...new Map(all.map((t) => [String(t.server_id || "local"), t])).values()], local = nodes.find((t) => String(t.server_id || "local") === "local") || nodes[0], remote = nodes.find((t) => t !== local), server = remote && state.servers.find((s) => s.id === remote.server_id), host = server?.host || remote?.metadata?.outer_local || remote?.metadata?.peer || local?.metadata?.outer_peer || local?.metadata?.peer || "\u0645\u0642\u0635\u062F \u062B\u0628\u062A\u200C\u0634\u062F\u0647", serverName = server?.name || server?.id || remote?.server_id || "\u0645\u0642\u0635\u062F \u062A\u0648\u0646\u0644", pairKey = remote ? [String(local?.server_id || "local"), String(remote.server_id || "local")].sort().join("|") : "", type = [...new Set(all.map(tunnelType))].join(" + "), desiredLabel = pendingTunnelDesiredLabel(all), pending = Boolean(all.some((t) => t.desired_update?.pending)), isUp = !pending && all.some((t) => t.health?.state === "up"), live = all.every((t) => t.live?.active !== false), rtts = all.map((t) => t.health?.rtt_ms).filter((x) => x != null), rtt = rtts.length ? Math.max(...rtts) : null, localIp = tunnelEndpointIp(local) || "\u2014", remoteIp = tunnelEndpointIp(remote) || local?.health?.interface_peer_ip || local?.health?.tun_peer_ip || "\u2014", direction = tunnelType(local).startsWith("Backhaul") ? local?.mode === "client" ? "\u062F\u0627\u06CC\u0631\u06A9\u062A" : "\u0631\u06CC\u0648\u0631\u0633" : "\u062F\u0648\u0637\u0631\u0641\u0647", status = pending ? '<span class="pill warn">IP \u0645\u0637\u0644\u0648\u0628 \u0627\u0639\u0645\u0627\u0644\u200C\u0646\u0634\u062F\u0647 \xB7 runtime \u062A\u0623\u06CC\u06CC\u062F\u0646\u0634\u062F\u0647</span>' : statusPill({ state: isUp ? "up" : all.some((t) => t.health?.state === "down") ? "down" : "monitor-only" }, live, tunnelInactiveReason(all)), menus = `<select aria-label="\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644 ${escapeHtml(id)} \u0631\u0648\u06CC \u0647\u0645\u0647 \u0633\u0631\u0648\u0631\u0647\u0627" data-tunnel="${escapeHtml(id)}"><option value="">\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644</option><option value="edit">\u0648\u06CC\u0631\u0627\u06CC\u0634 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A</option><option value="logs">\u06AF\u0632\u0627\u0631\u0634 \u0633\u0631\u0648\u06CC\u0633</option><option value="start">\u0634\u0631\u0648\u0639 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="restart">\u0628\u0627\u0632\u0633\u0627\u0632\u06CC \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="stop">\u062A\u0648\u0642\u0641 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="delete">\u062D\u0630\u0641 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option></select>`;
+    return `<article class="tunnel-card ${isUp ? "" : "is-down"}"><div class="tunnel-card-top"><button type="button" class="tunnel-peer mesh-pair-select" ${pairKey ? `data-mesh-select-pair="${escapeHtml(pairKey)}"` : "disabled"}><span class="tunnel-led"></span><span class="tunnel-peer-name">${escapeHtml(serverName)}</span><span class="tunnel-peer-host">${escapeHtml(host)}</span></button><div class="tunnel-badges"><span class="tunnel-badge">${escapeHtml(type)}</span><span class="tunnel-badge type">${escapeHtml(direction)}</span></div></div><div class="tunnel-card-bottom"><div class="tunnel-metrics">${status}<span>${rtt === null ? "\u2014" : escapeHtml(rtt) + " ms"}</span><span class="muted">${escapeHtml(id)}</span></div><div class="tunnel-detail"><b>\u0645\u0648\u062C\u0648\u062F\u06CC \u0641\u0639\u0644\u06CC:</b> <span dir="ltr">${escapeHtml(localIp)}</span> \u21C4 <span dir="ltr">${escapeHtml(remoteIp)}</span></div>${pending ? `<div class="tunnel-detail"><b>IP \u0645\u0637\u0644\u0648\u0628 (\u0627\u0639\u0645\u0627\u0644\u200C\u0646\u0634\u062F\u0647):</b> ${escapeHtml(desiredLabel || "\u0647\u0646\u0648\u0632 \u0627\u0639\u0645\u0627\u0644 \u0646\u0634\u062F\u0647")}</div>` : ""}</div><div class="tunnel-card-actions">${menus}</div></article>`;
   }).join("");
   $("#tunnelCards").innerHTML = cards || `<div class="empty">${query ? "\u062A\u0648\u0646\u0644\u06CC \u0628\u0627 \u0627\u06CC\u0646 \u062C\u0633\u062A\u200C\u0648\u062C\u0648 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F." : "\u0647\u0646\u0648\u0632 \u062A\u0648\u0646\u0644\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A."}</div>`;
 }
@@ -4153,16 +4240,16 @@ ${results.map((x) => x.ok ? `\u2713 ${x.id}: MTU ${x.mtu} \u0631\u0648\u06CC \u0
 $("#measureAllMtu").addEventListener("click", measureAllTunnelMtus);
 var renderTunnelRows = () => {
   const groups = /* @__PURE__ */ new Map();
-  for (const t of state.tunnels) {
-    const a = groups.get(t.id) || [];
-    a.push(t);
-    groups.set(t.id, a);
+  for (const tunnel of state.tunnels) {
+    const group = groups.get(tunnel.id) || [];
+    group.push(tunnel);
+    groups.set(tunnel.id, group);
   }
   const html = [...groups].map(([id, all]) => {
-    const local = all.find((t) => String(t.server_id || "local") === "local") || all[0];
+    const local = all.find((tunnel) => String(tunnel.server_id || "local") === "local") || all[0];
     if (!local) return "";
-    const remote = all.find((t) => t !== local), server = remote && state.servers.find((x) => x.id === remote.server_id), src = local.server_id === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : state.servers.find((x) => x.id === local.server_id)?.id || local.server_id, dst = server?.id || remote?.server_id || local.metadata?.outer_peer || local.metadata?.peer || "\u0645\u0642\u0635\u062F \u0646\u0627\u0645\u0634\u062E\u0635", hosts = [local.metadata?.outer_local, server?.host || remote?.metadata?.outer_local || local.metadata?.outer_peer].filter(Boolean), ips = [tunnelEndpointIp(local), tunnelEndpointIp(remote) || local.health?.interface_peer_ip || local.health?.tun_peer_ip].filter(Boolean).join(" \u21C4 ") || "\u2014", mtu = all.map((t) => t.metadata?.mtu || t.metadata?.tun_mtu || t.mtu).find((v) => Number(v) > 0) || "\u2014", type = [...new Set(all.map(tunnelType))].join(" + "), isUp = all.some((t) => t.health?.state === "up"), active = all.every((t) => t.live?.active !== false), rtt = all.map((t) => t.health?.rtt_ms).filter((x) => x != null), canSpeedTest = Boolean(remote && String(local.server_id || "local") !== String(remote.server_id || "local") && speedTestEligible(all)), speedCell = `<span class="code">${escapeHtml(tunnelSpeedTestText(all))}</span><br><button type="button" class="ghost tunnel-speedtest" data-tunnel-speedtest="${escapeHtml(id)}" ${canSpeedTest ? "" : 'disabled title="\u0627\u06CC\u0646 \u0646\u0648\u0639 \u062A\u0648\u0646\u0644 IP \u062F\u0627\u062E\u0644\u06CC \u0642\u0627\u0628\u0644 \u0622\u0632\u0645\u0648\u0646 \u0646\u062F\u0627\u0631\u062F"'}>\u062A\u0633\u062A \u062F\u0633\u062A\u06CC</button>`, menus = `<select aria-label="\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644 ${escapeHtml(id)} \u0631\u0648\u06CC \u0647\u0645\u0647 \u0633\u0631\u0648\u0631\u0647\u0627" data-tunnel="${escapeHtml(id)}"><option value="">\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644</option><option value="edit">\u0648\u06CC\u0631\u0627\u06CC\u0634 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A</option><option value="logs">\u06AF\u0632\u0627\u0631\u0634 \u0633\u0631\u0648\u06CC\u0633</option><option value="mtu">\u0633\u0646\u062C\u0634 \u0648 \u0627\u0639\u0645\u0627\u0644 MTU</option><option value="start">\u0634\u0631\u0648\u0639 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="restart">\u0628\u0627\u0632\u0633\u0627\u0632\u06CC \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="stop">\u062A\u0648\u0642\u0641 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="delete">\u062D\u0630\u0641 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option></select>`;
-    return `<tr><td class="code">${escapeHtml(id)}</td><td>${escapeHtml(src)} \u21C4 ${escapeHtml(dst)}<br><small class="code">${escapeHtml(hosts.join(" \u21C4 ") || "IP \u062B\u0628\u062A \u0646\u0634\u062F\u0647")}</small></td><td>${escapeHtml(type)}</td><td>${tunnelType(local).startsWith("Backhaul") ? local.mode === "client" ? "\u062F\u0627\u06CC\u0631\u06A9\u062A" : "\u0631\u06CC\u0648\u0631\u0633" : "\u062F\u0648\u0637\u0631\u0641\u0647"}</td><td class="code">${escapeHtml(ips)}</td><td class="code">${escapeHtml(mtu)}${mtu === "\u2014" ? "" : " B"}</td><td>${statusPill({ state: isUp ? "up" : all.some((t) => t.health?.state === "down") ? "down" : "monitor-only" }, active, tunnelInactiveReason(all))}</td><td class="code">${rtt.length ? escapeHtml(Math.max(...rtt)) + " ms" : "\u2014"}</td><td>${speedCell}</td><td>${menus}</td></tr>`;
+    const remote = all.find((tunnel) => tunnel !== local), server = remote && state.servers.find((item) => item.id === remote.server_id), src = local.server_id === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : state.servers.find((item) => item.id === local.server_id)?.id || local.server_id, dst = server?.id || remote?.server_id || local.metadata?.outer_peer || local.metadata?.peer || "\u0645\u0642\u0635\u062F \u0646\u0627\u0645\u0634\u062E\u0635", hosts = [local.metadata?.outer_local, server?.host || remote?.metadata?.outer_local || local.metadata?.outer_peer].filter(Boolean), ips = [tunnelEndpointIp(local), tunnelEndpointIp(remote) || local.health?.interface_peer_ip || local.health?.tun_peer_ip].filter(Boolean).join(" \u21C4 ") || "\u2014", desiredLabel = pendingTunnelDesiredLabel(all), pending = Boolean(all.some((tunnel) => tunnel.desired_update?.pending)), ipCell = pending ? `<small>\u0645\u0648\u062C\u0648\u062F\u06CC \u0641\u0639\u0644\u06CC: ${escapeHtml(ips)}</small><br><span class="pill warn">IP \u0645\u0637\u0644\u0648\u0628\u060C \u0647\u0646\u0648\u0632 \u0627\u0639\u0645\u0627\u0644\u200C\u0646\u0634\u062F\u0647: ${escapeHtml(desiredLabel || "\u062F\u0631 \u062C\u0632\u0626\u06CC\u0627\u062A \u067E\u06CC\u06A9\u0631\u0628\u0646\u062F\u06CC")}</span>` : escapeHtml(ips), mtu = all.map((tunnel) => tunnel.metadata?.mtu || tunnel.metadata?.tun_mtu || tunnel.mtu).find((value) => Number(value) > 0) || "\u2014", type = [...new Set(all.map(tunnelType))].join(" + "), isUp = all.some((tunnel) => tunnel.health?.state === "up"), active = all.every((tunnel) => tunnel.live?.active !== false), rtt = all.map((tunnel) => tunnel.health?.rtt_ms).filter((value) => value != null), canSpeedTest = Boolean(remote && String(local.server_id || "local") !== String(remote.server_id || "local") && speedTestEligible(all)), status = pending ? '<span class="pill warn" title="\u067E\u06CC\u06A9\u0631\u0628\u0646\u062F\u06CC \u0645\u0637\u0644\u0648\u0628 \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u0647 \u0648\u0644\u06CC runtime \u0647\u0646\u0648\u0632 \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F\u0647 \u0627\u0633\u062A">\u062A\u063A\u06CC\u06CC\u0631 IP \u0627\u0639\u0645\u0627\u0644\u200C\u0646\u0634\u062F\u0647 \xB7 runtime \u062A\u0623\u06CC\u06CC\u062F\u0646\u0634\u062F\u0647</span>' : statusPill({ state: isUp ? "up" : all.some((tunnel) => tunnel.health?.state === "down") ? "down" : "monitor-only" }, active, tunnelInactiveReason(all)), speedCell = `<span class="code">${escapeHtml(tunnelSpeedTestText(all))}</span><br><button type="button" class="ghost tunnel-speedtest" data-tunnel-speedtest="${escapeHtml(id)}" ${canSpeedTest ? "" : 'disabled title="\u0627\u06CC\u0646 \u0646\u0648\u0639 \u062A\u0648\u0646\u0644 IP \u062F\u0627\u062E\u0644\u06CC \u0642\u0627\u0628\u0644 \u0622\u0632\u0645\u0648\u0646 \u0646\u062F\u0627\u0631\u062F"'}>\u062A\u0633\u062A \u062F\u0633\u062A\u06CC</button>`, menus = `<select aria-label="\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644 ${escapeHtml(id)} \u0631\u0648\u06CC \u0647\u0645\u0647 \u0633\u0631\u0648\u0631\u0647\u0627" data-tunnel="${escapeHtml(id)}"><option value="">\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644</option><option value="edit">\u0648\u06CC\u0631\u0627\u06CC\u0634 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A</option><option value="logs">\u06AF\u0632\u0627\u0631\u0634 \u0633\u0631\u0648\u06CC\u0633</option><option value="mtu">\u0633\u0646\u062C\u0634 \u0648 \u0627\u0639\u0645\u0627\u0644 MTU</option><option value="start">\u0634\u0631\u0648\u0639 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="restart">\u0628\u0627\u0632\u0633\u0627\u0632\u06CC \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="stop">\u062A\u0648\u0642\u0641 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="delete">\u062D\u0630\u0641 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option></select>`;
+    return `<tr><td class="code">${escapeHtml(id)}</td><td>${escapeHtml(src)} \u21C4 ${escapeHtml(dst)}<br><small class="code">${escapeHtml(hosts.join(" \u21C4 ") || "IP \u062B\u0628\u062A \u0646\u0634\u062F\u0647")}</small></td><td>${escapeHtml(type)}</td><td>${tunnelType(local).startsWith("Backhaul") ? local.mode === "client" ? "\u062F\u0627\u06CC\u0631\u06A9\u062A" : "\u0631\u06CC\u0648\u0631\u0633" : "\u062F\u0648\u0637\u0631\u0641\u0647"}</td><td class="code">${ipCell}</td><td class="code">${escapeHtml(mtu)}${mtu === "\u2014" ? "" : " B"}</td><td>${status}</td><td class="code">${rtt.length ? escapeHtml(Math.max(...rtt)) + " ms" : "\u2014"}</td><td>${speedCell}</td><td>${menus}</td></tr>`;
   }).join("");
   $("#tunnelRows").innerHTML = html || '<tr><td colspan="11" class="empty">\u0647\u0646\u0648\u0632 \u062A\u0648\u0646\u0644\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</td></tr>';
 };
@@ -4681,7 +4768,8 @@ $("#tunnelForm").onsubmit = async (e) => {
       submit.textContent = "\u0627\u0646\u062C\u0627\u0645 \u0634\u062F";
     } catch (error) {
       hideTunnelProgress();
-      $("#tunnelError").textContent = errorMessage(error);
+      if (editing) await refreshAll();
+      $("#tunnelError").textContent = errorMessage(error) + pendingFailureNotice(id);
       submit.disabled = false;
     }
     return;
@@ -4701,7 +4789,8 @@ $("#tunnelForm").onsubmit = async (e) => {
       submit.textContent = "\u0627\u0646\u062C\u0627\u0645 \u0634\u062F";
     } catch (error) {
       hideTunnelProgress();
-      $("#tunnelError").textContent = errorMessage(error);
+      if (editing) await refreshAll();
+      $("#tunnelError").textContent = errorMessage(error) + pendingFailureNotice(id);
       submit.disabled = false;
     }
     return;
@@ -4723,7 +4812,8 @@ $("#tunnelForm").onsubmit = async (e) => {
       submit.textContent = "\u0627\u0646\u062C\u0627\u0645 \u0634\u062F";
     } catch (error) {
       hideTunnelProgress();
-      $("#tunnelError").textContent = errorMessage(error);
+      if (editing) await refreshAll();
+      $("#tunnelError").textContent = errorMessage(error) + pendingFailureNotice(id);
       submit.disabled = false;
     }
     return;
@@ -4745,7 +4835,8 @@ $("#tunnelForm").onsubmit = async (e) => {
       submit.textContent = "\u0627\u0646\u062C\u0627\u0645 \u0634\u062F";
     } catch (error) {
       hideTunnelProgress();
-      $("#tunnelError").textContent = errorMessage(error);
+      if (editing) await refreshAll();
+      $("#tunnelError").textContent = errorMessage(error) + pendingFailureNotice(id);
       submit.disabled = false;
     }
     return;
@@ -4863,7 +4954,8 @@ $("#tunnelForm").onsubmit = async (e) => {
       submit.textContent = "\u0627\u0646\u062C\u0627\u0645 \u0634\u062F";
     } catch (error) {
       hideTunnelProgress();
-      $("#tunnelError").textContent = errorMessage(error);
+      if (editing) await refreshAll();
+      $("#tunnelError").textContent = errorMessage(error) + pendingFailureNotice(id);
       submit.disabled = false;
     }
     return;

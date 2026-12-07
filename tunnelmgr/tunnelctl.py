@@ -35,7 +35,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="delta.06"
+APP_VERSION="delta.20"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -52,6 +52,8 @@ GEOIP_CACHE={}
 FORWARD_LOCK=threading.Lock()
 PROXY_LOCK=threading.RLock()
 NATIVE_PAIR_LOCK=threading.RLock()
+SERVER_HOST_REWRITE_LOCKS={}
+SERVER_HOST_REWRITE_LOCKS_GUARD=threading.Lock()
 SPEEDTEST_LOCK=threading.Lock()
 ROUTED_MESH_APPLY_LOCK=threading.RLock()
 ROUTED_MESH_STATUS_OPERATION=MeshApplyOperation(
@@ -165,6 +167,9 @@ def db():
     for column,definition in (("totp_secret","TEXT NOT NULL DEFAULT ''"),("totp_pending","TEXT NOT NULL DEFAULT ''"),("totp_pending_at","INTEGER NOT NULL DEFAULT 0"),("totp_enabled","INTEGER NOT NULL DEFAULT 0"),("totp_last_step","INTEGER NOT NULL DEFAULT -1"),("recovery_codes","TEXT NOT NULL DEFAULT '[]'"),("theme_palette","TEXT NOT NULL DEFAULT 'teal'"),("layout_theme","TEXT NOT NULL DEFAULT 'classic'")):
         if column not in account_columns:c.execute(f"ALTER TABLE accounts ADD COLUMN {column} {definition}")
     c.execute("CREATE TABLE IF NOT EXISTS mesh_self_route_results(server_id TEXT PRIMARY KEY,request_id TEXT NOT NULL,result TEXT NOT NULL)")
+    c.execute("CREATE TABLE IF NOT EXISTS server_host_rewrites(server_id TEXT PRIMARY KEY,old_host TEXT NOT NULL,new_host TEXT NOT NULL,status TEXT NOT NULL,phase TEXT NOT NULL DEFAULT 'discovering',error TEXT NOT NULL DEFAULT '',attempts INTEGER NOT NULL DEFAULT 0,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+    rewrite_columns={r[1] for r in c.execute("PRAGMA table_info(server_host_rewrites)")}
+    if 'phase' not in rewrite_columns:c.execute("ALTER TABLE server_host_rewrites ADD COLUMN phase TEXT NOT NULL DEFAULT 'discovering'")
     c.execute("CREATE TABLE IF NOT EXISTS servers(id TEXT PRIMARY KEY,host TEXT NOT NULL,user TEXT NOT NULL,identity TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
     server_columns={r[1] for r in c.execute("PRAGMA table_info(servers)")}
     if "proxy_server_id" not in server_columns:c.execute("ALTER TABLE servers ADD COLUMN proxy_server_id TEXT NOT NULL DEFAULT ''")
@@ -254,14 +259,18 @@ def set_account_layout_theme(name,theme):
         c.commit()
     return theme
 
+GITHUB_UPDATE_STATUS_PATH=pathlib.Path('/var/lib/tunnelmgr/github-update.json')
+BACKHAUL_UPGRADE_NOTICE_PATH=pathlib.Path('/opt/tunnelmgr-backhaul-upgrade-skipped')
+
 def github_update_status():
-    path=pathlib.Path('/var/lib/tunnelmgr/github-update.json')
+    path=GITHUB_UPDATE_STATUS_PATH
     try:data=json.loads(path.read_text()) if path.is_file() else {}
     except (OSError,ValueError):data={}
     if not data:
         data={'current_version':APP_VERSION,'latest_version':None,'update_available':False,
               'state':'checking','checked_at':None,'error':None}
     data['current_version']=APP_VERSION
+    data['backhaul_upgrade_skipped']=BACKHAUL_UPGRADE_NOTICE_PATH.is_file()
     service=subprocess.run(['/usr/bin/systemctl','is-active','tunnelmgr-github-update.service'],capture_output=True,text=True,timeout=5).stdout.strip()
     if service in ('active','activating'):
         data['state']='installing'
@@ -1214,6 +1223,8 @@ def monitor_loop():
             servers=server_rows()
             with ThreadPoolExecutor(max_workers=min(8,max(1,len(servers)))) as pool:remote=list(pool.map(server_probe,servers))
             probe_tunnel_links(current,remote,{server['id']:server for server in servers})
+            try:refresh_forwards_from_inventory(current,remote,previous_local,previous_servers)
+            except Exception as error:print(f"forward inventory refresh: {error}",file=sys.stderr,flush=True)
             update_tunnel_traffic(current,remote)
             local_forwards=privileged({'op':'haproxy','id':'forwards','action':'status'})
             update_forward_traffic('local',local_forwards.get('forwards',{}))
@@ -1312,13 +1323,17 @@ def resource_monitor_loop():
 
 def server_remote(server,payload):
     import inspect
-    code="import sys,json,subprocess,os,pathlib,shutil,time,ipaddress;sys.path.insert(0,'/opt/tunnelmgr/tunnelmgr');import tunnelctl as t;d=json.load(sys.stdin);op=d.get('op');out=None\nif op=='list':\n out=[]\n for x in t.rows():\n  try:\n   m=x['metadata'];native=m.get('native_profile');r=t.privileged({'op':'profile','group':'network','id':native,'action':'status'} if native else {'op':'status','id':x['id']});x['live']={'active':'ActiveState=active' in r.get('output','')} if native else r.get('status',{});ipsec=m.get('transport') in ('ipsec-ikev2','ipsec-esp-udp','esp');interface=m.get('tun_name') if m.get('manager')=='Backhaul' else (None if ipsec else t.tunnel_interface(x));x['interface_addresses']=t.interface_ip_addresses(interface) if interface else [];x['tun_addresses']=x['interface_addresses'];x['health']={'state':'monitor-only','reachable':None,'checked_at':int(time.time()),'probe_error':'waiting for central TUN peer probe'} if m.get('carrier')=='tun' and m.get('encapsulation')=='ipx' else t.tunnel_health(x)\n  except Exception as e:x['live']={'active':False};x['health']={'state':'error','error':str(e)}\n  x['server_id']="+repr(server['id'])+";out.append(x)\n services=[subprocess.run(['/usr/bin/systemctl','is-active',u],capture_output=True,text=True).stdout.strip() for u in ('tunnelmgr.service','tunnelmgr-privd.service')];out={'items':out,'services':services}\nelif op=='probe':\n out=t.privileged({'op':'probe','id':d['id'],'peer':d['peer'],'interface':d.get('interface'),'local':d.get('local')})\nelif op=='resources':\n out=t.resource_snapshot()\nelif op=='network-info':\n out=t.network_snapshot()\nelif op=='allocation-snapshot':\n out={'items':t.rows(),'network':t.network_snapshot()}\n if d.get('include_network_profiles'):\n  out['network_profiles']=[]\n  listed=t.privileged({'op':'profile','group':'network','id':'inventory','action':'list'})\n  if listed.get('error') or not isinstance(listed.get('items'),list):raise RuntimeError('Could not safely inspect saved network profiles.')\n  for profile_id in listed.get('items',[]):\n   result=t.privileged({'op':'profile','group':'network','id':profile_id,'action':'read'})\n   if result.get('error'):raise RuntimeError('Could not safely inspect saved network profiles.')\n   config=result.get('config')\n   if not config:raise RuntimeError('A network profile changed during allocation; retry after it finishes.')\n   out['network_profiles'].append({'profile_id':profile_id,**{key:config[key] for key in ('kind','interface','vni','port','inner_local','inner_peer') if key in config}})\n if d.get('include_l2tp'):\n  out['l2tp_profiles']=[]\n  for item in out['items']:\n   meta=item.get('metadata') or {};profile=meta.get('native_profile')\n   if meta.get('transport')!='l2tpv3' or not profile:continue\n   result=t.privileged({'op':'profile','group':'network','id':profile,'action':'read'})\n   if not result.get('config'):raise RuntimeError(result.get('error','could not read managed L2TPv3 profile'))\n   out['l2tp_profiles'].append(result['config'])\nelif op=='native-config':\n x=t.find(d['id']);n=x['metadata'].get('native_profile') if x else None\n out=t.privileged({'op':'profile','group':'network','id':n,'action':'read'}) if n else {'error':'native tunnel is missing'}\nelif op=='interface-stats':\n out=t.privileged({'op':'interface-stats','id':d['id'],'interface':d['interface']})\nelif op=='mtu-probe':\n out=t.path_mtu_probe(d['host'])\nelif op=='create':\n out=t.create_instance(d['data']) if d['data'].get('transport')=='backhaul' else t.create_native(d['data'])\nelif op=='config':\n out=t.tunnel_config(d['id'])\nelif op=='validate':\n out=t.validate_tunnel_config(d['data'])\nelif op=='update':\n out=t.update_tunnel(d['data'])\nelif op=='forward-apply':\n out=t.privileged({'op':'haproxy','id':'forwards','action':'apply','rules':d['rules']})\nelif op=='xray-config':\n out=t.privileged({'op':'xray-config','id':'xray','action':d.get('action','apply'),'config':d.get('config')})\nelif op=='forward-status':\n out=t.privileged({'op':'haproxy','id':'forwards','action':'status'})\nelif op=='secret':\n out=t.privileged({'op':'secret','id':d['id'],'action':d['action'],'kind':d.get('kind','token'),'value':d.get('value')})\nelif op=='operate':\n x=t.find(d['id'])\n if not x:raise ValueError('unknown tunnel')\n if d['action']=='delete':\n  out=t.remove_tunnel_endpoint(d['id'],delete_secret=True)\n else:\n  n=x['metadata'].get('native_profile');out=t.privileged({'op':'profile','group':'network','id':n,'action':d['action']} if n else {'op':d['action'],'id':d['id']})\nprint(json.dumps(out,ensure_ascii=False))"
+    code="import sys,json,subprocess,os,pathlib,shutil,time,ipaddress;sys.path.insert(0,'/opt/tunnelmgr/tunnelmgr');import tunnelctl as t;d=json.load(sys.stdin);op=d.get('op');out=None\nif op=='list':\n out=[]\n for x in t.rows():\n  try:\n   m=x['metadata'];native=m.get('native_profile');r=t.privileged({'op':'profile','group':'network','id':native,'action':'status'} if native else {'op':'status','id':x['id']});x['live']={'active':'ActiveState=active' in r.get('output','')} if native else r.get('status',{});ipsec=m.get('transport') in ('ipsec-ikev2','ipsec-esp-udp','esp');interface=m.get('tun_name') if m.get('manager')=='Backhaul' else (None if ipsec else t.tunnel_interface(x));x['interface_addresses']=t.interface_ip_addresses(interface) if interface else [];x['tun_addresses']=x['interface_addresses'];x['health']={'state':'monitor-only','reachable':None,'checked_at':int(time.time()),'probe_error':'waiting for central TUN peer probe'} if m.get('carrier')=='tun' and m.get('encapsulation')=='ipx' else t.tunnel_health(x)\n  except Exception as e:x['live']={'active':False};x['health']={'state':'error','error':str(e)}\n  x['server_id']="+repr(server['id'])+";out.append(x)\n services=[subprocess.run(['/usr/bin/systemctl','is-active',u],capture_output=True,text=True).stdout.strip() for u in ('tunnelmgr.service','tunnelmgr-privd.service')];out={'items':out,'services':services}\nelif op=='probe':\n out=t.privileged({'op':'probe','id':d['id'],'peer':d['peer'],'interface':d.get('interface'),'local':d.get('local')})\nelif op=='resources':\n out=t.resource_snapshot()\nelif op=='network-info':\n out=t.network_snapshot()\nelif op=='allocation-snapshot':\n out={'items':t.rows(),'network':t.network_snapshot()}\n if d.get('include_network_profiles'):\n  out['network_profiles']=[]\n  listed=t.privileged({'op':'profile','group':'network','id':'inventory','action':'list'})\n  if listed.get('error') or not isinstance(listed.get('items'),list):raise RuntimeError('Could not safely inspect saved network profiles.')\n  for profile_id in listed.get('items',[]):\n   result=t.privileged({'op':'profile','group':'network','id':profile_id,'action':'read'})\n   if result.get('error'):raise RuntimeError('Could not safely inspect saved network profiles.')\n   config=result.get('config')\n   if not config:raise RuntimeError('A network profile changed during allocation; retry after it finishes.')\n   out['network_profiles'].append({'profile_id':profile_id,**{key:config[key] for key in ('kind','interface','vni','port','inner_local','inner_peer') if key in config}})\n if d.get('include_l2tp'):\n  out['l2tp_profiles']=[]\n  for item in out['items']:\n   meta=item.get('metadata') or {};profile=meta.get('native_profile')\n   if meta.get('transport')!='l2tpv3' or not profile:continue\n   result=t.privileged({'op':'profile','group':'network','id':profile,'action':'read'})\n   if not result.get('config'):raise RuntimeError(result.get('error','could not read managed L2TPv3 profile'))\n   out['l2tp_profiles'].append(result['config'])\nelif op=='native-config':\n x=t.find(d['id']);n=x['metadata'].get('native_profile') if x else None\n out=t.privileged({'op':'profile','group':'network','id':n,'action':'read'}) if n else {'error':'native tunnel is missing'}\nelif op=='interface-stats':\n out=t.privileged({'op':'interface-stats','id':d['id'],'interface':d['interface']})\nelif op=='mtu-probe':\n out=t.path_mtu_probe(d['host'])\nelif op=='create':\n out=t.create_instance(d['data']) if d['data'].get('transport')=='backhaul' else t.create_native(d['data'])\nelif op=='config':\n out=t.tunnel_config(d['id'])\nelif op=='validate':\n out=t.validate_tunnel_config(d['data'])\nelif op=='update':\n out=t.update_tunnel(d['data'])\nelif op=='forward-apply':\n out=t.privileged({'op':'haproxy','id':'forwards','action':'apply','rules':d['rules']})\nelif op=='xray-config':\n out=t.privileged({'op':'xray-config','id':'xray','action':d.get('action','apply'),'config':d.get('config')})\nelif op=='forward-status':\n out=t.privileged({'op':'haproxy','id':'forwards','action':'status'})\nelif op=='secret':\n out=t.privileged({'op':'secret','id':d['id'],'action':d['action'],'kind':d.get('kind','token'),'value':d.get('value')})\nelif op=='operate':\n x=t.find(d['id'])\n if not x:raise ValueError('unknown tunnel')\n if d['action']=='delete':\n  out=t.remove_tunnel_endpoint(d['id'],delete_secret=not d.get('for_rebuild',False),for_rebuild=d.get('for_rebuild',False))\n else:\n  n=x['metadata'].get('native_profile');out=t.privileged({'op':'profile','group':'network','id':n,'action':d['action']} if n else {'op':d['action'],'id':d['id']})\nprint(json.dumps(out,ensure_ascii=False))"
     code=code.replace("('kind','interface','vni','port','inner_local','inner_peer')","('kind','interface','vni','port','fou_port','inner_local','inner_peer','mesh_pool')",1)
     code=code.replace("m=x['metadata'];native=m.get('native_profile');r=t.privileged(","m=x['metadata'];pango=m.get('manager')=='Pango';native=m.get('native_profile');r=t.privileged({'op':'pango','id':x['id'],'action':'status'} if pango else ",1)
     code=code.replace("x['live']={'active':'ActiveState=active' in r.get('output','')} if native else r.get('status',{})","x['live']={'active':r.get('active',False)} if pango else {'active':'ActiveState=active' in r.get('output','')} if native else r.get('status',{})",1)
     code=code.replace("m.get('manager')=='Backhaul' else (None if ipsec else t.tunnel_interface(x))","m.get('manager') in ('Backhaul','Pango') else (None if ipsec else t.tunnel_interface(x))",1)
     code=code.replace("out=t.create_instance(d['data']) if d['data'].get('transport')=='backhaul' else t.create_native(d['data'])","out=t.create_instance(d['data']) if d['data'].get('transport') in ('backhaul','pango') else t.create_native(d['data'])",1)
     nl=chr(10)
+    code=code.replace("elif op=='forward-apply':"+nl+" out=t.privileged({'op':'haproxy','id':'forwards','action':'apply','rules':d['rules']})",
+        "elif op=='forward-apply':"+nl+" request={'op':'haproxy','id':'forwards','action':'apply','rules':d['rules']}"+nl+" if 'strict_rule_ids' in d:request['strict_rule_ids']=d['strict_rule_ids']"+nl+" out=t.privileged(request)",1)
+    code=code.replace("elif op=='forward-status':"+nl+" out=t.privileged({'op':'haproxy','id':'forwards','action':'status'})",
+        "elif op=='forward-route-get':"+nl+" out=t.privileged({'op':'forward-route-get','address':d.get('address','')})"+nl+"elif op=='forward-status':"+nl+" out=t.privileged({'op':'haproxy','id':'forwards','action':'status'})",1)
     code=code.replace("elif op=='probe':"+nl+" out=t.privileged(","elif op=='pango':"+nl+" action=d['action'];cfg=dict(d.get('config') or {});cfg.update(id=d['id'],transport='pango');out=t.create_pango_endpoint(cfg,replace=d.get('replace',False)) if action=='create' else t.remove_tunnel_endpoint(d['id']) if action=='delete' else t.validate_tunnel_config(cfg) if action=='validate' else t.privileged({'op':'pango','id':d['id'],'action':action})"+nl+"elif op=='probe':"+nl+" out=t.privileged(",1)
     code=code.replace("n=x['metadata'].get('native_profile');out=t.privileged({'op':'profile','group':'network','id':n,'action':d['action']} if n else {'op':d['action'],'id':d['id']})","meta=x['metadata'];n=meta.get('native_profile');out=t.privileged({'op':'pango','id':d['id'],'action':d['action']} if meta.get('manager')=='Pango' else {'op':'profile','group':'network','id':n,'action':d['action']} if n else {'op':d['action'],'id':d['id']})",1)
     code=code.replace("elif op=='config':","elif op=='logs':"+nl+" x=t.find(d['id']);meta=(x or {}).get('metadata',{});out=t.privileged({'op':'pango','id':d['id'],'action':'logs'} if meta.get('manager')=='Pango' else {'op':'logs','id':d['id']})"+nl+"elif op=='config':",1)
@@ -2553,6 +2568,9 @@ def slave_package_lock():
 
 def install_remote(server):
     root=pathlib.Path(__file__).resolve().parents[1]
+    backhaul_bundle=root/"vendor/backhaul-release"
+    if not backhaul_bundle.is_dir():
+        backhaul_bundle=root/"vendor/backhaul"
     remote_scripts=("install-preview.sh","install-xray-core.py","mesh-deploy.py","mesh-worker.py","github-update.py","sync-dependencies.py","tunnelmgr")
     missing=[name for name in remote_scripts if not (root/"scripts"/name).is_file()]
     if missing:raise RuntimeError("Central panel is missing remote installer files: "+", ".join(missing)+". Update the central panel, then retry.")
@@ -2569,9 +2587,11 @@ def install_remote(server):
             package_lock=json.dumps(slave_package_lock(),sort_keys=True).encode()
             member=tarfile.TarInfo('runtime/slave-package-lock.json');member.size=len(package_lock);member.mode=0o600
             tf.addfile(member,io.BytesIO(package_lock))
-            for folder in ("tunnelmgr","web","packaging/systemd","vendor/backhaul","vendor/pango"):
+            for folder in ("tunnelmgr","web","packaging/systemd","vendor/pango"):
                 for p in (root/folder).rglob("*"):
                     if p.is_file():tf.add(p,arcname=str(p.relative_to(root)))
+            for p in backhaul_bundle.rglob("*"):
+                if p.is_file():tf.add(p,arcname=str(pathlib.Path("vendor/backhaul")/p.relative_to(backhaul_bundle)))
             tf.add(allowed_signers,arcname=str(allowed_signers.relative_to(root)))
             for name in remote_scripts:
                 p=root/"scripts"/name
@@ -2837,7 +2857,7 @@ def normalize_forward(data,server_id,allow_missing_backends=False):
     else:
         server=next(s for s in server_rows() if s["id"]==server_id)
         result=server_remote(server,{"op":"list"});available=result.get("items",[])
-    tunnel_map={item["id"]:item for item in available}
+    tunnel_map={item["id"]:item for item in _merge_monitored_tunnel_health(server_id,available)}
     mesh_nodes=None
     backends=[]
     used=set()
@@ -2901,7 +2921,11 @@ def normalize_forward(data,server_id,allow_missing_backends=False):
                     raise ValueError(f"IP مقصد برای تونل {tunnel_id} باید از نوع {family} باشد")
                 address=str(address_ip)
             else:address=str(peer_address)
-        backends.append({"tunnel_id":tunnel_id,"address":address,"weight":weight,"role":role})
+        backend={"tunnel_id":tunnel_id,"address":address,"weight":weight,"role":role}
+        if ipx:
+            live_peer=_forward_peer_address(item)
+            if live_peer:backend['track_peer_ip']=address==live_peer
+        backends.append(backend)
     if not backends:raise ValueError("هیچ مسیر تونلی معتبری باقی نمانده؛ قانون HAProxy را حذف یا مسیر تازه اضافه کن")
     if allow_missing_backends and algorithm=="first" and not any(backend["role"]=="primary" for backend in backends):
         backends[0]={**backends[0],"role":"primary"}
@@ -2911,17 +2935,80 @@ def normalize_forward(data,server_id,allow_missing_backends=False):
     if type(enabled) is not bool:raise ValueError("وضعیت فعال بودن قانون نامعتبر است")
     return {"enabled":enabled,"id":ident,"server_id":server_id,"listen_ip":listen,"listen_port":listen_port,"backend_port":backend_port,"algorithm":algorithm,"proxy_protocol":proxy_protocol,"check_send_proxy":check_send_proxy,"shutdown_sessions":shutdown_sessions,"backends":backends}
 
-def apply_forward_set(server_id,rules):
-    payload=[{k:v for k,v in rule.items() if k not in ("server_id","enabled")} for rule in rules if rule.get("enabled",True)]
+def apply_forward_set(server_id,rules,strict_rule_ids=None):
+    payload=[]
+    for rule in rules:
+        if not rule.get('enabled',True):continue
+        item={k:v for k,v in rule.items() if k not in ('server_id','enabled')}
+        item['backends']=[{key:value for key,value in backend.items() if key!='track_peer_ip'} for backend in rule.get('backends',[])]
+        payload.append(item)
+    if strict_rule_ids is not None:payload_policy=sorted(set(strict_rule_ids))
+    else:payload_policy=None
     if server_id=="local":
         known=[rule['id'] for rule in forward_rows() if rule.get('server_id','local')=='local']
-        result=privileged({"op":"haproxy","id":"forwards","action":"apply","rules":payload,"known_rule_ids":known})
+        request={"op":"haproxy","id":"forwards","action":"apply","rules":payload,"known_rule_ids":known}
+        if payload_policy is not None:request['strict_rule_ids']=payload_policy
+        result=privileged(request)
     else:
         server=next((s for s in server_rows() if s["id"]==server_id),None)
         if not server:raise ValueError("سرور شنود در فهرست مدیریت‌شده‌ها نیست")
-        result=server_remote(server,{"op":"forward-apply","rules":payload})
+        request={"op":"forward-apply","rules":payload}
+        if payload_policy is not None:request['strict_rule_ids']=payload_policy
+        result=server_remote(server,request)
     if not result.get("ok"):raise RuntimeError(result.get("error",result.get("status","HAProxy apply failed")))
     return result
+
+def rewrite_forward_host_backends(old_host,new_host,tunnel_ids=None,rule_ids=None,forward_targets=None):
+    with FORWARD_LOCK:return _rewrite_forward_host_backends_locked(old_host,new_host,tunnel_ids,rule_ids,forward_targets)
+
+def _rewrite_forward_host_backends_locked(old_host,new_host,tunnel_ids=None,rule_ids=None,forward_targets=None):
+    """Rewrite only tunnel backends attached to the snapshotted pairs."""
+    try:old_ip=ipaddress.ip_address(str(old_host).strip('[]'))
+    except (TypeError,ValueError):return {'updated_rules':0,'updated_backends':0,'listeners':0}
+    current=forward_rows();groups={};changed_rules={};updated_backends=0
+    for rule in current:groups.setdefault(rule.get('server_id','local'),[]).append(rule)
+    desired_by_listener={}
+    for listener,rules in groups.items():
+        desired=[];listener_changed=False
+        for rule in rules:
+            backends=[];changed=False
+            for backend in rule.get('backends',[]):
+                if (backend.get('target_type','tunnel')!='tunnel' or backend.get('node_id') or
+                    backend.get('track_peer_ip') is False or
+                    (rule_ids is not None and rule['id'] not in rule_ids) or
+                    (tunnel_ids is not None and backend.get('tunnel_id') not in tunnel_ids) or
+                    (forward_targets is not None and (rule['id'],listener,backend.get('tunnel_id'),backend.get('address')) not in forward_targets)):
+                    backends.append(backend);continue
+                try:matches=ipaddress.ip_address(str(backend.get('address','')).strip('[]'))==old_ip
+                except (TypeError,ValueError):matches=False
+                if matches:
+                    try:new_ip=ipaddress.ip_address(str(new_host).strip('[]'))
+                    except (TypeError,ValueError) as error:raise RuntimeError('IP جدید برای جایگزینی مقصد فوروارد، آدرس IP معتبر نیست') from error
+                    if new_ip.version!=old_ip.version:raise RuntimeError('نسخهٔ IP جدید با مقصد فعلی فوروارد سازگار نیست')
+                    backends.append({**backend,'address':str(new_ip)});changed=True;updated_backends+=1
+                else:backends.append(backend)
+            updated={**rule,'backends':backends} if changed else rule
+            desired.append(updated)
+            if changed:changed_rules[rule['id']]=updated;listener_changed=True
+        if listener_changed:desired_by_listener[listener]=desired
+    if not changed_rules:return {'updated_rules':0,'updated_backends':0,'listeners':0}
+    previous_by_listener={listener:groups[listener] for listener in desired_by_listener}
+    updated_listeners=[]
+    for listener,desired in desired_by_listener.items():
+        previous=previous_by_listener[listener]
+        try:apply_forward_set(listener,desired,strict_rule_ids=[])
+        except Exception as error:raise RuntimeError(f'اعمال مقصد IP جدید روی فورواردهای سرور {listener} ناموفق بود: {error}') from error
+        try:
+            with db() as c:
+                for rule in desired:
+                    if rule['id'] in changed_rules:
+                        c.execute('UPDATE port_forwards SET config=? WHERE id=?',(json.dumps(rule),rule['id']))
+        except Exception as error:
+            try:apply_forward_set(listener,previous,strict_rule_ids=[])
+            except Exception as rollback:raise RuntimeError(f'ذخیرهٔ مقصدهای فوروارد پس از اعمال ناموفق شد؛ بازگردانی runtime هم ناموفق بود: {error} · {rollback}') from error
+            raise RuntimeError(f'ذخیرهٔ مقصدهای فوروارد پس از اعمال ناموفق شد؛ runtime به پیکربندی قبلی برگشت: {error}') from error
+        updated_listeners.append(listener)
+    return {'updated_rules':len(changed_rules),'updated_backends':updated_backends,'listeners':len(updated_listeners)}
 
 def _remove_forward_backends_locked(server_id,tunnel_ids):
     current=forward_rows();updated={};removed=[];removed_backends=0
@@ -2940,7 +3027,7 @@ def _remove_forward_backends_locked(server_id,tunnel_ids):
     if not removed_backends:return {"removed_backends":0,"removed_rules":0}
     previous=[rule for rule in current if rule.get("server_id","local")==server_id]
     desired=[updated.get(rule["id"],rule) for rule in previous if rule["id"] not in removed]
-    apply_forward_set(server_id,desired)
+    apply_forward_set(server_id,desired,strict_rule_ids=[])
     try:
         with db() as connection:
             for ident,rule in updated.items():
@@ -2948,7 +3035,7 @@ def _remove_forward_backends_locked(server_id,tunnel_ids):
             for ident in removed:
                 connection.execute("DELETE FROM port_forwards WHERE id=?",(ident,))
     except Exception:
-        try:apply_forward_set(server_id,previous)
+        try:apply_forward_set(server_id,previous,strict_rule_ids=[])
         except Exception:pass
         raise
     return {"removed_backends":removed_backends,"removed_rules":len(removed)}
@@ -2961,6 +3048,159 @@ def prune_missing_forward_backends_locked(server_id,available_tunnel_ids):
     stale={backend.get("tunnel_id") for rule in forward_rows() if rule.get("server_id","local")==server_id for backend in rule.get("backends",[]) if backend.get('target_type','tunnel')=='tunnel' and backend.get("tunnel_id") not in available_tunnel_ids}
     return _remove_forward_backends_locked(server_id,stale)
 
+def _forward_peer_address(tunnel):
+    """Return a live peer address when inventory exposes one."""
+    metadata=tunnel.get('metadata') or {}
+    health=tunnel.get('health') or {}
+    for value in (health.get('interface_peer_ip'),health.get('tun_peer_ip'),metadata.get('tun_remote')):
+        if not value:continue
+        try:return str(ipaddress.ip_interface(value).ip)
+        except (TypeError,ValueError):
+            try:return str(ipaddress.ip_address(value))
+            except (TypeError,ValueError):continue
+    return None
+
+def _forward_route_device(server_id,address):
+    """Return the route device as seen by the HAProxy host, or None if absent."""
+    try:
+        if server_id=='local':result=privileged({'op':'forward-route-get','address':address})
+        else:
+            server=next((item for item in server_rows() if item.get('id')==server_id),None)
+            if not server:return None
+            result=server_remote(server,{'op':'forward-route-get','address':address})
+        if not isinstance(result,dict):return None
+        return result.get('dev') if result.get('ok') and result.get('reachable') else None
+    except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):
+        return None
+
+def _merge_monitored_tunnel_health(server_id,items):
+    with MONITOR_LOCK:
+        if server_id=='local':health=dict(MONITOR_TUNNELS)
+        else:
+            status=next((item for item in MONITOR_SERVERS if item.get('id')==server_id),{})
+            health={item.get('id'):item.get('health') or {} for item in status.get('tunnels',[]) if item.get('id')}
+    return [dict(item,health=health.get(item.get('id'),item.get('health') or {})) for item in items]
+
+def refresh_forward_backends_locked(server_id,available_tunnels,prune_missing=True,previous_peer_ips=None):
+    """Refresh tunnel-bound IPX peer targets, pruning disappeared tunnel IDs.
+
+    Follow tracked/known peers directly. For legacy untracked IPX targets,
+    update only when their route no longer uses the tunnel interface and the
+    live peer does. Valid custom targets on that interface remain unchanged.
+    """
+    tunnel_map={item.get('id'):item for item in available_tunnels if isinstance(item,dict) and isinstance(item.get('id'),str)}
+    previous_peer_ips=previous_peer_ips or {}
+    current=forward_rows();updated={};stale=set();refreshed=0
+    for rule in current:
+        if rule.get('server_id','local')!=server_id:continue
+        backends=[];changed=False
+        for backend in rule.get('backends',[]):
+            if backend.get('target_type','tunnel')!='tunnel':
+                backends.append(backend);continue
+            tunnel_id=backend.get('tunnel_id');tunnel=tunnel_map.get(tunnel_id)
+            if tunnel is None:
+                if prune_missing:stale.add(tunnel_id)
+                backends.append(backend);continue
+            metadata=tunnel.get('metadata') or {}
+            ipx=(metadata.get('carrier')=='tun' and metadata.get('encapsulation')=='ipx') or (metadata.get('manager')=='Pango' and metadata.get('pango_transport')=='ipx')
+            peer=_forward_peer_address(tunnel) if ipx else None
+            if peer:
+                try:old=str(ipaddress.ip_address(backend.get('address','')))
+                except (TypeError,ValueError):old=None
+                follows_peer=backend.get('track_peer_ip') is True or (old is not None and old==previous_peer_ips.get(tunnel_id))
+                interface=metadata.get('tun_name')
+                if not interface and metadata.get('manager')=='Pango':interface=metadata.get('interface')
+                if not follows_peer and old and interface and old!=peer:
+                    # Preserve a custom destination only when the live route
+                    # proves it still traverses this same managed TUN.
+                    old_dev=_forward_route_device(server_id,old)
+                    peer_dev=_forward_route_device(server_id,peer)
+                    follows_peer=old_dev!=interface and peer_dev==interface
+                if follows_peer and old!=peer:
+                    backend={**backend,'address':peer,'track_peer_ip':True};changed=True;refreshed+=1
+            backends.append(backend)
+        if changed:updated[rule['id']]={**rule,'backends':backends}
+    if not updated and not stale:return {'removed_backends':0,'removed_rules':0,'refreshed_backends':0}
+    desired=[];removed=[];removed_count=0;persisted={}
+    for rule in current:
+        if rule.get('server_id','local')!=server_id:continue
+        candidate=updated.get(rule['id'],rule)
+        remaining=[backend for backend in candidate.get('backends',[]) if backend.get('target_type','tunnel')!='tunnel' or backend.get('tunnel_id') not in stale]
+        dropped=len(candidate.get('backends',[]))-len(remaining);removed_count+=dropped
+        if not remaining:removed.append(rule['id']);continue
+        if dropped and candidate.get('algorithm')=='first' and not any(backend.get('role','primary')=='primary' for backend in remaining):remaining[0]={**remaining[0],'role':'primary'}
+        if dropped or candidate is not rule or candidate.get('backends')!=remaining:
+            candidate={**candidate,'backends':remaining};persisted[rule['id']]=candidate
+        desired.append(candidate)
+    previous=[rule for rule in current if rule.get('server_id','local')==server_id]
+    apply_forward_set(server_id,desired,strict_rule_ids=[])
+    try:
+        with db() as connection:
+            for ident,rule in persisted.items():connection.execute('UPDATE port_forwards SET config=? WHERE id=?',(json.dumps(rule),ident))
+            for ident in removed:connection.execute('DELETE FROM port_forwards WHERE id=?',(ident,))
+    except Exception:
+        try:apply_forward_set(server_id,previous,strict_rule_ids=[])
+        except Exception:pass
+        raise
+    return {'removed_backends':removed_count,'removed_rules':len(removed),'refreshed_backends':refreshed}
+
+def refresh_forwards_from_inventory(local_items,remote_statuses,previous_local=None,previous_servers=None):
+    """Apply live peer-IP changes from a successful monitor inventory pass."""
+    results={};inventories={'local':local_items}
+    inventories.update({row.get('id'):row.get('tunnels',[]) for row in remote_statuses if row.get('id')})
+    previous={'local':[]};old_local=previous_local or {}
+    for item in local_items:
+        if item.get('id') in old_local:previous['local'].append(dict(item,health=old_local[item['id']]))
+    previous.update({row.get('id'):row.get('tunnels',[]) for row in (previous_servers or []) if row.get('id')!='local'})
+    for server_id,items in inventories.items():
+        old_peers={item.get('id'):_forward_peer_address(item) for item in previous.get(server_id,[]) if isinstance(item,dict) and item.get('id')}
+        with FORWARD_LOCK:results[server_id]=refresh_forward_backends_locked(server_id,items,prune_missing=False,previous_peer_ips=old_peers)
+    return results
+
+def refresh_forward_inventory_for_servers(server_ids,servers=None):
+    """Refresh tunnel-bound forwards after tunnel recreation or endpoint edits."""
+    servers=servers or {item['id']:item for item in server_rows()}
+    with MONITOR_LOCK:
+        previous_local=dict(MONITOR_TUNNELS)
+        previous_servers=[dict(row,tunnels=list(row.get('tunnels',[]))) for row in MONITOR_SERVERS]
+    local_items=rows();remote_statuses=[]
+    for server_id,server in servers.items():
+        result=server_remote(server,{'op':'list'})
+        if not isinstance(result,dict):raise RuntimeError(f"پاسخ فهرست تونل‌های سرور {server_id} معتبر نیست")
+        items=result.get('items')
+        if not isinstance(items,list):raise RuntimeError(f"فهرست تونل‌های سرور {server_id} معتبر نیست")
+        remote_statuses.append({'id':server_id,'tunnels':items})
+    probe_tunnel_links(local_items,remote_statuses,servers)
+    previous={'local':[]}
+    for item in local_items:
+        if item.get('id') in previous_local:previous['local'].append(dict(item,health=previous_local[item['id']]))
+    previous.update({row.get('id'):row.get('tunnels',[]) for row in previous_servers if row.get('id')!='local'})
+    refreshed={}
+    for server_id in sorted(set(server_ids)):
+        available=local_items if server_id=='local' else next((row['tunnels'] for row in remote_statuses if row['id']==server_id),None)
+        if available is None:continue
+        old_peers={item.get('id'):_forward_peer_address(item) for item in previous.get(server_id,[]) if isinstance(item,dict) and item.get('id')}
+        with FORWARD_LOCK:refreshed[server_id]=refresh_forward_backends_locked(server_id,available,previous_peer_ips=old_peers)
+    return refreshed
+
+def refresh_forward_server_before_write_locked(server_id):
+    """Refresh peer targets from a fresh inventory before editing its rules."""
+    if server_id=='local':available=rows()
+    else:
+        server=next((item for item in server_rows() if item.get('id')==server_id),None)
+        if not server:raise ValueError("سرور شنود در فهرست مدیریت‌شده‌ها نیست")
+        result=server_remote(server,{'op':'list'})
+        if result is None:
+            # Inventory is an optimization for repairing old peer addresses.
+            # Allow the requested edit/delete to proceed against saved rules;
+            # HAProxy validation still protects the resulting configuration.
+            return {'removed_backends':0,'removed_rules':0,'refreshed_backends':0,
+                    'refresh_skipped':'inventory_unavailable'}
+        if not isinstance(result,dict):raise ValueError("پاسخ فهرست تونل‌های سرور انتخاب‌شده معتبر نیست")
+        available=result.get('items')
+        if not isinstance(available,list):raise ValueError("فهرست تونل‌های سرور انتخاب‌شده معتبر نیست")
+    return refresh_forward_backends_locked(server_id,_merge_monitored_tunnel_health(server_id,available),prune_missing=False)
+
 def set_forward_enabled(ident, server_id, enabled):
     if type(enabled) is not bool:
         raise ValueError("enabled must be a boolean")
@@ -2971,12 +3211,12 @@ def set_forward_enabled(ident, server_id, enabled):
     updated = {**existing, "enabled": enabled}
     previous = [item for item in current if item.get("server_id", "local") == server_id]
     desired = [updated if item["id"] == ident else item for item in previous]
-    apply_forward_set(server_id, desired)
+    apply_forward_set(server_id, desired, strict_rule_ids=[ident] if enabled else [])
     try:
         with db() as connection:
             connection.execute("UPDATE port_forwards SET config=? WHERE id=?", (json.dumps(updated), ident))
     except Exception:
-        apply_forward_set(server_id, previous)
+        apply_forward_set(server_id, previous, strict_rule_ids=[])
         raise
     return {"ok": True, "item": updated}
 
@@ -4149,10 +4389,13 @@ def validate_tunnel_config(data):
     if not result.get('ok'):raise RuntimeError(result.get('error') or result.get('output') or 'Tunnel preflight failed')
     return result
 
-def remove_tunnel_endpoint(ident,delete_secret=False):
+def remove_tunnel_endpoint(ident,delete_secret=False,*,for_rebuild=False):
     item=find(ident)
     if not item:return {'ok':True,'already_removed':True}
     metadata=item.get('metadata',{});profile=metadata.get('native_profile');request={'op':'pango','id':ident,'action':'delete'} if metadata.get('manager')=='Pango' else {'op':'profile','group':'network','id':profile,'action':'delete'} if profile else {'op':'delete','id':ident}
+    if for_rebuild and metadata.get('manager')=='Backhaul':
+        checked=privileged({'op':'reconcile-backhaul','id':ident})
+        if not checked.get('ok'):raise RuntimeError(checked.get('error','Could not verify owned Backhaul config before removal'))
     if delete_secret and metadata.get('manager')=='Backhaul':
         secret_file=metadata.get('secret_file','');secret_kind='psk' if metadata.get('encapsulation')=='ipx' else 'token'
         if metadata.get('secret_managed') is True or secret_file==f'/etc/backhaul/secrets/{ident}.{secret_kind}':request['delete_secret_kind']=secret_kind
@@ -4161,12 +4404,12 @@ def remove_tunnel_endpoint(ident,delete_secret=False):
     with db() as connection:connection.execute('DELETE FROM tunnels WHERE id=?',(ident,))
     return {'ok':True,'id':ident}
 
-def rebuild_tunnel_pair(ident,server_ids=None,configs=None,operation='restart'):
+def rebuild_tunnel_pair(ident,server_ids=None,configs=None,operation='restart',*,previous_configs=None):
     import tunnel_lifecycle
     if server_ids is None:
         with MONITOR_LOCK:statuses=list(MONITOR_SERVERS)
         server_ids=(['local'] if find(ident) else [])+[s['id'] for s in statuses if s.get('id')!='local' and any(t.get('id')==ident for t in s.get('tunnels',[]))]
-    return tunnel_lifecycle.rebuild(sys.modules[__name__],ident,server_ids,configs,operation)
+    return tunnel_lifecycle.rebuild(sys.modules[__name__],ident,server_ids,configs,operation,previous_configs=previous_configs)
 
 def restart_ipsec_pair(ident):
     return rebuild_tunnel_pair(ident)
@@ -4178,7 +4421,7 @@ def update_tunnel(data):
     config=normalize_rebuild_config(ident,data,previous)
     validate_tunnel_config(config)
     try:
-        remove_tunnel_endpoint(ident)
+        remove_tunnel_endpoint(ident,for_rebuild=True)
         return create_instance(config) if config['transport']=='backhaul' else create_native(config)
     except Exception as error:
         try:
@@ -4220,7 +4463,239 @@ def _rewrite_tunnel_host(config,old,new):
                 except (ValueError,KeyError):pass
     return updated,changed
 
+def pending_server_host_rewrites(server_id=None):
+    with db() as c:
+        if server_id:
+            rows=c.execute("SELECT server_id,old_host,new_host,status,phase,error,attempts,updated_at FROM server_host_rewrites WHERE server_id=?",(server_id,)).fetchall()
+        else:
+            rows=c.execute("SELECT server_id,old_host,new_host,status,phase,error,attempts,updated_at FROM server_host_rewrites ORDER BY updated_at").fetchall()
+    return [dict(row) for row in rows]
+
+def _host_change_tunnel_jobs(old_host,new_host,servers,capture_previous=False,server_id=None):
+    """Collect complete tunnel pairs whose outer endpoint uses the old host."""
+    import tunnel_lifecycle
+    pending_jobs={}
+    pending_directory=BASE/'pending-tunnel-updates'
+    if pending_directory.is_dir():
+        for path in sorted(pending_directory.glob('*.json')):
+            ident=path.stem
+            if not ID.fullmatch(ident):continue
+            state=tunnel_lifecycle.pending_update(sys.modules[__name__],ident)
+            if not state:continue
+            previous=state.get('previous',{});desired=state.get('desired',{});server_ids=state.get('servers',[])
+            if (len(server_ids)!=2 or set(previous)!=set(server_ids) or set(desired)!=set(server_ids) or
+                (server_id is not None and server_id not in server_ids)):continue
+            matches=False;desired_after={}
+            for sid in server_ids:
+                before=previous.get(sid);after=desired.get(sid)
+                if not isinstance(before,dict) or not isinstance(after,dict):continue
+                _,changed=_rewrite_tunnel_host(before,old_host,new_host)
+                desired_after[sid],_=_rewrite_tunnel_host(after,old_host,new_host)
+                matches=matches or changed
+            if matches:pending_jobs[ident]=(ident,sorted(server_ids),desired_after,previous)
+    endpoints={}
+    local_items=rows()
+    for item in local_items:
+        ident=item.get('id')
+        if not ident or ident in pending_jobs:continue
+        config=tunnel_config(ident)
+        endpoints.setdefault(ident,{})['local']=config
+    for sid,srv in servers.items():
+        try:listing=server_remote(srv,{'op':'list'})
+        except Exception:
+            if any(sid in job[1] for job in pending_jobs.values()):continue
+            raise
+        if not isinstance(listing,dict) or not isinstance(listing.get('items'),list):
+            if any(sid in job[1] for job in pending_jobs.values()):continue
+            raise RuntimeError(f'فهرست تونل‌های سرور {sid} معتبر نیست')
+        for item in listing['items']:
+            ident=item.get('id') if isinstance(item,dict) else None
+            if not ident or ident in pending_jobs:continue
+            endpoints.setdefault(ident,{})[sid]=server_remote(srv,{'op':'config','id':ident})
+    jobs=list(pending_jobs.values())
+    for ident,configs in endpoints.items():
+        if ident in pending_jobs or (server_id is not None and server_id not in configs):continue
+        desired={};changed=False
+        for sid,config in configs.items():
+            patched,did=_rewrite_tunnel_host(config,old_host,new_host)
+            desired[sid]=patched
+            changed=changed or did
+        if not changed:continue
+        if len(configs)!=2:
+            raise RuntimeError(f'دو سمت تونل {ident} برای بازسازی تغییر IP پیدا نشد')
+        jobs.append((ident,sorted(configs),desired,configs if capture_previous else None))
+    return jobs
+
+def _verify_host_rewrite_pairs(jobs,servers):
+    """Keep the host rewrite pending until changed fields exist on both endpoints."""
+    for ident,server_ids,desired,previous in jobs:
+        if not previous:continue  # Compatibility with pre-snapshot pending pair records.
+        for sid in server_ids:
+            inventory=rows() if sid=='local' else server_remote(servers[sid],{'op':'list'}).get('items')
+            if not isinstance(inventory,list) or not any(item.get('id')==ident for item in inventory if isinstance(item,dict)):
+                raise RuntimeError(f'Rebuilt tunnel {ident} is absent from fresh inventory on {sid}')
+            actual=tunnel_config(ident) if sid=='local' else server_remote(servers[sid],{'op':'config','id':ident})
+            if not isinstance(actual,dict):raise RuntimeError(f'Could not verify rebuilt tunnel {ident} on {sid}')
+            for key,expected in desired[sid].items():
+                if previous[sid].get(key)!=expected and actual.get(key)!=expected:
+                    raise RuntimeError(f'Rebuilt tunnel {ident} has an unexpected {key} value on {sid}')
+
+def _refresh_host_forward_peer_addresses(jobs,servers,rule_ids=None,forward_targets=None):
+    """Follow changed internal peer IPs only for snapshotted tunnel backends."""
+    rules=forward_rows()
+    candidates={}
+    for ident,server_ids,_desired,configs in jobs:
+        for sid in server_ids:
+            config=(configs or {}).get(sid) or {}
+            value=config.get('tun_remote') or config.get('inner_peer')
+            if not value:continue
+            try:old=str(ipaddress.ip_interface(value).ip)
+            except ValueError:raise RuntimeError('Invalid saved tunnel peer address for '+ident)
+            if any(rule.get('server_id','local')==sid and (rule_ids is None or rule['id'] in rule_ids)
+                   and any(backend.get('target_type','tunnel')=='tunnel' and backend.get('tunnel_id')==ident
+                           and backend.get('track_peer_ip') is not False and backend.get('address')==old
+                           and (forward_targets is None or (rule['id'],sid,ident,old) in forward_targets)
+                           for backend in rule.get('backends',[])) for rule in rules):
+                candidates[(sid,ident)]=old
+    if not candidates:return {'updated_rules':0,'updated_backends':0,'listeners':0}
+    current={}
+    for sid,ident in candidates:
+        inventory=rows() if sid=='local' else server_remote(servers[sid],{'op':'list'}).get('items')
+        if not isinstance(inventory,list) or not any(item.get('id')==ident for item in inventory if isinstance(item,dict)):
+            raise RuntimeError(f'Rebuilt tunnel {ident} is absent from fresh inventory on {sid}')
+        config=tunnel_config(ident) if sid=='local' else server_remote(servers[sid],{'op':'config','id':ident})
+        value=config.get('tun_remote') or config.get('inner_peer') if isinstance(config,dict) else None
+        if not value:raise RuntimeError(f'Could not inspect fresh tunnel peer address on {sid}/{ident}')
+        try:current[(sid,ident)]=str(ipaddress.ip_interface(value).ip)
+        except ValueError:raise RuntimeError(f'Invalid fresh tunnel peer address on {sid}/{ident}')
+    mapping={key:(old,current[key]) for key,old in candidates.items() if old!=current[key]}
+    if not mapping:return {'updated_rules':0,'updated_backends':0,'listeners':0}
+    with FORWARD_LOCK:
+        grouped={}
+        for rule in forward_rows():grouped.setdefault(rule.get('server_id','local'),[]).append(rule)
+        changed_rules=0;changed_backends=0;changed_listeners=0
+        for sid,rules in grouped.items():
+            desired=[];updates=[]
+            for rule in rules:
+                backends=[];changed=False
+                for backend in rule.get('backends',[]):
+                    key=(sid,backend.get('tunnel_id'))
+                    old_new=mapping.get(key)
+                    if (backend.get('target_type','tunnel')=='tunnel' and old_new and
+                        (rule_ids is None or rule['id'] in rule_ids) and
+                        backend.get('track_peer_ip') is not False and backend.get('address')==old_new[0] and
+                        (forward_targets is None or (rule['id'],sid,backend.get('tunnel_id'),old_new[0]) in forward_targets)):
+                        backend={**backend,'address':old_new[1],'track_peer_ip':True}
+                        changed=True;changed_backends+=1
+                    backends.append(backend)
+                updated={**rule,'backends':backends} if changed else rule
+                desired.append(updated)
+                if changed:updates.append(updated)
+            if not updates:continue
+            apply_forward_set(sid,desired,strict_rule_ids=[])
+            try:
+                with db() as c:
+                    for rule in updates:c.execute('UPDATE port_forwards SET config=? WHERE id=?',(json.dumps(rule),rule['id']))
+            except Exception as error:
+                try:apply_forward_set(sid,rules,strict_rule_ids=[])
+                except Exception as rollback:raise RuntimeError(f'HAProxy persistence and rollback failed on {sid}: {error}; {rollback}') from error
+                raise
+            changed_rules+=len(updates);changed_listeners+=1
+        return {'updated_rules':changed_rules,'updated_backends':changed_backends,'listeners':changed_listeners}
+
+def _host_rewrite_journal_path(server_id):
+    if not isinstance(server_id,str) or not ID.fullmatch(server_id):raise ValueError('invalid server ID')
+    return BASE/'server-host-rewrites'/(server_id+'.json')
+
+def _write_host_rewrite_journal(server_id,state):
+    directory=BASE/'server-host-rewrites'
+    directory.mkdir(mode=0o700,parents=True,exist_ok=True)
+    os.chmod(directory,0o700)
+    with tempfile.NamedTemporaryFile('w',dir=directory,delete=False) as file:
+        temporary=file.name
+        try:
+            os.fchmod(file.fileno(),0o600)
+            json.dump(state,file,ensure_ascii=False,separators=(',',':'))
+            file.flush();os.fsync(file.fileno())
+            os.replace(temporary,_host_rewrite_journal_path(server_id))
+            directory_fd=os.open(directory,os.O_RDONLY)
+            try:os.fsync(directory_fd)
+            finally:os.close(directory_fd)
+        finally:
+            if os.path.exists(temporary):os.unlink(temporary)
+
+def _read_host_rewrite_journal(server_id,old_host,new_host):
+    try:state=json.loads(_host_rewrite_journal_path(server_id).read_text())
+    except (OSError,ValueError) as error:raise RuntimeError('Host rewrite snapshot is missing or invalid; inspect recovery data before retrying') from error
+    if (not isinstance(state,dict) or state.get('server_id')!=server_id or
+        state.get('old_host')!=old_host or state.get('new_host')!=new_host or
+        not isinstance(state.get('jobs'),list) or not isinstance(state.get('forward_targets'),list)):
+        raise RuntimeError('Host rewrite snapshot does not match the pending server change')
+    pairs={}
+    for item in state['jobs']:
+        if (not isinstance(item,list) or len(item)!=4 or not isinstance(item[0],str) or
+            not ID.fullmatch(item[0]) or not isinstance(item[1],list) or len(item[1])!=2 or
+            len(set(item[1]))!=2 or server_id not in item[1] or
+            not isinstance(item[2],dict) or set(item[2])!=set(item[1])):
+            raise RuntimeError('Host rewrite snapshot contains an unrelated or invalid tunnel pair')
+        pairs[item[0]]=set(item[1])
+    for target in state['forward_targets']:
+        if (not isinstance(target,list) or len(target)!=4 or
+            not isinstance(target[0],str) or not isinstance(target[1],str) or
+            target[1] not in pairs.get(target[2],set())):
+            raise RuntimeError('Host rewrite snapshot contains an unrelated forward target')
+    return state
+
+def retry_server_host_rewrite(server_id):
+    # The HTTP server handles requests on separate threads. Serialize retries for
+    # one server so two clicks cannot rebuild the same tunnel pair concurrently.
+    with SERVER_HOST_REWRITE_LOCKS_GUARD:
+        lock=SERVER_HOST_REWRITE_LOCKS.setdefault(server_id,threading.RLock())
+    with lock:
+        return _retry_server_host_rewrite_locked(server_id)
+
+def _retry_server_host_rewrite_locked(server_id):
+    with db() as c:
+        job=c.execute("SELECT server_id,old_host,new_host,attempts FROM server_host_rewrites WHERE server_id=?",(server_id,)).fetchone()
+    # A previous request may have completed after its HTTP response was lost.
+    # No pending row means its durable work finished; treating retry as complete
+    # makes replay safe and gives the caller a useful reconciliation result.
+    if not job:return {'ok':True,'server':server_id,'rewrite_state':'complete','phase':'complete','updated_pairs':0,'updated_endpoints':0,'updated_forwards':{'updated_rules':0,'updated_backends':0,'listeners':0},'recovered':True,'already_complete':True}
+    old_host,new_host=job['old_host'],job['new_host']
+    applied=0;jobs=[];forward_result={'updated_rules':0,'updated_backends':0,'listeners':0};phase='discovering';servers={s['id']:s for s in server_rows()}
+    try:
+        snapshot=_read_host_rewrite_journal(server_id,old_host,new_host)
+        jobs=snapshot['jobs']
+        phase='rewriting'
+        for ident,server_ids,desired,previous in jobs:
+            try:rebuild_tunnel_pair(ident,server_ids,desired,operation='update',previous_configs=previous)
+            except Exception as error:raise RuntimeError(f'بازسازی جفت تونل {ident} ناموفق بود: {error}') from error
+            applied+=1
+        phase='rewriting_forwards'
+        forward_targets={tuple(target) for target in snapshot.get('forward_targets',[])}
+        rule_ids={target[0] for target in forward_targets}
+        internal_result=_refresh_host_forward_peer_addresses(jobs,servers,rule_ids,forward_targets)
+        external_result=rewrite_forward_host_backends(old_host,new_host,{job[0] for job in jobs},rule_ids,forward_targets)
+        forward_result={key:internal_result[key]+external_result[key] for key in ('updated_rules','updated_backends','listeners')}
+        phase='verifying'
+        _verify_host_rewrite_pairs(jobs,servers)
+        phase='mesh_reconcile'
+        queue_mesh_reconcile('server-host-changed:'+server_id,urgent=True)
+    except Exception as error:
+        message=str(error)[:1200]
+        with db() as c:c.execute("UPDATE server_host_rewrites SET status='pending',phase=?,error=?,attempts=attempts+1,updated_at=CURRENT_TIMESTAMP WHERE server_id=?",(phase,message,server_id))
+        return {'ok':True,'server':server_id,'host':new_host,'rewrite_state':'pending','phase':phase,'updated_pairs':applied,'updated_endpoints':2*applied,'pending_pairs':max(0,len(jobs)-applied),'pending_endpoints':2*max(0,len(jobs)-applied),'updated_forwards':forward_result,'error':message,'attempts':job['attempts']+1}
+    with db() as c:c.execute('DELETE FROM server_host_rewrites WHERE server_id=?',(server_id,))
+    _host_rewrite_journal_path(server_id).unlink(missing_ok=True)
+    return {'ok':True,'server':server_id,'host':new_host,'rewrite_state':'complete','phase':'complete','updated_pairs':applied,'updated_endpoints':2*applied,'updated_forwards':forward_result,'recovered':True}
+
 def update_server_host(server_id,new_host,new_user=None,new_proxy_id=None,password="",new_location=None,auto_geoip=True,new_proxy_line_id=None):
+    with SERVER_HOST_REWRITE_LOCKS_GUARD:
+        lock=SERVER_HOST_REWRITE_LOCKS.setdefault(server_id,threading.RLock())
+    with lock:
+        return _update_server_host_locked(server_id,new_host,new_user,new_proxy_id,password,new_location,auto_geoip,new_proxy_line_id)
+
+def _update_server_host_locked(server_id,new_host,new_user=None,new_proxy_id=None,password="",new_location=None,auto_geoip=True,new_proxy_line_id=None):
     servers={s["id"]:s for s in server_rows()}
     current=servers.get(server_id)
     if not current:raise ValueError("server not found")
@@ -4231,6 +4706,8 @@ def update_server_host(server_id,new_host,new_user=None,new_proxy_id=None,passwo
     new_location=current.get("location","abroad") if new_location is None else new_location
     geoip_result=None;geoip_error=""
     if not isinstance(new_host,str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.:-]{0,252}",new_host):raise ValueError("آدرس سرور نامعتبر است")
+    if new_host!=old_host and pending_server_host_rewrites(server_id):
+        raise RuntimeError('بازنویسی IP قبلی هنوز معوق است؛ ابتدا آن را از ردیف سرور دوباره اجرا کن')
     if not isinstance(new_user,str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,31}",new_user):raise ValueError("نام کاربری SSH نامعتبر است")
     if not isinstance(new_proxy_id,str):raise ValueError("سرور پروکسی نامعتبر است")
     if not isinstance(new_proxy_line_id,str):raise ValueError('خط پروکسی نامعتبر است')
@@ -4275,47 +4752,52 @@ def update_server_host(server_id,new_host,new_user=None,new_proxy_id=None,passwo
     probe=subprocess.run(ssh_argv(candidate)+["true"],capture_output=True,text=True,timeout=25)
     if probe.returncode:raise RuntimeError("اتصال SSH با IP، کاربر و پراکسی جدید برقرار نشد؛ اطلاعات ذخیره نشدند: "+(probe.stderr or probe.stdout)[-800:])
     dependents=[s for s in servers.values() if s["id"]!=server_id and s.get("proxy_server_id")==server_id]
+    if new_host!=old_host:
+        for dependent in dependents:
+            result=subprocess.run(ssh_argv(dependent)+["true"],capture_output=True,text=True,timeout=25)
+            if result.returncode:raise RuntimeError(f"تغییر اتصال {server_id} دسترسی سرور عبوری {dependent['id']} را قطع می‌کند؛ اطلاعات ذخیره نشدند: "+(result.stderr or result.stdout)[-600:])
+    if new_host!=old_host:
+        # Freeze the exact dependent pairs while both connection details are available.
+        # A retry must never discover a different, newly created tunnel by old IP.
+        snapshot_servers={**servers,server_id:candidate}
+        snapshot_jobs=_host_change_tunnel_jobs(old_host,new_host,snapshot_servers,capture_previous=True,server_id=server_id)
+        peer_targets={}
+        allowed_pairs={ident:set(server_ids) for ident,server_ids,_desired,_previous in snapshot_jobs}
+        for ident,server_ids,_desired,previous in snapshot_jobs:
+            for sid in server_ids:
+                config=(previous or {}).get(sid) or {}
+                value=config.get('tun_remote') or config.get('inner_peer')
+                if value:
+                    try:peer_targets[(sid,ident)]=str(ipaddress.ip_interface(value).ip)
+                    except ValueError:raise RuntimeError('Invalid saved peer address for '+ident)
+        forward_targets=[(rule['id'],rule.get('server_id','local'),backend.get('tunnel_id'),backend.get('address'))
+            for rule in forward_rows() for backend in rule.get('backends',[])
+            if backend.get('target_type','tunnel')=='tunnel' and backend.get('track_peer_ip') is not False
+            and rule.get('server_id','local') in allowed_pairs.get(backend.get('tunnel_id'),set())
+            and (backend.get('address')==old_host or
+                 backend.get('address')==peer_targets.get((rule.get('server_id','local'),backend.get('tunnel_id'))))]
+        _write_host_rewrite_journal(server_id,{'server_id':server_id,'old_host':old_host,
+            'new_host':new_host,'jobs':snapshot_jobs,
+            'forward_targets':forward_targets,
+            'forward_rule_ids':sorted({target[0] for target in forward_targets}),
+            'created_at':int(time.time())})
     previous_connection={k:current.get(k,"") for k in ("host","user","proxy_server_id","proxy_line_id","location","auto_geoip","geoip_host","geo_country_code","geo_country_name","geo_city","geo_latitude","geo_longitude")}
-    with db() as c:c.execute("UPDATE servers SET host=?,user=?,proxy_server_id=?,proxy_line_id=?,location=?,auto_geoip=?,geoip_host=?,geo_country_code=?,geo_country_name=?,geo_city=?,geo_latitude=?,geo_longitude=? WHERE id=?",(new_host,new_user,new_proxy_id,new_proxy_line_id,new_location,int(auto_geoip),geoip_host,*geo_values,server_id))
-    endpoints=[];applied=[]
+    with db() as c:
+        c.execute("UPDATE servers SET host=?,user=?,proxy_server_id=?,proxy_line_id=?,location=?,auto_geoip=?,geoip_host=?,geo_country_code=?,geo_country_name=?,geo_city=?,geo_latitude=?,geo_longitude=? WHERE id=?",(new_host,new_user,new_proxy_id,new_proxy_line_id,new_location,int(auto_geoip),geoip_host,*geo_values,server_id))
+        if new_host!=old_host:
+            c.execute("INSERT INTO server_host_rewrites(server_id,old_host,new_host,status,phase,error,attempts) VALUES(?,?,?,'pending','discovering','',0) ON CONFLICT(server_id) DO UPDATE SET old_host=excluded.old_host,new_host=excluded.new_host,status='pending',phase='discovering',error='',attempts=0,updated_at=CURRENT_TIMESTAMP",(server_id,old_host,new_host))
+    if new_host!=old_host:
+        result=retry_server_host_rewrite(server_id)
+        return {**result,'old_host':old_host,'user':new_user,'proxy_server_id':new_proxy_id,'proxy_line_id':new_proxy_line_id,'location':new_location,'geoip':geoip_result,'geoip_error':geoip_error,'updated_tunnels':result.get('updated_pairs',0),'restarted_endpoints':result.get('updated_endpoints',0),'unavailable_servers':[]}
     try:
         servers={s["id"]:s for s in server_rows()}
         for dependent in dependents:
             result=subprocess.run(ssh_argv(servers[dependent["id"]])+["true"],capture_output=True,text=True,timeout=25)
             if result.returncode:raise RuntimeError(f"تغییر اتصال {server_id} دسترسی سرور عبوری {dependent['id']} را قطع می‌کند: "+(result.stderr or result.stdout)[-600:])
-        if new_host!=old_host:
-            for item in rows():
-                try:config=tunnel_config(item["id"])
-                except Exception as e:raise RuntimeError(f"خواندن تنظیم تونل {item['id']} ناموفق بود: {e}")
-                patched,changed=_rewrite_tunnel_host(config,old_host,new_host)
-                if changed:endpoints.append(("local",None,item["id"],config,patched))
-            for sid,srv in servers.items():
-                try:
-                    listing=server_remote(srv,{"op":"list"})
-                    for item in listing.get("items",[]):
-                        tid=item.get("id")
-                        if not tid:continue
-                        config=server_remote(srv,{"op":"config","id":tid})
-                        patched,changed=_rewrite_tunnel_host(config,old_host,new_host)
-                        if changed:endpoints.append((sid,srv,tid,config,patched))
-                except Exception as e:
-                    raise RuntimeError(f"وضعیت تونل‌های سرور {sid} بررسی نشد؛ برای جلوگیری از باقی‌ماندن IP قدیمی، تغییر اتصال برگردانده شد: {e}")
-        for sid,srv,tid,before,after in endpoints:
-            data={**after,"id":tid}
-            if sid=="local":update_tunnel(data)
-            else:server_remote(srv,{"op":"update","data":data})
-            applied.append((sid,srv,tid,before))
     except Exception as error:
-        rollback_errors=[]
-        for sid,srv,tid,before in reversed(applied):
-            try:
-                if sid=="local":update_tunnel({**before,"id":tid})
-                else:server_remote(srv,{"op":"update","data":{**before,"id":tid}})
-            except Exception as rollback:rollback_errors.append(f"{sid}/{tid}: {rollback}")
         with db() as c:c.execute("UPDATE servers SET host=?,user=?,proxy_server_id=?,proxy_line_id=?,location=?,auto_geoip=?,geoip_host=?,geo_country_code=?,geo_country_name=?,geo_city=?,geo_latitude=?,geo_longitude=? WHERE id=?",(previous_connection["host"],previous_connection["user"],previous_connection["proxy_server_id"],previous_connection["proxy_line_id"],previous_connection["location"],previous_connection["auto_geoip"],previous_connection["geoip_host"],previous_connection["geo_country_code"],previous_connection["geo_country_name"],previous_connection["geo_city"],previous_connection["geo_latitude"],previous_connection["geo_longitude"],server_id))
-        suffix=("؛ بازگردانی ناقص: "+" | ".join(rollback_errors)) if rollback_errors else ""
-        raise RuntimeError("به‌روزرسانی اتصال سرور ناموفق شد؛ تغییر اتصال و تونل‌های انجام‌شده برگردانده شدند: "+str(error)+suffix)
-    return {"ok":True,"server":server_id,"old_host":old_host,"host":new_host,"user":new_user,"proxy_server_id":new_proxy_id,'proxy_line_id':new_proxy_line_id,"location":new_location,"geoip":geoip_result,"geoip_error":geoip_error,"updated_tunnels":len({x[2] for x in endpoints}),"updated_endpoints":len(endpoints),"restarted_endpoints":len(endpoints),"unavailable_servers":[]}
+        raise RuntimeError("به‌روزرسانی اطلاعات اتصال سرور ناموفق شد؛ اتصال قبلی حفظ شد: "+str(error))
+    return {"ok":True,"server":server_id,"old_host":old_host,"host":new_host,"user":new_user,"proxy_server_id":new_proxy_id,'proxy_line_id':new_proxy_line_id,"location":new_location,"geoip":geoip_result,"geoip_error":geoip_error,"updated_tunnels":0,"updated_endpoints":0,"restarted_endpoints":0,"unavailable_servers":[]}
 
 def server(host,port):
     global MESH_EVENT_COORDINATOR
@@ -4470,6 +4952,16 @@ def server(host,port):
             if not role:return self.send(401,{"error":"sign in required"})
             if role in ('mfa_setup','mfa_verify') and route not in ('/api/v1/auth/mfa','/api/v1/settings/panel-tls'):
                 return self.send(403,{"error":"Complete multi-factor authentication before using the panel"})
+            pending_match=re.fullmatch(r"/api/v1/tunnels/([a-z0-9][a-z0-9_-]{0,47})/pending-update",route)
+            if pending_match:
+                if role!='admin':return self.send(403,{'error':'admin role required'})
+                try:
+                    import tunnel_lifecycle
+                    return self.send(200,tunnel_lifecycle.pending_summary(sys.modules[__name__],pending_match[1]))
+                except (OSError,ValueError,RuntimeError,TypeError) as error:return self.send(400,{'error':str(error)[:500]})
+            if route=="/api/v1/servers/host-rewrites":
+                if role!='admin':return self.send(403,{'error':'admin role required'})
+                return self.send(200,{'items':pending_server_host_rewrites()})
             if route=="/api/v1/servers/resources/events":
                 self.send_response(200);self.send_header('Content-Type','text/event-stream; charset=utf-8');self.send_header('Cache-Control','no-cache, no-store');self.send_header('Connection','keep-alive');self.send_header('X-Accel-Buffering','no')
                 self.send_hsts()
@@ -4581,13 +5073,18 @@ def server(host,port):
                     statuses=list(MONITOR_SERVERS)
                 local=attach_speedtests([dict(item,server_id="local",health=health.get(item["id"],{"state":"unknown"}),traffic=traffic_totals('tunnel',item['id'])) for item in rows()])
                 remote=attach_speedtests([dict(item,server_id=status["id"],traffic=traffic_totals('tunnel',item['id'])) for status in statuses if status["id"]!="local" for item in status.get("tunnels",[])])
-                return self.send(200,{"items":[*local,*remote]})
+                import tunnel_lifecycle
+                return self.send(200,{"items":tunnel_lifecycle.annotate_inventory(sys.modules[__name__],[*local,*remote])})
             if route=="/api/v1/tunnels/pango-capabilities":return self.send(200,pango_engine.CAPABILITIES)
-            if route=="/api/v1/tunnels":return self.send(200,{"items":attach_speedtests([dict(item,traffic=traffic_totals('tunnel',item['id'])) for item in rows()])})
+            if route=="/api/v1/tunnels":
+                import tunnel_lifecycle
+                items=attach_speedtests([dict(item,server_id='local',traffic=traffic_totals('tunnel',item['id'])) for item in rows()])
+                return self.send(200,{"items":tunnel_lifecycle.annotate_inventory(sys.modules[__name__],items)})
             if route=="/api/v1/servers":
                 settings=resource_report_settings()
                 metrics=resource_report_metrics()
-                return self.send(200,{"items":[{k:v for k,v in s.items() if k!="identity"}|{"has_identity":bool(s.get("identity")),"telegram_resources_enabled":settings.get(s['id'],True),"telegram_resource_metrics":metrics.get(s['id'],list(RESOURCE_REPORT_METRICS))} for s in server_rows()]})
+                rewrites={item['server_id']:item for item in pending_server_host_rewrites()}
+                return self.send(200,{"items":[{k:v for k,v in s.items() if k!="identity"}|{"has_identity":bool(s.get("identity")),"telegram_resources_enabled":settings.get(s['id'],True),"telegram_resource_metrics":metrics.get(s['id'],list(RESOURCE_REPORT_METRICS)),"host_rewrite":({"state":rewrites[s['id']]['status'],"phase":rewrites[s['id']]['phase'],"old_host":rewrites[s['id']]['old_host'],"new_host":rewrites[s['id']]['new_host'],"error":rewrites[s['id']]['error'],"attempts":rewrites[s['id']]['attempts']} if s['id'] in rewrites else None)} for s in server_rows()]})
             if route=="/api/v1/geoip/local":
                 try:
                     result=geoip_location()
@@ -4599,7 +5096,11 @@ def server(host,port):
                 status=mesh_self_route.status(BASE)
                 return self.send(200,{'managed':(BASE/'shared-mesh-view.json').is_file(),**status})
             if route=="/api/v1/servers/status":
+                import tunnel_lifecycle
                 with MONITOR_LOCK:statuses=[dict(item,tunnels=attach_speedtests(item.get("tunnels",[]))) for item in MONITOR_SERVERS]
+                for status in statuses:
+                    status['tunnels']=tunnel_lifecycle.annotate_inventory(sys.modules[__name__],
+                        [dict(tunnel,server_id=status['id']) for tunnel in status.get('tunnels',[])])
                 return self.send(200,{"items":statuses})
             if route=="/api/v1/mesh/routed-apply-status":
                 if role!="admin":return self.send(403,{"error":"admin role required"})
@@ -4675,6 +5176,9 @@ def server(host,port):
                     item["health"]=health if health is not None else tunnel_health(item)
                     item["speedtest"]=tunnel_speedtest_rows().get(ident)
                     item["traffic"]=traffic_totals('tunnel',ident)
+                    import tunnel_lifecycle
+                    item['server_id']='local'
+                    item=tunnel_lifecycle.annotate_inventory(sys.modules[__name__],[item])[0]
                     return self.send(200,item)
                 except Exception as e:return self.send(502,{"error":str(e),"item":item})
             if len(bits)==5 and bits[:3]==["api","v1","tunnels"] and bits[4]=="logs":
@@ -4748,6 +5252,16 @@ def server(host,port):
             if not role:return self.send(401,{"error":"unauthorized"})
             if role in ('mfa_setup','mfa_verify') and self.path!='/api/v1/auth/mfa' and not (role=='mfa_setup' and self.path=='/api/v1/settings/panel-tls'):
                 return self.send(403,{'error':'Complete multi-factor authentication before using the panel'})
+            retry_match=re.fullmatch(r"/api/v1/tunnels/([a-z0-9][a-z0-9_-]{0,47})/retry-update",self.path)
+            if retry_match:
+                if role!='admin':return self.send(403,{'error':'admin role required'})
+                try:
+                    import tunnel_lifecycle
+                    result=tunnel_lifecycle.retry_pending(sys.modules[__name__],retry_match[1])
+                    queue_mesh_reconcile('tunnel-changed:'+retry_match[1],urgent=True)
+                    return self.send(200,result)
+                except Exception as error:return self.send(409,{'ok':False,'error':str(error)[:1200],
+                    'runtime_state':'not_verified_up','pending_update':True})
             if self.path=="/api/v1/mesh/layout":
                 if role not in ('admin','operator'):return self.send(403,{'error':'insufficient permissions'})
                 if not server_rows():return self.send(403,{'error':'Mesh layout is managed by the central panel'})
@@ -4896,32 +5410,29 @@ def server(host,port):
                     data=self.body();action=data.get("action");ident=data.get("id","");server_id=data.get("server_id","local")
                     if not isinstance(server_id,str) or (server_id!="local" and not ID.fullmatch(server_id)):raise ValueError("شناسهٔ سرور شنود نامعتبر است")
                     if server_id!="local" and not any(s["id"]==server_id for s in server_rows()):raise ValueError("سرور شنود در فهرست مدیریت‌شده‌ها نیست")
+                    cleanup={"removed_backends":0,"removed_rules":0,"refreshed_backends":0}
+                    if action in ("create","update","delete","set-enabled"):
+                        cleanup=refresh_forward_server_before_write_locked(server_id)
                     if action=="set-enabled":
                         return self.send(200,set_forward_enabled(ident,server_id,data.get("enabled")))
                     if action in ("create","update"):
-                        if server_id=="local":available_tunnels=rows()
-                        else:
-                            target=next(s for s in server_rows() if s["id"]==server_id)
-                            available_tunnels=server_remote(target,{"op":"list"}).get("items",[])
-                            if not isinstance(available_tunnels,list):raise ValueError("فهرست تونل‌های سرور انتخاب‌شده معتبر نیست")
-                        cleanup=prune_missing_forward_backends_locked(server_id,{item.get("id") for item in available_tunnels if isinstance(item,dict)})
                         config=normalize_forward(data,server_id,allow_missing_backends=action=="update")
                         current=forward_rows();exists=next((x for x in current if x["id"]==config["id"]),None)
                         if action=="create" and exists:raise ValueError("این شناسه از قبل ثبت شده است")
                         if action=="update" and (not exists or exists.get("server_id","local")!=server_id):raise ValueError("قانون پورت‌فوروارد روی این سرور پیدا نشد")
                         if exists and "enabled" not in data:config["enabled"]=exists.get("enabled",True)
                         desired=[x for x in current if x.get("server_id","local")==server_id and x["id"]!=config["id"]]+[config]
-                        apply_forward_set(server_id,desired)
+                        applied=apply_forward_set(server_id,desired,strict_rule_ids=[config["id"]])
                         with db() as c:c.execute("INSERT INTO port_forwards(id,config) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET config=excluded.config",(config["id"],json.dumps(config)))
-                        return self.send(201 if action=="create" else 200,{"ok":True,"item":config,"ha_cleanup":cleanup})
+                        return self.send(201 if action=="create" else 200,{"ok":True,"item":config,"ha_cleanup":cleanup,"ha_apply":applied})
                     if action=="delete":
                         if not isinstance(ident,str) or not ID.fullmatch(ident):raise ValueError("شناسهٔ قانون نامعتبر است")
                         current=forward_rows();existing=next((x for x in current if x["id"]==ident),None)
                         if not existing or existing.get("server_id","local")!=server_id:raise ValueError("قانون پورت‌فوروارد روی این سرور پیدا نشد")
                         desired=[x for x in current if x.get("server_id","local")==server_id and x["id"]!=ident]
-                        apply_forward_set(server_id,desired)
+                        applied=apply_forward_set(server_id,desired,strict_rule_ids=[])
                         with db() as c:c.execute("DELETE FROM port_forwards WHERE id=?",(ident,))
-                        return self.send(200,{"ok":True})
+                        return self.send(200,{"ok":True,"ha_apply":applied})
                     raise ValueError("عملیات پورت‌فوروارد نامعتبر است")
                 except Exception as e:return self.send(400,{"error":str(e)})
                 finally:FORWARD_LOCK.release()
@@ -4983,6 +5494,11 @@ def server(host,port):
                 if role!="admin" or server_rows():return self.send(403,{'error':'managed slave admin required'})
                 try:return self.send(202,mesh_self_route.enqueue(BASE,self.body()))
                 except (OSError,ValueError,TypeError) as error:return self.send(400,{'error':str(error)[:180]})
+            host_rewrite_retry=re.fullmatch(r"/api/v1/servers/([a-z0-9][a-z0-9_-]{0,47})/host-rewrite/retry",self.path)
+            if host_rewrite_retry:
+                if role!='admin':return self.send(403,{'error':'admin role required'})
+                try:return self.send(200,retry_server_host_rewrite(host_rewrite_retry[1]))
+                except (OSError,ValueError,RuntimeError,TypeError) as error:return self.send(400,{'error':str(error)[:500]})
             if self.path=="/api/v1/servers":
                 if role!="admin":return self.send(403,{"error":"admin role required"})
                 try:

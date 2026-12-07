@@ -7,6 +7,8 @@ import pathlib
 import pwd
 import re
 import shutil
+import signal
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -20,11 +22,23 @@ REPOSITORY = 'avameshsystem'
 REF = 'latest-release'
 API = f'https://api.github.com/repos/{OWNER}/{REPOSITORY}'
 STATUS = pathlib.Path('/var/lib/tunnelmgr/github-update.json')
+UPDATE_STAGING_PARENT = pathlib.Path('/run')
 INSTALLED_APP = pathlib.Path('/opt/tunnelmgr/tunnelmgr/tunnelctl.py')
 TOKEN_FILE = pathlib.Path('/var/lib/tunnelmgr/github-dashboard-token.enc')
 TOKEN_KEY = pathlib.Path('/var/lib/tunnelmgr/mfa.key')
 ALLOWED_SIGNERS = pathlib.Path('/opt/tunnelmgr/packaging/avaTUN-release-allowed-signers')
 USER_AGENT = 'avaTUN-update-checker'
+ROLLBACK_COMPLETED_MARKER = 'AVATUN_ROLLBACK_COMPLETED'
+# systemd bounds the complete updater run. Its stop timeout is separate so
+# update-release.sh can restore the snapshot after systemd sends SIGTERM.
+UPDATE_START_TIMEOUT_SECONDS = 2700
+UPDATE_STOP_TIMEOUT_SECONDS = 900
+GITHUB_REQUEST_TIMEOUT_SECONDS = 20
+MAX_ANNOTATED_TAG_DEPTH = 4
+UPDATE_METADATA_REQUEST_LIMIT = 2 * (2 + MAX_ANNOTATED_TAG_DEPTH)
+RELEASE_ARCHIVE_DOWNLOAD_TIMEOUT_SECONDS = 180
+RELEASE_SIGNATURE_DOWNLOAD_TIMEOUT_SECONDS = 60
+RELEASE_SIGNATURE_VERIFY_TIMEOUT_SECONDS = 30
 VERSION_PHASES = ('alpha','beta','gamma','delta','epsilon','zeta','eta','theta','iota','kappa',
                   'lambda','mu','nu','xi','omicron','pi','rho','sigma','tau','upsilon','phi','chi','psi','omega')
 VERSION_PATTERN = r'(?:\d+(?:\.\d+){2,3}|(?:'+'|'.join(VERSION_PHASES)+r')\.\d{2})'
@@ -72,23 +86,52 @@ def version_tuple(value):
     raise ValueError('Invalid avameshsystem version string.')
 
 
-def request(url, accept='application/vnd.github+json', timeout=20):
+def request(url, accept='application/vnd.github+json', timeout=GITHUB_REQUEST_TIMEOUT_SECONDS):
     headers={'Accept': accept, 'User-Agent': USER_AGENT}
     if urllib.parse.urlsplit(url).hostname=='api.github.com':
         headers['X-GitHub-Api-Version']='2026-03-10'
         headers['Authorization']='Bearer '+github_token()
     req = urllib.request.Request(url, headers=headers)
-    with HTTP.open(req, timeout=timeout) as response:
-        return response.read()
+    previous_handler = signal.getsignal(signal.SIGALRM)
+    previous_timer = signal.getitimer(signal.ITIMER_REAL)
+    if previous_timer[0] > 0:
+        raise RuntimeError('Cannot start a bounded GitHub request while another process alarm is active.')
+    started = time.monotonic()
+
+    def deadline_expired(_signum, _frame):
+        raise TimeoutError(f'GitHub request exceeded its {timeout}s total deadline.')
+
+    signal.signal(signal.SIGALRM, deadline_expired)
+    signal.setitimer(signal.ITIMER_REAL, timeout)
+    try:
+        with HTTP.open(req, timeout=timeout) as response:
+            return response.read()
+    except urllib.error.HTTPError as error:
+        # urllib raises HTTPError before returning a response. Capture the
+        # small rate-limit body while the same total deadline is still active.
+        if error.code == 403:
+            try:
+                error._github_error_body = error.read(4096)
+            except TimeoutError:
+                error.close()
+                raise
+            except Exception:
+                error._github_error_body = b''
+            finally:
+                error.close()
+        raise
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous_handler)
+        if previous_timer[0] > 0:
+            remaining = max(0.000001, previous_timer[0] - (time.monotonic() - started))
+            signal.setitimer(signal.ITIMER_REAL, remaining, previous_timer[1])
 
 
 def is_github_rate_limit(error):
     if not isinstance(error, urllib.error.HTTPError) or error.code != 403:
         return False
-    try:
-        detail = error.read(4096).decode('utf-8', 'replace').lower()
-    except Exception:
-        detail = str(error).lower()
+    detail = getattr(error, '_github_error_body', b'').decode('utf-8', 'replace').lower()
     return 'rate limit' in detail
 
 
@@ -113,7 +156,7 @@ def remote_release():
         raise ValueError('GitHub latest release is not a published stable release.')
     tag_url = f'{API}/git/ref/tags/{urllib.parse.quote(version, safe="")}'
     target = json.loads(request(tag_url)).get('object', {})
-    for _ in range(4):
+    for _ in range(MAX_ANNOTATED_TAG_DEPTH):
         if target.get('type') == 'commit':
             break
         if target.get('type') != 'tag' or not re.fullmatch(r'[0-9a-f]{40}', target.get('sha', '')):
@@ -128,7 +171,7 @@ def remote_release():
 def release_archive(version, expected_commit):
     tag_url = f'{API}/git/ref/tags/{urllib.parse.quote(version, safe="")}'
     target = json.loads(request(tag_url)).get('object', {})
-    for _ in range(4):
+    for _ in range(MAX_ANNOTATED_TAG_DEPTH):
         if target.get('type') == 'commit':
             break
         if target.get('type') != 'tag' or not re.fullmatch(r'[0-9a-f]{40}', target.get('sha', '')):
@@ -140,8 +183,9 @@ def release_archive(version, expected_commit):
     if release.get('draft') or release.get('tag_name') != version:
         raise ValueError('A published GitHub release is not available for this version.')
     assets = {asset.get('name'): asset.get('url') for asset in release.get('assets', [])}
-    archive_url = assets.get(f'avaTUN-{version}.tar.gz')
-    signature_url = assets.get(f'avaTUN-{version}.tar.gz.sig')
+    # Prefer the repository name; retain the avaTUN alias for older releases.
+    archive_url = assets.get(f'avameshsystem-{version}.tar.gz') or assets.get(f'avaTUN-{version}.tar.gz')
+    signature_url = assets.get(f'avameshsystem-{version}.tar.gz.sig') or assets.get(f'avaTUN-{version}.tar.gz.sig')
     for asset_url in (archive_url,signature_url):
         parsed=urllib.parse.urlsplit(asset_url or '')
         if parsed.scheme!='https' or parsed.hostname!='api.github.com' or not parsed.path.startswith(f'/repos/{OWNER}/{REPOSITORY}/releases/assets/'):
@@ -157,7 +201,8 @@ def verify_release_archive(archive, signature):
         raise RuntimeError('OpenSSH ssh-keygen is required to verify the release signature.')
     result=subprocess.run([verifier,'-Y','verify','-f',str(ALLOWED_SIGNERS),'-I',SIGNER_IDENTITY,
                           '-n',SIGNATURE_NAMESPACE,'-s',str(signature)],
-                         input=archive.read_bytes(),capture_output=True,text=False,timeout=30)
+                         input=archive.read_bytes(),capture_output=True,text=False,
+                         timeout=RELEASE_SIGNATURE_VERIFY_TIMEOUT_SECONDS)
     if result.returncode:
         raise RuntimeError('Release signature verification failed; the archive was not installed.')
 
@@ -171,29 +216,32 @@ def read_status():
 
 def write_status(data):
     STATUS.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    temp = STATUS.with_name(STATUS.name + '.tmp')
-    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
-    with os.fdopen(fd, 'w') as stream:
-        json.dump(data, stream, ensure_ascii=False, separators=(',', ':'))
-        stream.write('\n')
-        stream.flush()
-        os.fsync(stream.fileno())
+    fd, temp_name = tempfile.mkstemp(prefix=STATUS.name + '.', dir=STATUS.parent)
+    temp = pathlib.Path(temp_name)
     try:
-        os.chown(temp, os.geteuid(), pwd.getpwnam('tunnelmgr').pw_gid)
-    except PermissionError:
-        pass
-    os.chmod(temp, 0o640)
-    os.replace(temp, STATUS)
+        try:
+            os.fchown(fd, os.geteuid(), pwd.getpwnam('tunnelmgr').pw_gid)
+        except (PermissionError, KeyError):
+            pass
+        os.fchmod(fd, 0o640)
+        with os.fdopen(fd, 'w') as stream:
+            fd = -1
+            json.dump(data, stream, ensure_ascii=False, separators=(',', ':'))
+            stream.write('\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, STATUS)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+        temp.unlink(missing_ok=True)
 
 
 def cached_release_after_rate_limit(previous, current, error):
     """Reuse a recently checked release only when GitHub applies its API limit."""
     if not isinstance(error, urllib.error.HTTPError) or error.code != 403:
         return None
-    try:
-        detail = error.read(4096).decode('utf-8', 'replace').lower()
-    except Exception:
-        detail = str(error).lower()
+    detail = getattr(error, '_github_error_body', b'').decode('utf-8', 'replace').lower()
     if 'rate limit' not in detail:
         return None
     try:
@@ -282,6 +330,42 @@ def safe_extract(archive, destination):
         bundle.extractall(root)
 
 
+def root_only_staging_parent():
+    try:
+        metadata = UPDATE_STAGING_PARENT.lstat()
+    except OSError as error:
+        raise RuntimeError('Root-only update staging directory is unavailable.') from error
+    if (not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != 0 or
+            metadata.st_mode & 0o022):
+        raise RuntimeError('Update staging directory must be a non-writable root-owned directory.')
+    return str(UPDATE_STAGING_PARENT)
+
+
+def run_release_installer(installer):
+    termination_requested = []
+
+    def defer_sigterm(signum, _frame):
+        # The shell installer inherits the default disposition after exec and
+        # can run its TERM/EXIT rollback traps. Keep this parent alive until
+        # that child reports the rollback.
+        termination_requested.append(signum)
+
+    previous_sigterm = signal.signal(signal.SIGTERM, defer_sigterm)
+    try:
+        update = subprocess.run(['/bin/sh', str(installer)], capture_output=True, text=True)
+    finally:
+        signal.signal(signal.SIGTERM, previous_sigterm)
+    detail = (update.stderr or update.stdout or 'Release installer returned an error.')[-900:]
+    if termination_requested:
+        if (update.returncode == 143 and
+                ROLLBACK_COMPLETED_MARKER in update.stdout.splitlines()):
+            raise RuntimeError(f'Update installer was interrupted; rollback completed. {detail}')
+        raise RuntimeError(f'Update installer was interrupted; rollback completion could not be confirmed. {detail}')
+    if update.returncode:
+        raise RuntimeError(detail)
+    return update
+
+
 def install():
     status = check(save=False)
     if status.get('state') == 'error':
@@ -297,12 +381,18 @@ def install():
     status['started_at'] = int(time.time())
     write_status(status)
     try:
-        with tempfile.TemporaryDirectory(prefix='avatun-github-update-', dir=STATUS.parent) as tmp:
+        # This process runs as root. Keep the verified archive and extracted
+        # installer under root-owned /run so tunnelmgr cannot replace files
+        # between signature verification and root execution.
+        with tempfile.TemporaryDirectory(prefix='avatun-github-update-',
+                                          dir=root_only_staging_parent()) as tmp:
             work = pathlib.Path(tmp)
             archive = work / 'source.tar.gz'
-            archive.write_bytes(request(status['archive_url'], 'application/octet-stream', timeout=180))
+            archive.write_bytes(request(status['archive_url'], 'application/octet-stream',
+                                        timeout=RELEASE_ARCHIVE_DOWNLOAD_TIMEOUT_SECONDS))
             signature = work / 'source.tar.gz.sig'
-            signature.write_bytes(request(status['signature_url'], 'application/octet-stream', timeout=60))
+            signature.write_bytes(request(status['signature_url'], 'application/octet-stream',
+                                          timeout=RELEASE_SIGNATURE_DOWNLOAD_TIMEOUT_SECONDS))
             verify_release_archive(archive, signature)
             extract = work / 'source'
             extract.mkdir(mode=0o700)
@@ -314,11 +404,14 @@ def install():
             source_version = VERSION_RE.search((source / 'tunnelmgr/tunnelctl.py').read_text())
             if not source_version or source_version.group(1) != status['latest_version']:
                 raise ValueError('Downloaded source version does not match the checked GitHub version.')
-            update = subprocess.run(['/bin/sh', str(source / 'scripts/update-release.sh')],
-                                    timeout=1100, capture_output=True, text=True)
-            if update.returncode:
-                detail=(update.stderr or update.stdout or 'Release installer returned an error.')[-900:]
-                raise RuntimeError(detail)
+            # Do not impose subprocess.run(timeout=...): on POSIX it kills the
+            # installer, which prevents its EXIT trap from rolling back. At
+            # the systemd start deadline, let the shell receive SIGTERM and
+            # roll back while this parent waits for it to finish.
+            update = run_release_installer(source / 'scripts/update-release.sh')
+            for line in update.stdout.splitlines():
+                if line.startswith('Backhaul upgrade skipped:'):
+                    print(line)
         current = installed_version()
         status.update({'current_version': current, 'latest_version': current,
                        'update_available': False, 'state': 'updated',
@@ -332,14 +425,24 @@ def install():
         raise
 
 
+def mark_bootstrap_handoff_started():
+    status = read_status()
+    status.update({'current_version': installed_version(),
+                   'state': 'installing', 'update_available': True,
+                   'started_at': int(time.time()), 'error': None})
+    write_status(status)
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=('check', 'install'))
+    parser.add_argument('action', choices=('check', 'install', 'handoff-started'))
     args = parser.parse_args()
     if args.action == 'check':
         print(json.dumps(check(), ensure_ascii=False))
-    else:
+    elif args.action == 'install':
         install()
+    else:
+        mark_bootstrap_handoff_started()
 
 
 if __name__ == '__main__':

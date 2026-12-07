@@ -16,6 +16,14 @@ class VersionConsistency(unittest.TestCase):
         cls.html = (ROOT / "web/index.html").read_text(encoding="utf-8")
         cls.ui = (ROOT / "web/src/panel/app.ts").read_text(encoding="utf-8")
         cls.updater = (ROOT / "scripts/github-update.py").read_text(encoding="utf-8")
+        cls.changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+
+    def test_changelog_heading_matches_runtime_release_version(self) -> None:
+        runtime = re.search(r'^APP_VERSION\s*=\s*["\']([^"\']+)["\']', self.backend, re.M)
+        heading = re.search(r'^##\s+([^\s]+)', self.changelog, re.M)
+        self.assertIsNotNone(runtime)
+        self.assertIsNotNone(heading)
+        self.assertEqual(runtime.group(1), heading.group(1))
 
     def test_backend_has_one_runtime_version_and_public_manifest_route(self) -> None:
         self.assertEqual(len(re.findall(r'^APP_VERSION\s*=', self.backend, re.M)), 1)
