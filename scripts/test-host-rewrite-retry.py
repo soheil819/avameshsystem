@@ -104,6 +104,11 @@ class HostRewriteRetryTests(unittest.TestCase):
                 raise RuntimeError("Pango create failed")
             return {"ok": True}
 
+        def remove_local(_id, *, for_rebuild):
+            self.assertTrue(for_rebuild)
+            events.append(("delete", "local", ""))
+            return {"ok": True}
+
         def remote(_server, payload):
             op = payload["op"]
             if op == "list": return {"items": [{"id": "pair"}]}
@@ -119,7 +124,7 @@ class HostRewriteRetryTests(unittest.TestCase):
              patch.object(tunnelctl, "server_remote", side_effect=remote), \
              patch.object(tunnelctl, "tunnel_config", return_value=before["local"]), \
              patch.object(tunnelctl, "validate_tunnel_config", return_value={"ok": True}), \
-             patch.object(tunnelctl, "remove_tunnel_endpoint", side_effect=lambda _id: events.append(("delete", "local", "")) or {"ok": True}), \
+             patch.object(tunnelctl, "remove_tunnel_endpoint", side_effect=remove_local), \
              patch.object(tunnelctl, "create_pango_endpoint", side_effect=create_local), \
              patch.object(tunnelctl, "normalize_rebuild_config", side_effect=lambda _id, cfg, _prev: cfg), \
              patch.object(tunnelctl, "find", return_value={"id": "pair"}):
@@ -150,6 +155,11 @@ class HostRewriteRetryTests(unittest.TestCase):
                 raise RuntimeError("Backhaul create failed")
             return {"ok": True}
 
+        def remove_local(_id, *, for_rebuild):
+            self.assertTrue(for_rebuild)
+            events.append(("delete", "local", ""))
+            return {"ok": True}
+
         def remote(_server, payload):
             op = payload["op"]
             if op == "list": return {"items": [{"id": "pair"}]}
@@ -165,7 +175,7 @@ class HostRewriteRetryTests(unittest.TestCase):
              patch.object(tunnelctl, "server_remote", side_effect=remote), \
              patch.object(tunnelctl, "tunnel_config", return_value=before["local"]), \
              patch.object(tunnelctl, "validate_tunnel_config", return_value={"ok": True}), \
-             patch.object(tunnelctl, "remove_tunnel_endpoint", side_effect=lambda _id: events.append(("delete", "local", "")) or {"ok": True}), \
+             patch.object(tunnelctl, "remove_tunnel_endpoint", side_effect=remove_local), \
              patch.object(tunnelctl, "create_instance", side_effect=create_local), \
              patch.object(tunnelctl, "normalize_rebuild_config", side_effect=lambda _id, cfg, _prev: cfg), \
              patch.object(tunnelctl, "find", return_value={"id": "pair"}):

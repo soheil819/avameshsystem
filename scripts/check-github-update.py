@@ -31,6 +31,33 @@ class RemoteReleaseTests(unittest.TestCase):
     def test_delta_versions_compare_in_release_order(self):
         self.assertLess(github_update.version_tuple('delta.02'), github_update.version_tuple('delta.03'))
 
+    def test_release_archive_prefers_repository_named_assets(self):
+        commit = '2c2d1736d5be5f298c360a19f193d02d94f33577'
+        base = 'https://api.github.com/repos/soheil819/avameshsystem/releases/assets/'
+        assets = [
+            {'name': f'{name}-delta.17.tar.gz{suffix}', 'url': base + ident}
+            for name, suffix, ident in (
+                ('avaTUN', '', '1'), ('avaTUN', '.sig', '2'),
+                ('avameshsystem', '', '3'), ('avameshsystem', '.sig', '4'),
+            )
+        ]
+        responses = [{'object': {'type': 'commit', 'sha': commit}},
+                     {'tag_name': 'delta.17', 'draft': False, 'assets': assets}]
+        with patch.object(github_update, 'request', side_effect=[json.dumps(x).encode() for x in responses]):
+            self.assertEqual(github_update.release_archive('delta.17', commit), (base + '3', base + '4'))
+
+    def test_release_archive_accepts_legacy_assets_for_old_releases(self):
+        commit = '2c2d1736d5be5f298c360a19f193d02d94f33577'
+        base = 'https://api.github.com/repos/soheil819/avameshsystem/releases/assets/'
+        assets = [
+            {'name': f'avaTUN-delta.16.tar.gz{suffix}', 'url': base + ident}
+            for suffix, ident in (('', '1'), ('.sig', '2'))
+        ]
+        responses = [{'object': {'type': 'commit', 'sha': commit}},
+                     {'tag_name': 'delta.16', 'draft': False, 'assets': assets}]
+        with patch.object(github_update, 'request', side_effect=[json.dumps(x).encode() for x in responses]):
+            self.assertEqual(github_update.release_archive('delta.16', commit), (base + '1', base + '2'))
+
 
 if __name__ == '__main__':
     unittest.main()

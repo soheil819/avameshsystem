@@ -140,8 +140,9 @@ def release_archive(version, expected_commit):
     if release.get('draft') or release.get('tag_name') != version:
         raise ValueError('A published GitHub release is not available for this version.')
     assets = {asset.get('name'): asset.get('url') for asset in release.get('assets', [])}
-    archive_url = assets.get(f'avaTUN-{version}.tar.gz')
-    signature_url = assets.get(f'avaTUN-{version}.tar.gz.sig')
+    # Prefer the repository name; retain the avaTUN alias for older releases.
+    archive_url = assets.get(f'avameshsystem-{version}.tar.gz') or assets.get(f'avaTUN-{version}.tar.gz')
+    signature_url = assets.get(f'avameshsystem-{version}.tar.gz.sig') or assets.get(f'avaTUN-{version}.tar.gz.sig')
     for asset_url in (archive_url,signature_url):
         parsed=urllib.parse.urlsplit(asset_url or '')
         if parsed.scheme!='https' or parsed.hostname!='api.github.com' or not parsed.path.startswith(f'/repos/{OWNER}/{REPOSITORY}/releases/assets/'):

@@ -50,10 +50,10 @@ def version_key(tag):
     return None
 releases=json.loads(get(api+'/releases?per_page=100',True))
 candidates=[item for item in releases if not item.get('draft') and version_key(item.get('tag_name','')) is not None]
-if not candidates:raise SystemExit('No published avaTUN release was found.')
+if not candidates:raise SystemExit('No published avameshsystem release was found.')
 release=max(candidates,key=lambda item:version_key(item['tag_name']));tag=release['tag_name']
 assets={item.get('name'):item.get('url') for item in release.get('assets',[])}
-urls=(assets.get('avaTUN-'+tag+'.tar.gz'),assets.get('avaTUN-'+tag+'.tar.gz.sig'))
+urls=(assets.get('avameshsystem-'+tag+'.tar.gz') or assets.get('avaTUN-'+tag+'.tar.gz'),assets.get('avameshsystem-'+tag+'.tar.gz.sig') or assets.get('avaTUN-'+tag+'.tar.gz.sig'))
 for url in urls:
     parsed=urllib.parse.urlsplit(url or '')
     if parsed.scheme!='https' or parsed.hostname!='api.github.com' or not parsed.path.startswith('/repos/'+repo+'/releases/assets/'):
