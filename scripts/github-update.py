@@ -30,6 +30,12 @@ USER_AGENT = 'avaTUN-update-checker'
 # earlier installation stages, with additional service-level time for fetching
 # and verifying the archive and recording the final status.
 RELEASE_INSTALL_TIMEOUT_SECONDS = 1800
+GITHUB_REQUEST_TIMEOUT_SECONDS = 20
+MAX_ANNOTATED_TAG_DEPTH = 4
+UPDATE_METADATA_REQUEST_LIMIT = 2 * (2 + MAX_ANNOTATED_TAG_DEPTH)
+RELEASE_ARCHIVE_DOWNLOAD_TIMEOUT_SECONDS = 180
+RELEASE_SIGNATURE_DOWNLOAD_TIMEOUT_SECONDS = 60
+RELEASE_SIGNATURE_VERIFY_TIMEOUT_SECONDS = 30
 VERSION_PHASES = ('alpha','beta','gamma','delta','epsilon','zeta','eta','theta','iota','kappa',
                   'lambda','mu','nu','xi','omicron','pi','rho','sigma','tau','upsilon','phi','chi','psi','omega')
 VERSION_PATTERN = r'(?:\d+(?:\.\d+){2,3}|(?:'+'|'.join(VERSION_PHASES)+r')\.\d{2})'
@@ -77,7 +83,7 @@ def version_tuple(value):
     raise ValueError('Invalid avameshsystem version string.')
 
 
-def request(url, accept='application/vnd.github+json', timeout=20):
+def request(url, accept='application/vnd.github+json', timeout=GITHUB_REQUEST_TIMEOUT_SECONDS):
     headers={'Accept': accept, 'User-Agent': USER_AGENT}
     if urllib.parse.urlsplit(url).hostname=='api.github.com':
         headers['X-GitHub-Api-Version']='2026-03-10'
@@ -118,7 +124,7 @@ def remote_release():
         raise ValueError('GitHub latest release is not a published stable release.')
     tag_url = f'{API}/git/ref/tags/{urllib.parse.quote(version, safe="")}'
     target = json.loads(request(tag_url)).get('object', {})
-    for _ in range(4):
+    for _ in range(MAX_ANNOTATED_TAG_DEPTH):
         if target.get('type') == 'commit':
             break
         if target.get('type') != 'tag' or not re.fullmatch(r'[0-9a-f]{40}', target.get('sha', '')):
@@ -133,7 +139,7 @@ def remote_release():
 def release_archive(version, expected_commit):
     tag_url = f'{API}/git/ref/tags/{urllib.parse.quote(version, safe="")}'
     target = json.loads(request(tag_url)).get('object', {})
-    for _ in range(4):
+    for _ in range(MAX_ANNOTATED_TAG_DEPTH):
         if target.get('type') == 'commit':
             break
         if target.get('type') != 'tag' or not re.fullmatch(r'[0-9a-f]{40}', target.get('sha', '')):
@@ -163,7 +169,8 @@ def verify_release_archive(archive, signature):
         raise RuntimeError('OpenSSH ssh-keygen is required to verify the release signature.')
     result=subprocess.run([verifier,'-Y','verify','-f',str(ALLOWED_SIGNERS),'-I',SIGNER_IDENTITY,
                           '-n',SIGNATURE_NAMESPACE,'-s',str(signature)],
-                         input=archive.read_bytes(),capture_output=True,text=False,timeout=30)
+                         input=archive.read_bytes(),capture_output=True,text=False,
+                         timeout=RELEASE_SIGNATURE_VERIFY_TIMEOUT_SECONDS)
     if result.returncode:
         raise RuntimeError('Release signature verification failed; the archive was not installed.')
 
@@ -306,9 +313,11 @@ def install():
         with tempfile.TemporaryDirectory(prefix='avatun-github-update-', dir=STATUS.parent) as tmp:
             work = pathlib.Path(tmp)
             archive = work / 'source.tar.gz'
-            archive.write_bytes(request(status['archive_url'], 'application/octet-stream', timeout=180))
+            archive.write_bytes(request(status['archive_url'], 'application/octet-stream',
+                                        timeout=RELEASE_ARCHIVE_DOWNLOAD_TIMEOUT_SECONDS))
             signature = work / 'source.tar.gz.sig'
-            signature.write_bytes(request(status['signature_url'], 'application/octet-stream', timeout=60))
+            signature.write_bytes(request(status['signature_url'], 'application/octet-stream',
+                                          timeout=RELEASE_SIGNATURE_DOWNLOAD_TIMEOUT_SECONDS))
             verify_release_archive(archive, signature)
             extract = work / 'source'
             extract.mkdir(mode=0o700)
