@@ -79,11 +79,15 @@ discover an external public-IP change by itself.
 `GET /api/v1/servers/host-rewrites` lists pending rewrite diagnostics (admin
 only), and `POST /api/v1/servers/{server_id}/host-rewrite/retry` rediscovers and
 rebuilds remaining tunnel pairs, rewrites matching forward addresses, and queues
-Mesh reconciliation. The retry endpoint
-is idempotent and removes the pending record only after all steps finish. The
-update response returns `rewrite_state: "pending"` and an error when the new
-host was accepted but follow-up work remains; this state does not assert tunnel
-or service health.
+Mesh reconciliation. The retry endpoint is idempotent and removes the pending
+record only after all steps finish. Retries for the same server are serialized
+inside the panel process. If a request completed but its HTTP response was
+lost, replaying it returns `rewrite_state: "complete"` when no pending record
+remains, without rebuilding already-updated pairs. The update response returns
+`rewrite_state: "pending"` and an error when the new host was accepted but
+follow-up work remains; this state does not assert tunnel or service health.
+When the browser loses the retry response, the panel refreshes server status and
+explains that the operation may still be running or may already have completed.
 
 After the pair and exact-address forward updates succeed, the panel queues
 routed Mesh reconciliation. The regular inventory monitor separately refreshes

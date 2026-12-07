@@ -35,7 +35,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="delta.13"
+APP_VERSION="delta.14"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -52,6 +52,8 @@ GEOIP_CACHE={}
 FORWARD_LOCK=threading.Lock()
 PROXY_LOCK=threading.RLock()
 NATIVE_PAIR_LOCK=threading.RLock()
+SERVER_HOST_REWRITE_LOCKS={}
+SERVER_HOST_REWRITE_LOCKS_GUARD=threading.Lock()
 SPEEDTEST_LOCK=threading.Lock()
 ROUTED_MESH_APPLY_LOCK=threading.RLock()
 ROUTED_MESH_STATUS_OPERATION=MeshApplyOperation(
@@ -4508,9 +4510,20 @@ def _host_change_tunnel_jobs(old_host,new_host,servers):
     return jobs
 
 def retry_server_host_rewrite(server_id):
+    # The HTTP server handles requests on separate threads. Serialize retries for
+    # one server so two clicks cannot rebuild the same tunnel pair concurrently.
+    with SERVER_HOST_REWRITE_LOCKS_GUARD:
+        lock=SERVER_HOST_REWRITE_LOCKS.setdefault(server_id,threading.RLock())
+    with lock:
+        return _retry_server_host_rewrite_locked(server_id)
+
+def _retry_server_host_rewrite_locked(server_id):
     with db() as c:
         job=c.execute("SELECT server_id,old_host,new_host,attempts FROM server_host_rewrites WHERE server_id=?",(server_id,)).fetchone()
-    if not job:raise ValueError('برای این سرور بازنویسی معوقی وجود ندارد')
+    # A previous request may have completed after its HTTP response was lost.
+    # No pending row means its durable work finished; treating retry as complete
+    # makes replay safe and gives the caller a useful reconciliation result.
+    if not job:return {'ok':True,'server':server_id,'rewrite_state':'complete','phase':'complete','updated_pairs':0,'updated_endpoints':0,'updated_forwards':{'updated_rules':0,'updated_backends':0,'listeners':0},'recovered':True,'already_complete':True}
     old_host,new_host=job['old_host'],job['new_host']
     applied=0;jobs=[];forward_result={'updated_rules':0,'updated_backends':0,'listeners':0};phase='discovering';servers={s['id']:s for s in server_rows()}
     try:

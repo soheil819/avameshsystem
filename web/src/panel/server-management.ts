@@ -1,4 +1,5 @@
 import { escapeHtml } from '../shared/html';
+import { ApiNetworkError } from '../shared/api';
 import type { TunnelRecord } from './forward-model';
 
 type Server = {
@@ -220,7 +221,15 @@ export function createServerManagement({ state, api, refreshAll, runPanelUpdate,
         showServerUpdateDialog({ title: 'اتصال SSH برقرار است', subtitle: id, body: 'دسترسی SSH سرور تأیید شد.' });
       }
       await refreshAll();
-    } catch (error) { window.alert(messageFrom(error)); }
+    } catch (error) {
+      if (action === 'host-rewrite-retry' && error instanceof ApiNetworkError) {
+        let refreshed = false;
+        try { await refreshAll(); refreshed = true; } catch { /* The manual status refresh remains available. */ }
+        window.alert(`پاسخ سرور به درخواست بازنویسی نرسید؛ ممکن است عملیات کامل شده باشد یا هنوز در حال اجرا باشد. ${refreshed ? 'وضعیت سرور تازه شد؛ اگر بازنویسی هنوز معوق باشد، دکمهٔ تلاش دوباره باقی می‌ماند.' : 'تازه‌سازی وضعیت هم انجام نشد؛ از «بررسی وضعیت‌ها» استفاده کن.'} ارسال دوباره امن است و در سمت سرور هم‌زمان اجرا نمی‌شود.`);
+      } else {
+        window.alert(messageFrom(error));
+      }
+    }
     finally { button.disabled = false; }
   });
   element<HTMLButtonElement>('#serverRefresh')?.addEventListener('click', () => { void refreshAll(); });
