@@ -7,6 +7,7 @@ import pathlib
 import pwd
 import re
 import shutil
+import signal
 import subprocess
 import tarfile
 import tempfile
@@ -89,8 +90,24 @@ def request(url, accept='application/vnd.github+json', timeout=GITHUB_REQUEST_TI
         headers['X-GitHub-Api-Version']='2026-03-10'
         headers['Authorization']='Bearer '+github_token()
     req = urllib.request.Request(url, headers=headers)
-    with HTTP.open(req, timeout=timeout) as response:
-        return response.read()
+    previous_handler = signal.getsignal(signal.SIGALRM)
+    previous_timer = signal.getitimer(signal.ITIMER_REAL)
+    started = time.monotonic()
+
+    def deadline_expired(_signum, _frame):
+        raise TimeoutError(f'GitHub request exceeded its {timeout}s total deadline.')
+
+    signal.signal(signal.SIGALRM, deadline_expired)
+    signal.setitimer(signal.ITIMER_REAL, timeout)
+    try:
+        with HTTP.open(req, timeout=timeout) as response:
+            return response.read()
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous_handler)
+        if previous_timer[0] > 0:
+            remaining = max(0.000001, previous_timer[0] - (time.monotonic() - started))
+            signal.setitimer(signal.ITIMER_REAL, remaining, previous_timer[1])
 
 
 def is_github_rate_limit(error):

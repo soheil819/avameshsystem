@@ -5,6 +5,7 @@ import io
 import json
 import pathlib
 import re
+import time
 import tarfile
 import tempfile
 import unittest
@@ -65,6 +66,24 @@ class RemoteReleaseTests(unittest.TestCase):
 
 
 class UpdateTimeoutBudgetTests(unittest.TestCase):
+    def test_request_deadline_bounds_slow_trickled_response(self):
+        class SlowResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self):
+                while True:
+                    time.sleep(0.02)
+
+        started = time.monotonic()
+        with patch.object(github_update.HTTP, 'open', return_value=SlowResponse()):
+            with self.assertRaisesRegex(TimeoutError, 'total deadline'):
+                github_update.request('https://example.test/slow', timeout=0.25)
+        self.assertLess(time.monotonic() - started, 1.0)
+
     def test_install_passes_the_expanded_deadline_to_release_subprocess(self):
         with tempfile.TemporaryDirectory() as folder:
             root = pathlib.Path(folder)

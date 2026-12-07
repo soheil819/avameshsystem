@@ -120,6 +120,14 @@ case "${1:-update}" in
  *) exit 2;;
 esac
 [ -d /opt/tunnelmgr ]
+# A delta.19 updater has already loaded its 1100s subprocess timeout before it
+# downloads this installer. Replacing the on-disk updater cannot extend that
+# in-flight deadline; refuse before taking the panel offline or changing files.
+if [ -r /opt/tunnelmgr/scripts/github-update.py ] &&
+   grep -Eq 'timeout[[:space:]]*=[[:space:]]*1100([^0-9]|$)' /opt/tunnelmgr/scripts/github-update.py; then
+ echo 'The installed updater has a 1100-second hard limit; refusing to start this release because rollback may outlast that limit. Upgrade the updater through a compatible bootstrap first.' >&2
+ exit 1
+fi
 install -d -m 0700 /var/backups/tunnelmgr
 backup=$(mktemp -d /var/backups/tunnelmgr/release.XXXXXX)
 cp -a /opt/tunnelmgr "$backup/app"

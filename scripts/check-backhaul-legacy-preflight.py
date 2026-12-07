@@ -491,6 +491,24 @@ urllib.request.urlopen = fail
         self.assertEqual(self.panel_unit.read_text(), 'panel unit v20')
         self.assertTrue(self.manager.service('is-active', 'owned'))
         self.assertFalse(self.notice.exists())
+
+    def test_legacy_updater_timeout_fails_closed_before_panel_mutation(self):
+        self.release_fixture()
+        self.panel.write_text('APP_VERSION="delta.19"\n')
+        updater = self.app / 'scripts/github-update.py'
+        updater.parent.mkdir(parents=True, exist_ok=True)
+        updater.write_text("subprocess.run(['/bin/sh', 'update-release.sh'], timeout=1100)\n")
+        before = self.snapshot()
+        before.pop(Path('run/lock/tunnelmgr-update.lock'), None)
+
+        result = self.run_release()
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('installed updater has a 1100-second hard limit', result.stderr)
+        after = self.snapshot()
+        after.pop(Path('run/lock/tunnelmgr-update.lock'), None)
+        self.assertEqual(after, before)
+        self.assertFalse(self.trace.exists() and self.trace.read_text().splitlines())
         self.assertFalse(self.index.read_bytes().startswith(ROLLBACK_NOTICE))
 
     def test_health_probe_retries_transient_refusal_when_another_probe_logged_200(self):
