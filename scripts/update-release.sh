@@ -156,15 +156,20 @@ queue_legacy_updater_bootstrap(){
  stage=$(mktemp -d /run/tunnelmgr-update-bootstrap.XXXXXX)
  chmod 0700 "$stage"
  bootstrap_handoff=0
+ bootstrap_unit_replaced=0
  bootstrap_restore(){
    bootstrap_restore_result=0
    rm -f -- "$unit.new" || bootstrap_restore_result=1
-   if [ -f "$stage/previous-update.service" ]; then
+   if [ "$bootstrap_unit_replaced" -eq 1 ]; then
      restore_temp=$(mktemp /etc/systemd/system/.tunnelmgr-github-update-restore.XXXXXX) || restore_temp=
      if [ -n "$restore_temp" ]; then
-       if install -o root -g root -m 0644 "$stage/previous-update.service" "$restore_temp" &&
+       if install -o root -g root -m 0644 "$stage/recovery-update.service" "$restore_temp" &&
           mv -f "$restore_temp" "$unit"; then
-         systemctl daemon-reload || bootstrap_restore_result=1
+         if systemctl daemon-reload; then
+           bootstrap_unit_replaced=0
+         else
+           bootstrap_restore_result=1
+         fi
        else
          rm -f -- "$restore_temp" || bootstrap_restore_result=1
          bootstrap_restore_result=1
@@ -198,13 +203,14 @@ queue_legacy_updater_bootstrap(){
  if ! cp "$root/scripts/github-update.py" "$stage/github-update.py" ||
     ! cp "$root/scripts/github-update-bootstrap.sh" "$stage/run.sh" ||
     ! cp "$root/packaging/systemd/tunnelmgr-github-update.service" "$stage/tunnelmgr-github-update.service" ||
-    ! cp -p "$unit" "$stage/previous-update.service"; then
+    ! cp -p "$unit" "$stage/previous-update.service" ||
+    ! cp -p "$unit" "$stage/recovery-update.service"; then
    bootstrap_restore || :
    trap - EXIT TERM HUP INT
    echo 'Could not stage the verified updater bootstrap.' >&2
    return 1
  fi
- if ! python3 - "$stage/previous-update.service" <<'PY'
+ if ! python3 - "$stage/recovery-update.service" <<'PY'
 import pathlib, re, sys
 path=pathlib.Path(sys.argv[1])
 lines=path.read_text().splitlines()
@@ -228,7 +234,7 @@ PY
  unit_temp=$(mktemp /etc/systemd/system/.tunnelmgr-github-update.XXXXXX) || unit_temp=
  if [ -z "$unit_temp" ] ||
     ! install -o root -g root -m 0644 "$stage/tunnelmgr-github-update.service" "$unit_temp" ||
-    ! mv -f "$unit_temp" "$unit"; then
+    { bootstrap_unit_replaced=1; ! mv -f "$unit_temp" "$unit"; }; then
    [ -z "$unit_temp" ] || rm -f -- "$unit_temp" || :
    bootstrap_restore || echo 'Could not restore the updater unit after replacement failed.' >&2
    trap - EXIT TERM HUP INT

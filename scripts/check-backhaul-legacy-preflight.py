@@ -665,6 +665,19 @@ raise SystemExit(result.returncode)
         self.assertNotIn('systemd-run ', self.trace.read_text())
         self.assertFalse(any((self.root / 'run').glob('tunnelmgr-update-bootstrap.*')))
 
+    def test_delta19_bootstrap_backup_prepare_failure_leaves_original_unit_untouched(self):
+        self.release_fixture()
+        self.panel.write_text('APP_VERSION="delta.19"\n')
+        self.update_unit.write_bytes(b'\xff')
+        (self.app / 'scripts/github-update.py').write_text(
+            "subprocess.run(['/bin/sh', 'update-release.sh'], timeout=1100)\n")
+        result = self.run_release()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Could not prepare the previous updater unit', result.stderr)
+        self.assertEqual(self.update_unit.read_bytes(), b'\xff')
+        self.assertNotIn('systemd-run ', self.trace.read_text())
+        self.assertFalse(any((self.root / 'run').glob('tunnelmgr-update-bootstrap.*')))
+
     def test_delta19_bootstrap_health_failure_rolls_back_and_ui_reports_error(self):
         result = self.start_delta19_update_and_bootstrap(fail_health=True)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)

@@ -31,7 +31,7 @@ finish() {
  fi
  systemctl stop tunnelmgr-github-update.service || finish_result=1
  if [ "$finish_result" -ne 0 ]; then
-   install_unit "$stage/previous-update.service" || recovery_ok=0
+   install_unit "$stage/recovery-update.service" || recovery_ok=0
  fi
  if [ "$recovery_ok" -eq 1 ]; then
    rm -rf -- "$stage" || printf 'Could not remove protected updater stage %s.\n' "$stage" >&2
