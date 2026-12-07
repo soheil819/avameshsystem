@@ -32,8 +32,10 @@ SKIP_NOTICE = 'Backhaul upgrade skipped:'
 ROLLBACK_NOTICE = b'<!-- tunnelmgr:backhaul-upgrade-skipped -->\n'
 DELTA18 = '6dbd53dc02b2fba540f89ab6d979cb85b69a84ce'
 CHECKER = """
-import sys
+import os,sys
 if sys.argv[1:] == ['-version']:
+    if os.environ.get('FAIL_CORE_VERSION') == '1':
+        sys.exit(1)
     print('Backhaul offline fixture ir_spoof')
 else:
     sys.exit(0 if sys.argv[1] == '-c' and sys.argv[3] == '-check' else 1)
@@ -247,7 +249,7 @@ class LegacyUpgrade(unittest.TestCase):
         self.fixture(archive_root / 'tunnelmgr/tunnelctl.py',
                      (ROOT / 'tunnelmgr/tunnelctl.py').read_bytes(), 0o644)
         self.fixture(archive_root / 'web/index.html', (ROOT / 'web/index.html').read_bytes(), 0o644)
-        self.fixture(archive_root / 'packaging/systemd/tunnelmgr.service', b'panel unit v19', 0o644)
+        self.fixture(archive_root / 'packaging/systemd/tunnelmgr.service', b'panel unit v20', 0o644)
         self.fixture(archive_root / 'packaging/systemd/tunnelmgr.timer', b'post-release timer', 0o644)
         bundle = archive_root / 'vendor/backhaul'
         self.fixture(bundle / 'scripts/backhaul-manager.py', MANAGER.read_bytes(), 0o755)
@@ -268,6 +270,7 @@ class LegacyUpgrade(unittest.TestCase):
             'dpkg': 'echo amd64',
             'flock': 'exit 0',
             'chown': 'exit 0',
+            'sleep': 'echo "sleep $*" >> "$TRACE"',
             'systemctl': 'echo "systemctl $*" >> "$TRACE"',
             'touch': f'''{shlex.quote(shutil.which('touch'))} "$@" || exit
                 case "$1" in
@@ -281,12 +284,26 @@ class LegacyUpgrade(unittest.TestCase):
                 *archive-keyring.gpg*) echo keyring >> "$TRACE"; for arg do target=$arg; done
                     printf 'downloaded keyring' > "$target"; [ "${{FAIL_KEYRING:-0}}" = 0 ];;
                 *8765/health*) echo health >> "$TRACE"
+                    attempts_file="$TMPDIR/health-attempts"
+                    attempt=$(cat "$attempts_file" 2>/dev/null || echo 0)
+                    attempt=$((attempt + 1))
+                    echo "$attempt" > "$attempts_file"
+                    if [ "$attempt" -eq 1 ] && [ "${{HEALTH_OBSERVER_200:-0}}" = 1 ]; then
+                      echo observer-health-200 >> "$TRACE"
+                      [ ! -f {shlex.quote(str(self.notice))} ] || exit 98
+                      cp {shlex.quote(str(self.panel))} "$TMPDIR/panel-at-health.py"
+                      cp {shlex.quote(str(self.status))} "$TMPDIR/status-at-health.json"
+                    fi
+                    if [ "$attempt" -le "${{HEALTH_REFUSED_ATTEMPTS:-0}}" ] || [ "${{FAIL_HEALTH:-0}}" = 1 ]; then
+                      printf 'curl: (7) Failed to connect to 127.0.0.1 port 8765\n' >&2
+                      exit 7
+                    fi
                     if [ "${{FAIL_NOTICE_WRITE:-0}}" = 1 ]; then
                       [ ! -f {shlex.quote(str(self.notice))} ] || exit 98
                       cp {shlex.quote(str(self.panel))} "$TMPDIR/panel-at-health.py"
                       cp {shlex.quote(str(self.status))} "$TMPDIR/status-at-health.json"
                     fi
-                    [ "${{FAIL_HEALTH:-0}}" = 0 ];;
+                    exit 0;;
                 *) exit 99 ;;
                 esac''',
             'python3': f'''case "$1" in
@@ -361,7 +378,7 @@ else:
                 result = self.run_release()
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn(SKIP_NOTICE, result.stdout)
-                self.assertIn('delta.19', self.panel.read_text())
+                self.assertIn('delta.20', self.panel.read_text())
                 self.assertEqual(link.readlink(), target)
                 self.assertEqual(M.digest(link), old_sha)
                 self.assertEqual(target.stat().st_ino, old_inode)
@@ -435,7 +452,7 @@ urllib.request.urlopen = fail
         result = self.run_release()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(SKIP_NOTICE, result.stdout)
-        self.assertIn('delta.19', self.panel.read_text())
+        self.assertIn('delta.20', self.panel.read_text())
         self.assertEqual(link.readlink(), target)
         for path in ('etc/backhaul', 'private/legacy-configs/legacy.toml',
                      'etc/systemd/system/backhaul-legacy.service', 'usr/local/bin/backhaul',
@@ -470,11 +487,23 @@ urllib.request.urlopen = fail
         self.assertLess(trace.index('health'), trace.index('backhaul'))
         self.assertEqual(trace.count('backhaul'), 1)
         self.assertEqual(self.manager.binary.read_bytes(), self.source.read_bytes())
-        self.assertIn('delta.19', self.panel.read_text())
-        self.assertEqual(self.panel_unit.read_text(), 'panel unit v19')
+        self.assertIn('delta.20', self.panel.read_text())
+        self.assertEqual(self.panel_unit.read_text(), 'panel unit v20')
         self.assertTrue(self.manager.service('is-active', 'owned'))
         self.assertFalse(self.notice.exists())
         self.assertFalse(self.index.read_bytes().startswith(ROLLBACK_NOTICE))
+
+    def test_health_probe_retries_transient_refusal_when_another_probe_logged_200(self):
+        self.owned()
+        self.release_fixture()
+        result = self.run_release(HEALTH_REFUSED_ATTEMPTS='2', HEALTH_OBSERVER_200='1')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        trace = self.trace.read_text().splitlines()
+        self.assertIn('observer-health-200', trace)
+        self.assertEqual(trace.count('health'), 3)
+        self.assertLess(trace.index('observer-health-200'), trace.index('backhaul'))
+        self.assertIn('delta.20', self.panel.read_text())
+        self.assertTrue(self.manager.service('is-active', 'owned'))
 
     def test_backhaul_failure_at_commit_rolls_back_panel_and_managed_runtime(self):
         self.owned()
@@ -485,9 +514,10 @@ urllib.request.urlopen = fail
                   self.manager.service_path('owned'), self.manager.path('/usr/local/bin/backhaul-manager.py'),
                   self.panel, self.panel_unit, self.packages)
         before = {path: path.read_bytes() for path in stable}
-        result = self.run_release()
+        result = self.run_release(HEALTH_REFUSED_ATTEMPTS='2', HEALTH_OBSERVER_200='1')
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn('exit code 2', result.stderr)
+        self.assertIn('Backhaul core configuration check failed with exit code 2', result.stderr)
+        self.assertNotIn('curl: (7)', result.stderr)
         self.assertEqual({path: path.read_bytes() for path in stable}, before)
         self.assertFalse(self.panel_unit.with_suffix('.timer').exists())
         self.assertTrue(self.manager.service('is-active', 'owned'))
@@ -543,11 +573,21 @@ urllib.request.urlopen = fail
         self.assertEqual(headers['Cache-Control'], 'no-store')
         return headers, body.getvalue()
 
-    def run_delta18_updater(self, *, fail_after_marker):
-        self.legacy(with_config=False)
+    def run_delta18_updater(self, *, fail_after_marker=False, fail_health=False, fail_backhaul=False):
+        if fail_backhaul:
+            # Exercise the actual managed-runtime commit path. A legacy-only
+            # host intentionally skips Backhaul, so it cannot reproduce a
+            # failure inside --commit-backhaul.
+            self.owned()
+        else:
+            self.legacy(with_config=False)
         release = self.release_fixture()
-        link, target = self.link_legacy_core_to_panel_bundle()
-        linked_core = target.stat()
+        if fail_backhaul:
+            link, target = None, None
+            linked_core = None
+        else:
+            link, target = self.link_legacy_core_to_panel_bundle()
+            linked_core = target.stat()
         before = self.backhaul_files()
         original = self.folder / 'github-update-delta18.py'
         original.write_bytes(subprocess.check_output(
@@ -563,11 +603,11 @@ urllib.request.urlopen = fail
         spec.loader.exec_module(updater)
         payload = io.BytesIO()
         with tarfile.open(fileobj=payload, mode='w:gz') as archive:
-            archive.add(release, arcname='avameshsystem-delta.19')
+            archive.add(release, arcname='avameshsystem-delta.20')
         with (patch.dict(os.environ, self.env),
               patch.object(updater, 'STATUS', self.status),
               patch.object(updater, 'INSTALLED_APP', self.panel),
-              patch.object(updater, 'remote_release', return_value=('fixture-sha', 'delta.19')),
+              patch.object(updater, 'remote_release', return_value=('fixture-sha', 'delta.20')),
               patch.object(updater, 'release_archive', return_value=('archive', 'signature')),
               patch.object(updater, 'request', side_effect=[payload.getvalue(), b'fixture signature'] * 2),
               patch.object(updater, 'verify_release_archive'),
@@ -592,7 +632,7 @@ urllib.request.urlopen = fail
                                                     self.folder / 'status-at-health.json', installing=True,
                                                     notice_path=self.folder / 'absent-notice-at-health')
                 self.assertEqual((before_rollback['current_version'], before_rollback['state']),
-                                 ('delta.19', 'installing'))
+                                 ('delta.20', 'installing'))
                 self.assertIs(before_rollback['backhaul_upgrade_skipped'], False)
                 updater.check()
                 after_check = self.panel_status(self.panel, self.status)
@@ -605,29 +645,80 @@ urllib.request.urlopen = fail
                 self.assertEqual(rollback_index, ROLLBACK_NOTICE + delta18_index)
                 (self.folder / 'rollback-index.html').write_bytes(rollback_index)
             else:
-                updater.install()
-                raw = json.loads(self.status.read_text())
-                self.assertEqual((raw['current_version'], raw['state'], raw['error']), ('delta.19', 'updated', None))
-                status = self.panel_status(self.panel, self.status)
-                self.assertEqual((status['current_version'], status['state']), ('delta.19', 'updated'))
-                self.assertIs(status['backhaul_upgrade_skipped'], True)
-                updater.check()  # The scheduled version check also rewrites its JSON.
-                refreshed = self.panel_status(self.panel, self.status)
-                self.assertEqual(refreshed['state'], 'current')
-                self.assertIs(refreshed['backhaul_upgrade_skipped'], True)
+                if fail_health:
+                    with patch.dict(os.environ, {'FAIL_HEALTH': '1', 'HEALTH_OBSERVER_200': '1'}):
+                        with self.assertRaises(RuntimeError):
+                            updater.install()
+                    status = self.panel_status(self.panel, self.status)
+                    self.assertEqual((status['current_version'], status['state']), ('delta.18', 'error'))
+                    self.assertIn('curl: (7) Failed to connect to 127.0.0.1 port 8765', status['error'])
+                    self.assertIn('Panel health check failed after 30 attempts.', status['error'])
+                    before_rollback = self.panel_status(self.folder / 'panel-at-health.py',
+                                                        self.folder / 'status-at-health.json', installing=True,
+                                                        notice_path=self.folder / 'absent-notice-at-health')
+                    self.assertEqual((before_rollback['current_version'], before_rollback['state']),
+                                     ('delta.20', 'installing'))
+                    self.assertIn('observer-health-200', self.trace.read_text().splitlines())
+                    self.assertEqual(self.trace.read_text().splitlines().count('backhaul'), 0)
+                elif fail_backhaul:
+                    with patch.dict(os.environ, {'FAIL_CORE_VERSION': '1',
+                                                  'HEALTH_REFUSED_ATTEMPTS': '2',
+                                                  'HEALTH_OBSERVER_200': '1'}):
+                        with self.assertRaises(RuntimeError):
+                            updater.install()
+                    status = self.panel_status(self.panel, self.status)
+                    self.assertEqual((status['current_version'], status['state']), ('delta.18', 'error'))
+                    self.assertIn('Backhaul core version check failed with exit code 1', status['error'])
+                    self.assertNotIn('curl: (7)', status['error'])
+                    before_rollback = self.panel_status(self.folder / 'panel-at-health.py',
+                                                        self.folder / 'status-at-health.json', installing=True,
+                                                        notice_path=self.folder / 'absent-notice-at-health')
+                    self.assertEqual((before_rollback['current_version'], before_rollback['state']),
+                                     ('delta.20', 'installing'))
+                    self.assertIn('observer-health-200', self.trace.read_text().splitlines())
+                    self.assertEqual(self.trace.read_text().splitlines().count('health'), 3)
+                    self.assertEqual(self.trace.read_text().splitlines().count('backhaul'), 1)
+                else:
+                    updater.install()
+                    raw = json.loads(self.status.read_text())
+                    self.assertEqual((raw['current_version'], raw['state'], raw['error']), ('delta.20', 'updated', None))
+                    status = self.panel_status(self.panel, self.status)
+                    self.assertEqual((status['current_version'], status['state']), ('delta.20', 'updated'))
+                    self.assertIs(status['backhaul_upgrade_skipped'], True)
+                    updater.check()  # The scheduled version check also rewrites its JSON.
+                    refreshed = self.panel_status(self.panel, self.status)
+                    self.assertEqual(refreshed['state'], 'current')
+                    self.assertIs(refreshed['backhaul_upgrade_skipped'], True)
             self.assertNotIn('backhaul_upgrade_skipped', json.loads(self.status.read_text()))
-        self.assertEqual(self.backhaul_files(), before)
-        self.assertEqual(M.digest(link), M.digest(self.old_core))
-        after = target.stat()
-        self.assertEqual((after.st_ino, after.st_mtime_ns, after.st_ctime_ns),
-                         (linked_core.st_ino, linked_core.st_mtime_ns, linked_core.st_ctime_ns))
-        self.assertTrue(self.manager.service('is-active', 'legacy'))
-        self.assertTrue(self.notice.is_file())
+        after_backhaul = self.backhaul_files()
+        if not fail_backhaul:
+            self.assertEqual(after_backhaul, before)
+            self.assertEqual(M.digest(link), M.digest(self.old_core))
+            after = target.stat()
+            self.assertEqual((after.st_ino, after.st_mtime_ns, after.st_ctime_ns),
+                             (linked_core.st_ino, linked_core.st_mtime_ns, linked_core.st_ctime_ns))
+            self.assertTrue(self.manager.service('is-active', 'legacy'))
+        else:
+            state_rel = Path('var/lib/backhaul-manager/state.json')
+            self.assertEqual(M.digest(self.manager.binary), M.digest(self.old_core))
+            for path, old in before.items():
+                if path not in (state_rel, Path('var/lib/backhaul-manager/simulation.json')):
+                    self.assertIn(path, after_backhaul)
+                    self.assertEqual(after_backhaul[path][2], old[2], str(path))
+            self.assertTrue(self.manager.service('is-active', 'owned'))
+        self.assertEqual(self.notice.is_file(), not fail_health and not fail_backhaul)
         return status, before_rollback, after_check
 
-    def test_delta18_updater_preserves_legacy_and_delta19_panel_displays_notice(self):
+    def test_delta18_updater_preserves_legacy_and_delta20_panel_displays_notice(self):
         status, _, _ = self.run_delta18_updater(fail_after_marker=False)
         self.assert_panel_notice(status)
+
+    def test_delta18_ui_updater_rolls_back_after_backhaul_commit_failure(self):
+        status, before_rollback, _ = self.run_delta18_updater(fail_backhaul=True)
+        self.assertEqual((status['current_version'], status['state']), ('delta.18', 'error'))
+        self.assertEqual((before_rollback['current_version'], before_rollback['state']),
+                         ('delta.20', 'installing'))
+        self.assert_panel_update_rollback(status)
 
     def test_marker_survives_failure_and_rollback_and_open_panel_displays_notice(self):
         status, before_rollback, after_check = self.run_delta18_updater(fail_after_marker=True)
@@ -667,7 +758,7 @@ globalThis.fetch = async (route, options) => {
     if (servedIndex === undefined) throw new TypeError('Fixture panel is reconnecting');
     return new Response(servedIndex, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
 };
-const available = { state: 'available', current_version: 'delta.18', latest_version: 'delta.19',
+const available = { state: 'available', current_version: 'delta.18', latest_version: 'delta.20',
     checked_at: 1, update_available: true };
 const responses = [available, { ...available, checked_at: 2 }];
 if (beforeRollback) responses.push(beforeRollback);
@@ -717,7 +808,7 @@ if (beforeRollback) {
     const racedState = adminState();
     responses.push(available, { ...available, checked_at: 2 }, beforeRollback, afterCheck);
     actions.length = 0;
-    await createGithubFeatures({state: racedState, api, panelVersion: () => 'delta.19'}).runPanelUpdate();
+    await createGithubFeatures({state: racedState, api, panelVersion: () => 'delta.20'}).runPanelUpdate();
     assert.deepEqual(actions, ['check', 'apply']);
     assert.equal(responses.length, 0);
     assert.equal(racedState.panelUpdateStatus.backhaul_upgrade_skipped, true);
@@ -756,6 +847,50 @@ if (beforeRollback) {
         fixtures = dict(status=status, runUpdate=run_update, beforeRollback=before_rollback, afterCheck=after_check)
         subprocess.run(['node', str(test), json.dumps(fixtures)],
                        check=True, timeout=10)
+
+    def assert_panel_update_rollback(self, status):
+        built = self.folder / 'github-rollback.mjs'
+        subprocess.run([str(ROOT / 'node_modules/.bin/esbuild'), 'web/src/panel/github.ts',
+                        '--bundle', '--platform=node', '--format=esm', f'--outfile={built}', '--log-level=error'],
+                       cwd=ROOT, check=True, timeout=10)
+        test = self.folder / 'panel-rollback-test.mjs'
+        test.write_text(r"""
+import assert from 'node:assert/strict';
+import { createGithubFeatures } from './github-rollback.mjs';
+const ids = ['#githubUpdateState', '#githubUpdateMessage', '#githubUpdateButton',
+             '#panelUpdateNotice', '#panelUpdateNoticeText', '#panelUpdateNoticeButton', '#globalError'];
+const nodes = Object.fromEntries(ids.map((id) => [id, {
+    hidden: true, textContent: '', disabled: false, addEventListener() {},
+}]));
+globalThis.document = { querySelector: (id) => nodes[id] ?? null, querySelectorAll: () => [] };
+globalThis.window = { confirm: () => true };
+globalThis.setTimeout = (fn) => { fn(); };
+globalThis.fetch = async (route, options) => {
+    assert.equal(route, '/');
+    assert.equal(options.cache, 'no-store');
+    return new Response('<!doctype html>', { headers: { 'Content-Type': 'text/html' } });
+};
+const { status, errorMessage } = JSON.parse(process.argv[2]);
+const available = { state: 'available', current_version: 'delta.18', latest_version: 'delta.20',
+    checked_at: 1, update_available: true };
+const checked = { ...available, checked_at: 2 };
+const installing = { ...available, current_version: 'delta.20', state: 'installing', error: null };
+const responses = [available, checked, installing, status];
+const actions = [];
+const state = { role: 'admin', page: 'settings', panelUpdateStatus: null };
+const api = async (_route, options) => {
+    if (options?.method === 'POST') { actions.push(JSON.parse(options.body).action); return { ok: true }; }
+    return responses.shift();
+};
+await createGithubFeatures({state, api, panelVersion: () => 'delta.18'}).runPanelUpdate();
+assert.deepEqual(actions, ['check', 'apply']);
+assert.equal(state.panelUpdateStatus.state, 'error');
+assert.equal(state.panelUpdateStatus.current_version, 'delta.18');
+assert.ok(nodes['#globalError'].textContent.includes(errorMessage));
+assert.equal(nodes['#githubUpdateButton'].disabled, false);
+""")
+        fixtures = {'status': status, 'errorMessage': status['error']}
+        subprocess.run(['node', str(test), json.dumps(fixtures)], check=True, timeout=10)
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

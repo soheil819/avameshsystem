@@ -279,7 +279,8 @@ class Manager:
         for action in ('list-unit-files', 'list-units'):
             options = ['--all'] if action == 'list-units' else []
             result = self.command(['systemctl', action, *options, '--no-legend',
-                                   '--no-pager', '--plain', 'backhaul*.service'])
+                                   '--no-pager', '--plain', 'backhaul*.service'],
+                                  operation='Backhaul systemd inventory check')
             for line in result.stdout.splitlines():
                 fields = line.split()
                 if fields and fields[0] not in owned:
@@ -340,15 +341,22 @@ class Manager:
         except (KeyError, TypeError, ValueError, OSError, ManagerError) as error:
             raise ManagerError('Pending source change cannot be verified; preserve its journal for local recovery.') from error
 
-    def command(self, argv: list[str], timeout: int = 30, acceptable=(0,)) -> subprocess.CompletedProcess:
+    def command(self, argv: list[str], timeout: int = 30, acceptable=(0,), *,
+                operation: str = 'Backhaul subprocess') -> subprocess.CompletedProcess:
         result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, shell=False)
         if result.returncode not in acceptable:
-            raise ManagerError(f"Command failed with exit code {result.returncode}; inspect local logs for details.")
+            raise ManagerError(f"{operation} failed with exit code {result.returncode}.")
         return result
 
     def core_command(self, core: Path, args: list[str]) -> subprocess.CompletedProcess:
         argv = self.test_core_command + args if self.test_core_command else [str(core)] + args
-        return self.command(argv, timeout=30)
+        if args == ['-version']:
+            operation = 'Backhaul core version check'
+        elif len(args) >= 3 and args[0] == '-c' and args[-1] == '-check':
+            operation = 'Backhaul core configuration check'
+        else:
+            operation = 'Backhaul core operation'
+        return self.command(argv, timeout=30, operation=operation)
 
     def verify_core(self, core: Path) -> str:
         safe_file(core)
@@ -384,7 +392,8 @@ class Manager:
             atomic_bytes(target, json_bytes(data), 0o600)
             return True
         result = self.command(["systemctl", action] + ([unit] if unit else []), timeout=40,
-                              acceptable=(0, 1, 3, 4) if action in ("is-active", "is-enabled") else (0,))
+                              acceptable=(0, 1, 3, 4) if action in ("is-active", "is-enabled") else (0,),
+                              operation=f'Backhaul systemd {action}')
         return result.returncode == 0
 
     def start_service(self, name: str) -> None:

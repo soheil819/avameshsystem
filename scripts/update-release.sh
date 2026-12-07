@@ -160,7 +160,20 @@ if { AVATUN_INSTALL_DEFER_START=1 AVATUN_INSTALL_DEFER_BACKHAUL=1 sh "$root/scri
    systemctl enable --now tunnelmgr-privd.service tunnelmgr.service tunnelmgr-github-update-check.timer &&
    systemctl restart tunnelmgr-privd.service tunnelmgr.service &&
    { [ ! -f /etc/avatun/telegram.json ] || ! systemctl is-enabled --quiet avatun-telegram.service || systemctl restart avatun-telegram.service; } &&
-   curl -fsS --retry 4 --retry-connrefused http://127.0.0.1:8765/health &&
+   health_attempt=0 && health_ok=0 &&
+   while :; do
+     health_attempt=$((health_attempt + 1))
+     if health_error=$(curl -fsS --connect-timeout 2 --max-time 5 http://127.0.0.1:8765/health 2>&1); then
+       health_ok=1
+       break
+     fi
+     if [ "$health_attempt" -ge 30 ]; then
+       printf '%s\n' "$health_error" >&2
+       printf 'Panel health check failed after %s attempts.\n' "$health_attempt" >&2
+       break
+     fi
+     sleep 2
+   done && [ "$health_ok" -eq 1 ] &&
    systemctl is-active --quiet tunnelmgr-privd &&
    sh "$root/scripts/install-preview.sh" --commit-backhaul; } 2>"$diagnostics"; then
  cat "$diagnostics" >&2 || :
