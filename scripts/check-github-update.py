@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import pathlib
+import re
 import unittest
 from unittest.mock import patch
 
@@ -57,6 +58,28 @@ class RemoteReleaseTests(unittest.TestCase):
                      {'tag_name': 'delta.16', 'draft': False, 'assets': assets}]
         with patch.object(github_update, 'request', side_effect=[json.dumps(x).encode() for x in responses]):
             self.assertEqual(github_update.release_archive('delta.16', commit), (base + '1', base + '2'))
+
+
+class UpdateTimeoutBudgetTests(unittest.TestCase):
+    def test_updater_and_systemd_budgets_cover_health_loop_with_margins(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        updater_source = pathlib.Path(__file__).with_name('github-update.py').read_text()
+        release_source = pathlib.Path(__file__).with_name('update-release.sh').read_text()
+        service_source = (root / 'packaging/systemd/tunnelmgr-github-update.service').read_text()
+
+        health_block = release_source.split('health_attempt=0', 1)[1].split(
+            'done && [ "$health_ok" -eq 1 ]', 1)[0]
+        attempts = int(re.search(r'health_attempt" -ge (\d+)', health_block).group(1))
+        max_probe_seconds = int(re.search(r'--max-time (\d+)', health_block).group(1))
+        retry_gap_seconds = int(re.search(r'\bsleep (\d+)', health_block).group(1))
+        health_budget = attempts * max_probe_seconds + (attempts - 1) * retry_gap_seconds
+        install_timeout = github_update.RELEASE_INSTALL_TIMEOUT_SECONDS
+        service_timeout = int(re.search(r'^TimeoutStartSec=(\d+)$', service_source, re.M).group(1))
+
+        self.assertIn('timeout=RELEASE_INSTALL_TIMEOUT_SECONDS', updater_source)
+        self.assertEqual(health_budget, 208)
+        self.assertGreaterEqual(install_timeout - health_budget, 1500)
+        self.assertGreaterEqual(service_timeout - install_timeout, 300)
 
 
 if __name__ == '__main__':

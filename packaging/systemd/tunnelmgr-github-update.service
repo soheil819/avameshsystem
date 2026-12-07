@@ -10,7 +10,8 @@ Group=root
 Environment=HOME=/var/lib/tunnelmgr
 Environment=XDG_CACHE_HOME=/var/lib/tunnelmgr/.cache
 ExecStart=/usr/bin/python3 /opt/tunnelmgr/scripts/github-update.py install
-TimeoutStartSec=1200
+# 1800s release-install budget plus 300s for fetch/verification and status handling.
+TimeoutStartSec=2100
 PrivateTmp=true
 ProtectHome=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_PACKET

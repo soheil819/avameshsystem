@@ -25,6 +25,11 @@ TOKEN_FILE = pathlib.Path('/var/lib/tunnelmgr/github-dashboard-token.enc')
 TOKEN_KEY = pathlib.Path('/var/lib/tunnelmgr/mfa.key')
 ALLOWED_SIGNERS = pathlib.Path('/opt/tunnelmgr/packaging/avaTUN-release-allowed-signers')
 USER_AGENT = 'avaTUN-update-checker'
+# The release install can spend up to 208 seconds in its bounded health loop
+# (30 probes at 5s plus 29 two-second gaps). Keep at least 25 minutes for
+# earlier installation stages, with additional service-level time for fetching
+# and verifying the archive and recording the final status.
+RELEASE_INSTALL_TIMEOUT_SECONDS = 1800
 VERSION_PHASES = ('alpha','beta','gamma','delta','epsilon','zeta','eta','theta','iota','kappa',
                   'lambda','mu','nu','xi','omicron','pi','rho','sigma','tau','upsilon','phi','chi','psi','omega')
 VERSION_PATTERN = r'(?:\d+(?:\.\d+){2,3}|(?:'+'|'.join(VERSION_PHASES)+r')\.\d{2})'
@@ -316,7 +321,7 @@ def install():
             if not source_version or source_version.group(1) != status['latest_version']:
                 raise ValueError('Downloaded source version does not match the checked GitHub version.')
             update = subprocess.run(['/bin/sh', str(source / 'scripts/update-release.sh')],
-                                    timeout=1100, capture_output=True, text=True)
+                                    timeout=RELEASE_INSTALL_TIMEOUT_SECONDS, capture_output=True, text=True)
             if update.returncode:
                 detail=(update.stderr or update.stdout or 'Release installer returned an error.')[-900:]
                 raise RuntimeError(detail)
