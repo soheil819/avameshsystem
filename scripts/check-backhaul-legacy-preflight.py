@@ -292,6 +292,10 @@ class LegacyUpgrade(unittest.TestCase):
                     rm -f "$BOOTSTRAP_SERVICE_ACTIVE"; exit 0;;
                   "restart tunnelmgr-privd tunnelmgr")
                     [ "${FAIL_RESTORE_RESTART:-0}" = 0 ]; exit $?;;
+                  "daemon-reload")
+                    if [ "${FAIL_DAEMON_RELOAD_ONCE:-0}" = 1 ] && [ ! -f "$TRACE.daemon-reload-once" ]; then
+                      : > "$TRACE.daemon-reload-once"; exit 1
+                    fi; exit 0;;
                 esac
                 exit 0''',
             'systemd-run': 'echo "systemd-run $*" >> "$TRACE"; [ "${FAIL_SYSTEMD_RUN:-0}" = 0 ]',
@@ -579,6 +583,11 @@ raise SystemExit(1 if result.returncode else 0)
 driver={str(self.release_driver)!r}
 status=pathlib.Path({str(self.status)!r})
 panel=pathlib.Path({str(self.panel)!r})
+if sys.argv[1:] == ['handoff-started']:
+    data=json.loads(status.read_text())
+    data.update(state='installing',update_available=True,error=None)
+    status.write_text(json.dumps(data))
+    raise SystemExit(0)
 result=subprocess.run(['/bin/sh',driver,'update'],capture_output=True,text=True,env=__import__('os').environ.copy())
 match=re.search(r'APP_VERSION="([^"]+)"',panel.read_text())
 data={{'current_version':match.group(1) if match else 'delta.19',
@@ -606,6 +615,8 @@ raise SystemExit(result.returncode)
         self.assertNotIn('RemainAfterExit=yes', self.update_unit.read_text())
         trace = self.trace.read_text().splitlines()
         self.assertIn('systemd-run --unit=tunnelmgr-github-update-bootstrap-', next(
+            line for line in trace if line.startswith('systemd-run ')))
+        self.assertIn('--property=After=tunnelmgr-github-update.service', next(
             line for line in trace if line.startswith('systemd-run ')))
         self.assertIn('systemctl stop tunnelmgr-github-update.service', trace)
 
@@ -641,6 +652,19 @@ raise SystemExit(result.returncode)
         self.assertFalse(any((self.root / 'run').glob('tunnelmgr-update-bootstrap.*')))
         self.assertNotIn('systemctl stop tunnelmgr-github-update.service', self.trace.read_text())
 
+    def test_delta19_bootstrap_daemon_reload_failure_restores_unit_atomically(self):
+        self.release_fixture()
+        self.panel.write_text('APP_VERSION="delta.19"\n')
+        self.update_unit.write_text('[Service]\nRemainAfterExit=yes\n')
+        (self.app / 'scripts/github-update.py').write_text(
+            "subprocess.run(['/bin/sh', 'update-release.sh'], timeout=1100)\n")
+        result = self.run_release(FAIL_DAEMON_RELOAD_ONCE='1')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Could not load the replacement updater unit.', result.stderr)
+        self.assertEqual(self.update_unit.read_text(), '[Service]\n')
+        self.assertNotIn('systemd-run ', self.trace.read_text())
+        self.assertFalse(any((self.root / 'run').glob('tunnelmgr-update-bootstrap.*')))
+
     def test_delta19_bootstrap_health_failure_rolls_back_and_ui_reports_error(self):
         result = self.start_delta19_update_and_bootstrap(fail_health=True)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -653,6 +677,7 @@ raise SystemExit(result.returncode)
         self.assertIn('health check failed', status['error'].lower())
         self.assertFalse(self.update_service_active.exists())
         self.assertNotIn('RemainAfterExit=yes', self.update_unit.read_text())
+        self.assertEqual(self.update_unit.read_text(), '[Service]\n')
 
     def test_rollback_reports_service_restart_failure_after_restoring_files(self):
         self.owned()

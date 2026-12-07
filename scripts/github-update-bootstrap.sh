@@ -16,28 +16,28 @@ finish() {
    child=
  fi
  unit=/etc/systemd/system/tunnelmgr-github-update.service
- unit_temp=$(mktemp /etc/systemd/system/.tunnelmgr-github-update.XXXXXX) || finish_result=1
- if [ "$finish_result" -eq 0 ]; then
-   if ! install -o root -g root -m 0644 "$stage/tunnelmgr-github-update.service" "$unit_temp" ||
-      ! mv -f "$unit_temp" "$unit"; then
-     finish_result=1
-   elif ! systemctl daemon-reload; then
-     finish_result=1
-     recovery_temp=$(mktemp /etc/systemd/system/.tunnelmgr-github-update-restore.XXXXXX) || finish_result=1
-     if [ -n "${recovery_temp:-}" ]; then
-       if install -o root -g root -m 0644 "$stage/previous-update.service" "$recovery_temp" &&
-          mv -f "$recovery_temp" "$unit" && systemctl daemon-reload; then
-         :
-       else
-         finish_result=1
-       fi
-       rm -f -- "$recovery_temp" || finish_result=1
-     fi
+ install_unit() {
+   source=$1
+   temp=$(mktemp /etc/systemd/system/.tunnelmgr-github-update.XXXXXX) || return 1
+   if ! install -o root -g root -m 0644 "$source" "$temp" || ! mv -f "$temp" "$unit"; then
+     rm -f -- "$temp" || :
+     return 1
    fi
+   systemctl daemon-reload
+ }
+ recovery_ok=1
+ if [ "$finish_result" -eq 0 ] && ! install_unit "$stage/tunnelmgr-github-update.service"; then
+   finish_result=1
  fi
- [ -z "${unit_temp:-}" ] || rm -f -- "$unit_temp" || finish_result=1
  systemctl stop tunnelmgr-github-update.service || finish_result=1
- rm -rf -- "$stage" || finish_result=1
+ if [ "$finish_result" -ne 0 ]; then
+   install_unit "$stage/previous-update.service" || recovery_ok=0
+ fi
+ if [ "$recovery_ok" -eq 1 ]; then
+   rm -rf -- "$stage" || printf 'Could not remove protected updater stage %s.\n' "$stage" >&2
+ else
+   printf 'Updater unit recovery failed; protected recovery files remain in %s.\n' "$stage" >&2
+ fi
  if [ "$finish_result" -ne 0 ]; then
    python3 - /var/lib/tunnelmgr/github-update.json <<'PY' || finish_result=1
 import json, os, pathlib, pwd, sys, tempfile, time
@@ -85,6 +85,14 @@ exec 9>/run/lock/tunnelmgr-update.lock
 flock 9
 export AVATUN_UPDATE_LOCK_HELD=1
 export AVATUN_UPDATER_BOOTSTRAP=1
+
+# The old updater records the queued child as an error before its systemd unit
+# exits. Once this runner has started after that unit, restore a live status
+# before doing network work so the panel can continue following the handoff.
+if ! python3 "$stage/github-update.py" handoff-started; then
+ result=1
+ exit "$result"
+fi
 
 set +e
 python3 "$stage/github-update.py" install &

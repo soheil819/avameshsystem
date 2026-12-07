@@ -72,6 +72,18 @@ class RemoteReleaseTests(unittest.TestCase):
 
 
 class UpdateTimeoutBudgetTests(unittest.TestCase):
+    def test_write_status_does_not_follow_attacker_controlled_temp_symlink(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            status = root / 'github-update.json'
+            victim = root / 'protected-target'
+            victim.write_text('leave this intact')
+            (root / 'github-update.json.tmp').symlink_to(victim)
+            with patch.object(github_update, 'STATUS', status):
+                github_update.write_status({'state': 'queued', 'update_available': True})
+            self.assertEqual(victim.read_text(), 'leave this intact')
+            self.assertEqual(json.loads(status.read_text())['state'], 'queued')
+
     def test_update_staging_requires_non_writable_root_owned_directory(self):
         candidate = pathlib.Path('/run')
         metadata = SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0)

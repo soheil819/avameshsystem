@@ -216,19 +216,25 @@ def read_status():
 
 def write_status(data):
     STATUS.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    temp = STATUS.with_name(STATUS.name + '.tmp')
-    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
-    with os.fdopen(fd, 'w') as stream:
-        json.dump(data, stream, ensure_ascii=False, separators=(',', ':'))
-        stream.write('\n')
-        stream.flush()
-        os.fsync(stream.fileno())
+    fd, temp_name = tempfile.mkstemp(prefix=STATUS.name + '.', dir=STATUS.parent)
+    temp = pathlib.Path(temp_name)
     try:
-        os.chown(temp, os.geteuid(), pwd.getpwnam('tunnelmgr').pw_gid)
-    except PermissionError:
-        pass
-    os.chmod(temp, 0o640)
-    os.replace(temp, STATUS)
+        try:
+            os.fchown(fd, os.geteuid(), pwd.getpwnam('tunnelmgr').pw_gid)
+        except (PermissionError, KeyError):
+            pass
+        os.fchmod(fd, 0o640)
+        with os.fdopen(fd, 'w') as stream:
+            fd = -1
+            json.dump(data, stream, ensure_ascii=False, separators=(',', ':'))
+            stream.write('\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, STATUS)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+        temp.unlink(missing_ok=True)
 
 
 def cached_release_after_rate_limit(previous, current, error):
@@ -419,14 +425,24 @@ def install():
         raise
 
 
+def mark_bootstrap_handoff_started():
+    status = read_status()
+    status.update({'current_version': installed_version(),
+                   'state': 'installing', 'update_available': True,
+                   'started_at': int(time.time()), 'error': None})
+    write_status(status)
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=('check', 'install'))
+    parser.add_argument('action', choices=('check', 'install', 'handoff-started'))
     args = parser.parse_args()
     if args.action == 'check':
         print(json.dumps(check(), ensure_ascii=False))
-    else:
+    elif args.action == 'install':
         install()
+    else:
+        mark_bootstrap_handoff_started()
 
 
 if __name__ == '__main__':

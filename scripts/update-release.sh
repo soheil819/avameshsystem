@@ -204,18 +204,37 @@ queue_legacy_updater_bootstrap(){
    echo 'Could not stage the verified updater bootstrap.' >&2
    return 1
  fi
- python3 - "$stage/previous-update.service" <<'PY'
+ if ! python3 - "$stage/previous-update.service" <<'PY'
 import pathlib, re, sys
 path=pathlib.Path(sys.argv[1])
 lines=path.read_text().splitlines()
 path.write_text('\n'.join(line for line in lines if not re.match(
     r'^\s*RemainAfterExit\s*=\s*(yes|true|1)\s*$', line, re.I))+'\n')
 PY
- chmod 0700 "$stage/github-update.py" "$stage/run.sh"
+ then
+   bootstrap_restore || echo 'Could not restore the updater unit after preparing its backup.' >&2
+   trap - EXIT TERM HUP INT
+   echo 'Could not prepare the previous updater unit for safe recovery.' >&2
+   return 1
+ fi
+ if ! chmod 0700 "$stage/github-update.py" "$stage/run.sh"; then
+   bootstrap_restore || echo 'Could not restore the updater unit after chmod failed.' >&2
+   trap - EXIT TERM HUP INT
+   echo 'Could not protect the staged updater files.' >&2
+   return 1
+ fi
  # Replace the legacy unit atomically before the old oneshot exits. This also
  # clears a RemainAfterExit left by an earlier interrupted handoff.
- install -o root -g root -m 0644 "$stage/tunnelmgr-github-update.service" "$unit.new"
- mv -f "$unit.new" "$unit"
+ unit_temp=$(mktemp /etc/systemd/system/.tunnelmgr-github-update.XXXXXX) || unit_temp=
+ if [ -z "$unit_temp" ] ||
+    ! install -o root -g root -m 0644 "$stage/tunnelmgr-github-update.service" "$unit_temp" ||
+    ! mv -f "$unit_temp" "$unit"; then
+   [ -z "$unit_temp" ] || rm -f -- "$unit_temp" || :
+   bootstrap_restore || echo 'Could not restore the updater unit after replacement failed.' >&2
+   trap - EXIT TERM HUP INT
+   echo 'Could not atomically replace the updater unit.' >&2
+   return 1
+ fi
  if ! systemctl daemon-reload; then
    bootstrap_restore || echo 'Could not restore the updater unit after daemon-reload failed.' >&2
    trap - EXIT TERM HUP INT
@@ -227,6 +246,7 @@ PY
       --property=Type=oneshot --property=TimeoutStartSec=2700 \
       --property=TimeoutStopSec=900 --property=PrivateTmp=true \
       --property=ProtectHome=true --property=Environment=HOME=/var/lib/tunnelmgr \
+      --property=After=tunnelmgr-github-update.service \
       --property=Environment=XDG_CACHE_HOME=/var/lib/tunnelmgr/.cache \
       --property='RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_PACKET' \
       /bin/sh "$stage/run.sh" "$stage"; then
