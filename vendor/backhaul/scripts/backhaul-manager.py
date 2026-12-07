@@ -44,6 +44,10 @@ class ManagerError(RuntimeError):
     pass
 
 
+class UnownedBackhaulError(ManagerError):
+    pass
+
+
 class LocalHealthOnly(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         raise ManagerError("Local health redirects are not permitted.")
@@ -256,6 +260,30 @@ class Manager:
 
     def save_state(self, value: dict) -> None:
         atomic_bytes(self.state_path, json_bytes(value), 0o600)
+
+    def _check_tunnel_inventory(self, state: dict) -> None:
+        config_dir = self.path('/etc/backhaul')
+        unit_dir = self.path('/etc/systemd/system')
+        for path in config_dir.glob('*.toml'):
+            if path.stem not in state['tunnels']:
+                raise UnownedBackhaulError('An unowned Backhaul config exists; refusing installation.')
+        for path in unit_dir.glob('backhaul-*.service'):
+            if path.name[len('backhaul-'):-len('.service')] not in state['tunnels']:
+                raise UnownedBackhaulError('An unowned Backhaul service exists; refusing installation.')
+
+    def _check_systemd_inventory(self, state: dict) -> None:
+        # Include units loaded from other directories and transient units.
+        owned = {f'backhaul-{name}.service' for name in state['tunnels']}
+        if self.root:
+            return
+        for action in ('list-unit-files', 'list-units'):
+            options = ['--all'] if action == 'list-units' else []
+            result = self.command(['systemctl', action, *options, '--no-legend',
+                                   '--no-pager', '--plain', 'backhaul*.service'])
+            for line in result.stdout.splitlines():
+                fields = line.split()
+                if fields and fields[0] not in owned:
+                    raise UnownedBackhaulError('An unowned Backhaul service exists; refusing installation.')
 
     def recover_source_change(self) -> None:
         """Finish only a change-source transaction this manager recorded before writing."""
@@ -551,40 +579,54 @@ class Manager:
         if pending:
             self.save_state(state)
 
-    def install(self, source: Path, expected: str, replace_existing: bool = False, previous_sha256: str | None = None) -> str:
+    def install(self, source: Path, expected: str, replace_existing: bool = False,
+                previous_sha256: str | None = None, *, preserve_legacy: bool = False) -> str:
+        if preserve_legacy and (replace_existing or previous_sha256 is not None):
+            raise ManagerError("Legacy preservation cannot be combined with explicit core replacement.")
         safe_file(source)
         if not SHA_RE.fullmatch(expected) or digest(source) != expected.lower():
             raise ManagerError("Local core SHA-256 does not match the expected trusted checksum.")
         expected = expected.lower()
         validate_elf(source)
         with self.lock():
-            self.recover_source_change()
+            if preserve_legacy and (self.path('/etc') / 'backhaul').is_symlink():
+                raise UnownedBackhaulError("Existing Backhaul config directory is a symbolic link; preserving the runtime.")
+            if not preserve_legacy:
+                self.recover_source_change()
             state = self.state()
+            candidate = self.path("/usr/local/bin/.backhaul-candidate")
+            backup = self.path("/usr/local/bin/.backhaul-rollback")
+            if candidate.exists() or backup.exists():
+                raise ManagerError("An unfinished installation exists; inspect candidate/rollback files locally.")
+            if preserve_legacy:
+                self._check_tunnel_inventory(state)
+                self._check_systemd_inventory(state)
+                if (self.path("/usr/local/bin") / "backhaul").is_symlink():
+                    raise UnownedBackhaulError("Existing core is a symbolic link; refusing replacement.")
             target = self.binary
             if target.exists():
                 safe_file(target)
                 previous = digest(target)
                 if state.get("core_sha256") != previous and not (replace_existing and previous_sha256 == previous):
-                    raise ManagerError("Existing core is unowned; preserve it or explicitly supply its exact previous SHA-256.")
+                    raise UnownedBackhaulError("Existing core is unowned; preserve it or explicitly supply its exact previous SHA-256.")
             payloads = self.manager_payloads()
             snapshots = {}
             for logical in payloads:
+                parent = self.path(str(PurePosixPath(logical).parent))
+                if preserve_legacy and (parent / PurePosixPath(logical).name).is_symlink():
+                    raise UnownedBackhaulError("An existing manager file is a symbolic link; refusing replacement.")
                 path = self.path(logical)
                 if path.exists():
                     safe_file(path)
                     if digest(path) != state["manager_files"].get(logical):
-                        raise ManagerError("An existing manager file is not recognized; refusing to overwrite it.")
+                        raise UnownedBackhaulError("An existing manager file is not recognized; refusing to overwrite it.")
                     snapshots[logical] = (path.read_bytes(), stat.S_IMODE(path.stat().st_mode))
                 else:
                     snapshots[logical] = None
-            config_dir = self.path('/etc/backhaul')
-            unit_dir = self.path('/etc/systemd/system')
-            for path in (config_dir.glob('*.toml') if config_dir.exists() else ()):
-                if path.stem not in state['tunnels']:
-                    raise ManagerError('An unowned Backhaul config exists; refusing installation.')
-            for path in (unit_dir.glob('backhaul-*.service') if unit_dir.exists() else ()):
-                if path.name[len('backhaul-'):-len('.service')] not in state['tunnels']:
-                    raise ManagerError('An unowned Backhaul service exists; refusing installation.')
+            if preserve_legacy:
+                self.recover_source_change()
+            else:
+                self._check_tunnel_inventory(state)
             self._reconcile_config_drift_locked()
             state = self.state()
             old_state = copy.deepcopy(state)
@@ -599,10 +641,6 @@ class Manager:
                 for path in (self.config_path(name), self.service_path(name)):
                     safe_file(path)
                     tunnel_files[path] = (path.read_bytes(), stat.S_IMODE(path.stat().st_mode))
-            candidate = self.path("/usr/local/bin/.backhaul-candidate")
-            backup = self.path("/usr/local/bin/.backhaul-rollback")
-            if candidate.exists() or backup.exists():
-                raise ManagerError("An unfinished installation exists; inspect candidate/rollback files locally.")
             existed = target.exists()
             old_mode = stat.S_IMODE(target.stat().st_mode) if existed else 0o755
             stopped, started, replaced, managers_changed = [], [], False, []
@@ -1047,6 +1085,8 @@ def parser() -> argparse.ArgumentParser:
     install.add_argument("--manifest-entry")
     install.add_argument("--replace-existing", action="store_true")
     install.add_argument("--previous-sha256")
+    install.add_argument("--preserve-legacy", action="store_true",
+                         help="For panel updates: leave the installed Backhaul runtime intact if ownership is unknown")
     create = sub.add_parser("create")
     create.add_argument("id", type=tunnel_id)
     create.add_argument("--config")
@@ -1111,9 +1151,15 @@ def main(argv: list[str] | None = None) -> int:
     try:
         manager = Manager(args.root, shlex.split(args.test_core_command) if args.test_core_command else None)
         if args.command == "install":
-            manager.install(args.binary, expected_digest(args.binary, args.sha256, args.manifest, args.manifest_entry),
-                            args.replace_existing, args.previous_sha256)
-            print(f"Verified offline core and manager installed - {CHANNEL}")
+            try:
+                manager.install(args.binary, expected_digest(args.binary, args.sha256, args.manifest, args.manifest_entry),
+                                args.replace_existing, args.previous_sha256, preserve_legacy=args.preserve_legacy)
+            except UnownedBackhaulError:
+                if not args.preserve_legacy:
+                    raise
+                print("Backhaul upgrade skipped: existing Backhaul files or services are outside manager ownership.")
+            else:
+                print(f"Verified offline core and manager installed - {CHANNEL}")
         elif args.command == "create":
             manager.create(args.id, build_config(args), args.replace, args.start)
             print(f"Tunnel {args.id} validated and created - {CHANNEL}")

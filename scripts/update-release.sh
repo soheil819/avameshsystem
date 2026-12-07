@@ -42,9 +42,9 @@ restore_mfa_state(){
  snapshot=$1
  [ -f "$snapshot/accounts.json" ] || return 0
  if [ -f "$snapshot/mfa.key" ]; then
-   install -o tunnelmgr -g tunnelmgr -m 0600 "$snapshot/mfa.key" "$data_dir/mfa.key"
+   install -o tunnelmgr -g tunnelmgr -m 0600 "$snapshot/mfa.key" "$data_dir/mfa.key" || return 1
  fi
- python3 - "$data_dir/state.sqlite3" "$snapshot/accounts.json" <<'PY'
+ python3 - "$data_dir/state.sqlite3" "$snapshot/accounts.json" <<'PY' || return 1
 import json,os,sqlite3,sys
 database,snapshot=sys.argv[1:]
 if not os.path.isfile(database):
@@ -69,13 +69,40 @@ if selected:
         raise SystemExit('enabled MFA accounts are missing after update: '+', '.join(sorted(missing)))
 connection.commit();connection.close()
 PY
- chown tunnelmgr:tunnelmgr "$data_dir/state.sqlite3"
+ chown tunnelmgr:tunnelmgr "$data_dir/state.sqlite3" || return 1
  chmod 0600 "$data_dir/state.sqlite3"
+}
+publish_rollback_backhaul_notice(){
+ # Older handlers serve this file unchanged, even after their next version check.
+ python3 - /opt/tunnelmgr/web/index.html /opt/tunnelmgr-backhaul-upgrade-skipped <<'PY'
+import os
+import pathlib
+import sys
+import tempfile
+
+index, marker = map(pathlib.Path, sys.argv[1:])
+notice = b'<!-- tunnelmgr:backhaul-upgrade-skipped -->\n'
+original = index.read_bytes()
+content = original.removeprefix(notice)
+if marker.is_file():
+    content = notice + content
+if content != original:
+    fd, filename = tempfile.mkstemp(dir=index.parent, prefix='.index.')
+    temp = pathlib.Path(filename)
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            os.fchmod(stream.fileno(), index.stat().st_mode & 0o777)
+            stream.write(content)
+        temp.replace(index)
+    finally:
+        temp.unlink(missing_ok=True)
+PY
 }
 restore(){
  backup=$1
  [ -f "$backup/ready" ]
  cp -a "$backup/app/." /opt/tunnelmgr/
+ publish_rollback_backhaul_notice || printf 'Could not publish the Backhaul notice after rollback.\n' >&2
  for src in "$root"/packaging/systemd/*.service "$root"/packaging/systemd/*.timer; do
    name=$(basename "$src")
    if [ -f "$backup/$name" ]; then cp -a "$backup/$name" "/etc/systemd/system/$name"; else rm -f "/etc/systemd/system/$name"; fi
@@ -96,14 +123,50 @@ esac
 install -d -m 0700 /var/backups/tunnelmgr
 backup=$(mktemp -d /var/backups/tunnelmgr/release.XXXXXX)
 cp -a /opt/tunnelmgr "$backup/app"
+# The installer no longer writes this bundle. A standalone Backhaul service
+# can execute files there, so exclude it from the application restore.
+if [ -d "$backup/app/vendor" ] && [ ! -L "$backup/app/vendor" ]; then
+ rm -rf -- "$backup/app/vendor/backhaul"
+fi
 for src in "$root"/packaging/systemd/*.service "$root"/packaging/systemd/*.timer; do
  name=$(basename "$src"); if [ -f "/etc/systemd/system/$name" ]; then cp -a "/etc/systemd/system/$name" "$backup/"; fi
 done
 touch "$backup/ready"
 snapshot_mfa_state "$backup/panel-data"
+diagnostics=$(mktemp)
+trap 'rm -f -- "$diagnostics"' EXIT
+
+report_update_failure(){
+ if [ -f /opt/tunnelmgr-backhaul-upgrade-skipped ]; then
+   # The delta.18 updater keeps only a bounded part of the installer error.
+   # Put the marker-derived notice first, followed by the last diagnostic.
+   printf 'Backhaul upgrade skipped: existing runtime preserved.\n' >&2
+   python3 - "$diagnostics" <<'PY' >&2
+import pathlib,sys
+with pathlib.Path(sys.argv[1]).open(encoding='utf-8',errors='replace') as stream:
+    detail=stream.read().rstrip()[-220:].lstrip()
+print(detail or 'Release installer returned an error.')
+PY
+ else
+   cat "$diagnostics" >&2
+ fi
+}
+
+# Keep the Backhaul runtime at its old version until every panel check passes.
+# The manager handles rollback if its own transaction fails.
 systemctl stop avatun-telegram.service tunnelmgr.service tunnelmgr-privd.service 2>/dev/null || true
-if AVATUN_INSTALL_DEFER_START=1 sh "$root/scripts/install-preview.sh" && restore_mfa_state "$backup/panel-data" && systemctl enable --now tunnelmgr-privd.service tunnelmgr.service tunnelmgr-github-update-check.timer && systemctl restart tunnelmgr-privd.service tunnelmgr.service && { [ ! -f /etc/avatun/telegram.json ] || ! systemctl is-enabled --quiet avatun-telegram.service || systemctl restart avatun-telegram.service; } && curl -fsS --retry 4 --retry-connrefused http://127.0.0.1:8765/health && systemctl is-active --quiet tunnelmgr-privd; then
- echo "Rollback snapshot: $backup"
+if { AVATUN_INSTALL_DEFER_START=1 AVATUN_INSTALL_DEFER_BACKHAUL=1 sh "$root/scripts/install-preview.sh" &&
+   restore_mfa_state "$backup/panel-data" &&
+   systemctl enable --now tunnelmgr-privd.service tunnelmgr.service tunnelmgr-github-update-check.timer &&
+   systemctl restart tunnelmgr-privd.service tunnelmgr.service &&
+   { [ ! -f /etc/avatun/telegram.json ] || ! systemctl is-enabled --quiet avatun-telegram.service || systemctl restart avatun-telegram.service; } &&
+   curl -fsS --retry 4 --retry-connrefused http://127.0.0.1:8765/health &&
+   systemctl is-active --quiet tunnelmgr-privd &&
+   sh "$root/scripts/install-preview.sh" --commit-backhaul; } 2>"$diagnostics"; then
+ cat "$diagnostics" >&2 || :
+ printf 'Rollback snapshot: %s\n' "$backup" || :
 else
- restore "$backup"; exit 1
+ trap 'report_update_failure; rm -f -- "$diagnostics"' EXIT
+ restore "$backup" 2>>"$diagnostics"
+ exit 1
 fi

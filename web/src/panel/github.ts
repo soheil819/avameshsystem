@@ -7,7 +7,16 @@ type GithubUpdate = {
   update_available?: boolean;
   checked_at?: number;
   error?: string;
+  backhaul_upgrade_skipped?: boolean;
 };
+
+const backhaulUpgradeNotice = 'نسخهٔ موجود Backhaul حفظ شد. برای ارتقای آن، ابتدا مالکیت سرویس و فایل‌های تنظیمات را بررسی کنید.';
+// Older updaters pass the release installer's marker-derived notice through error.
+const legacyBackhaulErrorPrefix = 'RuntimeError: Backhaul upgrade skipped: existing runtime preserved.\n';
+
+function hasLegacyBackhaulNotice(data: GithubUpdate): boolean {
+  return data.error?.startsWith(legacyBackhaulErrorPrefix) === true;
+}
 
 type GithubGoal = {
   url?: string;
@@ -52,7 +61,30 @@ export function safeGithubUrl(value: unknown, fallback: string): string {
 }
 
 export function createGithubFeatures({ state, api, page, panelVersion, refreshAll, renderServers }: GithubDependencies) {
+  async function readGithubUpdate(): Promise<GithubUpdate> {
+    const data = await api('/api/v1/updates') as GithubUpdate;
+    if (state.role !== 'admin' || data.backhaul_upgrade_skipped !== undefined || data.state === 'installing') return data;
+    // The restored panel serves the rollback marker in its HTML independently of check().
+    try {
+      const response = await fetch('/', { cache: 'no-store' });
+      if (response.ok && response.headers.get('Content-Type')?.startsWith('text/html')) {
+        const html = await response.text();
+        data.backhaul_upgrade_skipped = html.startsWith('<!-- tunnelmgr:backhaul-upgrade-skipped -->\n')
+          || hasLegacyBackhaulNotice(data);
+      }
+    } catch {
+      // Keep the last known warning while the panel reconnects.
+    }
+    return data;
+  }
+
   function renderGithubUpdate(data: GithubUpdate): void {
+    const legacyNotice = hasLegacyBackhaulNotice(data);
+    data = {
+      ...data,
+      error: legacyNotice ? data.error?.slice(legacyBackhaulErrorPrefix.length) : data.error,
+      backhaul_upgrade_skipped: data.backhaul_upgrade_skipped ?? (legacyNotice || state.panelUpdateStatus?.backhaul_upgrade_skipped),
+    };
     state.panelUpdateStatus = data;
     const pill = element<HTMLElement>('#githubUpdateState');
     const message = element<HTMLElement>('#githubUpdateMessage');
@@ -77,8 +109,8 @@ export function createGithubFeatures({ state, api, page, panelVersion, refreshAl
       pill.textContent = 'بررسی ناموفق';
       message.textContent = data.error || 'اتصال به GitHub ناموفق بود.';
     } else if (data.state === 'current' || data.state === 'updated') {
-      pill.className = 'pill up';
-      pill.textContent = 'به‌روز';
+      pill.className = data.backhaul_upgrade_skipped ? 'pill warn' : 'pill up';
+      pill.textContent = data.backhaul_upgrade_skipped ? 'پنل به‌روز است' : 'به‌روز';
       message.textContent = `نسخهٔ ${data.current_version || ''} نصب است.`;
     } else {
       pill.className = 'pill';
@@ -87,14 +119,19 @@ export function createGithubFeatures({ state, api, page, panelVersion, refreshAl
     }
 
     const available = state.role === 'admin' && data.update_available === true && data.state === 'available';
-    notice.hidden = !available;
-    if (available) noticeText.textContent = `نسخهٔ ${data.latest_version} از GitHub آماده است؛ نسخهٔ فعلی پنل ${data.current_version} است.`;
+    const showBackhaulNotice = state.role === 'admin' && data.backhaul_upgrade_skipped && data.state !== 'installing';
+    notice.hidden = !available && !showBackhaulNotice;
+    const noticeButton = element<HTMLButtonElement>('#panelUpdateNoticeButton');
+    if (noticeButton) noticeButton.hidden = !available;
+    if (showBackhaulNotice) message.textContent += ` ${backhaulUpgradeNotice}`;
+    if (available) noticeText.textContent = `نسخهٔ ${data.latest_version} از GitHub آماده است؛ نسخهٔ فعلی پنل ${data.current_version} است.${showBackhaulNotice ? ` ${backhaulUpgradeNotice}` : ''}`;
+    else if (showBackhaulNotice) noticeText.textContent = backhaulUpgradeNotice;
     if (state.page === 'servers' && data.state !== 'checking' && data.state !== 'installing') renderServers();
   }
 
   async function loadGithubUpdate(): Promise<void> {
     try {
-      renderGithubUpdate(await api('/api/v1/updates') as GithubUpdate);
+      renderGithubUpdate(await readGithubUpdate());
     } catch (error) {
       renderGithubUpdate({ state: 'error', current_version: panelVersion(), update_available: false, error: messageFrom(error) });
     }
@@ -174,13 +211,14 @@ export function createGithubFeatures({ state, api, page, panelVersion, refreshAl
   }
 
   async function checkPanelGithubUpdate(): Promise<GithubUpdate> {
-    const beforeResponse = await api('/api/v1/updates') as GithubUpdate;
+    const beforeResponse = await readGithubUpdate();
+    if (beforeResponse.backhaul_upgrade_skipped || hasLegacyBackhaulNotice(beforeResponse)) renderGithubUpdate(beforeResponse);
     const before = Number(beforeResponse.checked_at) || 0;
     await api('/api/v1/updates', { method: 'POST', body: JSON.stringify({ action: 'check' }) });
     let data: GithubUpdate | null = null;
     for (let index = 0; index < 45; index += 1) {
       await new Promise((resolve) => setTimeout(resolve, 1000));
-      data = await api('/api/v1/updates') as GithubUpdate;
+      data = await readGithubUpdate();
       if ((Number(data.checked_at) || 0) > before || data.state === 'error') break;
     }
     if (!data || !data.checked_at || (Number(data.checked_at) <= before && data.state !== 'error')) {
@@ -213,18 +251,26 @@ export function createGithubFeatures({ state, api, page, panelVersion, refreshAl
       renderGithubUpdate({ ...data, state: 'installing' });
       const output = element<HTMLElement>('#globalError');
       if (output) output.textContent = 'در حال نصب نسخهٔ جدید؛ این صفحه وضعیت نصب را دنبال می‌کند.';
+      let sawTargetInstalling = false;
       for (let index = 0; index < 600; index += 1) {
         await new Promise((resolve) => setTimeout(resolve, 2000));
         try {
-          const status = await api('/api/v1/updates') as GithubUpdate;
+          const status = await readGithubUpdate();
           renderGithubUpdate(status);
           if (status.state === 'updated') {
             installing = false;
-            if (output) output.textContent = `avameshsystem ${status.current_version} نصب شد.`;
+            if (output) output.textContent = `avameshsystem ${status.current_version} نصب شد.${state.panelUpdateStatus?.backhaul_upgrade_skipped ? ` ${backhaulUpgradeNotice}` : ''}`;
             await refreshAll();
             break;
           }
-          if (status.state === 'error') { installing = false; throw new Error(status.error || 'نصب به‌روزرسانی ناموفق بود.'); }
+          if (status.state === 'error') { installing = false; throw new Error(state.panelUpdateStatus?.error || 'نصب به‌روزرسانی ناموفق بود.'); }
+          if (status.state === 'installing' && status.current_version === data.latest_version) sawTargetInstalling = true;
+          if (sawTargetInstalling && status.state !== 'installing' && status.current_version
+              && status.current_version !== data.latest_version) {
+            installing = false;
+            if (output) output.textContent = `نصب کامل نشد. پنل به نسخهٔ ${status.current_version} بازگشت.${state.panelUpdateStatus?.backhaul_upgrade_skipped ? ` ${backhaulUpgradeNotice}` : ''}`;
+            break;
+          }
         } catch (error) {
           if (!(error instanceof TypeError)) throw error;
           if (output) output.textContent = 'پنل هنگام نصب راه‌اندازی مجدد می‌شود؛ در حال اتصال دوباره…';
@@ -235,7 +281,9 @@ export function createGithubFeatures({ state, api, page, panelVersion, refreshAl
       const message = messageFrom(error);
       renderGithubUpdate({ state: 'error', current_version: panelVersion(), update_available: false, error: message });
       const output = element<HTMLElement>('#globalError');
-      if (output) output.textContent = message;
+      if (output) output.textContent = state.panelUpdateStatus?.backhaul_upgrade_skipped
+        ? `${message} ${backhaulUpgradeNotice}`
+        : message;
     } finally {
       buttons().forEach((button) => {
         button.disabled = installing;

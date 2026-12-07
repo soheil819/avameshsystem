@@ -35,7 +35,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="delta.18"
+APP_VERSION="delta.19"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -259,14 +259,18 @@ def set_account_layout_theme(name,theme):
         c.commit()
     return theme
 
+GITHUB_UPDATE_STATUS_PATH=pathlib.Path('/var/lib/tunnelmgr/github-update.json')
+BACKHAUL_UPGRADE_NOTICE_PATH=pathlib.Path('/opt/tunnelmgr-backhaul-upgrade-skipped')
+
 def github_update_status():
-    path=pathlib.Path('/var/lib/tunnelmgr/github-update.json')
+    path=GITHUB_UPDATE_STATUS_PATH
     try:data=json.loads(path.read_text()) if path.is_file() else {}
     except (OSError,ValueError):data={}
     if not data:
         data={'current_version':APP_VERSION,'latest_version':None,'update_available':False,
               'state':'checking','checked_at':None,'error':None}
     data['current_version']=APP_VERSION
+    data['backhaul_upgrade_skipped']=BACKHAUL_UPGRADE_NOTICE_PATH.is_file()
     service=subprocess.run(['/usr/bin/systemctl','is-active','tunnelmgr-github-update.service'],capture_output=True,text=True,timeout=5).stdout.strip()
     if service in ('active','activating'):
         data['state']='installing'
@@ -2564,6 +2568,9 @@ def slave_package_lock():
 
 def install_remote(server):
     root=pathlib.Path(__file__).resolve().parents[1]
+    backhaul_bundle=root/"vendor/backhaul-release"
+    if not backhaul_bundle.is_dir():
+        backhaul_bundle=root/"vendor/backhaul"
     remote_scripts=("install-preview.sh","install-xray-core.py","mesh-deploy.py","mesh-worker.py","github-update.py","sync-dependencies.py","tunnelmgr")
     missing=[name for name in remote_scripts if not (root/"scripts"/name).is_file()]
     if missing:raise RuntimeError("Central panel is missing remote installer files: "+", ".join(missing)+". Update the central panel, then retry.")
@@ -2580,9 +2587,11 @@ def install_remote(server):
             package_lock=json.dumps(slave_package_lock(),sort_keys=True).encode()
             member=tarfile.TarInfo('runtime/slave-package-lock.json');member.size=len(package_lock);member.mode=0o600
             tf.addfile(member,io.BytesIO(package_lock))
-            for folder in ("tunnelmgr","web","packaging/systemd","vendor/backhaul","vendor/pango"):
+            for folder in ("tunnelmgr","web","packaging/systemd","vendor/pango"):
                 for p in (root/folder).rglob("*"):
                     if p.is_file():tf.add(p,arcname=str(p.relative_to(root)))
+            for p in backhaul_bundle.rglob("*"):
+                if p.is_file():tf.add(p,arcname=str(pathlib.Path("vendor/backhaul")/p.relative_to(backhaul_bundle)))
             tf.add(allowed_signers,arcname=str(allowed_signers.relative_to(root)))
             for name in remote_scripts:
                 p=root/"scripts"/name

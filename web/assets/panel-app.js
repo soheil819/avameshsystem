@@ -361,6 +361,11 @@ async function requestJson(path2, options = {}, onHttpError) {
 }
 
 // web/src/panel/github.ts
+var backhaulUpgradeNotice = "\u0646\u0633\u062E\u0647\u0654 \u0645\u0648\u062C\u0648\u062F Backhaul \u062D\u0641\u0638 \u0634\u062F. \u0628\u0631\u0627\u06CC \u0627\u0631\u062A\u0642\u0627\u06CC \u0622\u0646\u060C \u0627\u0628\u062A\u062F\u0627 \u0645\u0627\u0644\u06A9\u06CC\u062A \u0633\u0631\u0648\u06CC\u0633 \u0648 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F.";
+var legacyBackhaulErrorPrefix = "RuntimeError: Backhaul upgrade skipped: existing runtime preserved.\n";
+function hasLegacyBackhaulNotice(data) {
+  return data.error?.startsWith(legacyBackhaulErrorPrefix) === true;
+}
 function messageFrom2(error) {
   return error instanceof Error ? error.message : String(error);
 }
@@ -372,7 +377,26 @@ function safeGithubUrl(value, fallback) {
   return url.startsWith("https://github.com/") ? url : fallback;
 }
 function createGithubFeatures({ state: state2, api: api2, page: page2, panelVersion: panelVersion2, refreshAll: refreshAll2, renderServers: renderServers2 }) {
+  async function readGithubUpdate() {
+    const data = await api2("/api/v1/updates");
+    if (state2.role !== "admin" || data.backhaul_upgrade_skipped !== void 0 || data.state === "installing") return data;
+    try {
+      const response = await fetch("/", { cache: "no-store" });
+      if (response.ok && response.headers.get("Content-Type")?.startsWith("text/html")) {
+        const html = await response.text();
+        data.backhaul_upgrade_skipped = html.startsWith("<!-- tunnelmgr:backhaul-upgrade-skipped -->\n") || hasLegacyBackhaulNotice(data);
+      }
+    } catch {
+    }
+    return data;
+  }
   function renderGithubUpdate2(data) {
+    const legacyNotice = hasLegacyBackhaulNotice(data);
+    data = {
+      ...data,
+      error: legacyNotice ? data.error?.slice(legacyBackhaulErrorPrefix.length) : data.error,
+      backhaul_upgrade_skipped: data.backhaul_upgrade_skipped ?? (legacyNotice || state2.panelUpdateStatus?.backhaul_upgrade_skipped)
+    };
     state2.panelUpdateStatus = data;
     const pill = element("#githubUpdateState");
     const message = element("#githubUpdateMessage");
@@ -396,8 +420,8 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
       pill.textContent = "\u0628\u0631\u0631\u0633\u06CC \u0646\u0627\u0645\u0648\u0641\u0642";
       message.textContent = data.error || "\u0627\u062A\u0635\u0627\u0644 \u0628\u0647 GitHub \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.";
     } else if (data.state === "current" || data.state === "updated") {
-      pill.className = "pill up";
-      pill.textContent = "\u0628\u0647\u200C\u0631\u0648\u0632";
+      pill.className = data.backhaul_upgrade_skipped ? "pill warn" : "pill up";
+      pill.textContent = data.backhaul_upgrade_skipped ? "\u067E\u0646\u0644 \u0628\u0647\u200C\u0631\u0648\u0632 \u0627\u0633\u062A" : "\u0628\u0647\u200C\u0631\u0648\u0632";
       message.textContent = `\u0646\u0633\u062E\u0647\u0654 ${data.current_version || ""} \u0646\u0635\u0628 \u0627\u0633\u062A.`;
     } else {
       pill.className = "pill";
@@ -405,13 +429,18 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
       message.textContent = "\u0628\u0631\u0631\u0633\u06CC \u0646\u0633\u062E\u0647\u0654 GitHub \u062F\u0631 \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647 \u0627\u0646\u062C\u0627\u0645 \u0645\u06CC\u200C\u0634\u0648\u062F.";
     }
     const available = state2.role === "admin" && data.update_available === true && data.state === "available";
-    notice.hidden = !available;
-    if (available) noticeText.textContent = `\u0646\u0633\u062E\u0647\u0654 ${data.latest_version} \u0627\u0632 GitHub \u0622\u0645\u0627\u062F\u0647 \u0627\u0633\u062A\u061B \u0646\u0633\u062E\u0647\u0654 \u0641\u0639\u0644\u06CC \u067E\u0646\u0644 ${data.current_version} \u0627\u0633\u062A.`;
+    const showBackhaulNotice = state2.role === "admin" && data.backhaul_upgrade_skipped && data.state !== "installing";
+    notice.hidden = !available && !showBackhaulNotice;
+    const noticeButton = element("#panelUpdateNoticeButton");
+    if (noticeButton) noticeButton.hidden = !available;
+    if (showBackhaulNotice) message.textContent += ` ${backhaulUpgradeNotice}`;
+    if (available) noticeText.textContent = `\u0646\u0633\u062E\u0647\u0654 ${data.latest_version} \u0627\u0632 GitHub \u0622\u0645\u0627\u062F\u0647 \u0627\u0633\u062A\u061B \u0646\u0633\u062E\u0647\u0654 \u0641\u0639\u0644\u06CC \u067E\u0646\u0644 ${data.current_version} \u0627\u0633\u062A.${showBackhaulNotice ? ` ${backhaulUpgradeNotice}` : ""}`;
+    else if (showBackhaulNotice) noticeText.textContent = backhaulUpgradeNotice;
     if (state2.page === "servers" && data.state !== "checking" && data.state !== "installing") renderServers2();
   }
   async function loadGithubUpdate2() {
     try {
-      renderGithubUpdate2(await api2("/api/v1/updates"));
+      renderGithubUpdate2(await readGithubUpdate());
     } catch (error) {
       renderGithubUpdate2({ state: "error", current_version: panelVersion2(), update_available: false, error: messageFrom2(error) });
     }
@@ -484,13 +513,14 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
     }
   }
   async function checkPanelGithubUpdate2() {
-    const beforeResponse = await api2("/api/v1/updates");
+    const beforeResponse = await readGithubUpdate();
+    if (beforeResponse.backhaul_upgrade_skipped || hasLegacyBackhaulNotice(beforeResponse)) renderGithubUpdate2(beforeResponse);
     const before = Number(beforeResponse.checked_at) || 0;
     await api2("/api/v1/updates", { method: "POST", body: JSON.stringify({ action: "check" }) });
     let data = null;
     for (let index = 0; index < 45; index += 1) {
       await new Promise((resolve) => setTimeout(resolve, 1e3));
-      data = await api2("/api/v1/updates");
+      data = await readGithubUpdate();
       if ((Number(data.checked_at) || 0) > before || data.state === "error") break;
     }
     if (!data || !data.checked_at || Number(data.checked_at) <= before && data.state !== "error") {
@@ -530,20 +560,27 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
       renderGithubUpdate2({ ...data, state: "installing" });
       const output = element("#globalError");
       if (output) output.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0646\u0635\u0628 \u0646\u0633\u062E\u0647\u0654 \u062C\u062F\u06CC\u062F\u061B \u0627\u06CC\u0646 \u0635\u0641\u062D\u0647 \u0648\u0636\u0639\u06CC\u062A \u0646\u0635\u0628 \u0631\u0627 \u062F\u0646\u0628\u0627\u0644 \u0645\u06CC\u200C\u06A9\u0646\u062F.";
+      let sawTargetInstalling = false;
       for (let index = 0; index < 600; index += 1) {
         await new Promise((resolve) => setTimeout(resolve, 2e3));
         try {
-          const status = await api2("/api/v1/updates");
+          const status = await readGithubUpdate();
           renderGithubUpdate2(status);
           if (status.state === "updated") {
             installing = false;
-            if (output) output.textContent = `avameshsystem ${status.current_version} \u0646\u0635\u0628 \u0634\u062F.`;
+            if (output) output.textContent = `avameshsystem ${status.current_version} \u0646\u0635\u0628 \u0634\u062F.${state2.panelUpdateStatus?.backhaul_upgrade_skipped ? ` ${backhaulUpgradeNotice}` : ""}`;
             await refreshAll2();
             break;
           }
           if (status.state === "error") {
             installing = false;
-            throw new Error(status.error || "\u0646\u0635\u0628 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
+            throw new Error(state2.panelUpdateStatus?.error || "\u0646\u0635\u0628 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
+          }
+          if (status.state === "installing" && status.current_version === data.latest_version) sawTargetInstalling = true;
+          if (sawTargetInstalling && status.state !== "installing" && status.current_version && status.current_version !== data.latest_version) {
+            installing = false;
+            if (output) output.textContent = `\u0646\u0635\u0628 \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F. \u067E\u0646\u0644 \u0628\u0647 \u0646\u0633\u062E\u0647\u0654 ${status.current_version} \u0628\u0627\u0632\u06AF\u0634\u062A.${state2.panelUpdateStatus?.backhaul_upgrade_skipped ? ` ${backhaulUpgradeNotice}` : ""}`;
+            break;
           }
         } catch (error) {
           if (!(error instanceof TypeError)) throw error;
@@ -555,7 +592,7 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
       const message = messageFrom2(error);
       renderGithubUpdate2({ state: "error", current_version: panelVersion2(), update_available: false, error: message });
       const output = element("#globalError");
-      if (output) output.textContent = message;
+      if (output) output.textContent = state2.panelUpdateStatus?.backhaul_upgrade_skipped ? `${message} ${backhaulUpgradeNotice}` : message;
     } finally {
       buttons().forEach((button) => {
         button.disabled = installing;

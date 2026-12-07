@@ -320,6 +320,9 @@ def install():
             if update.returncode:
                 detail=(update.stderr or update.stdout or 'Release installer returned an error.')[-900:]
                 raise RuntimeError(detail)
+            for line in update.stdout.splitlines():
+                if line.startswith('Backhaul upgrade skipped:'):
+                    print(line)
         current = installed_version()
         status.update({'current_version': current, 'latest_version': current,
                        'update_available': False, 'state': 'updated',
