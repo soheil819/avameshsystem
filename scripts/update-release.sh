@@ -102,19 +102,32 @@ PY
 }
 restore(){
  backup=$1
- [ -f "$backup/ready" ]
- cp -a "$backup/app/." /opt/tunnelmgr/
- publish_rollback_backhaul_notice || printf 'Could not publish the Backhaul notice after rollback.\n' >&2
+ restore_result=0
+ restore_failed(){
+   printf 'Rollback step failed: %s\n' "$*" >&2
+   restore_result=1
+ }
+ if [ ! -f "$backup/ready" ]; then
+   echo 'Rollback snapshot is incomplete.' >&2
+   return 1
+ fi
+ cp -a "$backup/app/." /opt/tunnelmgr/ || restore_failed 'restore application files'
+ publish_rollback_backhaul_notice || restore_failed 'publish the Backhaul notice'
  for src in "$root"/packaging/systemd/*.service "$root"/packaging/systemd/*.timer; do
    name=$(basename "$src")
-   if [ -f "$backup/$name" ]; then cp -a "$backup/$name" "/etc/systemd/system/$name"; else rm -f "/etc/systemd/system/$name"; fi
+   if [ -f "$backup/$name" ]; then
+     cp -a "$backup/$name" "/etc/systemd/system/$name" || restore_failed "restore unit $name"
+   else
+     rm -f "/etc/systemd/system/$name" || restore_failed "remove new unit $name"
+   fi
  done
- restore_mfa_state "$backup/panel-data"
- systemctl daemon-reload
- systemctl restart tunnelmgr-privd tunnelmgr
+ restore_mfa_state "$backup/panel-data" || restore_failed 'restore MFA state'
+ systemctl daemon-reload || restore_failed 'reload systemd units'
+ systemctl restart tunnelmgr-privd tunnelmgr || restore_failed 'restart panel services'
  if [ -f /etc/avatun/telegram.json ] && systemctl is-enabled --quiet avatun-telegram.service; then
-   systemctl restart avatun-telegram.service
+   systemctl restart avatun-telegram.service || restore_failed 'restart Telegram service'
  fi
+ return "$restore_result"
 }
 case "${1:-update}" in
  rollback) restore "${2:?provide snapshot path}"; exit;;
@@ -138,15 +151,15 @@ queue_legacy_updater_bootstrap(){
      echo 'Cannot safely bootstrap the installed updater; its systemd service is not active.' >&2
      return 1;;
  esac
- stage=$(mktemp -d "$data_dir/github-update-bootstrap.XXXXXX")
+ # /run is root-owned; the verified executable is therefore not replaceable
+ # by tunnelmgr between verification and systemd's root execution.
+ stage=$(mktemp -d /run/tunnelmgr-update-bootstrap.XXXXXX)
  chmod 0700 "$stage"
  bootstrap_handoff=0
  bootstrap_restore(){
    rm -f -- "$unit.new"
-   if [ -f "$stage/previous-update.service" ] && [ "$bootstrap_handoff" -ne 1 ]; then
-     install -o root -g root -m 0644 "$stage/previous-update.service" "$unit" || return 1
-     systemctl daemon-reload || return 1
-   fi
+   # The legacy unit is never modified during handoff, so an unstarted
+   # transient runner cannot leave a synthetic RemainAfterExit state behind.
    rm -rf -- "$stage"
  }
  bootstrap_exit(){
@@ -167,7 +180,6 @@ queue_legacy_updater_bootstrap(){
  if ! cp "$root/scripts/github-update.py" "$stage/github-update.py" ||
     ! cp "$root/scripts/github-update-bootstrap.sh" "$stage/run.sh" ||
     ! cp "$root/packaging/systemd/tunnelmgr-github-update.service" "$stage/tunnelmgr-github-update.service" ||
-    ! cp "$root/packaging/systemd/tunnelmgr-github-update.service" "$stage/tunnelmgr-github-update-pinned.service" ||
     ! cp -p "$unit" "$stage/previous-update.service"; then
    bootstrap_restore || :
    trap - EXIT TERM HUP INT
@@ -175,22 +187,23 @@ queue_legacy_updater_bootstrap(){
    return 1
  fi
  chmod 0700 "$stage/github-update.py" "$stage/run.sh"
- # Pin the old UI updater's oneshot unit as active after its first process
- # exits, so it continues to show installation progress during the handoff.
- python3 - "$stage/tunnelmgr-github-update-pinned.service" <<'PY'
-import pathlib,sys
-path=pathlib.Path(sys.argv[1])
-text=path.read_text()
-if not any(line.strip().lower() == 'remainafterexit=yes' for line in text.splitlines()):
-    text=text.rstrip()+'\nRemainAfterExit=yes\n'
-path.write_text(text)
-PY
- install -o root -g root -m 0644 "$stage/tunnelmgr-github-update-pinned.service" "$unit.new"
+ # Replace the legacy unit atomically before the old oneshot exits. This also
+ # clears a RemainAfterExit left by an earlier interrupted handoff.
+ install -o root -g root -m 0644 "$stage/tunnelmgr-github-update.service" "$unit.new"
  mv -f "$unit.new" "$unit"
  if ! systemctl daemon-reload; then
+   recovery_temp=$(mktemp /etc/systemd/system/.tunnelmgr-github-update-restore.XXXXXX) || recovery_temp=
+   if [ -n "$recovery_temp" ]; then
+     if install -o root -g root -m 0644 "$stage/previous-update.service" "$recovery_temp" &&
+        mv -f "$recovery_temp" "$unit"; then
+       systemctl daemon-reload || echo 'Could not reload the restored updater unit.' >&2
+     else
+       rm -f -- "$recovery_temp"
+     fi
+   fi
    bootstrap_restore || :
    trap - EXIT TERM HUP INT
-   echo 'Could not load the temporary updater handoff unit.' >&2
+   echo 'Could not load the replacement updater unit.' >&2
    return 1
  fi
  bootstrap_unit="tunnelmgr-github-update-bootstrap-$$"

@@ -8,12 +8,38 @@ result=0
 finish() {
  status=$?
  trap - EXIT INT TERM
+ finish_result=$result
+ [ "$status" -eq 0 ] || finish_result=$status
  if [ -n "$child" ]; then
    kill -TERM "$child" 2>/dev/null || :
-   wait "$child" 2>/dev/null || :
+   wait "$child" 2>/dev/null || finish_result=1
+   child=
  fi
- if [ "$status" -ne 0 ] || [ "$result" -ne 0 ]; then
-   python3 - /var/lib/tunnelmgr/github-update.json <<'PY' || result=1
+ unit=/etc/systemd/system/tunnelmgr-github-update.service
+ unit_temp=$(mktemp /etc/systemd/system/.tunnelmgr-github-update.XXXXXX) || finish_result=1
+ if [ "$finish_result" -eq 0 ]; then
+   if ! install -o root -g root -m 0644 "$stage/tunnelmgr-github-update.service" "$unit_temp" ||
+      ! mv -f "$unit_temp" "$unit"; then
+     finish_result=1
+   elif ! systemctl daemon-reload; then
+     finish_result=1
+     recovery_temp=$(mktemp /etc/systemd/system/.tunnelmgr-github-update-restore.XXXXXX) || finish_result=1
+     if [ -n "${recovery_temp:-}" ]; then
+       if install -o root -g root -m 0644 "$stage/previous-update.service" "$recovery_temp" &&
+          mv -f "$recovery_temp" "$unit" && systemctl daemon-reload; then
+         :
+       else
+         finish_result=1
+       fi
+       rm -f -- "$recovery_temp" || finish_result=1
+     fi
+   fi
+ fi
+ [ -z "${unit_temp:-}" ] || rm -f -- "$unit_temp" || finish_result=1
+ systemctl stop tunnelmgr-github-update.service || finish_result=1
+ rm -rf -- "$stage" || finish_result=1
+ if [ "$finish_result" -ne 0 ]; then
+   python3 - /var/lib/tunnelmgr/github-update.json <<'PY' || finish_result=1
 import json, os, pathlib, pwd, sys, tempfile, time
 path=pathlib.Path(sys.argv[1])
 try:
@@ -22,7 +48,7 @@ except (OSError,ValueError):
     status={}
 if status.get('state') != 'error':
     status.update(state='error', update_available=True,
-                  error='Bootstrap update stopped before reporting completion.',
+                  error='Bootstrap update did not finish cleanly.',
                   failed_at=int(time.time()))
 fd, name=tempfile.mkstemp(prefix=path.name+'.', dir=path.parent)
 try:
@@ -47,21 +73,12 @@ finally:
         pass
 PY
  fi
- if ! install -o root -g root -m 0644 "$stage/tunnelmgr-github-update.service" \
-      /etc/systemd/system/tunnelmgr-github-update.service; then
-   result=1
- fi
- systemctl daemon-reload || result=1
- systemctl stop tunnelmgr-github-update.service || :
- rm -rf -- "$stage"
- [ "$status" -eq 0 ] || result=$status
- exit "$result"
+ exit "$finish_result"
 }
 trap finish EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 
-# The old update service is pinned active while the legacy updater exits.
 # Serialize the new updater with any existing install and keep the lock across
 # its child release installer, which is marked as already locked below.
 exec 9>/run/lock/tunnelmgr-update.lock
