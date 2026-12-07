@@ -92,6 +92,8 @@ def request(url, accept='application/vnd.github+json', timeout=GITHUB_REQUEST_TI
     req = urllib.request.Request(url, headers=headers)
     previous_handler = signal.getsignal(signal.SIGALRM)
     previous_timer = signal.getitimer(signal.ITIMER_REAL)
+    if previous_timer[0] > 0:
+        raise RuntimeError('Cannot start a bounded GitHub request while another process alarm is active.')
     started = time.monotonic()
 
     def deadline_expired(_signum, _frame):
@@ -102,6 +104,17 @@ def request(url, accept='application/vnd.github+json', timeout=GITHUB_REQUEST_TI
     try:
         with HTTP.open(req, timeout=timeout) as response:
             return response.read()
+    except urllib.error.HTTPError as error:
+        # urllib raises HTTPError before returning a response. Capture the
+        # small rate-limit body while the same total deadline is still active.
+        if error.code == 403:
+            try:
+                error._github_error_body = error.read(4096)
+            except TimeoutError:
+                raise
+            except Exception:
+                error._github_error_body = b''
+        raise
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, previous_handler)
@@ -113,10 +126,7 @@ def request(url, accept='application/vnd.github+json', timeout=GITHUB_REQUEST_TI
 def is_github_rate_limit(error):
     if not isinstance(error, urllib.error.HTTPError) or error.code != 403:
         return False
-    try:
-        detail = error.read(4096).decode('utf-8', 'replace').lower()
-    except Exception:
-        detail = str(error).lower()
+    detail = getattr(error, '_github_error_body', b'').decode('utf-8', 'replace').lower()
     return 'rate limit' in detail
 
 
@@ -220,10 +230,7 @@ def cached_release_after_rate_limit(previous, current, error):
     """Reuse a recently checked release only when GitHub applies its API limit."""
     if not isinstance(error, urllib.error.HTTPError) or error.code != 403:
         return None
-    try:
-        detail = error.read(4096).decode('utf-8', 'replace').lower()
-    except Exception:
-        detail = str(error).lower()
+    detail = getattr(error, '_github_error_body', b'').decode('utf-8', 'replace').lower()
     if 'rate limit' not in detail:
         return None
     try:

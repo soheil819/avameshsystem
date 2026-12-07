@@ -5,9 +5,11 @@ import io
 import json
 import pathlib
 import re
+import signal
 import time
 import tarfile
 import tempfile
+import urllib.error
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -83,6 +85,36 @@ class UpdateTimeoutBudgetTests(unittest.TestCase):
             with self.assertRaisesRegex(TimeoutError, 'total deadline'):
                 github_update.request('https://example.test/slow', timeout=0.25)
         self.assertLess(time.monotonic() - started, 1.0)
+
+    def test_request_deadline_also_bounds_slow_rate_limit_error_body(self):
+        class SlowResponse:
+            def read(self, _limit=-1):
+                while True:
+                    time.sleep(0.02)
+
+            def close(self):
+                return None
+
+        error = urllib.error.HTTPError(
+            'https://example.test/limited', 403, 'Forbidden', {}, SlowResponse())
+        started = time.monotonic()
+        with patch.object(github_update.HTTP, 'open', side_effect=error):
+            with self.assertRaisesRegex(TimeoutError, 'total deadline'):
+                github_update.request('https://example.test/limited', timeout=0.25)
+        self.assertLess(time.monotonic() - started, 1.0)
+
+    def test_request_refuses_to_delay_an_existing_process_alarm(self):
+        previous_handler = signal.getsignal(signal.SIGALRM)
+        signal.signal(signal.SIGALRM, lambda *_args: None)
+        signal.setitimer(signal.ITIMER_REAL, 5)
+        try:
+            with self.assertRaisesRegex(RuntimeError, 'another process alarm'):
+                github_update.request('https://example.test/slow', timeout=0.25)
+            remaining = signal.getitimer(signal.ITIMER_REAL)[0]
+            self.assertGreater(remaining, 4.0)
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, previous_handler)
 
     def test_install_passes_the_expanded_deadline_to_release_subprocess(self):
         with tempfile.TemporaryDirectory() as folder:
