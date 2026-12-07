@@ -265,6 +265,14 @@ class ProfileCleanupChecks(unittest.TestCase):
         with patch.object(pathlib.Path,'exists',autospec=True,side_effect=exists),patch.object(network.subprocess,'run',side_effect=results):
             network.verify_tunnel_link('l2x','l2tpv3')
 
+    def test_openvpn_dco_link_is_owned_but_other_link_types_remain_rejected(self):
+        exists=lambda p:str(p)=='/sys/class/net/ovpn0'
+        result=types.SimpleNamespace(returncode=0,stdout='[{"ifname":"ovpn0","linkinfo":{"info_kind":"ovpn"}}]')
+        with patch.object(pathlib.Path,'exists',autospec=True,side_effect=exists),patch.object(network.subprocess,'run',return_value=result):
+            network.verify_tunnel_link('ovpn0','openvpn')
+            with self.assertRaisesRegex(ValueError,'does not match gre'):
+                network.verify_tunnel_link('ovpn0','gre')
+
     def test_auxiliary_vpn_stop_failure_is_not_ignored(self):
         results=[types.SimpleNamespace(returncode=1,stderr='stop failed'),
                  types.SimpleNamespace(returncode=0,stdout='LoadState=loaded\nActiveState=active')]
