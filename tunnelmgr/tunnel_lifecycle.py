@@ -130,7 +130,7 @@ def rebuild(t, ident, server_ids, configs=None, operation='restart', *, previous
         if sid=='local':
             if op=='config':return t.tunnel_config(ident)
             if op=='validate':return t.validate_tunnel_config(config)
-            if op=='delete':return t.remove_tunnel_endpoint(ident)
+            if op=='delete':return t.remove_tunnel_endpoint(ident,for_rebuild=True)
             if op=='restart':return t.privileged({'op':'pango','id':ident,'action':'restart'})
             if op=='create' and config.get('transport')=='pango':return t.create_pango_endpoint(config,replace=True)
             return t.create_instance(config) if config['transport']=='backhaul' else t.create_native(config)
@@ -152,6 +152,7 @@ def rebuild(t, ident, server_ids, configs=None, operation='restart', *, previous
             if not any(item.get('id')==ident for item in inventory['items'] if isinstance(item,dict)):
                 return {'ok':True,'already_removed':True}
             payload={'op':'operate','id':ident,'action':'delete'}
+            if previous[sid].get('transport')=='backhaul':payload['for_rebuild']=True
         result=t.server_remote(servers[sid],payload)
         if isinstance(result,dict) and result.get('ok') is False:
             raise RuntimeError(result.get('error') or result.get('output') or op+' failed')

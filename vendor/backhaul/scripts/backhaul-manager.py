@@ -88,6 +88,12 @@ def atomic_bytes(path: Path, content: bytes, mode: int) -> None:
             os.fsync(handle.fileno())
         os.chmod(temporary, mode)
         os.replace(temporary, path)
+        # A renamed journal must survive power loss before its config is changed.
+        directory = os.open(path.parent, os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0))
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
     finally:
         with contextlib.suppress(FileNotFoundError):
             Path(temporary).unlink()
@@ -250,6 +256,61 @@ class Manager:
 
     def save_state(self, value: dict) -> None:
         atomic_bytes(self.state_path, json_bytes(value), 0o600)
+
+    def recover_source_change(self) -> None:
+        """Finish only a change-source transaction this manager recorded before writing."""
+        journal = self.path('/var/lib/backhaul-manager/source-change.json')
+        if not journal.exists():
+            return
+        try:
+            safe_file(journal)
+            if stat.S_IMODE(journal.stat().st_mode) != 0o600 or (not self.root and
+                    (journal.stat().st_uid != 0 or journal.stat().st_gid != 0)):
+                raise ManagerError('Pending source change journal ownership or mode is invalid.')
+            entry = json.loads(journal.read_text())
+            name = tunnel_id(entry['name'])
+            hashes = [entry[key] for key in ('old_sha', 'new_sha', 'unit_sha', 'core_sha')]
+            if any(not isinstance(value, str) or not SHA_RE.fullmatch(value) for value in hashes):
+                raise ValueError('invalid transaction hash')
+            old_bytes = base64.b64decode(entry['old_config'], validate=True)
+            if hashlib.sha256(old_bytes).hexdigest() != entry['old_sha']:
+                raise ValueError('invalid transaction backup')
+            state = self.state()
+            record = state['tunnels'].get(name)
+            if not isinstance(record, dict):
+                raise ValueError('transaction tunnel is not owned')
+            config, unit = self.config_path(name), self.service_path(name)
+            for path, mode in ((self.state_path, 0o600), (config, 0o600),
+                               (unit, 0o644), (self.binary, 0o755)):
+                safe_file(path)
+                meta = path.stat()
+                if stat.S_IMODE(meta.st_mode) != mode or (not self.root and
+                        (meta.st_uid != 0 or meta.st_gid != 0)):
+                    raise ValueError('managed file ownership or mode is invalid')
+            if (record.get('config_sha256') not in (entry['old_sha'], entry['new_sha']) or
+                record.get('unit_sha256') != entry['unit_sha'] or
+                digest(unit) != entry['unit_sha'] or
+                state.get('core_sha256') != entry['core_sha'] or
+                digest(self.binary) != entry['core_sha']):
+                raise ValueError('ownership changed during transaction')
+            current = digest(config)
+            if current not in (entry['new_sha'], entry['old_sha']):
+                raise ValueError('config differs from both recorded versions')
+            self.validate_config(config, core=self.binary)
+            if entry.get('was_active') is True and not self.service('is-active', name):
+                self.start_service(name)
+            audit_id = str(time.time_ns())
+            audit = self.path('/var/lib/backhaul-manager/source-change-audit-' + audit_id + '.json')
+            backup = self.path('/var/lib/backhaul-manager/source-change-backup-' + audit_id + '.toml')
+            atomic_bytes(backup, old_bytes, 0o600)
+            atomic_bytes(audit, json_bytes({key: entry[key] for key in ('name', 'old_sha', 'new_sha', 'unit_sha', 'core_sha')} |
+                                     {'result': 'committed' if current == entry['new_sha'] else 'unchanged',
+                                      'backup': backup.name}), 0o600)
+            record['config_sha256'] = current
+            self.save_state(state)
+            journal.unlink()
+        except (KeyError, TypeError, ValueError, OSError, ManagerError) as error:
+            raise ManagerError('Pending source change cannot be verified; preserve its journal for local recovery.') from error
 
     def command(self, argv: list[str], timeout: int = 30, acceptable=(0,)) -> subprocess.CompletedProcess:
         result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, shell=False)
@@ -433,6 +494,63 @@ class Manager:
             "/usr/local/bin/backhaul.sh": b'#!/bin/bash\n# Offline manager by ir_spoof - t.me/ir_spoof\nexec python3 /usr/local/bin/backhaul-manager.py "$@"\n',
         }
 
+    def reconcile_config_drift(self, name: str | None = None) -> None:
+        """Adopt a validated legacy config only during explicit install/rebuild work."""
+        with self.lock():
+            self.recover_source_change()
+            self._reconcile_config_drift_locked(name)
+
+    def _reconcile_config_drift_locked(self, name: str | None = None) -> None:
+        state = self.state()
+        selected = [tunnel_id(name)] if name else sorted(state['tunnels'])
+        if not selected:
+            return
+        core = self.binary
+        safe_file(core)
+        safe_file(self.state_path)
+        for path, mode in ((core, 0o755), (self.state_path, 0o600)):
+            meta = path.stat()
+            if stat.S_IMODE(meta.st_mode) != mode or (not self.root and (meta.st_uid != 0 or meta.st_gid != 0)):
+                raise ManagerError('Backhaul core or state ownership or mode is invalid.')
+        if state.get('core_sha256') != digest(core):
+            raise ManagerError('Installed core changed outside this manager; refusing reconciliation.')
+        pending = []
+        for item in selected:
+            record = state['tunnels'].get(item)
+            if not isinstance(record, dict):
+                raise ManagerError('This tunnel is not owned by this manager.')
+            config, unit = self.config_path(item), self.service_path(item)
+            safe_file(config); safe_file(unit)
+            for path, mode in ((config, 0o600), (unit, 0o644)):
+                meta = path.stat()
+                if stat.S_IMODE(meta.st_mode) != mode or (not self.root and (meta.st_uid != 0 or meta.st_gid != 0)):
+                    raise ManagerError('Managed tunnel file ownership or mode is invalid.')
+            if digest(unit) != record.get('unit_sha256'):
+                raise ManagerError('A tunnel unit changed outside this manager; refusing reconciliation.')
+            current = digest(config)
+            if current != record.get('config_sha256'):
+                if not self.service('is-active', item):
+                    raise ManagerError('Managed tunnel is inactive; refusing legacy config reconciliation.')
+                self.validate_config(config, core=core)
+                pending.append((item, config, current, record.get('config_sha256')))
+        for item, config, current, old in pending:
+            if not isinstance(old, str) or not SHA_RE.fullmatch(old):
+                raise ManagerError('Invalid recorded config hash; refusing reconciliation.')
+            stamp = str(time.time_ns())
+            folder = self.path('/var/lib/backhaul-manager')
+            backup = folder / f'install-drift-{item}-{stamp}.toml'
+            audit = folder / f'install-drift-{item}-{stamp}.json'
+            content = config.read_bytes()
+            if hashlib.sha256(content).hexdigest() != current:
+                raise ManagerError('Config changed during reconciliation.')
+            atomic_bytes(backup, content, 0o600)
+            atomic_bytes(audit, json_bytes({'id': item, 'previous_state_sha256': old,
+                'config_sha256': current, 'unit_sha256': state['tunnels'][item]['unit_sha256'],
+                'core_sha256': state['core_sha256'], 'backup': backup.name}), 0o600)
+            state['tunnels'][item]['config_sha256'] = current
+        if pending:
+            self.save_state(state)
+
     def install(self, source: Path, expected: str, replace_existing: bool = False, previous_sha256: str | None = None) -> str:
         safe_file(source)
         if not SHA_RE.fullmatch(expected) or digest(source) != expected.lower():
@@ -440,8 +558,8 @@ class Manager:
         expected = expected.lower()
         validate_elf(source)
         with self.lock():
+            self.recover_source_change()
             state = self.state()
-            old_state = copy.deepcopy(state)
             target = self.binary
             if target.exists():
                 safe_file(target)
@@ -459,6 +577,17 @@ class Manager:
                     snapshots[logical] = (path.read_bytes(), stat.S_IMODE(path.stat().st_mode))
                 else:
                     snapshots[logical] = None
+            config_dir = self.path('/etc/backhaul')
+            unit_dir = self.path('/etc/systemd/system')
+            for path in (config_dir.glob('*.toml') if config_dir.exists() else ()):
+                if path.stem not in state['tunnels']:
+                    raise ManagerError('An unowned Backhaul config exists; refusing installation.')
+            for path in (unit_dir.glob('backhaul-*.service') if unit_dir.exists() else ()):
+                if path.name[len('backhaul-'):-len('.service')] not in state['tunnels']:
+                    raise ManagerError('An unowned Backhaul service exists; refusing installation.')
+            self._reconcile_config_drift_locked()
+            state = self.state()
+            old_state = copy.deepcopy(state)
             active, enabled = [], []
             tunnel_files = {}
             for name in state["tunnels"]:
@@ -566,6 +695,7 @@ class Manager:
         if clear_bind and local_ips or clear_spoof and (spoof_source is not None or expected_peer_source is not None):
             raise ManagerError("Clear and set options cannot be combined for the same source setting.")
         with self.lock():
+            self.recover_source_change()
             state = self.state()
             self.owned(name, state)
             target = self.config_path(name)
@@ -596,6 +726,12 @@ class Manager:
                 self.validate_config(check)
             active = self.service("is-active", name)
             stopped = False
+            journal = self.path('/var/lib/backhaul-manager/source-change.json')
+            atomic_bytes(journal, json_bytes({'name': name, 'old_sha': digest(target),
+                'new_sha': hashlib.sha256(content).hexdigest(),
+                'unit_sha': state['tunnels'][name]['unit_sha256'],
+                'core_sha': state['core_sha256'], 'was_active': active,
+                'old_config': base64.b64encode(previous).decode('ascii')}), 0o600)
             try:
                 if active:
                     self.service("stop", name)
@@ -605,6 +741,7 @@ class Manager:
                 if active:
                     self.start_service(name)
                 self.save_state(state)
+                self.recover_source_change()
             except Exception:
                 if stopped:
                     with contextlib.suppress(Exception):
@@ -612,8 +749,8 @@ class Manager:
                 atomic_bytes(target, previous, 0o600)
                 self.save_state(old_state)
                 if stopped:
-                    with contextlib.suppress(Exception):
-                        self.start_service(name)
+                    self.start_service(name)
+                self.recover_source_change()
                 raise
 
     def health(self, name: str) -> dict:
@@ -950,6 +1087,8 @@ def parser() -> argparse.ArgumentParser:
             action.add_argument("--yes", required=True, action="store_true")
     status = sub.add_parser("status")
     status.add_argument("id", nargs="?", type=tunnel_id)
+    reconcile = sub.add_parser('reconcile', help='Validate and back up owned legacy config drift for panel rebuild')
+    reconcile.add_argument('id', type=tunnel_id)
     secret = sub.add_parser("secret")
     secret.add_argument("id", type=tunnel_id)
     secret.add_argument("--kind", choices=("token", "psk"), default="token")
@@ -983,6 +1122,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Tunnel {args.id}: {args.command} completed.")
         elif args.command == "status":
             print(json.dumps(manager.status(args.id), indent=2))
+        elif args.command == 'reconcile':
+            manager.reconcile_config_drift(args.id)
+            print(f'Tunnel {args.id}: owned config verified for panel rebuild.')
         elif args.command == "secret":
             manager.generate_secret(args.id, args.kind)
             print(f"Generated /etc/backhaul/secrets/{args.id}.{args.kind}; transfer privately to the peer. Contents are not displayed.")

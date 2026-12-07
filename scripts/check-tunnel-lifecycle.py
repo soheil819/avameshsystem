@@ -21,7 +21,7 @@ with patch('pwd.getpwnam',return_value=types.SimpleNamespace(pw_uid=0)):
 
 class RebuildChecks(unittest.TestCase):
     def setUp(self):
-        self.tmp=tempfile.TemporaryDirectory();self.events=[];self.fail=None
+        self.tmp=tempfile.TemporaryDirectory();self.events=[];self.remote_payloads=[];self.failure_hook=None
         self.old={sid:{'id':'demo','transport':'gre','mode':mode,'kind':'gre','interface':'old0',
                       'inner_local':local,'inner_peer':peer,'mtu':1400}
                   for sid,mode,local,peer in [('local','client','10.250.0.1/30','10.250.0.2/30'),('peer','server','10.250.0.2/30','10.250.0.1/30')]}
@@ -30,7 +30,7 @@ class RebuildChecks(unittest.TestCase):
             server_rows=lambda:[{'id':'peer'}],normalize_rebuild_config=t.normalize_rebuild_config,
             tunnel_config=lambda ident:self.call('local','config'),
             validate_tunnel_config=lambda cfg:self.call('local','validate',cfg),
-            remove_tunnel_endpoint=lambda ident:self.call('local','delete'),
+            remove_tunnel_endpoint=lambda ident,**kwargs:self.call('local','delete'),
             create_native=lambda cfg:self.call('local','create',cfg),
             create_instance=lambda cfg:self.call('local','create',cfg),
             find=lambda ident:{'id':ident} if 'local' in self.live else None,
@@ -40,7 +40,7 @@ class RebuildChecks(unittest.TestCase):
 
     def call(self,sid,op,cfg=None):
         self.events.append((sid,op,copy.deepcopy(cfg)))
-        if self.fail:self.fail(sid,op,cfg)
+        if self.failure_hook:self.failure_hook(sid,op,cfg)
         if op=='config':return copy.deepcopy(self.live[sid])
         if op=='validate':return {'ok':True}
         if op=='delete':
@@ -51,6 +51,7 @@ class RebuildChecks(unittest.TestCase):
         raise AssertionError(op)
 
     def remote(self,server,payload):
+        self.remote_payloads.append(copy.deepcopy(payload))
         op=payload['op']
         return self.call(server['id'],payload['action'] if op=='operate' else op,payload.get('data'))
 
@@ -59,7 +60,7 @@ class RebuildChecks(unittest.TestCase):
 
     def test_restart_removes_both_before_creating_either_and_preserves_config(self):
         result=self.rebuild()
-        self.assertEqual(['config','config','validate','validate','delete','delete','create','create'],[e[1] for e in self.events])
+        self.assertEqual(['config','config','validate','validate','delete','list','delete','create','create'],[e[1] for e in self.events])
         self.assertEqual(['peer','local'],result['startup_order'])
         self.assertEqual(self.old,self.live)
         self.assertFalse(list((self.api.BASE/'rebuild-journals').glob('*.json')))
@@ -72,13 +73,13 @@ class RebuildChecks(unittest.TestCase):
         self.assertEqual(2,sum(x[1]=='delete' for x in self.events[:first_create]))
 
     def test_unreachable_peer_never_stops_either_endpoint(self):
-        self.fail=lambda sid,op,cfg:(_ for _ in ()).throw(RuntimeError('unreachable')) if sid=='peer' and op=='config' else None
+        self.failure_hook=lambda sid,op,cfg:(_ for _ in ()).throw(RuntimeError('unreachable')) if sid=='peer' and op=='config' else None
         with self.assertRaisesRegex(RuntimeError,'unreachable'):self.rebuild()
         self.assertEqual(self.old,self.live)
         self.assertFalse(any(x[1]=='delete' for x in self.events))
 
     def test_invalid_second_config_never_stops_either_endpoint(self):
-        self.fail=lambda sid,op,cfg:(_ for _ in ()).throw(ValueError('invalid')) if sid=='peer' and op=='validate' else None
+        self.failure_hook=lambda sid,op,cfg:(_ for _ in ()).throw(ValueError('invalid')) if sid=='peer' and op=='validate' else None
         with self.assertRaisesRegex(ValueError,'invalid'):self.rebuild()
         self.assertEqual(self.old,self.live)
 
@@ -89,7 +90,7 @@ class RebuildChecks(unittest.TestCase):
 
     def test_failed_second_start_restores_both_old_configs(self):
         new={sid:{**cfg,'mtu':1300} for sid,cfg in self.old.items()}
-        self.fail=lambda sid,op,cfg:(_ for _ in ()).throw(RuntimeError('start failed')) if op=='create' and sid=='local' and cfg['mtu']==1300 else None
+        self.failure_hook=lambda sid,op,cfg:(_ for _ in ()).throw(RuntimeError('start failed')) if op=='create' and sid=='local' and cfg['mtu']==1300 else None
         with self.assertRaisesRegex(RuntimeError,'هر دو سمت بازگردانده'):self.rebuild(new)
         self.assertEqual(self.old,self.live)
 
@@ -98,7 +99,7 @@ class RebuildChecks(unittest.TestCase):
         new['local']['inner_local']='10.250.0.5/30';new['local']['inner_peer']='10.250.0.6/30'
         new['peer']['inner_local']='10.250.0.6/30';new['peer']['inner_peer']='10.250.0.5/30'
         new['local']['psk']=new['peer']['psk']='private-test-secret'
-        self.fail=lambda sid,op,cfg:(_ for _ in ()).throw(RuntimeError('IKE_INIT timed out after 45s')) if op=='create' and cfg.get('inner_local')=='10.250.0.5/30' and sid=='local' else None
+        self.failure_hook=lambda sid,op,cfg:(_ for _ in ()).throw(RuntimeError('IKE_INIT timed out after 45s')) if op=='create' and cfg.get('inner_local')=='10.250.0.5/30' and sid=='local' else None
         with self.assertRaisesRegex(RuntimeError,'تنظیم IP دلخواه برای سرور مرکزی امن ذخیره شد'):
             self.rebuild(new)
         self.assertEqual(self.old,self.live)
@@ -125,7 +126,7 @@ class RebuildChecks(unittest.TestCase):
         def fail(sid,op,cfg):
             if op=='create' and cfg.get('inner_local')=='10.250.0.5/30':raise RuntimeError('IKE_INIT timed out after 45s')
             if op=='create' and cfg.get('inner_local')=='10.250.0.2/30' and sid=='peer':raise RuntimeError('Cannot assign requested address')
-        self.fail=fail
+        self.failure_hook=fail
         with self.assertRaisesRegex(RuntimeError,'بازگردانی ناقص') as raised:self.rebuild(new)
         self.assertIn('تنظیم IP دلخواه برای سرور مرکزی امن ذخیره شد',str(raised.exception))
         pending=lifecycle.pending_update(self.api,'demo')
@@ -134,7 +135,7 @@ class RebuildChecks(unittest.TestCase):
         self.assertTrue(pending['rollback_errors'])
         # A retry starts from the actual current endpoint state and removes the
         # durable pending record only after both desired endpoints are created.
-        self.fail=None
+        self.failure_hook=None
         retried=lifecycle.retry_pending(self.api,'demo')
         self.assertTrue(retried['ok'])
         self.assertEqual(new,self.live)
@@ -145,14 +146,14 @@ class RebuildChecks(unittest.TestCase):
         count=[0]
         def fail(sid,op,cfg):
             if sid=='peer' and op=='delete' and not count[0]:count[0]+=1;raise RuntimeError('cleanup failed')
-        self.fail=fail
+        self.failure_hook=fail
         new={sid:{**cfg,'mtu':1300} for sid,cfg in self.old.items()}
         with self.assertRaisesRegex(RuntimeError,'cleanup failed'):self.rebuild(new)
         self.assertEqual(self.old,self.live)
         self.assertFalse(any(e[1]=='create' and e[2]['mtu']==1300 for e in self.events))
 
     def test_rollback_failure_keeps_private_recovery_journal(self):
-        self.fail=lambda sid,op,cfg:(_ for _ in ()).throw(RuntimeError('start failed')) if op=='create' else None
+        self.failure_hook=lambda sid,op,cfg:(_ for _ in ()).throw(RuntimeError('start failed')) if op=='create' else None
         with self.assertRaisesRegex(RuntimeError,'بازگردانی ناقص'):self.rebuild()
         journal=next((self.api.BASE/'rebuild-journals').glob('*.json'))
         self.assertEqual(0o600,journal.stat().st_mode&0o777)
@@ -168,6 +169,7 @@ class RebuildChecks(unittest.TestCase):
             self.assertEqual('/etc/backhaul/secrets/demo.psk',cfg['secret_file'])
             self.assertNotIn('manager',cfg)
         self.assertFalse(any(e[1]=='secret' for e in self.events))
+        self.assertTrue(any(p.get('for_rebuild') is True for p in self.remote_payloads if p.get('action')=='delete'))
 
     def test_pango_pair_failure_is_journaled_and_retryable_even_if_failed_call_applied(self):
         self.old={sid:{'id':'demo','transport':'pango','mode':mode,'pango_type':'ipsec',
@@ -183,9 +185,12 @@ class RebuildChecks(unittest.TestCase):
         fail={'once':True}
         def pango_remote(server,payload):
             sid=server['id']
-            if payload['op']=='list':return {'items':[{'id':'demo'}]}
+            if payload['op']=='list':return {'items':[{'id':'demo'}] if sid in self.live else []}
             if payload['op']=='config':return copy.deepcopy(self.live[sid])
             if payload['op']=='validate':return {'ok':True}
+            if payload['op']=='operate' and payload['action']=='delete':
+                self.assertEqual({'op':'operate','id':'demo','action':'delete'},payload)
+                return self.call(sid,'delete')
             if payload['op']=='pango' and payload['action']=='create':
                 cfg=copy.deepcopy(payload['config'])
                 self.events.append((sid,'create',cfg))
@@ -197,7 +202,7 @@ class RebuildChecks(unittest.TestCase):
             raise AssertionError(payload)
         self.api.server_remote=pango_remote
         self.api.validate_tunnel_config=lambda cfg:{'ok':True}
-        with self.assertRaisesRegex(RuntimeError,'remains pending'):
+        with self.assertRaisesRegex(RuntimeError,'retry-update'):
             lifecycle.rebuild(self.api,'demo',['local','peer'],new,'update')
         pending=lifecycle.pending_update(self.api,'demo')
         self.assertEqual('runtime_failed',pending['phase'])

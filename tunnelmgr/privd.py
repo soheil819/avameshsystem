@@ -902,6 +902,10 @@ def handle(c):
             secret_kind=req.get('delete_secret_kind')
             if secret_kind is not None and secret_kind not in ('token','psk'):raise ValueError('invalid managed Backhaul secret kind')
             return send(c,delete_backhaul(ident,secret_kind))
+        if op=='reconcile-backhaul':
+            p=invoke(['reconcile',ident],timeout=45)
+            if p.returncode:raise RuntimeError((p.stdout+p.stderr)[-1500:])
+            return send(c,{'ok':True})
         if op=='status':
             p=invoke(['status',ident],10)
             if p.returncode:return send(c,{'error':p.stderr[-2000:]})

@@ -2,6 +2,11 @@
 set -eu
 [ "$(id -u)" -eq 0 ] || { echo 'Run as root' >&2; exit 1; }
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+command -v sha256sum >/dev/null 2>&1 || { echo 'sha256sum is required to verify the Backhaul bundle.' >&2; exit 1; }
+(cd "$ROOT/vendor/backhaul" && sha256sum --strict --check SHA256SUMS) || {
+    echo 'Backhaul bundle checksum verification failed; installation was not started.' >&2
+    exit 1
+}
 command -v apt-get >/dev/null 2>&1 || { echo 'apt-get is required to prepare this server.' >&2; exit 1; }
 export DEBIAN_FRONTEND=noninteractive
 apt_with_lock_retry() {
