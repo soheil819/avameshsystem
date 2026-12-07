@@ -10,9 +10,11 @@ Group=root
 Environment=HOME=/var/lib/tunnelmgr
 Environment=XDG_CACHE_HOME=/var/lib/tunnelmgr/.cache
 ExecStart=/usr/bin/python3 /opt/tunnelmgr/scripts/github-update.py install
-# 1800s install plus a 900s envelope for metadata, archive I/O, verification,
-# extraction and status handling. Known bounded I/O uses at most 510s.
+# 2700s for metadata, install, and the 208s maximum health loop. Known bounded
+# metadata/download/signature work uses at most 510s; 900s stop window lets the
+# installer restore its snapshot after SIGTERM if the start deadline expires.
 TimeoutStartSec=2700
+TimeoutStopSec=900
 PrivateTmp=true
 ProtectHome=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_PACKET

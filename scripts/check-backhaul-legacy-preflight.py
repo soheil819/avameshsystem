@@ -90,7 +90,7 @@ class LegacyUpgrade(unittest.TestCase):
         return {path.relative_to(self.root): (path.lstat().st_ino,
                     stat.S_IMODE(path.lstat().st_mode),
                     os.readlink(path) if path.is_symlink() else path.read_bytes())
-                for path in self.root.rglob('*') if path.name != 'lock'
+                for path in self.root.rglob('*') if path.name not in ('lock', 'tunnelmgr-update.lock')
                 and (path.is_symlink() or path.is_file())}
 
     def owned(self):
@@ -213,6 +213,13 @@ class LegacyUpgrade(unittest.TestCase):
         self.notice = self.root / 'opt/tunnelmgr-backhaul-upgrade-skipped'
         self.panel_unit = self.root / 'etc/systemd/system/tunnelmgr.service'
         self.panel_unit.write_text('panel unit v18')
+        self.update_unit = self.root / 'etc/systemd/system/tunnelmgr-github-update.service'
+        self.update_unit.write_text('[Service]\nExecStart=/usr/bin/python3 /opt/tunnelmgr/scripts/github-update.py install\nTimeoutStartSec=1200\n')
+        self.update_service_active = self.folder / 'update-service.active'
+        # A Type=oneshot service is still activating while its updater runs.
+        self.update_service_active.write_text('activating')
+        self.fixture(self.app / 'scripts/github-update.py',
+                     b"subprocess.run(['/bin/sh', 'update-release.sh'], timeout=1800)\n", 0o755)
         self.keyring = self.root / 'etc/apt/keyrings/githubcli-archive-keyring.gpg'
         self.keyring.write_text('old keyring fixture')
         self.packages = self.root / 'var/lib/dpkg/status'
@@ -227,6 +234,9 @@ class LegacyUpgrade(unittest.TestCase):
         scripts.mkdir(parents=True)
         self.release_driver = scripts / 'update-release.sh'
         self.release_driver.write_text(self.sandbox_paths((ROOT / 'scripts/update-release.sh').read_text()))
+        self.fixture(scripts / 'github-update.py', (ROOT / 'scripts/github-update.py').read_bytes(), 0o755)
+        self.fixture(scripts / 'github-update-bootstrap.sh',
+                     self.sandbox_paths((ROOT / 'scripts/github-update-bootstrap.sh').read_text()).encode(), 0o755)
         self.installer = scripts / 'install-preview.sh'
         original = (ROOT / 'scripts/install-preview.sh').read_text()
         prefix, separator, _ = original.partition('mkdir -p /usr/local/bin')
@@ -244,6 +254,7 @@ class LegacyUpgrade(unittest.TestCase):
             'install -m 0644 "$ROOT/web/index.html" /opt/tunnelmgr/web/index.html\n'
             'install -m 0644 "$ROOT/packaging/systemd/tunnelmgr.service" /etc/systemd/system/tunnelmgr.service\n'
             'install -m 0644 "$ROOT/packaging/systemd/tunnelmgr.timer" /etc/systemd/system/tunnelmgr.timer\n'
+            'if [ "${AVATUN_UPDATER_BOOTSTRAP:-0}" != 1 ]; then install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-github-update.service" /etc/systemd/system/tunnelmgr-github-update.service; fi\n'
         )
         self.installer.write_text(self.sandbox_paths(prefix + stage + suffix))
         self.fixture(archive_root / 'tunnelmgr/tunnelctl.py',
@@ -251,6 +262,8 @@ class LegacyUpgrade(unittest.TestCase):
         self.fixture(archive_root / 'web/index.html', (ROOT / 'web/index.html').read_bytes(), 0o644)
         self.fixture(archive_root / 'packaging/systemd/tunnelmgr.service', b'panel unit v20', 0o644)
         self.fixture(archive_root / 'packaging/systemd/tunnelmgr.timer', b'post-release timer', 0o644)
+        self.fixture(archive_root / 'packaging/systemd/tunnelmgr-github-update.service',
+                     (ROOT / 'packaging/systemd/tunnelmgr-github-update.service').read_bytes(), 0o644)
         bundle = archive_root / 'vendor/backhaul'
         self.fixture(bundle / 'scripts/backhaul-manager.py', MANAGER.read_bytes(), 0o755)
         core = self.fixture(bundle / 'bin/backhaul', self.source.read_bytes(), 0o755)
@@ -271,7 +284,15 @@ class LegacyUpgrade(unittest.TestCase):
             'flock': 'exit 0',
             'chown': 'exit 0',
             'sleep': 'echo "sleep $*" >> "$TRACE"',
-            'systemctl': 'echo "systemctl $*" >> "$TRACE"',
+            'systemctl': '''echo "systemctl $*" >> "$TRACE"
+                case "$*" in
+                  "show -p ActiveState --value tunnelmgr-github-update.service")
+                    [ -f "$BOOTSTRAP_SERVICE_ACTIVE" ] && cat "$BOOTSTRAP_SERVICE_ACTIVE" || echo inactive; exit 0;;
+                  "stop tunnelmgr-github-update.service")
+                    rm -f "$BOOTSTRAP_SERVICE_ACTIVE"; exit 0;;
+                esac
+                exit 0''',
+            'systemd-run': 'echo "systemd-run $*" >> "$TRACE"; [ "${FAIL_SYSTEMD_RUN:-0}" = 0 ]',
             'touch': f'''{shlex.quote(shutil.which('touch'))} "$@" || exit
                 case "$1" in
                   */tunnelmgr-backhaul-upgrade-skipped)
@@ -341,7 +362,8 @@ else:
 """
         self.fixture(commands / 'install', f'#!{sys.executable}\n{install_script}'.encode(), 0o755)
         self.env = os.environ | {'PATH': f'{commands}:{os.environ["PATH"]}', 'TRACE': str(self.trace),
-                                 'TMPDIR': str(self.folder), 'PYTHONDONTWRITEBYTECODE': '1'}
+                                 'TMPDIR': str(self.folder), 'PYTHONDONTWRITEBYTECODE': '1',
+                                 'BOOTSTRAP_SERVICE_ACTIVE': str(self.update_service_active)}
         return archive_root
 
     def sandbox_paths(self, source):
@@ -492,24 +514,130 @@ urllib.request.urlopen = fail
         self.assertTrue(self.manager.service('is-active', 'owned'))
         self.assertFalse(self.notice.exists())
 
-    def test_legacy_updater_timeout_fails_closed_before_panel_mutation(self):
+    def ui_update_status(self):
+        data = json.loads(self.status.read_text())
+        # delta.19's local API reports an active oneshot updater as installing.
+        if self.update_service_active.is_file():
+            data['state'] = 'installing'
+        return data
+
+    def start_delta19_update_and_bootstrap(self, fail_health=False):
         self.release_fixture()
         self.panel.write_text('APP_VERSION="delta.19"\n')
-        updater = self.app / 'scripts/github-update.py'
-        updater.parent.mkdir(parents=True, exist_ok=True)
-        updater.write_text("subprocess.run(['/bin/sh', 'update-release.sh'], timeout=1100)\n")
+        self.panel_unit.write_text('panel unit v19')
+        (self.app / 'scripts/github-update.py').write_text(
+            "subprocess.run(['/bin/sh', 'update-release.sh'], timeout=1100)\n")
+        # Model the installed delta.19 updater's real child deadline and its
+        # post-child status write. The release driver itself is the current
+        # signed delta.20 installer and must return before touching the panel.
+        legacy = self.folder / 'legacy_delta19_updater.py'
+        legacy.write_text(f'''import json,pathlib,re,subprocess,sys,time
+driver={str(self.release_driver)!r}
+status=pathlib.Path({str(self.status)!r})
+panel=pathlib.Path({str(self.panel)!r})
+result=subprocess.run(['/bin/sh',driver],timeout=1100,capture_output=True,text=True)
+match=re.search(r'APP_VERSION="([^"]+)"',panel.read_text())
+data={{'current_version':match.group(1) if match else 'delta.19',
+      'latest_version':'delta.20','update_available':False,'state':'updated',
+      'updated_at':int(time.time()),'error':None}}
+status.write_text(json.dumps(data))
+sys.stdout.write(result.stdout)
+sys.stderr.write(result.stderr)
+raise SystemExit(result.returncode)
+''')
+        old = subprocess.run([sys.executable, str(legacy)], capture_output=True, text=True,
+                             env=self.env | ({'FAIL_HEALTH': '1'} if fail_health else {}), timeout=30)
+        self.assertEqual(old.returncode, 0, old.stdout + old.stderr)
+        self.assertIn('Updater bootstrap queued for delta.20.', old.stdout)
+        self.assertIn('delta.19', self.panel.read_text())
+        self.assertTrue(self.update_unit.read_text().endswith('RemainAfterExit=yes\n'))
+        self.assertEqual(self.ui_update_status()['state'], 'installing')
+        command = next(line for line in self.trace.read_text().splitlines()
+                       if line.startswith('systemd-run '))
+        stage = Path(shlex.split(command)[-1])
+        self.assertTrue((stage / 'run.sh').is_file())
+        self.assertTrue((stage / 'github-update.py').is_file())
+
+        # The trusted second-stage updater re-downloads and verifies the
+        # release in production. This offline integration fixture substitutes
+        # only that network boundary, then executes the real release/rollback
+        # transaction in bootstrap mode.
+        fake_updater = f'''import json,pathlib,re,subprocess,sys,time
+driver={str(self.release_driver)!r}
+status=pathlib.Path({str(self.status)!r})
+panel=pathlib.Path({str(self.panel)!r})
+result=subprocess.run(['/bin/sh',driver,'update'],capture_output=True,text=True,env=__import__('os').environ.copy())
+match=re.search(r'APP_VERSION="([^"]+)"',panel.read_text())
+data={{'current_version':match.group(1) if match else 'delta.19',
+      'latest_version':'delta.20','update_available':result.returncode != 0,
+      'state':'updated' if result.returncode == 0 else 'error',
+      'updated_at':int(time.time()),'error':None if result.returncode == 0 else (result.stderr or result.stdout)[-300:]}}
+status.write_text(json.dumps(data))
+sys.stdout.write(result.stdout)
+sys.stderr.write(result.stderr)
+raise SystemExit(result.returncode)
+'''
+        (stage / 'github-update.py').write_text(fake_updater)
+        runner = subprocess.run(['/bin/sh', str(stage / 'run.sh'), str(stage)],
+                                capture_output=True, text=True,
+                                env=self.env | ({'FAIL_HEALTH': '1'} if fail_health else {}), timeout=30)
+        return runner
+
+    def test_delta19_ui_updater_bootstraps_to_delta20(self):
+        result = self.start_delta19_update_and_bootstrap()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('delta.20', self.panel.read_text())
+        self.assertEqual(self.ui_update_status()['state'], 'updated')
+        self.assertEqual(self.ui_update_status()['current_version'], 'delta.20')
+        self.assertFalse(self.update_service_active.exists())
+        self.assertNotIn('RemainAfterExit=yes', self.update_unit.read_text())
+        trace = self.trace.read_text().splitlines()
+        self.assertIn('systemd-run --unit=tunnelmgr-github-update-bootstrap-', next(
+            line for line in trace if line.startswith('systemd-run ')))
+        self.assertIn('systemctl stop tunnelmgr-github-update.service', trace)
+
+    def test_delta19_bootstrap_rejects_inactive_service_before_staging(self):
+        self.release_fixture()
+        self.panel.write_text('APP_VERSION="delta.19"\n')
+        self.update_unit.write_text('legacy updater unit\n')
+        (self.app / 'scripts/github-update.py').write_text(
+            "subprocess.run(['/bin/sh', 'update-release.sh'], timeout=1100)\n")
+        self.update_service_active.write_text('inactive')
         before = self.snapshot()
-        before.pop(Path('run/lock/tunnelmgr-update.lock'), None)
-
         result = self.run_release()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('service is not active', result.stderr)
+        self.assertEqual(self.snapshot(), before)
+        self.assertNotIn('systemd-run ', self.trace.read_text())
 
+    def test_delta19_bootstrap_schedule_failure_restores_unit_and_files(self):
+        self.release_fixture()
+        self.panel.write_text('APP_VERSION="delta.19"\n')
+        original_unit = 'legacy updater unit\n'
+        self.update_unit.write_text(original_unit)
+        (self.app / 'scripts/github-update.py').write_text(
+            "subprocess.run(['/bin/sh', 'update-release.sh'], timeout=1100)\n")
+        before_app = self.panel.read_bytes()
+        result = self.run_release(FAIL_SYSTEMD_RUN='1')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Could not schedule the updater bootstrap', result.stderr)
+        self.assertEqual(self.panel.read_bytes(), before_app)
+        self.assertEqual(self.update_unit.read_text(), original_unit)
+        self.assertFalse(any((self.root / 'var/lib/tunnelmgr').glob('github-update-bootstrap.*')))
+        self.assertNotIn('systemctl stop tunnelmgr-github-update.service', self.trace.read_text())
+
+    def test_delta19_bootstrap_health_failure_rolls_back_and_ui_reports_error(self):
+        result = self.start_delta19_update_and_bootstrap(fail_health=True)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn('installed updater has a 1100-second hard limit', result.stderr)
-        after = self.snapshot()
-        after.pop(Path('run/lock/tunnelmgr-update.lock'), None)
-        self.assertEqual(after, before)
-        self.assertFalse(self.trace.exists() and self.trace.read_text().splitlines())
-        self.assertFalse(self.index.read_bytes().startswith(ROLLBACK_NOTICE))
+        self.assertIn('delta.19', self.panel.read_text())
+        self.assertEqual(self.panel_unit.read_text(), 'panel unit v19')
+        status = self.ui_update_status()
+        self.assertEqual(status['state'], 'error')
+        self.assertEqual(status['current_version'], 'delta.19')
+        self.assertTrue(status['update_available'])
+        self.assertIn('health check failed', status['error'].lower())
+        self.assertFalse(self.update_service_active.exists())
+        self.assertNotIn('RemainAfterExit=yes', self.update_unit.read_text())
 
     def test_health_probe_retries_transient_refusal_when_another_probe_logged_200(self):
         self.owned()

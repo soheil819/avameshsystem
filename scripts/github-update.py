@@ -26,11 +26,10 @@ TOKEN_FILE = pathlib.Path('/var/lib/tunnelmgr/github-dashboard-token.enc')
 TOKEN_KEY = pathlib.Path('/var/lib/tunnelmgr/mfa.key')
 ALLOWED_SIGNERS = pathlib.Path('/opt/tunnelmgr/packaging/avaTUN-release-allowed-signers')
 USER_AGENT = 'avaTUN-update-checker'
-# The release install can spend up to 208 seconds in its bounded health loop
-# (30 probes at 5s plus 29 two-second gaps). Keep at least 25 minutes for
-# earlier installation stages, with additional service-level time for fetching
-# and verifying the archive and recording the final status.
-RELEASE_INSTALL_TIMEOUT_SECONDS = 1800
+# systemd bounds the complete updater run. Its stop timeout is separate so
+# update-release.sh can restore the snapshot after systemd sends SIGTERM.
+UPDATE_START_TIMEOUT_SECONDS = 2700
+UPDATE_STOP_TIMEOUT_SECONDS = 900
 GITHUB_REQUEST_TIMEOUT_SECONDS = 20
 MAX_ANNOTATED_TAG_DEPTH = 4
 UPDATE_METADATA_REQUEST_LIMIT = 2 * (2 + MAX_ANNOTATED_TAG_DEPTH)
@@ -111,9 +110,12 @@ def request(url, accept='application/vnd.github+json', timeout=GITHUB_REQUEST_TI
             try:
                 error._github_error_body = error.read(4096)
             except TimeoutError:
+                error.close()
                 raise
             except Exception:
                 error._github_error_body = b''
+            finally:
+                error.close()
         raise
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
@@ -319,6 +321,28 @@ def safe_extract(archive, destination):
         bundle.extractall(root)
 
 
+def run_release_installer(installer):
+    termination_requested = []
+
+    def defer_sigterm(signum, _frame):
+        # The shell installer inherits the default disposition after exec and
+        # can run its TERM/EXIT rollback traps. Keep this parent alive until
+        # that child reports the rollback.
+        termination_requested.append(signum)
+
+    previous_sigterm = signal.signal(signal.SIGTERM, defer_sigterm)
+    try:
+        update = subprocess.run(['/bin/sh', str(installer)], capture_output=True, text=True)
+    finally:
+        signal.signal(signal.SIGTERM, previous_sigterm)
+    detail = (update.stderr or update.stdout or 'Release installer returned an error.')[-900:]
+    if termination_requested:
+        raise RuntimeError(f'Update installer was interrupted; rollback completed before exit. {detail}')
+    if update.returncode:
+        raise RuntimeError(detail)
+    return update
+
+
 def install():
     status = check(save=False)
     if status.get('state') == 'error':
@@ -353,11 +377,11 @@ def install():
             source_version = VERSION_RE.search((source / 'tunnelmgr/tunnelctl.py').read_text())
             if not source_version or source_version.group(1) != status['latest_version']:
                 raise ValueError('Downloaded source version does not match the checked GitHub version.')
-            update = subprocess.run(['/bin/sh', str(source / 'scripts/update-release.sh')],
-                                    timeout=RELEASE_INSTALL_TIMEOUT_SECONDS, capture_output=True, text=True)
-            if update.returncode:
-                detail=(update.stderr or update.stdout or 'Release installer returned an error.')[-900:]
-                raise RuntimeError(detail)
+            # Do not impose subprocess.run(timeout=...): on POSIX it kills the
+            # installer, which prevents its EXIT trap from rolling back. At
+            # the systemd start deadline, let the shell receive SIGTERM and
+            # roll back while this parent waits for it to finish.
+            update = run_release_installer(source / 'scripts/update-release.sh')
             for line in update.stdout.splitlines():
                 if line.startswith('Backhaul upgrade skipped:'):
                     print(line)

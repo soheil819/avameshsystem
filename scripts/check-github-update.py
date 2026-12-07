@@ -3,9 +3,12 @@
 import importlib.util
 import io
 import json
+import os
 import pathlib
 import re
 import signal
+import subprocess
+import sys
 import time
 import tarfile
 import tempfile
@@ -116,7 +119,7 @@ class UpdateTimeoutBudgetTests(unittest.TestCase):
             signal.setitimer(signal.ITIMER_REAL, 0)
             signal.signal(signal.SIGALRM, previous_handler)
 
-    def test_install_passes_the_expanded_deadline_to_release_subprocess(self):
+    def test_install_leaves_graceful_deadline_to_systemd_for_rollback(self):
         with tempfile.TemporaryDirectory() as folder:
             root = pathlib.Path(folder)
             installed_app = root / 'installed' / 'tunnelctl.py'
@@ -135,6 +138,9 @@ class UpdateTimeoutBudgetTests(unittest.TestCase):
 
             status_writes = []
             def execute_release(argv, **kwargs):
+                handler = signal.getsignal(signal.SIGTERM)
+                self.assertTrue(callable(handler))
+                self.assertIsNot(handler, signal.SIG_IGN)
                 installed_app.write_text('APP_VERSION="delta.20"\n')
                 return SimpleNamespace(returncode=0, stdout='', stderr='')
 
@@ -151,9 +157,96 @@ class UpdateTimeoutBudgetTests(unittest.TestCase):
                   patch.object(github_update.subprocess, 'run', side_effect=execute_release) as run):
                 github_update.install()
 
-            self.assertEqual(run.call_args.kwargs['timeout'], github_update.RELEASE_INSTALL_TIMEOUT_SECONDS)
+            self.assertNotIn('timeout', run.call_args.kwargs)
+            self.assertIsNot(signal.getsignal(signal.SIGTERM), signal.SIG_IGN)
             self.assertEqual(status_writes[-1]['state'], 'updated')
             self.assertEqual(status_writes[-1]['current_version'], 'delta.20')
+
+    def test_sigterm_waits_for_release_rollback_then_marks_update_failed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            installed_app = root / 'installed' / 'tunnelctl.py'
+            installed_app.parent.mkdir()
+            installed_app.write_text('APP_VERSION="delta.19"\n')
+            status_path = root / 'status.json'
+            archive_payload = io.BytesIO()
+            with tarfile.open(fileobj=archive_payload, mode='w:gz') as archive:
+                for name, content in (
+                    ('release/scripts/update-release.sh', b'#!/bin/sh\nexit 0\n'),
+                    ('release/tunnelmgr/tunnelctl.py', b'APP_VERSION="delta.20"\n'),
+                ):
+                    member = tarfile.TarInfo(name)
+                    member.size = len(content)
+                    archive.addfile(member, io.BytesIO(content))
+
+            status_writes = []
+            def terminate_child(argv, **kwargs):
+                handler = signal.getsignal(signal.SIGTERM)
+                self.assertTrue(callable(handler))
+                handler(signal.SIGTERM, None)
+                # The shell's EXIT trap restored the installed version before
+                # it returned the signal status to its waiting Python parent.
+                self.assertEqual(installed_app.read_text(), 'APP_VERSION="delta.19"\n')
+                return SimpleNamespace(returncode=143, stdout='', stderr='rollback completed')
+
+            with (patch.object(github_update, 'STATUS', status_path),
+                  patch.object(github_update, 'INSTALLED_APP', installed_app),
+                  patch.object(github_update, 'check', return_value={
+                      'state': 'available', 'update_available': True,
+                      'latest_version': 'delta.20', 'archive_url': 'https://example.test/archive',
+                      'signature_url': 'https://example.test/signature',
+                  }),
+                  patch.object(github_update, 'request', side_effect=[archive_payload.getvalue(), b'signature']),
+                  patch.object(github_update, 'verify_release_archive'),
+                  patch.object(github_update, 'write_status', side_effect=lambda data: status_writes.append(dict(data))),
+                  patch.object(github_update.subprocess, 'run', side_effect=terminate_child)):
+                with self.assertRaisesRegex(RuntimeError, 'rollback completed'):
+                    github_update.install()
+
+            self.assertEqual(status_writes[-1]['state'], 'error')
+            self.assertIn('rollback completed', status_writes[-1]['error'])
+
+    def test_sigterm_reaches_real_shell_and_finishes_rollback_before_parent_exit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            installer = root / 'installer.sh'
+            state = root / 'installed-version'
+            started = root / 'installer-started'
+            state.write_text('delta.19')
+            installer.write_text(
+                f"trap 'printf delta.19 > {str(state)!r}; echo rollback completed >&2; exit 143' TERM\n"
+                f"printf delta.20 > {str(state)!r}\n"
+                f": > {str(started)!r}\n"
+                "while :; do sleep 0.05; done\n")
+            runner = root / 'runner.py'
+            runner.write_text(f'''import importlib.util, pathlib
+spec=importlib.util.spec_from_file_location('github_update', {str(MODULE_PATH)!r})
+module=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+try:
+    module.run_release_installer(pathlib.Path({str(installer)!r}))
+except RuntimeError as error:
+    print(error)
+''')
+            process = subprocess.Popen([sys.executable, str(runner)], cwd=root, text=True,
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                       start_new_session=True)
+            try:
+                deadline = time.monotonic() + 5
+                while not started.exists() and time.monotonic() < deadline:
+                    if process.poll() is not None:
+                        break
+                    time.sleep(0.01)
+                self.assertTrue(started.exists(), 'release shell never reached its transaction')
+                os.killpg(process.pid, signal.SIGTERM)
+                stdout, stderr = process.communicate(timeout=5)
+            finally:
+                if process.poll() is None:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.wait(timeout=5)
+            self.assertEqual(process.returncode, 0, stdout + stderr)
+            self.assertIn('rollback completed', stdout)
+            self.assertEqual(state.read_text(), 'delta.19')
 
     def test_updater_and_systemd_budgets_cover_health_loop_with_margins(self):
         root = pathlib.Path(__file__).resolve().parents[1]
@@ -167,8 +260,8 @@ class UpdateTimeoutBudgetTests(unittest.TestCase):
         max_probe_seconds = int(re.search(r'--max-time (\d+)', health_block).group(1))
         retry_gap_seconds = int(re.search(r'\bsleep (\d+)', health_block).group(1))
         health_budget = attempts * max_probe_seconds + (attempts - 1) * retry_gap_seconds
-        install_timeout = github_update.RELEASE_INSTALL_TIMEOUT_SECONDS
-        service_timeout = int(re.search(r'^TimeoutStartSec=(\d+)$', service_source, re.M).group(1))
+        start_timeout = int(re.search(r'^TimeoutStartSec=(\d+)$', service_source, re.M).group(1))
+        stop_timeout = int(re.search(r'^TimeoutStopSec=(\d+)$', service_source, re.M).group(1))
         bounded_network_and_verify = (
             github_update.UPDATE_METADATA_REQUEST_LIMIT * github_update.GITHUB_REQUEST_TIMEOUT_SECONDS
             + github_update.RELEASE_ARCHIVE_DOWNLOAD_TIMEOUT_SECONDS
@@ -176,12 +269,14 @@ class UpdateTimeoutBudgetTests(unittest.TestCase):
             + github_update.RELEASE_SIGNATURE_VERIFY_TIMEOUT_SECONDS
         )
 
-        self.assertIn('timeout=RELEASE_INSTALL_TIMEOUT_SECONDS', updater_source)
         self.assertEqual(health_budget, 208)
-        self.assertGreaterEqual(install_timeout - health_budget, 1500)
+        self.assertEqual(start_timeout, github_update.UPDATE_START_TIMEOUT_SECONDS)
+        self.assertEqual(stop_timeout, github_update.UPDATE_STOP_TIMEOUT_SECONDS)
         self.assertEqual(github_update.UPDATE_METADATA_REQUEST_LIMIT, 12)
         self.assertEqual(bounded_network_and_verify, 510)
-        self.assertGreaterEqual(service_timeout - install_timeout - bounded_network_and_verify, 390)
+        self.assertGreaterEqual(start_timeout - health_budget - bounded_network_and_verify, 1982)
+        self.assertGreaterEqual(start_timeout + stop_timeout, 3600)
+        self.assertIn('Do not impose subprocess.run(timeout=...)', updater_source)
 
 
 if __name__ == '__main__':

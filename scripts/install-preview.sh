@@ -280,7 +280,12 @@ if [ -f "$ROOT/runtime/haproxy-stats.json" ]; then
     install -o root -g root -m 0600 "$ROOT/runtime/haproxy-stats.json" /etc/avatun/haproxy-stats.json
 fi
 install -o root -g root -m 0644 "$ROOT/packaging/systemd/tunnelmgr-privd.service" /etc/systemd/system/tunnelmgr-privd.service
-install -o root -g root -m 0644 "$ROOT/packaging/systemd/tunnelmgr-github-update.service" "$ROOT/packaging/systemd/tunnelmgr-github-update-check.service" /etc/systemd/system/
+if [ "${AVATUN_UPDATER_BOOTSTRAP:-0}" = "1" ]; then
+    install -o root -g root -m 0644 "$ROOT/packaging/systemd/tunnelmgr-github-update-check.service" /etc/systemd/system/
+else
+    install -o root -g root -m 0644 "$ROOT/packaging/systemd/tunnelmgr-github-update.service" /etc/systemd/system/
+    install -o root -g root -m 0644 "$ROOT/packaging/systemd/tunnelmgr-github-update-check.service" /etc/systemd/system/
+fi
 install -o root -g root -m 0644 "$ROOT/packaging/systemd/tunnelmgr-github-update-check.timer" /etc/systemd/system/
 install -o root -g root -m 0644 "$ROOT"/packaging/systemd/*.service /opt/tunnelmgr/packaging/systemd/
 install -o root -g root -m 0644 "$ROOT"/packaging/systemd/*.timer /opt/tunnelmgr/packaging/systemd/
