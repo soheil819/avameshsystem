@@ -7,6 +7,7 @@ import os
 import pathlib
 import re
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -71,6 +72,23 @@ class RemoteReleaseTests(unittest.TestCase):
 
 
 class UpdateTimeoutBudgetTests(unittest.TestCase):
+    def test_update_staging_requires_non_writable_root_owned_directory(self):
+        candidate = pathlib.Path('/run')
+        metadata = SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0)
+        with patch.object(github_update, 'UPDATE_STAGING_PARENT', candidate), \
+             patch.object(type(candidate), 'lstat', return_value=metadata):
+            self.assertEqual(github_update.root_only_staging_parent(), '/run')
+        writable = SimpleNamespace(st_mode=stat.S_IFDIR | 0o777, st_uid=0)
+        with patch.object(github_update, 'UPDATE_STAGING_PARENT', candidate), \
+             patch.object(type(candidate), 'lstat', return_value=writable):
+            with self.assertRaisesRegex(RuntimeError, 'non-writable root-owned'):
+                github_update.root_only_staging_parent()
+        user_owned = SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=os.getuid())
+        with patch.object(github_update, 'UPDATE_STAGING_PARENT', candidate), \
+             patch.object(type(candidate), 'lstat', return_value=user_owned):
+            with self.assertRaisesRegex(RuntimeError, 'non-writable root-owned'):
+                github_update.root_only_staging_parent()
+
     def test_request_deadline_bounds_slow_trickled_response(self):
         class SlowResponse:
             def __enter__(self):
@@ -137,6 +155,12 @@ class UpdateTimeoutBudgetTests(unittest.TestCase):
                     archive.addfile(member, io.BytesIO(content))
 
             status_writes = []
+            requested_tempdirs = []
+            make_tempdir = tempfile.TemporaryDirectory
+            def secure_tempdir(*args, **kwargs):
+                requested_tempdirs.append(kwargs.get('dir'))
+                kwargs['dir'] = folder
+                return make_tempdir(*args, **kwargs)
             def execute_release(argv, **kwargs):
                 handler = signal.getsignal(signal.SIGTERM)
                 self.assertTrue(callable(handler))
@@ -153,11 +177,14 @@ class UpdateTimeoutBudgetTests(unittest.TestCase):
                   }),
                   patch.object(github_update, 'request', side_effect=[archive_payload.getvalue(), b'signature']),
                   patch.object(github_update, 'verify_release_archive'),
+                  patch.object(github_update, 'root_only_staging_parent', return_value='/run'),
+                  patch.object(github_update.tempfile, 'TemporaryDirectory', side_effect=secure_tempdir),
                   patch.object(github_update, 'write_status', side_effect=lambda data: status_writes.append(dict(data))),
                   patch.object(github_update.subprocess, 'run', side_effect=execute_release) as run):
                 github_update.install()
 
             self.assertNotIn('timeout', run.call_args.kwargs)
+            self.assertEqual(requested_tempdirs, ['/run'])
             self.assertIsNot(signal.getsignal(signal.SIGTERM), signal.SIG_IGN)
             self.assertEqual(status_writes[-1]['state'], 'updated')
             self.assertEqual(status_writes[-1]['current_version'], 'delta.20')
@@ -187,7 +214,13 @@ class UpdateTimeoutBudgetTests(unittest.TestCase):
                 # The shell's EXIT trap restored the installed version before
                 # it returned the signal status to its waiting Python parent.
                 self.assertEqual(installed_app.read_text(), 'APP_VERSION="delta.19"\n')
-                return SimpleNamespace(returncode=143, stdout='', stderr='rollback completed')
+                return SimpleNamespace(returncode=143,
+                                       stdout='AVATUN_ROLLBACK_COMPLETED\n',
+                                       stderr='rollback completed')
+            make_tempdir = tempfile.TemporaryDirectory
+            def tempdir_in_fixture(prefix, dir):
+                self.assertEqual(dir, '/run')
+                return make_tempdir(prefix=prefix, dir=folder)
 
             with (patch.object(github_update, 'STATUS', status_path),
                   patch.object(github_update, 'INSTALLED_APP', installed_app),
@@ -198,6 +231,8 @@ class UpdateTimeoutBudgetTests(unittest.TestCase):
                   }),
                   patch.object(github_update, 'request', side_effect=[archive_payload.getvalue(), b'signature']),
                   patch.object(github_update, 'verify_release_archive'),
+                  patch.object(github_update, 'root_only_staging_parent', return_value='/run'),
+                  patch.object(github_update.tempfile, 'TemporaryDirectory', side_effect=tempdir_in_fixture),
                   patch.object(github_update, 'write_status', side_effect=lambda data: status_writes.append(dict(data))),
                   patch.object(github_update.subprocess, 'run', side_effect=terminate_child)):
                 with self.assertRaisesRegex(RuntimeError, 'rollback completed'):
@@ -205,6 +240,48 @@ class UpdateTimeoutBudgetTests(unittest.TestCase):
 
             self.assertEqual(status_writes[-1]['state'], 'error')
             self.assertIn('rollback completed', status_writes[-1]['error'])
+
+    def test_sigterm_does_not_claim_rollback_when_child_did_not_confirm_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            installed_app = root / 'installed' / 'tunnelctl.py'
+            installed_app.parent.mkdir()
+            installed_app.write_text('APP_VERSION="delta.19"\n')
+            status_path = root / 'status.json'
+            archive_payload = io.BytesIO()
+            with tarfile.open(fileobj=archive_payload, mode='w:gz') as archive:
+                for name, content in (
+                    ('release/scripts/update-release.sh', b'#!/bin/sh\nexit 0\n'),
+                    ('release/tunnelmgr/tunnelctl.py', b'APP_VERSION="delta.20"\n'),
+                ):
+                    member = tarfile.TarInfo(name)
+                    member.size = len(content)
+                    archive.addfile(member, io.BytesIO(content))
+            status_writes = []
+            make_tempdir = tempfile.TemporaryDirectory
+            def tempdir_in_fixture(prefix, dir):
+                self.assertEqual(dir, '/run')
+                return make_tempdir(prefix=prefix, dir=folder)
+            def terminate_child(*_args, **_kwargs):
+                github_update.signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+                return SimpleNamespace(returncode=1, stdout='', stderr='service restart failed')
+            with (patch.object(github_update, 'STATUS', status_path),
+                  patch.object(github_update, 'INSTALLED_APP', installed_app),
+                  patch.object(github_update, 'check', return_value={
+                      'state': 'available', 'update_available': True,
+                      'latest_version': 'delta.20', 'archive_url': 'https://example.test/archive',
+                      'signature_url': 'https://example.test/signature',
+                  }),
+                  patch.object(github_update, 'request', side_effect=[archive_payload.getvalue(), b'signature']),
+                  patch.object(github_update, 'verify_release_archive'),
+                  patch.object(github_update, 'root_only_staging_parent', return_value='/run'),
+                  patch.object(github_update.tempfile, 'TemporaryDirectory', side_effect=tempdir_in_fixture),
+                  patch.object(github_update, 'write_status', side_effect=lambda data: status_writes.append(dict(data))),
+                  patch.object(github_update.subprocess, 'run', side_effect=terminate_child)):
+                with self.assertRaisesRegex(RuntimeError, 'rollback completion could not be confirmed'):
+                    github_update.install()
+            self.assertEqual(status_writes[-1]['state'], 'error')
+            self.assertIn('service restart failed', status_writes[-1]['error'])
 
     def test_sigterm_reaches_real_shell_and_finishes_rollback_before_parent_exit(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -214,7 +291,7 @@ class UpdateTimeoutBudgetTests(unittest.TestCase):
             started = root / 'installer-started'
             state.write_text('delta.19')
             installer.write_text(
-                f"trap 'printf delta.19 > {str(state)!r}; echo rollback completed >&2; exit 143' TERM\n"
+                f"trap 'printf delta.19 > {str(state)!r}; echo rollback completed >&2; echo AVATUN_ROLLBACK_COMPLETED; exit 143' TERM\n"
                 f"printf delta.20 > {str(state)!r}\n"
                 f": > {str(started)!r}\n"
                 "while :; do sleep 0.05; done\n")

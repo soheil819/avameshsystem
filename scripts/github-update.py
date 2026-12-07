@@ -8,6 +8,7 @@ import pwd
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -21,11 +22,13 @@ REPOSITORY = 'avameshsystem'
 REF = 'latest-release'
 API = f'https://api.github.com/repos/{OWNER}/{REPOSITORY}'
 STATUS = pathlib.Path('/var/lib/tunnelmgr/github-update.json')
+UPDATE_STAGING_PARENT = pathlib.Path('/run')
 INSTALLED_APP = pathlib.Path('/opt/tunnelmgr/tunnelmgr/tunnelctl.py')
 TOKEN_FILE = pathlib.Path('/var/lib/tunnelmgr/github-dashboard-token.enc')
 TOKEN_KEY = pathlib.Path('/var/lib/tunnelmgr/mfa.key')
 ALLOWED_SIGNERS = pathlib.Path('/opt/tunnelmgr/packaging/avaTUN-release-allowed-signers')
 USER_AGENT = 'avaTUN-update-checker'
+ROLLBACK_COMPLETED_MARKER = 'AVATUN_ROLLBACK_COMPLETED'
 # systemd bounds the complete updater run. Its stop timeout is separate so
 # update-release.sh can restore the snapshot after systemd sends SIGTERM.
 UPDATE_START_TIMEOUT_SECONDS = 2700
@@ -321,6 +324,17 @@ def safe_extract(archive, destination):
         bundle.extractall(root)
 
 
+def root_only_staging_parent():
+    try:
+        metadata = UPDATE_STAGING_PARENT.lstat()
+    except OSError as error:
+        raise RuntimeError('Root-only update staging directory is unavailable.') from error
+    if (not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != 0 or
+            metadata.st_mode & 0o022):
+        raise RuntimeError('Update staging directory must be a non-writable root-owned directory.')
+    return str(UPDATE_STAGING_PARENT)
+
+
 def run_release_installer(installer):
     termination_requested = []
 
@@ -337,7 +351,10 @@ def run_release_installer(installer):
         signal.signal(signal.SIGTERM, previous_sigterm)
     detail = (update.stderr or update.stdout or 'Release installer returned an error.')[-900:]
     if termination_requested:
-        raise RuntimeError(f'Update installer was interrupted; rollback completed before exit. {detail}')
+        if (update.returncode == 143 and
+                ROLLBACK_COMPLETED_MARKER in update.stdout.splitlines()):
+            raise RuntimeError(f'Update installer was interrupted; rollback completed. {detail}')
+        raise RuntimeError(f'Update installer was interrupted; rollback completion could not be confirmed. {detail}')
     if update.returncode:
         raise RuntimeError(detail)
     return update
@@ -358,7 +375,11 @@ def install():
     status['started_at'] = int(time.time())
     write_status(status)
     try:
-        with tempfile.TemporaryDirectory(prefix='avatun-github-update-', dir=STATUS.parent) as tmp:
+        # This process runs as root. Keep the verified archive and extracted
+        # installer under root-owned /run so tunnelmgr cannot replace files
+        # between signature verification and root execution.
+        with tempfile.TemporaryDirectory(prefix='avatun-github-update-',
+                                          dir=root_only_staging_parent()) as tmp:
             work = pathlib.Path(tmp)
             archive = work / 'source.tar.gz'
             archive.write_bytes(request(status['archive_url'], 'application/octet-stream',

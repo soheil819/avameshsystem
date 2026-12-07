@@ -543,16 +543,18 @@ panel=pathlib.Path({str(self.panel)!r})
 result=subprocess.run(['/bin/sh',driver],timeout=1100,capture_output=True,text=True)
 match=re.search(r'APP_VERSION="([^"]+)"',panel.read_text())
 data={{'current_version':match.group(1) if match else 'delta.19',
-      'latest_version':'delta.20','update_available':False,'state':'updated',
-      'updated_at':int(time.time()),'error':None}}
+      'latest_version':'delta.20','update_available':result.returncode != 0,
+      'state':'error' if result.returncode else 'updated',
+      'updated_at':int(time.time()),
+      'error':(result.stderr or 'Bootstrap was queued; release completion is pending.')[-300:] if result.returncode else None}}
 status.write_text(json.dumps(data))
 sys.stdout.write(result.stdout)
 sys.stderr.write(result.stderr)
-raise SystemExit(result.returncode)
+raise SystemExit(1 if result.returncode else 0)
 ''')
         old = subprocess.run([sys.executable, str(legacy)], capture_output=True, text=True,
                              env=self.env | ({'FAIL_HEALTH': '1'} if fail_health else {}), timeout=30)
-        self.assertEqual(old.returncode, 0, old.stdout + old.stderr)
+        self.assertEqual(old.returncode, 1, old.stdout + old.stderr)
         self.assertIn('Updater bootstrap queued for delta.20.', old.stdout)
         self.assertIn('delta.19', self.panel.read_text())
         # The old process has returned; without mutating its unit or setting
@@ -560,7 +562,8 @@ raise SystemExit(result.returncode)
         # waits to start.
         self.update_service_active.unlink(missing_ok=True)
         self.assertNotIn('RemainAfterExit=yes', self.update_unit.read_text())
-        self.assertNotEqual(self.ui_update_status()['state'], 'installing')
+        self.assertEqual(self.ui_update_status()['state'], 'error')
+        self.assertTrue(self.ui_update_status()['update_available'])
         command = next(line for line in self.trace.read_text().splitlines()
                        if line.startswith('systemd-run '))
         stage = Path(shlex.split(command)[-1])
@@ -634,8 +637,7 @@ raise SystemExit(result.returncode)
         self.assertEqual(self.panel.read_bytes(), before_app)
         self.assertNotEqual(self.update_unit.read_text(), original_unit)
         self.assertNotIn('RemainAfterExit=yes', self.update_unit.read_text())
-        self.assertEqual(self.update_unit.read_bytes(),
-                         (ROOT / 'packaging/systemd/tunnelmgr-github-update.service').read_bytes())
+        self.assertEqual(self.update_unit.read_text(), '[Service]\n')
         self.assertFalse(any((self.root / 'run').glob('tunnelmgr-update-bootstrap.*')))
         self.assertNotIn('systemctl stop tunnelmgr-github-update.service', self.trace.read_text())
 

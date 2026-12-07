@@ -136,8 +136,8 @@ case "${1:-update}" in
 esac
 [ -d /opt/tunnelmgr ]
 # A delta.19 updater has already loaded its 1100s subprocess timeout before it
-# downloads this installer. Hand off to a separate systemd service, preserving
-# the running unit's active state for the old UI until the new updater finishes.
+# downloads this installer. Hand off to a separate systemd service with a safe
+# unit so the old service cannot remain active if the runner never starts.
 queue_legacy_updater_bootstrap(){
  unit=/etc/systemd/system/tunnelmgr-github-update.service
  if [ ! -f "$unit" ] || ! command -v systemd-run >/dev/null 2>&1; then
@@ -157,10 +157,28 @@ queue_legacy_updater_bootstrap(){
  chmod 0700 "$stage"
  bootstrap_handoff=0
  bootstrap_restore(){
-   rm -f -- "$unit.new"
-   # The legacy unit is never modified during handoff, so an unstarted
-   # transient runner cannot leave a synthetic RemainAfterExit state behind.
-   rm -rf -- "$stage"
+   bootstrap_restore_result=0
+   rm -f -- "$unit.new" || bootstrap_restore_result=1
+   if [ -f "$stage/previous-update.service" ]; then
+     restore_temp=$(mktemp /etc/systemd/system/.tunnelmgr-github-update-restore.XXXXXX) || restore_temp=
+     if [ -n "$restore_temp" ]; then
+       if install -o root -g root -m 0644 "$stage/previous-update.service" "$restore_temp" &&
+          mv -f "$restore_temp" "$unit"; then
+         systemctl daemon-reload || bootstrap_restore_result=1
+       else
+         rm -f -- "$restore_temp" || bootstrap_restore_result=1
+         bootstrap_restore_result=1
+       fi
+     else
+       bootstrap_restore_result=1
+     fi
+   fi
+   if [ "$bootstrap_restore_result" -eq 0 ]; then
+     rm -rf -- "$stage" || bootstrap_restore_result=1
+   else
+     printf 'Updater unit recovery failed; protected recovery files remain in %s.\n' "$stage" >&2
+   fi
+   return "$bootstrap_restore_result"
  }
  bootstrap_exit(){
    bootstrap_result=$?
@@ -186,22 +204,20 @@ queue_legacy_updater_bootstrap(){
    echo 'Could not stage the verified updater bootstrap.' >&2
    return 1
  fi
+ python3 - "$stage/previous-update.service" <<'PY'
+import pathlib, re, sys
+path=pathlib.Path(sys.argv[1])
+lines=path.read_text().splitlines()
+path.write_text('\n'.join(line for line in lines if not re.match(
+    r'^\s*RemainAfterExit\s*=\s*(yes|true|1)\s*$', line, re.I))+'\n')
+PY
  chmod 0700 "$stage/github-update.py" "$stage/run.sh"
  # Replace the legacy unit atomically before the old oneshot exits. This also
  # clears a RemainAfterExit left by an earlier interrupted handoff.
  install -o root -g root -m 0644 "$stage/tunnelmgr-github-update.service" "$unit.new"
  mv -f "$unit.new" "$unit"
  if ! systemctl daemon-reload; then
-   recovery_temp=$(mktemp /etc/systemd/system/.tunnelmgr-github-update-restore.XXXXXX) || recovery_temp=
-   if [ -n "$recovery_temp" ]; then
-     if install -o root -g root -m 0644 "$stage/previous-update.service" "$recovery_temp" &&
-        mv -f "$recovery_temp" "$unit"; then
-       systemctl daemon-reload || echo 'Could not reload the restored updater unit.' >&2
-     else
-       rm -f -- "$recovery_temp"
-     fi
-   fi
-   bootstrap_restore || :
+   bootstrap_restore || echo 'Could not restore the updater unit after daemon-reload failed.' >&2
    trap - EXIT TERM HUP INT
    echo 'Could not load the replacement updater unit.' >&2
    return 1
@@ -217,7 +233,11 @@ queue_legacy_updater_bootstrap(){
    bootstrap_handoff=1
    trap - EXIT TERM HUP INT
    printf 'Updater bootstrap queued for delta.20.\n'
-   return 0
+   # delta.19 treats a zero child status as a completed release. Report a
+   # deliberate handoff error so it cannot record the old version as updated
+   # if the queued runner never starts. The bootstrap process later writes the
+   # actual result.
+   return 75
  fi
  bootstrap_restore || :
  trap - EXIT TERM HUP INT
@@ -227,8 +247,12 @@ queue_legacy_updater_bootstrap(){
 if [ -r /opt/tunnelmgr/scripts/github-update.py ] &&
    grep -Eq 'timeout[[:space:]]*=[[:space:]]*1100([^0-9]|$)' /opt/tunnelmgr/scripts/github-update.py &&
    [ "${AVATUN_UPDATER_BOOTSTRAP:-0}" != 1 ]; then
- queue_legacy_updater_bootstrap || exit 1
- exit 0
+ if queue_legacy_updater_bootstrap; then
+   exit 0
+ else
+   bootstrap_status=$?
+   exit "$bootstrap_status"
+ fi
 fi
 install -d -m 0700 /var/backups/tunnelmgr
 backup=$(mktemp -d /var/backups/tunnelmgr/release.XXXXXX)
@@ -266,16 +290,22 @@ PY
 finish_release(){
  result=$?
  trap - EXIT INT TERM
+ rollback_completed=0
  if [ "$transaction_active" -eq 1 ] && [ "$transaction_success" -ne 1 ]; then
    if ! restore "$backup" 2>>"$diagnostics"; then
      printf 'Rollback could not fully restore the previous panel state.\n' >>"$diagnostics"
      result=1
+   else
+     rollback_completed=1
    fi
  fi
  if [ "$result" -ne 0 ]; then
    report_update_failure
  fi
  rm -f -- "$diagnostics"
+ if [ "$rollback_completed" -eq 1 ]; then
+   printf 'AVATUN_ROLLBACK_COMPLETED\n'
+ fi
  exit "$result"
 }
 trap finish_release EXIT
