@@ -159,6 +159,14 @@ export function createServerManagement({ state, api, refreshAll, runPanelUpdate,
     finally { button.disabled = false; }
   });
 
+  const installPanel = element<HTMLInputElement>('#serverForm [name=install]');
+  const registerSubmit = element<HTMLButtonElement>('#serverRegisterSubmit');
+  function renderRegisterAction(): void {
+    if (registerSubmit) registerSubmit.textContent = installPanel?.checked ? 'ثبت سرور و نصب / به‌روزرسانی پنل' : 'فقط ثبت سرور';
+  }
+  installPanel?.addEventListener('change', renderRegisterAction);
+  renderRegisterAction();
+
   serverForm?.addEventListener('submit', async (event) => {
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;
@@ -171,12 +179,13 @@ export function createServerManagement({ state, api, refreshAll, runPanelUpdate,
       (form.elements.namedItem('identity_file') as HTMLInputElement).value = '';
     }
     data.action = 'add';
-    data.install = Boolean(data.install);
+    const shouldInstall = (form.elements.namedItem('install') as HTMLInputElement).checked;
+    data.install = shouldInstall;
     data.auto_geoip = (form.elements.namedItem('auto_geoip') as HTMLInputElement).checked;
     const password = form.elements.namedItem('ssh_password') as HTMLInputElement;
     const message = element<HTMLElement>('#serverMessage');
     if (!message) return;
-    message.textContent = data.install ? 'سرور ثبت شد؛ نصب از طریق SSH در حال اجراست…' : 'در حال ثبت سرور…';
+    message.textContent = shouldInstall ? 'در حال ثبت سرور و نصب پنل از طریق SSH…' : 'در حال ثبت سرور…';
     const payload = JSON.stringify(data);
     password.value = '';
     try {
@@ -184,7 +193,8 @@ export function createServerManagement({ state, api, refreshAll, runPanelUpdate,
       const geo = result.geoip ? ` موقعیت با GeoIP: ${result.geoip.country_name || ''} · ${result.geoip.country_code || ''}.` : result.geoip_error ? ` GeoIP در دسترس نبود؛ موقعیت انتخابی حفظ شد (${result.geoip_error}).` : '';
       form.reset();
       (form.elements.namedItem('user') as HTMLInputElement).value = 'root';
-      message.textContent = `سرور ثبت و پنل نصب شد.${geo}`;
+      renderRegisterAction();
+      message.textContent = `${shouldInstall ? 'سرور ثبت شد و نصب / به‌روزرسانی پنل انجام شد.' : 'سرور ثبت شد؛ پنل نصب یا به‌روزرسانی نشد.'}${geo}`;
       await refreshAll();
     } catch (error) { message.textContent = messageFrom(error); await refreshAll(); }
   });

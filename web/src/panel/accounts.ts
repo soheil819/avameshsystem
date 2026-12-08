@@ -22,8 +22,8 @@ export function createAccountsFeature(api: ApiClient, state: AccountState) {
         const role = escapeHtml(account.role);
         const resetMfa = account.name !== state.username ? `<button class="ghost" data-reset-mfa="${name}">بازنشانی MFA</button> ` : '';
         const mfa = account.totp_enabled ? '<span class="pill up">MFA فعال</span>' : '<span class="pill warn">MFA خاموش</span>';
-        return `<div class="row" style="padding:9px;border-bottom:1px solid var(--line)"><span>${name} <span class="pill">${role}</span> ${mfa}</span><span>${resetMfa}<button class="ghost" data-password="${name}">تغییر گذرواژه</button> <button class="danger" data-revoke="${name}">لغو دسترسی</button></span></div>`;
-      }).join('') || 'کاربری ثبت نشده';
+        return `<div class="account-list-row"><div class="account-list-identity"><bdi>${name}</bdi><span class="pill"><bdi>${role}</bdi></span>${mfa}</div><div class="account-list-actions">${resetMfa}<button class="ghost" data-password="${name}">تغییر گذرواژه</button></div><div class="account-list-revoke"><button class="danger" data-revoke="${name}">لغو دسترسی</button></div></div>`;
+      }).join('') || '<p class="empty">کاربری ثبت نشده</p>';
     } catch (error) {
       rows.textContent = messageFrom(error);
     }

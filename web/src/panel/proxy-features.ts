@@ -8,6 +8,25 @@ function messageFrom(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+type ProxyService = { active?: boolean; state?: string; ok?: boolean; result?: string };
+type ProxyServiceContext = { inventoryError?: boolean; configuredCount?: number; pending?: boolean };
+
+export function proxyServicePresentation(service: ProxyService | null, context: ProxyServiceContext = {}): { tone: 'up' | 'warn' | ''; label: string } {
+  if (context.pending) return { tone: '', label: 'در حال دریافت وضعیت…' };
+  if (service?.state === 'unreachable') return { tone: 'warn', label: 'دسترسی به سرور ممکن نشد' };
+  if (service?.state === 'failed' || (service?.state === 'inactive' && service.result && service.result !== 'success')) {
+    return { tone: 'warn', label: 'سرویس با خطا متوقف شده' };
+  }
+  if (context.inventoryError || service?.ok === false) return { tone: 'warn', label: 'وضعیت کامل در دسترس نیست' };
+  if (service?.active) return { tone: 'up', label: 'فعال' };
+  if (service?.state === 'inactive') {
+    return context.configuredCount === 0
+      ? { tone: '', label: 'خط یا فورواردی تنظیم نشده' }
+      : { tone: 'warn', label: 'متوقف' };
+  }
+  return { tone: '', label: 'نامشخص' };
+}
+
 export function createProxyFeatures(api: ApiClient, refreshAll: Refresh): void {
   element<HTMLButtonElement>('#proxyLineRefresh')?.addEventListener('click', () => { void refreshAll(); });
   element<HTMLButtonElement>('#proxyForwardRefresh')?.addEventListener('click', () => { void refreshAll(); });

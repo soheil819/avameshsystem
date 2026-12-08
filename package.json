@@ -10,7 +10,7 @@
     "build:telegram": "esbuild web/src/telegram/app.ts --bundle --format=esm --target=es2020 --outfile=web/assets/telegram-miniapp.js",
     "build:ui": "npm run build:ui-language && npm run build:panel-theme && npm run build:ui-locale && npm run build:panel-app && npm run build:telegram",
     "typecheck:ui": "tsc --noEmit",
-    "test:ui": "node scripts/test-ui.mjs",
+    "test:ui": "node scripts/test-ui.mjs && node --test scripts/check-panel-*.mjs",
     "check:ui": "npm run typecheck:ui && npm run build:ui && npm run test:ui && npm run test:version-consistency",
     "test:version-consistency": "python3 scripts/test-version-consistency.py"
   },

@@ -1,4 +1,12 @@
 import { escapeHtml } from '../shared/html';
+import { transferTrafficCell, type TrafficSnapshot } from '../shared/format';
+
+export function tunnelTrafficCell(traffic: TrafficSnapshot | null | undefined): string {
+  const hasCounter = traffic && [traffic.received_bytes, traffic.sent_bytes, traffic.total_bytes]
+    .some((value) => typeof value === 'number' && Number.isFinite(value) && value >= 0);
+  return hasCounter ? transferTrafficCell(traffic)
+    : '<small title="هنوز شمارنده‌ای برای این تونل گزارش نشده است">بدون نمونهٔ آمار</small>';
+}
 import type { TunnelRecord } from './forward-model';
 
 export function tunnelInactiveReason(tunnels: TunnelRecord[]): string {

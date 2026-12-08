@@ -55,6 +55,8 @@ export function createPageNavigator(state: NavigationState, actions: NavigationA
     document.querySelectorAll<HTMLButtonElement>('[data-page]').forEach((button) => {
       button.hidden = ['mfa_setup', 'mfa_verify'].includes(state.role) && button.dataset.page !== 'settings';
       button.classList.toggle('active', button.dataset.page === name);
+      if (button.dataset.page === name) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
     });
     document.querySelectorAll<HTMLElement>('[data-page-view]').forEach((view) => {
       view.hidden = view.dataset.pageView !== name;

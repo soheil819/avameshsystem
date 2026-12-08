@@ -51,7 +51,9 @@ export function createForwardFeature({ state, api, refreshAll, renderProxyLines,
         : 'این سرور فورواردهایی دارد که از پنل دیگری اعمال شده‌اند. برای تغییر قوانین از همان پنل استفاده کن.';
     }
     const submit = element<HTMLButtonElement>('#forwardSubmit');
-    if (submit) submit.disabled = readOnly || Boolean(unavailable);
+    if (submit) submit.disabled = !selected || readOnly || Boolean(unavailable);
+    const jump = element<HTMLButtonElement>('#forwardCreateJump');
+    if (jump) jump.disabled = !selected || readOnly || Boolean(unavailable) || Boolean(editingForward);
 
     const choices = element<HTMLElement>('#forwardTunnelChoices');
     if (choices) {
@@ -255,6 +257,10 @@ export function createForwardFeature({ state, api, refreshAll, renderProxyLines,
   });
   element<HTMLSelectElement>('#forwardForm [name=algorithm]')?.addEventListener('change', renderForwards);
   element<HTMLButtonElement>('#forwardCancel')?.addEventListener('click', resetForwardForm);
+  element<HTMLButtonElement>('#forwardCreateJump')?.addEventListener('click', () => {
+    const field = element<HTMLInputElement>('#forwardForm [name=id]');
+    if (field && !field.readOnly) field.focus();
+  });
   element<HTMLButtonElement>('#forwardRefresh')?.addEventListener('click', () => { void refreshAll(); });
   element<HTMLSelectElement>('#forwardServer')?.addEventListener('change', () => { renderForwards(); void refreshAll(); });
   element<HTMLElement>('#forwardRows')?.addEventListener('click', async (event) => {

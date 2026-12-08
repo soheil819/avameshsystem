@@ -30,6 +30,17 @@ type Dependencies = {
 };
 function element<T extends HTMLElement>(selector: string): T | null { return document.querySelector<T>(selector); }
 
+// The hero and status cards use the same monitored inventory, including the panel host.
+export function overviewServerCounts(
+  servers: ReadonlyArray<{ id: string }>,
+  statuses: ReadonlyArray<{ id: string; reachable?: boolean }>,
+): { total: number; online: number | null } {
+  const ids = new Set(['local', ...servers.map((server) => server.id)]);
+  const known = new Map(statuses.filter((server) => ids.has(server.id) && typeof server.reachable === 'boolean')
+    .map((server) => [server.id, server.reachable]));
+  return { total: ids.size, online: known.size ? [...known.values()].filter(Boolean).length : null };
+}
+
 export function createOverviewResources({ state, getPositions }: Dependencies): { renderOverviewResources: () => void } {
   function orderedStatuses(items: ServerStatus[]): ServerStatus[] {
     const fallback: Record<string, Position> = { local: { x: 760, y: 500 } };
@@ -53,17 +64,14 @@ export function createOverviewResources({ state, getPositions }: Dependencies): 
     const checked = Math.max(0, ...samples.map((server) => Number(server.resources?.checked_at) || 0));
     const now = Date.now() / 1000;
     const isFresh = (server: ServerStatus): boolean => server.id === 'local' || Boolean(server.resources?.checked_at && now - server.resources.checked_at <= 45);
-    const online = state.serverStatus.filter((server) => server.reachable && isFresh(server)).length;
     const activeTunnels = new Set(state.tunnels.filter((tunnel) => tunnel.health?.state === 'up').map((tunnel) => tunnel.id)).size;
     const central = state.serverStatus.find((server) => server.id === 'local')?.resources;
     const download = element<HTMLElement>('#overviewDownload');
     const upload = element<HTMLElement>('#overviewUpload');
-    const serverCount = element<HTMLElement>('#overviewHeroServers');
     const tunnelCount = element<HTMLElement>('#overviewHeroTunnels');
     const updated = element<HTMLElement>('#overviewUpdated');
     if (download) download.textContent = central ? formatRate(central.download_bytes_per_sec) : '—';
     if (upload) upload.textContent = central ? formatRate(central.upload_bytes_per_sec) : '—';
-    if (serverCount) serverCount.textContent = String(online);
     if (tunnelCount) tunnelCount.textContent = String(activeTunnels);
     if (updated) updated.textContent = checked
       ? `آخرین نمونه‌برداری · ${new Date(checked * 1000).toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`
