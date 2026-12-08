@@ -36,7 +36,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="delta.24"
+APP_VERSION="delta.25"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -48,6 +48,19 @@ MANAGER=os.environ.get("BACKHAUL_MANAGER","backhaul-manager")
 ID=re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
 SESSIONS={}
 PENDING_LOGINS={}
+_AUTH_SWEEP_LOCK=threading.Lock()
+_AUTH_SWEEPER_NEXT=0.0
+
+def prune_expired_auth():
+    global _AUTH_SWEEPER_NEXT
+    now=time.time()
+    with _AUTH_SWEEP_LOCK:
+        stamp=time.monotonic()
+        if stamp<_AUTH_SWEEPER_NEXT:return
+        _AUTH_SWEEPER_NEXT=stamp+60
+        for records in (SESSIONS,PENDING_LOGINS):
+            for token,entry in records.copy().items():
+                if entry['expires']<now and records.get(token) is entry:records.pop(token,None)
 MONITOR_LOCK=threading.Lock();MONITOR_RESOURCES_CONDITION=threading.Condition(MONITOR_LOCK);MONITOR_RESOURCES_REVISION=0;MONITOR_TUNNELS_CONDITION=threading.Condition(MONITOR_LOCK);MONITOR_TUNNELS_REVISION=0;MONITOR_TUNNELS={};MONITOR_SERVERS=[];MONITOR_RESOURCES=[]
 GEOIP_CACHE={}
 FORWARD_LOCK=threading.Lock()
@@ -150,13 +163,47 @@ ROUTED_MESH_STATUS_LOCK_WAIT_SECONDS=240
 MESH_EVENT_COORDINATOR=None
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
 
+DB_SCHEMA_VERSION=1
+
+class LatestEventFrame:
+    def __init__(self,event):
+        self.prefix=f'event: {event}\ndata: '.encode('ascii')
+        self.revision=None
+        self.payload=None
+        self.lock=threading.Lock()
+
+    def encode(self,revision,build):
+        with self.lock:
+            if self.revision==revision:return self.payload
+            payload=self.prefix+json.dumps(build(),ensure_ascii=False,separators=(',',':')).encode()+b'\n\n'
+            if self.revision is None or revision>self.revision:
+                self.revision,self.payload=revision,payload
+            return payload
+
+class ManagedConnection(sqlite3.Connection):
+    def __exit__(self,exc_type,exc,tb):
+        try:return super().__exit__(exc_type,exc,tb)
+        finally:self.close()
+
 def db():
-    BASE.mkdir(parents=True,exist_ok=True,mode=0o700); os.chmod(BASE,0o700)
-    class ManagedConnection(sqlite3.Connection):
-        def __exit__(self,exc_type,exc,tb):
-            try:return super().__exit__(exc_type,exc,tb)
-            finally:self.close()
-    c=sqlite3.connect(DB,factory=ManagedConnection); c.row_factory=sqlite3.Row
+    BASE.mkdir(parents=True,exist_ok=True,mode=0o700)
+    connection=sqlite3.connect(DB,factory=ManagedConnection)
+    connection.row_factory=sqlite3.Row
+    try:
+        # Keep schema work out of ordinary reads, including short-lived SSH processes.
+        if connection.execute("PRAGMA user_version").fetchone()[0] < DB_SCHEMA_VERSION:
+            connection.execute("BEGIN IMMEDIATE")
+            if connection.execute("PRAGMA user_version").fetchone()[0] < DB_SCHEMA_VERSION:
+                os.chmod(BASE,0o700)
+                _migrate_db(connection)
+                connection.execute(f"PRAGMA user_version={DB_SCHEMA_VERSION}")
+            connection.commit()
+        return connection
+    except BaseException:
+        connection.close()
+        raise
+
+def _migrate_db(c):
     c.execute("CREATE TABLE IF NOT EXISTS tunnels(id TEXT PRIMARY KEY,kind TEXT NOT NULL,mode TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,metadata TEXT NOT NULL DEFAULT '{}')")
     legacy=c.execute("SELECT id,metadata FROM tunnels WHERE kind LIKE 'backhaul-%'").fetchall()
     for row in legacy:
@@ -197,18 +244,8 @@ def db():
     c.execute("CREATE TABLE IF NOT EXISTS resource_report_settings(server_id TEXT PRIMARY KEY,telegram_enabled INTEGER NOT NULL DEFAULT 1,metrics TEXT NOT NULL DEFAULT '[\"cpu\",\"memory\",\"swap\",\"disk\",\"network\"]')")
     resource_columns={r[1] for r in c.execute("PRAGMA table_info(resource_report_settings)")}
     if "metrics" not in resource_columns:c.execute("ALTER TABLE resource_report_settings ADD COLUMN metrics TEXT NOT NULL DEFAULT '[\"cpu\",\"memory\",\"swap\",\"disk\",\"network\"]'")
-    c.execute("INSERT OR IGNORE INTO resource_report_settings(server_id,telegram_enabled) VALUES('local',1)")
-    for row in c.execute("SELECT id FROM servers"):
-        c.execute("INSERT OR IGNORE INTO resource_report_settings(server_id,telegram_enabled) VALUES(?,1)",(row[0],))
-    c.commit(); return c
-
 def resource_report_settings():
-    with db() as c:
-        c.execute("INSERT OR IGNORE INTO resource_report_settings(server_id,telegram_enabled) VALUES('local',1)")
-        for row in c.execute("SELECT id FROM servers"):
-            c.execute("INSERT OR IGNORE INTO resource_report_settings(server_id,telegram_enabled) VALUES(?,1)",(row[0],))
-        c.commit()
-        return {row['server_id']:bool(row['telegram_enabled']) for row in c.execute("SELECT server_id,telegram_enabled FROM resource_report_settings")}
+    return resource_report_config()[0]
 
 RESOURCE_REPORT_METRICS=('cpu','memory','swap','disk','network')
 
@@ -219,13 +256,20 @@ def normalize_resource_metrics(value):
     if not isinstance(value,(list,tuple,set)):value=[]
     return [name for name in RESOURCE_REPORT_METRICS if name in {str(item) for item in value}]
 
-def resource_report_metrics():
+def resource_report_config():
     with db() as c:
-        c.execute("INSERT OR IGNORE INTO resource_report_settings(server_id,telegram_enabled) VALUES('local',1)")
-        for row in c.execute("SELECT id FROM servers"):
-            c.execute("INSERT OR IGNORE INTO resource_report_settings(server_id,telegram_enabled) VALUES(?,1)",(row[0],))
-        c.commit()
-        return {row['server_id']:normalize_resource_metrics(row['metrics']) for row in c.execute("SELECT server_id,metrics FROM resource_report_settings")}
+        config=c.execute("""
+            SELECT ids.id,COALESCE(cfg.telegram_enabled,1),cfg.metrics
+            FROM (SELECT id FROM servers UNION SELECT 'local'
+                  UNION SELECT server_id FROM resource_report_settings) AS ids
+            LEFT JOIN resource_report_settings AS cfg ON cfg.server_id=ids.id
+        """).fetchall()
+    return ({row[0]:bool(row[1]) for row in config},
+            {row[0]:normalize_resource_metrics(row[2]) if row[2] is not None
+             else list(RESOURCE_REPORT_METRICS) for row in config})
+
+def resource_report_metrics():
+    return resource_report_config()[1]
 
 def set_resource_report_enabled(server_id,enabled):
     if server_id!='local' and not any(row['id']==server_id for row in server_rows()):
@@ -465,6 +509,7 @@ def _issue_mobile_admin_device(name, expected_stamp):
     return token
 
 def _new_session(name,role,mfa_verified=True):
+    prune_expired_auth()
     token=secrets.token_urlsafe(32);SESSIONS[token]={'name':name,'role':role,'expires':time.time()+(12*3600 if mfa_verified else 900),'mfa_verified':bool(mfa_verified)}
     return token
 
@@ -518,7 +563,9 @@ def account(args):
 
 def rows():
     with db() as c:return [dict(r)|{"metadata":json.loads(r["metadata"])} for r in c.execute("SELECT * FROM tunnels ORDER BY id")]
-def find(ident):return next((x for x in rows() if x["id"]==ident),None)
+def find(ident):
+    with db() as c:row=c.execute("SELECT * FROM tunnels WHERE id=?",(ident,)).fetchone()
+    return dict(row,metadata=json.loads(row['metadata'])) if row else None
 
 def tunnel_speedtest_rows():
     with db() as c:return {row['id']:json.loads(row['result']) for row in c.execute('SELECT id,result FROM tunnel_speedtests')}
@@ -530,30 +577,40 @@ def attach_speedtests(items):
     results=tunnel_speedtest_rows()
     return [dict(item,speedtest=results.get(item.get('id'))) for item in items]
 
-def traffic_totals(scope,ident):
-    with db() as c:
-        row=c.execute('SELECT server_id,rx_total,tx_total,checked_at FROM traffic_counters WHERE scope=? AND entity_id=?',(scope,ident)).fetchone()
+def _traffic_summary(row):
     if not row:return None
     return {'server_id':row['server_id'],'received_bytes':row['rx_total'],'sent_bytes':row['tx_total'],'total_bytes':row['rx_total']+row['tx_total'],'checked_at':row['checked_at']}
 
-def record_traffic(scope,ident,server_id,rx_bytes,tx_bytes):
-    rx_bytes=max(0,int(rx_bytes));tx_bytes=max(0,int(tx_bytes));now=int(time.time())
+def traffic_totals(scope,ident):
     with db() as c:
-        row=c.execute('SELECT server_id,rx_raw,tx_raw,rx_total,tx_total FROM traffic_counters WHERE scope=? AND entity_id=?',(scope,ident)).fetchone()
-        if row:
-            if row['server_id']!=server_id:owner_mismatch=True
-            else:owner_mismatch=False
-            if owner_mismatch:rx_total=tx_total=None
-            else:
-                old_rx=int(row['rx_raw']);old_tx=int(row['tx_raw'])
-                rx_total=int(row['rx_total'])+(rx_bytes-old_rx if rx_bytes>=old_rx else rx_bytes)
-                tx_total=int(row['tx_total'])+(tx_bytes-old_tx if tx_bytes>=old_tx else tx_bytes)
-        else:rx_total,tx_total=rx_bytes,tx_bytes
-        if not row or not owner_mismatch:
-            c.execute('INSERT INTO traffic_counters(scope,entity_id,server_id,rx_raw,tx_raw,rx_total,tx_total,checked_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(scope,entity_id) DO UPDATE SET rx_raw=excluded.rx_raw,tx_raw=excluded.tx_raw,rx_total=excluded.rx_total,tx_total=excluded.tx_total,checked_at=excluded.checked_at',(scope,ident,server_id,rx_bytes,tx_bytes,rx_total,tx_total,now))
-        else:rx_total=tx_total=None
-    if rx_total is None:return traffic_totals(scope,ident)
-    return {'server_id':server_id,'received_bytes':rx_total,'sent_bytes':tx_total,'total_bytes':rx_total+tx_total,'checked_at':now}
+        return _traffic_summary(c.execute('SELECT server_id,rx_total,tx_total,checked_at FROM traffic_counters WHERE scope=? AND entity_id=?',(scope,ident)).fetchone())
+
+def _traffic_totals_scope(c,scope):
+    return {row['entity_id']:_traffic_summary(row) for row in c.execute(
+        'SELECT entity_id,server_id,rx_total,tx_total,checked_at FROM traffic_counters WHERE scope=?',(scope,))}
+
+def tunnel_traffic_index():
+    with db() as c:return _traffic_totals_scope(c,'tunnel')
+
+_TRAFFIC_UPSERT="""INSERT INTO traffic_counters
+    (scope,entity_id,server_id,rx_raw,tx_raw,rx_total,tx_total,checked_at)
+    VALUES(?,?,?,?,?,?,?,?)
+    ON CONFLICT(scope,entity_id) DO UPDATE SET
+    rx_total=traffic_counters.rx_total + CASE WHEN excluded.rx_raw>=traffic_counters.rx_raw THEN excluded.rx_raw-traffic_counters.rx_raw ELSE excluded.rx_raw END,
+    tx_total=traffic_counters.tx_total + CASE WHEN excluded.tx_raw>=traffic_counters.tx_raw THEN excluded.tx_raw-traffic_counters.tx_raw ELSE excluded.tx_raw END,
+    rx_raw=excluded.rx_raw,tx_raw=excluded.tx_raw,checked_at=excluded.checked_at
+    WHERE traffic_counters.server_id=excluded.server_id"""
+
+def _traffic_sample(scope,ident,server_id,rx_bytes,tx_bytes,now):
+    rx=max(0,int(rx_bytes));tx=max(0,int(tx_bytes))
+    if max(rx,tx)>(1<<63)-1:raise ValueError('traffic counter exceeds SQLite integer range')
+    return scope,ident,server_id,rx,tx,rx,tx,now
+
+def record_traffic(scope,ident,server_id,rx_bytes,tx_bytes):
+    sample=_traffic_sample(scope,ident,server_id,rx_bytes,tx_bytes,int(time.time()))
+    with db() as c:
+        c.execute(_TRAFFIC_UPSERT,sample)
+        return _traffic_summary(c.execute('SELECT server_id,rx_total,tx_total,checked_at FROM traffic_counters WHERE scope=? AND entity_id=?',(scope,ident)).fetchone())
 
 def tunnel_counter(item):
     meta=item.get('metadata') or {};transport=meta.get('transport')
@@ -579,21 +636,41 @@ def update_tunnel_traffic(local_items,remote_statuses):
             if isinstance(raw,dict) and not raw.get('error') and raw.get('available') is not False:
                 try:endpoints.setdefault(item['id'],{})[status['id']]={'rx_bytes':max(0,int(raw['rx_bytes'])),'tx_bytes':max(0,int(raw['tx_bytes']))}
                 except (KeyError,TypeError,ValueError):pass
-    for ident,sources in endpoints.items():
-        previous=traffic_totals('tunnel',ident)
-        owner=previous.get('server_id') if previous else ('local' if 'local' in sources else sorted(sources)[0])
-        raw=sources.get(owner)
-        if raw:record_traffic('tunnel',ident,owner,raw['rx_bytes'],raw['tx_bytes'])
+    if not endpoints:return
+    now=int(time.time())
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        owners=dict(c.execute("SELECT entity_id,server_id FROM traffic_counters WHERE scope='tunnel'"))
+        samples=[]
+        for ident,sources in endpoints.items():
+            owner=owners.get(ident) or ('local' if 'local' in sources else min(sources))
+            raw=sources.get(owner)
+            if raw:
+                try:samples.append(_traffic_sample('tunnel',ident,owner,raw['rx_bytes'],raw['tx_bytes'],now))
+                except (KeyError,TypeError,ValueError,OverflowError):continue
+        if samples:c.executemany(_TRAFFIC_UPSERT,samples)
+
+def update_forward_traffic_many(forward_sets):
+    samples=[];now=int(time.time())
+    for server_id,raw_forwards in forward_sets:
+        if not isinstance(raw_forwards,dict):continue
+        for ident,raw in raw_forwards.items():
+            if not ID.fullmatch(str(ident)) or not isinstance(raw,dict):continue
+            try:samples.append(_traffic_sample('forward:'+server_id,str(ident),server_id,raw['bytes_in'],raw['bytes_out'],now))
+            except (KeyError,TypeError,ValueError,OverflowError):continue
+    if samples:
+        with db() as c:c.executemany(_TRAFFIC_UPSERT,samples)
 
 def update_forward_traffic(server_id,raw_forwards):
-    if not isinstance(raw_forwards,dict):return
-    for ident,raw in raw_forwards.items():
-        if not ID.fullmatch(str(ident)) or not isinstance(raw,dict):continue
-        try:record_traffic('forward:'+server_id,str(ident),server_id,raw['bytes_in'],raw['bytes_out'])
-        except (KeyError,TypeError,ValueError):continue
+    update_forward_traffic_many(((server_id,raw_forwards),))
 
 def attach_forward_traffic(items):
-    return [dict(item,traffic=traffic_totals('forward:'+str(item.get('server_id') or 'local'),item['id'])) for item in items]
+    items=list(items)
+    def scope(item):return 'forward:'+str(item.get('server_id') or 'local')
+    if not items:return []
+    with db() as c:
+        indexes={key:_traffic_totals_scope(c,key) for key in {scope(item) for item in items}}
+    return [dict(item,traffic=indexes[scope(item)].get(item['id'])) for item in items]
 
 def erspan_health(item):
     checked=int(time.time())
@@ -1219,7 +1296,9 @@ def geoip_monitor_loop():
 
 
 def resource_snapshot():
-    cpu_fields=pathlib.Path('/proc/stat').read_text().splitlines()[0].split()[1:]
+    with pathlib.Path('/proc/stat').open() as source:
+        # guest and guest_nice duplicate time already included in user/nice.
+        cpu_fields=source.readline().split()[1:9]
     cpu_values=[int(x) for x in cpu_fields]
     cpu_total=sum(cpu_values);cpu_idle=cpu_values[3]+(cpu_values[4] if len(cpu_values)>4 else 0)
     mem={}
@@ -1274,11 +1353,12 @@ def monitor_loop():
             except Exception as error:print(f"forward inventory refresh: {error}",file=sys.stderr,flush=True)
             update_tunnel_traffic(current,remote)
             local_forwards=privileged({'op':'haproxy','id':'forwards','action':'status'})
-            update_forward_traffic('local',local_forwards.get('forwards',{}))
-            for status in remote:update_forward_traffic(status['id'],status.get('forward_counters',{}))
+            update_forward_traffic_many([('local',local_forwards.get('forwards',{})),
+                                         *((status['id'],status.get('forward_counters',{})) for status in remote)])
+            traffic=tunnel_traffic_index()
             for status in remote:
                 for item in status.get('tunnels',[]):
-                    item.pop('traffic_raw',None);item['traffic']=traffic_totals('tunnel',item['id'])
+                    item.pop('traffic_raw',None);item['traffic']=traffic.get(item['id'])
             local={item["id"]:item.get('health',{}) for item in current}
             services=[subprocess.run(['/usr/bin/systemctl','is-active',u],capture_output=True,text=True).stdout.strip() for u in ('tunnelmgr.service','tunnelmgr-privd.service')]
             local_status={'id':'local','name':'سرور مرکزی','host':'سرور پنل','reachable':True,'services':services,'tunnels':[],'app_version':APP_VERSION}
@@ -1326,15 +1406,58 @@ def monitor_loop():
         except Exception as e:print(f"monitor: {e}",file=sys.stderr,flush=True)
         time.sleep(10)
 
+RESOURCE_ACTIVE_SECONDS=2.0
+RESOURCE_IDLE_SECONDS=10.0
+RESOURCE_DEMAND_WINDOW=15.0
+_RESOURCE_DEMAND=threading.Condition()
+_RESOURCE_STREAMS=0
+_RESOURCE_DEMAND_UNTIL=0.0
+
+def note_resource_demand():
+    global _RESOURCE_DEMAND_UNTIL
+    now=time.monotonic()
+    with _RESOURCE_DEMAND:
+        was_idle=_RESOURCE_STREAMS==0 and _RESOURCE_DEMAND_UNTIL<=now
+        _RESOURCE_DEMAND_UNTIL=now+RESOURCE_DEMAND_WINDOW
+        if was_idle:_RESOURCE_DEMAND.notify()
+
+def resource_stream_change(delta):
+    global _RESOURCE_STREAMS
+    with _RESOURCE_DEMAND:
+        old=_RESOURCE_STREAMS
+        _RESOURCE_STREAMS=max(0,old+delta)
+        if old==0 and _RESOURCE_STREAMS:_RESOURCE_DEMAND.notify()
+
+def resource_poll_deadline(started,earliest,live):
+    return max(earliest,started+(RESOURCE_ACTIVE_SECONDS if live else RESOURCE_IDLE_SECONDS))
+
+def wait_resource_poll(started):
+    earliest=time.monotonic()+0.7
+    with _RESOURCE_DEMAND:
+        while True:
+            now=time.monotonic()
+            live=bool(_RESOURCE_STREAMS or _RESOURCE_DEMAND_UNTIL>now)
+            delay=resource_poll_deadline(started,earliest,live)-now
+            if delay<=0:return
+            _RESOURCE_DEMAND.wait(delay)
+
+@lru_cache(maxsize=1)
+def _resource_remote_command():
+    import inspect
+    # The server-specific SSH route stays unchanged; only its payload gets smaller.
+    code='import json,os,pathlib,shutil,time\n'+inspect.getsource(resource_snapshot)+'\nprint(json.dumps(resource_snapshot()))'
+    return 'runuser -u tunnelmgr -- /usr/bin/python3 -B -c '+shlex.quote(code)
+
 def resource_monitor_loop():
     global MONITOR_RESOURCES
     previous={}
     while True:
         started=time.monotonic()
         try:
-            report_settings=resource_report_settings()
-            report_metrics=resource_report_metrics()
+            report_settings,report_metrics=resource_report_config()
             servers=server_rows()
+            current_ids={'local',*(server['id'] for server in servers)}
+            for ident in previous.keys()-current_ids:previous.pop(ident,None)
             with MONITOR_LOCK:
                 server_ids={server['id'] for server in servers}
                 MONITOR_RESOURCES=[item for item in MONITOR_RESOURCES if item.get('id')=='local' or item.get('id') in server_ids]
@@ -1366,10 +1489,11 @@ def resource_monitor_loop():
                 futures=[pool.submit(probe_resource,server) for server in servers]
                 for future in futures:future.result()
         except Exception as e:print(f"resource monitor: {e}",file=sys.stderr,flush=True)
-        time.sleep(max(0.2,2.0-(time.monotonic()-started)))
+        wait_resource_poll(started)
 
 def server_remote(server,payload):
-    import inspect
+    if payload.get('op')=='resources':
+        return _run_server_remote(server,payload,_resource_remote_command())
     code="import sys,json,subprocess,os,pathlib,shutil,time,ipaddress;sys.path.insert(0,'/opt/tunnelmgr/tunnelmgr');import tunnelctl as t;d=json.load(sys.stdin);op=d.get('op');out=None\nif op=='list':\n out=[]\n for x in t.rows():\n  try:\n   m=x['metadata'];native=m.get('native_profile');r=t.privileged({'op':'profile','group':'network','id':native,'action':'status'} if native else {'op':'status','id':x['id']});x['live']={'active':'ActiveState=active' in r.get('output','')} if native else r.get('status',{});ipsec=m.get('transport') in ('ipsec-ikev2','ipsec-esp-udp','esp');interface=m.get('tun_name') if m.get('manager')=='Backhaul' else (None if ipsec else t.tunnel_interface(x));x['interface_addresses']=t.interface_ip_addresses(interface) if interface else [];x['tun_addresses']=x['interface_addresses'];x['health']={'state':'monitor-only','reachable':None,'checked_at':int(time.time()),'probe_error':'waiting for central TUN peer probe'} if m.get('carrier')=='tun' and m.get('encapsulation')=='ipx' else t.tunnel_health(x)\n  except Exception as e:x['live']={'active':False};x['health']={'state':'error','error':str(e)}\n  x['server_id']="+repr(server['id'])+";out.append(x)\n services=[subprocess.run(['/usr/bin/systemctl','is-active',u],capture_output=True,text=True).stdout.strip() for u in ('tunnelmgr.service','tunnelmgr-privd.service')];out={'items':out,'services':services}\nelif op=='probe':\n out=t.privileged({'op':'probe','id':d['id'],'peer':d['peer'],'interface':d.get('interface'),'local':d.get('local')})\nelif op=='resources':\n out=t.resource_snapshot()\nelif op=='network-info':\n out=t.network_snapshot()\nelif op=='allocation-snapshot':\n out={'items':t.rows(),'network':t.network_snapshot()}\n if d.get('include_network_profiles'):\n  out['network_profiles']=[]\n  listed=t.privileged({'op':'profile','group':'network','id':'inventory','action':'list'})\n  if listed.get('error') or not isinstance(listed.get('items'),list):raise RuntimeError('Could not safely inspect saved network profiles.')\n  for profile_id in listed.get('items',[]):\n   result=t.privileged({'op':'profile','group':'network','id':profile_id,'action':'read'})\n   if result.get('error'):raise RuntimeError('Could not safely inspect saved network profiles.')\n   config=result.get('config')\n   if not config:raise RuntimeError('A network profile changed during allocation; retry after it finishes.')\n   out['network_profiles'].append({'profile_id':profile_id,**{key:config[key] for key in ('kind','interface','vni','port','inner_local','inner_peer') if key in config}})\n if d.get('include_l2tp'):\n  out['l2tp_profiles']=[]\n  for item in out['items']:\n   meta=item.get('metadata') or {};profile=meta.get('native_profile')\n   if meta.get('transport')!='l2tpv3' or not profile:continue\n   result=t.privileged({'op':'profile','group':'network','id':profile,'action':'read'})\n   if not result.get('config'):raise RuntimeError(result.get('error','could not read managed L2TPv3 profile'))\n   out['l2tp_profiles'].append(result['config'])\nelif op=='native-config':\n x=t.find(d['id']);n=x['metadata'].get('native_profile') if x else None\n out=t.privileged({'op':'profile','group':'network','id':n,'action':'read'}) if n else {'error':'native tunnel is missing'}\nelif op=='interface-stats':\n out=t.privileged({'op':'interface-stats','id':d['id'],'interface':d['interface']})\nelif op=='mtu-probe':\n out=t.path_mtu_probe(d['host'])\nelif op=='create':\n out=t.create_instance(d['data']) if d['data'].get('transport')=='backhaul' else t.create_native(d['data'])\nelif op=='config':\n out=t.tunnel_config(d['id'])\nelif op=='validate':\n out=t.validate_tunnel_config(d['data'])\nelif op=='update':\n out=t.update_tunnel(d['data'])\nelif op=='forward-apply':\n out=t.privileged({'op':'haproxy','id':'forwards','action':'apply','rules':d['rules']})\nelif op=='xray-config':\n out=t.privileged({'op':'xray-config','id':'xray','action':d.get('action','apply'),'config':d.get('config')})\nelif op=='forward-status':\n out=t.privileged({'op':'haproxy','id':'forwards','action':'status'})\nelif op=='secret':\n out=t.privileged({'op':'secret','id':d['id'],'action':d['action'],'kind':d.get('kind','token'),'value':d.get('value')})\nelif op=='operate':\n x=t.find(d['id'])\n if not x:raise ValueError('unknown tunnel')\n if d['action']=='delete':\n  out=t.remove_tunnel_endpoint(d['id'],delete_secret=not d.get('for_rebuild',False),for_rebuild=d.get('for_rebuild',False))\n else:\n  n=x['metadata'].get('native_profile');out=t.privileged({'op':'profile','group':'network','id':n,'action':d['action']} if n else {'op':d['action'],'id':d['id']})\nprint(json.dumps(out,ensure_ascii=False))"
     code=code.replace("('kind','interface','vni','port','inner_local','inner_peer')","('kind','interface','vni','port','fou_port','inner_local','inner_peer','mesh_pool')",1)
     code=code.replace("m=x['metadata'];native=m.get('native_profile');r=t.privileged(","m=x['metadata'];pango=m.get('manager')=='Pango';native=m.get('native_profile');r=t.privileged({'op':'pango','id':x['id'],'action':'status'} if pango else ",1)
@@ -1411,6 +1535,9 @@ def server_remote(server,payload):
     code=code.replace("elif op=='network-info':",route_dispatch+"elif op=='network-info':",1)
     guarded_code="import json\ntry:\n exec(compile("+repr(code)+", '<tunnelmgr-remote>', 'exec'))\nexcept Exception as exc:\n print(json.dumps({'error':str(exc)},ensure_ascii=False))"
     remote="runuser -u tunnelmgr -- env TUNNELMGR_HOME=/var/lib/tunnelmgr /usr/bin/python3 -c "+shlex.quote(guarded_code)
+    return _run_server_remote(server,payload,remote)
+
+def _run_server_remote(server,payload,remote):
     if payload.get('op')=='resources':
         # Resource snapshots are read-only and must not queue behind a tunnel
         # inventory/probe for the same host; otherwise the live cards go stale.
@@ -4886,6 +5013,8 @@ def server(host,port):
         return require_admin_totp and role=='admin' and name!='avatun-telegram'
     try:ipaddress.ip_address(host)
     except ValueError as e:raise ValueError("bind host must be an IP address") from e
+    resource_event=LatestEventFrame('resources')
+    tunnel_event=LatestEventFrame('tunnels')
     class H(BaseHTTPRequestHandler):
         def setup(self):
             conn=self.request
@@ -4896,10 +5025,13 @@ def server(host,port):
                     if not cert.is_file() or not key.is_file():raise OSError('TLS is not configured')
                     context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);context.minimum_version=ssl.TLSVersion.TLSv1_2
                     context.load_cert_chain(str(cert),str(key));self.request=context.wrap_socket(conn,server_side=True,do_handshake_on_connect=True)
-                self.request.settimeout(None)
+                self.request.settimeout(30)
             except Exception:
                 conn.close();raise
             super().setup()
+        def handle(self):
+            try:super().handle()
+            except (BrokenPipeError,ConnectionResetError):self.close_connection=True
         def send(self,status,obj,ctype="application/json; charset=utf-8"):
             b=obj if isinstance(obj,bytes) else json.dumps(obj,ensure_ascii=False).encode();self.send_response(status);self.send_header("Content-Type",ctype);self.send_header("Cache-Control","no-store");self.send_header("Content-Length",str(len(b)));self.send_header("X-Content-Type-Options","nosniff")
             self.send_hsts()
@@ -5089,6 +5221,7 @@ def server(host,port):
                 self.send_response(200);self.send_header('Content-Type','text/event-stream; charset=utf-8');self.send_header('Cache-Control','no-cache, no-store');self.send_header('Connection','keep-alive');self.send_header('X-Accel-Buffering','no')
                 self.send_hsts()
                 self.end_headers();last_revision=-1
+                resource_stream_change(1)
                 try:
                     while True:
                         if self.role() in (None,'mfa_setup','mfa_verify'):
@@ -5097,13 +5230,14 @@ def server(host,port):
                             if MONITOR_RESOURCES_REVISION==last_revision:
                                 MONITOR_RESOURCES_CONDITION.wait_for(lambda:MONITOR_RESOURCES_REVISION!=last_revision,timeout=15)
                             revision=MONITOR_RESOURCES_REVISION
-                            resources=[dict(item) for item in MONITOR_RESOURCES]
+                            resources=list(MONITOR_RESOURCES) if revision!=last_revision else []
                         if revision==last_revision:self.wfile.write(b': keepalive\n\n')
                         else:
-                            data=json.dumps({'revision':revision,'items':resources},ensure_ascii=False,separators=(',',':')).encode()
-                            self.wfile.write(b'event: resources\ndata: '+data+b'\n\n');last_revision=revision
+                            self.wfile.write(resource_event.encode(revision,lambda:{'revision':revision,'items':resources}))
+                            last_revision=revision
                         self.wfile.flush()
-                except (BrokenPipeError,ConnectionResetError,OSError):return
+                except OSError:return
+                finally:resource_stream_change(-1)
             if route=="/api/v1/tunnels/events":
                 self.send_response(200);self.send_header('Content-Type','text/event-stream; charset=utf-8');self.send_header('Cache-Control','no-cache, no-store');self.send_header('Connection','keep-alive');self.send_header('X-Accel-Buffering','no')
                 self.send_hsts()
@@ -5116,19 +5250,22 @@ def server(host,port):
                             if MONITOR_TUNNELS_REVISION==last_revision:
                                 MONITOR_TUNNELS_CONDITION.wait_for(lambda:MONITOR_TUNNELS_REVISION!=last_revision,timeout=15)
                             revision=MONITOR_TUNNELS_REVISION
-                            health=dict(MONITOR_TUNNELS)
-                            statuses=[dict(row,tunnels=[dict(item) for item in row.get('tunnels',[])]) for row in MONITOR_SERVERS]
-                        with SHARED_MESH_STATUS_LOCK:
-                            cached_mesh=dict(SHARED_MESH_STATUS)
+                            if revision!=last_revision:
+                                health=dict(MONITOR_TUNNELS)
+                                statuses=list(MONITOR_SERVERS)
                         if revision==last_revision:self.wfile.write(b': keepalive\n\n')
                         else:
-                            tunnels=[{'id':ident,'server_id':'local','health':value} for ident,value in health.items()]
-                            for status in statuses:
-                                if status.get('id')=='local':continue
-                                tunnels.extend({'id':item.get('id'),'server_id':status['id'],'health':item.get('health'),'live':item.get('live')} for item in status.get('tunnels',[]) if item.get('id'))
-                            mesh={key:cached_mesh[key] for key in ('installed','applied','ready','nodes','links','node_count','link_count','active_link_count','route_count','stale','stale_reason') if key in cached_mesh}
-                            data=json.dumps({'revision':revision,'checked_at':int(time.time()),'tunnels':tunnels,'servers':[{'id':item.get('id'),'reachable':item.get('reachable')} for item in statuses],'mesh':mesh if mesh.get('nodes') is not None and mesh.get('links') is not None else None},ensure_ascii=False,separators=(',',':')).encode()
-                            self.wfile.write(b'event: tunnels\ndata: '+data+b'\n\n');last_revision=revision
+                            def payload():
+                                with SHARED_MESH_STATUS_LOCK:
+                                    cached_mesh=dict(SHARED_MESH_STATUS)
+                                tunnels=[{'id':ident,'server_id':'local','health':value} for ident,value in health.items()]
+                                for status in statuses:
+                                    if status.get('id')=='local':continue
+                                    tunnels.extend({'id':item.get('id'),'server_id':status['id'],'health':item.get('health'),'live':item.get('live')} for item in status.get('tunnels',[]) if item.get('id'))
+                                mesh={key:cached_mesh[key] for key in ('installed','applied','ready','nodes','links','node_count','link_count','active_link_count','route_count','stale','stale_reason') if key in cached_mesh}
+                                return {'revision':revision,'checked_at':int(time.time()),'tunnels':tunnels,'servers':[{'id':item.get('id'),'reachable':item.get('reachable')} for item in statuses],'mesh':mesh if mesh.get('nodes') is not None and mesh.get('links') is not None else None}
+                            self.wfile.write(tunnel_event.encode(revision,payload))
+                            last_revision=revision
                         self.wfile.flush()
                 except (BrokenPipeError,ConnectionResetError,OSError):return
             if route=="/api/v1/auth/mfa":
@@ -5160,8 +5297,9 @@ def server(host,port):
                     health=dict(MONITOR_TUNNELS)
                     statuses=[dict(item) for item in MONITOR_SERVERS]
                     resources=[dict(item) for item in MONITOR_RESOURCES]
-                local=[dict(item,server_id="local",health=health.get(item["id"],{"state":"unknown"}),traffic=traffic_totals('tunnel',item['id'])) for item in rows()]
-                remote=[dict(tunnel,server_id=status["id"],traffic=traffic_totals('tunnel',tunnel['id'])) for status in statuses if status["id"]!="local" for tunnel in status.get("tunnels",[])]
+                traffic=tunnel_traffic_index()
+                local=[dict(item,server_id="local",health=health.get(item["id"],{"state":"unknown"}),traffic=traffic.get(item['id'])) for item in rows()]
+                remote=[dict(tunnel,server_id=status["id"],traffic=traffic.get(tunnel['id'])) for status in statuses if status["id"]!="local" for tunnel in status.get("tunnels",[])]
                 servers=[{k:v for k,v in server.items() if k!="identity"}|{"has_identity":bool(server.get("identity"))} for server in server_rows()]
                 return self.send(200,{"servers":servers,"statuses":statuses,"tunnels":[*local,*remote],"resources":resources})
             if route=="/api/v1/forwards":
@@ -5194,18 +5332,19 @@ def server(host,port):
                 with MONITOR_LOCK:
                     health=dict(MONITOR_TUNNELS)
                     statuses=list(MONITOR_SERVERS)
-                local=attach_speedtests([dict(item,server_id="local",health=health.get(item["id"],{"state":"unknown"}),traffic=traffic_totals('tunnel',item['id'])) for item in rows()])
-                remote=attach_speedtests([dict(item,server_id=status["id"],traffic=traffic_totals('tunnel',item['id'])) for status in statuses if status["id"]!="local" for item in status.get("tunnels",[])])
+                traffic=tunnel_traffic_index()
+                local=[dict(item,server_id="local",health=health.get(item["id"],{"state":"unknown"}),traffic=traffic.get(item['id'])) for item in rows()]
+                remote=[dict(item,server_id=status["id"],traffic=traffic.get(item['id'])) for status in statuses if status["id"]!="local" for item in status.get("tunnels",[])]
                 import tunnel_lifecycle
-                return self.send(200,{"items":tunnel_lifecycle.annotate_inventory(sys.modules[__name__],[*local,*remote])})
+                return self.send(200,{"items":tunnel_lifecycle.annotate_inventory(sys.modules[__name__],attach_speedtests([*local,*remote]))})
             if route=="/api/v1/tunnels/pango-capabilities":return self.send(200,pango_engine.CAPABILITIES)
             if route=="/api/v1/tunnels":
                 import tunnel_lifecycle
-                items=attach_speedtests([dict(item,server_id='local',traffic=traffic_totals('tunnel',item['id'])) for item in rows()])
+                traffic=tunnel_traffic_index()
+                items=attach_speedtests([dict(item,server_id='local',traffic=traffic.get(item['id'])) for item in rows()])
                 return self.send(200,{"items":tunnel_lifecycle.annotate_inventory(sys.modules[__name__],items)})
             if route=="/api/v1/servers":
-                settings=resource_report_settings()
-                metrics=resource_report_metrics()
+                settings,metrics=resource_report_config()
                 rewrites={item['server_id']:item for item in pending_server_host_rewrites()}
                 return self.send(200,{"items":[{k:v for k,v in s.items() if k!="identity"}|{"has_identity":bool(s.get("identity")),"telegram_resources_enabled":settings.get(s['id'],True),"telegram_resource_metrics":metrics.get(s['id'],list(RESOURCE_REPORT_METRICS)),"host_rewrite":({"state":rewrites[s['id']]['status'],"phase":rewrites[s['id']]['phase'],"old_host":rewrites[s['id']]['old_host'],"new_host":rewrites[s['id']]['new_host'],"error":rewrites[s['id']]['error'],"attempts":rewrites[s['id']]['attempts']} if s['id'] in rewrites else None)} for s in server_rows()]})
             if route=="/api/v1/geoip/local":
@@ -5220,11 +5359,16 @@ def server(host,port):
                 return self.send(200,{'managed':(BASE/'shared-mesh-view.json').is_file(),**status})
             if route=="/api/v1/servers/status":
                 import tunnel_lifecycle
-                with MONITOR_LOCK:statuses=[dict(item,tunnels=attach_speedtests(item.get("tunnels",[]))) for item in MONITOR_SERVERS]
-                for status in statuses:
-                    status['tunnels']=tunnel_lifecycle.annotate_inventory(sys.modules[__name__],
-                        [dict(tunnel,server_id=status['id']) for tunnel in status.get('tunnels',[])])
-                return self.send(200,{"items":statuses})
+                with MONITOR_LOCK:statuses=list(MONITOR_SERVERS)
+                settings,metrics=resource_report_config()
+                tunnels=attach_speedtests([dict(tunnel,server_id=status['id'])
+                    for status in statuses for tunnel in status.get('tunnels',[])])
+                by_server={}
+                for tunnel in tunnel_lifecycle.annotate_inventory(sys.modules[__name__],tunnels):
+                    by_server.setdefault(tunnel['server_id'],[]).append(tunnel)
+                return self.send(200,{"items":[dict(status,tunnels=by_server.get(status['id'],[]),
+                    telegram_resources_enabled=settings.get(status['id'],True),
+                    telegram_resource_metrics=metrics.get(status['id'],list(RESOURCE_REPORT_METRICS))) for status in statuses]})
             if route=="/api/v1/mesh/routed-apply-status":
                 if role!="admin":return self.send(403,{"error":"admin role required"})
                 return self.send(200,ROUTED_MESH_APPLY_OPERATION.status())
@@ -5252,8 +5396,8 @@ def server(host,port):
                     return self.send(200,{'available':True,'snapshot':snapshot})
                 except (OSError,ValueError,json.JSONDecodeError) as error:return self.send(500,{'error':str(error)[:200]})
             if route=="/api/v1/servers/resources":
-                settings=resource_report_settings()
-                metrics=resource_report_metrics()
+                note_resource_demand()
+                settings,metrics=resource_report_config()
                 with MONITOR_LOCK:resources=[dict(item,telegram_resources_enabled=settings.get(item['id'],True),telegram_resource_metrics=metrics.get(item['id'],list(RESOURCE_REPORT_METRICS))) for item in MONITOR_RESOURCES]
                 return self.send(200,{"items":resources})
             bits=route.strip("/").split("/")
@@ -5358,6 +5502,7 @@ def server(host,port):
                     if not row or not verify_password(password,row["digest"]):return self.send(401,{"error":"نام کاربری یا گذرواژه نادرست است"})
                     if row['totp_enabled']:
                         if not isinstance(self.connection,ssl.SSLSocket):return self.send(400,{'error':'برای ورود دومرحله‌ای باید پنل را با HTTPS باز کنی.'})
+                        prune_expired_auth()
                         challenge=secrets.token_urlsafe(32);PENDING_LOGINS[challenge]={'name':name,'role':row['role'],'expires':time.time()+300,'attempts':0,'auth_stamp':_device_stamp(row),'remember_device':data.get('remember_device') is True}
                         return self.send(200,{'ok':True,'mfa_required':True,'challenge':challenge,'username':name})
                     setup_required=needs_totp_setup(name,row['role'])
@@ -5394,6 +5539,14 @@ def server(host,port):
                     payload=json.dumps({'ok':True,'username':pending['name'],'role':row['role'],**device}).encode();self.send_header('Content-Length',str(len(payload)));self.end_headers();self.wfile.write(payload);return
                 except Exception as e:return self.send(400,{'error':str(e)})
             if self.path=="/api/v1/auth/logout":
+                # Some clients POST {}. Closing TLS with unread request bytes
+                # can reset the socket before the logout response is delivered.
+                try:
+                    length=int(self.headers.get('Content-Length','0'))
+                    if not 0<=length<=65536 or (length and len(self.rfile.read(length))!=length):
+                        return self.send(400,{'error':'invalid logout body'})
+                except (ValueError,OSError):
+                    return self.send(400,{'error':'invalid logout body'})
                 from http.cookies import SimpleCookie
                 cookie=SimpleCookie(self.headers.get("Cookie",""));m=cookie.get("tunnelmgr_session")
                 if m:
@@ -5524,7 +5677,7 @@ def server(host,port):
                     if not isinstance(server_id,str) or (enabled is not None and not isinstance(enabled,bool)) or (metrics is not None and not isinstance(metrics,list)):raise ValueError('تنظیم گزارش منابع نامعتبر است')
                     if enabled is not None:set_resource_report_enabled(server_id,enabled)
                     if metrics is not None:set_resource_report_metrics(server_id,metrics)
-                    settings=resource_report_settings();selected=resource_report_metrics().get(server_id,list(RESOURCE_REPORT_METRICS))
+                    settings,metrics=resource_report_config();selected=metrics.get(server_id,list(RESOURCE_REPORT_METRICS))
                     with MONITOR_LOCK:resources=[dict(item) for item in MONITOR_RESOURCES]
                     return self.send(200,{'ok':True,'server_id':server_id,'telegram_resources_enabled':settings.get(server_id,True),'telegram_resource_metrics':selected,'items':resources})
                 except Exception as e:return self.send(400,{'error':str(e)})
