@@ -2613,6 +2613,16 @@ def slave_package_lock():
     release=platform.freedesktop_os_release()
     return {'central_os':{key:release.get(key,'') for key in ('ID','VERSION_ID','VERSION_CODENAME','UBUNTU_CODENAME')},'packages':lock}
 
+def remote_bundle_files(folder):
+    # Installed Python imports may leave root-only caches. They aren't release inputs
+    # and aren't portable across Python versions or installations.
+    for directory, subdirs, names in os.walk(folder):
+        subdirs[:] = [name for name in subdirs if name != '__pycache__']
+        for name in names:
+            if name.endswith(('.pyc','.pyo')):continue
+            path=pathlib.Path(directory)/name
+            if path.is_file():yield path
+
 def install_remote(server):
     root=pathlib.Path(__file__).resolve().parents[1]
     backhaul_bundle=root/"vendor/backhaul-release"
@@ -2635,10 +2645,10 @@ def install_remote(server):
             member=tarfile.TarInfo('runtime/slave-package-lock.json');member.size=len(package_lock);member.mode=0o600
             tf.addfile(member,io.BytesIO(package_lock))
             for folder in ("tunnelmgr","web","packaging/systemd","vendor/pango"):
-                for p in (root/folder).rglob("*"):
-                    if p.is_file():tf.add(p,arcname=str(p.relative_to(root)))
-            for p in backhaul_bundle.rglob("*"):
-                if p.is_file():tf.add(p,arcname=str(pathlib.Path("vendor/backhaul")/p.relative_to(backhaul_bundle)))
+                for p in remote_bundle_files(root/folder):
+                    tf.add(p,arcname=str(p.relative_to(root)))
+            for p in remote_bundle_files(backhaul_bundle):
+                tf.add(p,arcname=str(pathlib.Path("vendor/backhaul")/p.relative_to(backhaul_bundle)))
             tf.add(allowed_signers,arcname=str(allowed_signers.relative_to(root)))
             for name in remote_scripts:
                 p=root/"scripts"/name

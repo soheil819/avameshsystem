@@ -1,5 +1,7 @@
 #!/bin/sh
 set -eu
+# Keep generated Python bytecode out of the system-owned install tree.
+export PYTHONDONTWRITEBYTECODE=1
 [ "$(id -u)" -eq 0 ] || { echo 'Run as root' >&2; exit 1; }
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 command -v sha256sum >/dev/null 2>&1 || { echo 'sha256sum is required to verify the Backhaul bundle.' >&2; exit 1; }
