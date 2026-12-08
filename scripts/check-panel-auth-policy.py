@@ -110,6 +110,42 @@ def main():
             db.execute('INSERT INTO accounts(name,role,digest) VALUES(?,?,?)',
                        ('admin', 'admin', panel.password_digest(PASSWORD)))
 
+        with running_panel(https='0') as port:
+            remembered={**credentials,'remember_device':True}
+            assert 'device_key' not in request(port,auth+'login',remembered)[2]
+            status,headers,info=request(port,auth+'login',remembered,tls=True)
+            assert status==200 and len(info['device_key'])==43
+            assert 'Max-Age' not in headers['Set-Cookie'] and '; Secure' in headers['Set-Cookie']
+            key=info['device_key']; payload={'device_key':key}
+            with panel.db() as db:
+                stored=db.execute('SELECT token_hash FROM mobile_admin_devices').fetchone()[0]
+                assert stored!=key and len(stored)==64
+            panel.SESSIONS.clear()  # A panel process restart loses web sessions but not device grants.
+            assert request(port,auth+'device/resume',payload)[0]==403
+            status,headers,resumed=request(port,auth+'device/resume',payload,tls=True)
+            assert status==200 and resumed=={'ok':True,'username':'admin','role':'admin'}
+            cookie=headers['Set-Cookie'].split(';')[0]
+            assert request(port,'/api/v1/mobile/outages',tls=True)[0]==401
+            assert request(port,'/api/v1/mobile/outages',cookie=cookie)[0]==403
+            assert request(port,'/api/v1/mobile/outages?after=abc',cookie=cookie,tls=True)[0]==400
+            assert request(port,'/api/v1/mobile/outages',cookie=cookie,tls=True)[0]==200
+            assert request(port,auth+'logout',{},cookie=cookie,tls=True)[0]==200
+            assert request(port,auth+'device/resume',payload,tls=True)[0]==401
+            key=request(port,auth+'login',remembered,tls=True)[2]['device_key']
+            payload={'device_key':key}
+            assert request(port,auth+'device/revoke',payload,tls=True)[0]==200
+            assert request(port,auth+'device/resume',payload,tls=True)[0]==401
+            key=request(port,auth+'login',remembered,tls=True)[2]['device_key']
+            with panel.db() as db:
+                db.execute('UPDATE accounts SET digest=? WHERE name=?',(panel.password_digest(PASSWORD),'admin'))
+            assert request(port,auth+'device/resume',{'device_key':key},tls=True)[0]==401
+            key=request(port,auth+'login',remembered,tls=True)[2]['device_key']
+            with panel.db() as db:
+                db.execute("UPDATE accounts SET role='viewer' WHERE name='admin'")
+                db.execute("UPDATE accounts SET role='admin' WHERE name='admin'")
+            assert request(port,auth+'device/resume',{'device_key':key},tls=True)[0]==401
+
+
         with running_panel() as port:
             status, headers, _ = request(port, '/health?check=1')
             assert status == 308 and headers['Location'] == 'https://panel.test:8765/health?check=1'
@@ -235,6 +271,7 @@ def main():
             status,viewer_headers,_=request(port,auth+'login',{'username':'viewer','password':'fixture-viewer-password'})
             assert status==200
             viewer_cookie=viewer_headers['Set-Cookie'].split(';')[0]
+            assert request(port,'/api/v1/mobile/outages',cookie=viewer_cookie,tls=True)[0]==403
             assert request(port,'/api/v1/mesh/shared-view',cookie=viewer_cookie)[0]==200
             assert request(port,url,cookie=viewer_cookie)[0]==403
             assert request(port,url,{'route':'direct'},cookie=viewer_cookie)[0]==403

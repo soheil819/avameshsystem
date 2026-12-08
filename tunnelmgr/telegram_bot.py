@@ -217,6 +217,10 @@ class State:
                 bad_since REAL, alerted INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS incidents (id INTEGER PRIMARY KEY, key TEXT NOT NULL,
                 started REAL NOT NULL, ended REAL);
+            CREATE TABLE IF NOT EXISTS mobile_outage_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL CHECK(kind IN ('server','tunnel')),
+                target TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('down','up')), occurred REAL NOT NULL,
+                started REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS notifications (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL,
                 event_key TEXT NOT NULL, text TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0,
                 UNIQUE(user_id,event_key));
@@ -242,6 +246,19 @@ class State:
         self.connection.executemany('INSERT OR IGNORE INTO notifications(user_id,event_key,text) VALUES(?,?,?)',
                                     [(user_id, event_key, text) for user_id in users])
 
+    def queue_mobile_outage(self, key, state, occurred, started):
+        kind, _, target = key.partition(':')
+        if kind not in ('server', 'tunnel') or not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,47}', target):
+            return
+        if not isinstance(started, (float, int)) or not 0 <= started <= occurred:
+            return
+        self.connection.execute(
+            'INSERT INTO mobile_outage_events(kind,target,state,occurred,started) VALUES(?,?,?,?,?)',
+            (kind, target, state, occurred, started))
+        # Bound the independent feed even while no mobile transport is enabled.
+        self.connection.execute(
+            'DELETE FROM mobile_outage_events WHERE id <= last_insert_rowid() - 4096')
+
     def observe(self, key, label, bad, now, delay, users):
         with self.connection:
             row = self.connection.execute('SELECT * FROM signals WHERE key=?', (key,)).fetchone()
@@ -253,6 +270,7 @@ class State:
                 since = row['bad_since'] if row['bad_since'] is not None else now
                 if not row['alerted'] and now - since >= delay:
                     self.queue(users, f'down:{key}:{since}', '🔴 ' + label + '\nاز ' + duration(now - since) + ' قبل ادامه دارد.')
+                    self.queue_mobile_outage(key, 'down', now, since)
                     self.connection.execute('INSERT INTO incidents(key,started) VALUES(?,?)', (key, since))
                     self.connection.execute('UPDATE signals SET alerted=1 WHERE key=?', (key,))
                 self.connection.execute('UPDATE signals SET bad_since=?,label=? WHERE key=?', (since, label, key))
@@ -260,6 +278,7 @@ class State:
                 if row['alerted']:
                     since = row['bad_since']
                     self.queue(users, f'up:{key}:{since}', '🟢 بازیابی شد · ' + row['label'] + '\nمدت اختلال ' + duration(now - since))
+                    self.queue_mobile_outage(key, 'up', now, since)
                     self.connection.execute('UPDATE incidents SET ended=? WHERE key=? AND ended IS NULL', (now, key))
                 self.connection.execute('UPDATE signals SET bad_since=NULL,alerted=0,label=? WHERE key=?', (label, key))
 

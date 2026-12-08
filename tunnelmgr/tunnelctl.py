@@ -36,7 +36,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="delta.23"
+APP_VERSION="delta.24"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -164,9 +164,18 @@ def db():
         if "manager" in metadata:metadata["manager"]="Backhaul"
         c.execute("UPDATE tunnels SET kind='backhaul',metadata=? WHERE id=?",(json.dumps(metadata),row["id"]))
     c.execute("CREATE TABLE IF NOT EXISTS accounts(name TEXT PRIMARY KEY,role TEXT NOT NULL,digest TEXT UNIQUE NOT NULL)")
+    c.execute("CREATE TABLE IF NOT EXISTS mobile_admin_devices(token_hash TEXT PRIMARY KEY, name TEXT NOT NULL, auth_stamp TEXT NOT NULL, created INTEGER NOT NULL)")
+    c.execute("CREATE INDEX IF NOT EXISTS mobile_admin_devices_by_name ON mobile_admin_devices(name,created)")
     account_columns={r[1] for r in c.execute("PRAGMA table_info(accounts)")}
     for column,definition in (("totp_secret","TEXT NOT NULL DEFAULT ''"),("totp_pending","TEXT NOT NULL DEFAULT ''"),("totp_pending_at","INTEGER NOT NULL DEFAULT 0"),("totp_enabled","INTEGER NOT NULL DEFAULT 0"),("totp_last_step","INTEGER NOT NULL DEFAULT -1"),("recovery_codes","TEXT NOT NULL DEFAULT '[]'"),("theme_palette","TEXT NOT NULL DEFAULT 'teal'"),("layout_theme","TEXT NOT NULL DEFAULT 'classic'")):
         if column not in account_columns:c.execute(f"ALTER TABLE accounts ADD COLUMN {column} {definition}")
+    c.execute("""CREATE TRIGGER IF NOT EXISTS revoke_mobile_admin_on_account_update
+        AFTER UPDATE OF role,digest,totp_secret,totp_enabled ON accounts
+        WHEN OLD.role IS NOT NEW.role OR OLD.digest IS NOT NEW.digest OR
+             OLD.totp_secret IS NOT NEW.totp_secret OR OLD.totp_enabled IS NOT NEW.totp_enabled
+        BEGIN DELETE FROM mobile_admin_devices WHERE name=OLD.name; END""")
+    c.execute("""CREATE TRIGGER IF NOT EXISTS revoke_mobile_admin_on_account_delete
+        AFTER DELETE ON accounts BEGIN DELETE FROM mobile_admin_devices WHERE name=OLD.name; END""")
     c.execute("CREATE TABLE IF NOT EXISTS mesh_self_route_results(server_id TEXT PRIMARY KEY,request_id TEXT NOT NULL,result TEXT NOT NULL)")
     c.execute("CREATE TABLE IF NOT EXISTS server_host_rewrites(server_id TEXT PRIMARY KEY,old_host TEXT NOT NULL,new_host TEXT NOT NULL,status TEXT NOT NULL,phase TEXT NOT NULL DEFAULT 'discovering',error TEXT NOT NULL DEFAULT '',attempts INTEGER NOT NULL DEFAULT 0,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
     rewrite_columns={r[1] for r in c.execute("PRAGMA table_info(server_host_rewrites)")}
@@ -417,6 +426,43 @@ def _qr_svg(uri):
     result=subprocess.run([binary,'--type=SVG','--output=-'],input=uri,text=True,capture_output=True,timeout=10)
     if result.returncode or not result.stdout.lstrip().startswith('<?xml') and '<svg' not in result.stdout[:500]:raise RuntimeError((result.stderr or 'QR generation failed').strip())
     return base64.b64encode(result.stdout.encode()).decode()
+
+def _mobile_outage_events(after, limit=50, latest=False):
+    location=pathlib.Path(os.environ.get('TUNNELMGR_TELEGRAM_STATE_DB',str(BASE/'telegram.sqlite3')))
+    if not location.is_file():return {'ready':False,'items':[],'cursor':after,'has_more':False}
+    reader=sqlite3.connect(location.resolve().as_uri()+'?mode=ro', uri=True, timeout=1)
+    reader.row_factory=sqlite3.Row
+    try:
+        table=reader.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mobile_outage_events'").fetchone()
+        if not table:return {'ready':False,'items':[],'cursor':after,'has_more':False}
+        direction='DESC' if latest else 'ASC'
+        rows=reader.execute('SELECT id,kind,target,state,occurred,started FROM mobile_outage_events WHERE id>? ORDER BY id '+direction+' LIMIT ?', (after,limit+1)).fetchall()
+        items=[dict(row) for row in rows[:limit]]
+        return {'ready':True,'items':items,'cursor':max((item['id'] for item in items),default=after),'has_more':len(rows)>limit}
+    finally:reader.close()
+
+def _device_hash(token):
+    return hashlib.sha256(token.encode('ascii')).hexdigest() if isinstance(token,str) and re.fullmatch(r'[A-Za-z0-9_-]{43}',token) else None
+
+def _device_stamp(account):
+    return hashlib.sha256(json.dumps([account['digest'], account['totp_secret'], account['totp_enabled']],separators=(',',':')).encode()).hexdigest()
+
+def _device_account(conn, token_hash, name=None):
+    row=conn.execute("""SELECT accounts.*, mobile_admin_devices.auth_stamp FROM mobile_admin_devices
+        JOIN accounts USING(name) WHERE token_hash=?""",(token_hash,)).fetchone()
+    if not row or (name is not None and row['name']!=name) or row['role']!='admin':return None
+    return row if hmac.compare_digest(row['auth_stamp'],_device_stamp(row)) else None
+
+def _issue_mobile_admin_device(name, expected_stamp):
+    token=secrets.token_urlsafe(32)
+    token_hash=_device_hash(token)
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        account=c.execute('SELECT * FROM accounts WHERE name=?',(name,)).fetchone()
+        if not account or account['role']!='admin' or not hmac.compare_digest(expected_stamp,_device_stamp(account)):return None
+        c.execute('INSERT INTO mobile_admin_devices VALUES(?,?,?,?)',(token_hash,name,expected_stamp,time.time_ns()))
+        c.execute('DELETE FROM mobile_admin_devices WHERE name=? AND token_hash NOT IN (SELECT token_hash FROM mobile_admin_devices WHERE name=? ORDER BY created DESC LIMIT 20)',(name,name))
+    return token
 
 def _new_session(name,role,mfa_verified=True):
     token=secrets.token_urlsafe(32);SESSIONS[token]={'name':name,'role':role,'expires':time.time()+(12*3600 if mfa_verified else 900),'mfa_verified':bool(mfa_verified)}
@@ -4926,7 +4972,10 @@ def server(host,port):
                     SESSIONS.pop(value,None)
                     return None
                 return current
-            with db() as c:account_row=c.execute("SELECT role,totp_enabled FROM accounts WHERE name=?",(entry['name'],)).fetchone()
+            with db() as c:
+                device_hash=entry.get('device_hash')
+                account_row=(_device_account(c,device_hash,entry['name']) if device_hash else
+                    c.execute("SELECT role,totp_enabled FROM accounts WHERE name=?",(entry['name'],)).fetchone())
             if not account_row:SESSIONS.pop(value,None);return None
             if not account_row['totp_enabled'] and needs_totp_setup(entry['name'],account_row['role']):return 'mfa_setup'
             if account_row['totp_enabled'] and not entry.get('mfa_verified'):return 'mfa_verify'
@@ -4939,7 +4988,14 @@ def server(host,port):
         def session_cookie(self,token):
             secure='; Secure' if self.is_secure() else '';entry=SESSIONS.get(token,{})
             max_age=max(0,int(entry.get('expires',time.time()+43200)-time.time()))
-            self.send_header('Set-Cookie',f'tunnelmgr_session={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}')
+            age='' if entry.get('device_hash') else f'; Max-Age={max_age}'
+            self.send_header('Set-Cookie',f'tunnelmgr_session={token}; Path=/; HttpOnly; SameSite=Strict{age}{secure}')
+        def mobile_device(self, name, role, stamp, requested, session):
+            if requested is not True or role!='admin' or not self.is_secure():return {}
+            token=_issue_mobile_admin_device(name,stamp)
+            if not token:return {}
+            SESSIONS[session]['device_hash']=_device_hash(token)
+            return {'device_key':token}
         def do_GET(self):
             from urllib.parse import urlsplit, parse_qs
             request=urlsplit(self.path)
@@ -4994,11 +5050,21 @@ def server(host,port):
             if route=="/health":return self.send(200,{"ok":True})
             if route=="/api/v1/version":return self.send(200,{"version":APP_VERSION})
             if route=="/api/v1/auth/session":
-                s=self.session();return self.send(200,{"ok":bool(s),"username":s['name'] if s else None,"role":self.role() if s else None})
+                active=self.session()
+                role=self.role() if active else None
+                return self.send(200,{"ok":bool(role),"username":active['name'] if role else None,"role":role})
             role=self.role()
             if not role:return self.send(401,{"error":"sign in required"})
             if role in ('mfa_setup','mfa_verify') and route not in ('/api/v1/auth/mfa','/api/v1/settings/panel-tls'):
                 return self.send(403,{"error":"Complete multi-factor authentication before using the panel"})
+            if route=='/api/v1/mobile/outages':
+                if role!='admin' or not self.is_secure():return self.send(403,{'error':'admin over HTTPS required'})
+                filters=parse_qs(request.query)
+                after=filters.get('after',['0'])[0]
+                latest=filters.get('latest',['0'])[0]=='1'
+                if not re.fullmatch(r'[0-9]{1,18}',after):return self.send(400,{'error':'invalid event cursor'})
+                try:return self.send(200,_mobile_outage_events(int(after),latest=latest))
+                except sqlite3.Error:return self.send(503,{'error':'outage feed temporarily unavailable'})
             pending_match=re.fullmatch(r"/api/v1/tunnels/([a-z0-9][a-z0-9_-]{0,47})/pending-update",route)
             if pending_match:
                 if role!='admin':return self.send(403,{'error':'admin role required'})
@@ -5240,6 +5306,28 @@ def server(host,port):
                 except Exception as e:return self.send(502,{"error":str(e)})
             return self.send(404,{"error":"not found"})
         def do_POST(self):
+            if self.path in ('/api/v1/auth/device/resume','/api/v1/auth/device/revoke'):
+                if not self.is_secure():return self.send(403,{'error':'HTTPS required'})
+                try:
+                    value=self.body()
+                    token_hash=_device_hash(value.get('device_key')) if isinstance(value,dict) else None
+                    if not token_hash:return self.send(400,{'error':'invalid device key'})
+                    if self.path.endswith('/revoke'):
+                        with db() as c:c.execute('DELETE FROM mobile_admin_devices WHERE token_hash=?',(token_hash,))
+                        return self.send(200,{'ok':True})
+                    with db() as c:account=_device_account(c,token_hash)
+                    if not account or (not account['totp_enabled'] and needs_totp_setup(account['name'],account['role'])):
+                        return self.send(401,{'error':'device session revoked'})
+                    session=_new_session(account['name'],account['role'])
+                    SESSIONS[session]['device_hash']=token_hash
+                    body=json.dumps({'ok':True,'username':account['name'],'role':'admin'}).encode()
+                    self.send_response(200);self.send_header('Content-Type','application/json; charset=utf-8');self.send_header('Cache-Control','no-store')
+                    self.session_cookie(session);self.send_hsts()
+                    self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body);return
+                except (ValueError,TypeError):
+                    return self.send(400,{'error':'invalid device request'})
+                except sqlite3.Error:
+                    return self.send(503,{'error':'device session temporarily unavailable'})
             if self.path=="/api/v1/telegram/miniapp/auth":
                 try:
                     data=self.body();init_data=data.get('init_data')
@@ -5256,18 +5344,19 @@ def server(host,port):
             if self.path=="/api/v1/auth/login":
                 try:
                     data=self.body();name=data.get("username","");password=data.get("password","")
-                    with db() as c:row=c.execute("SELECT role,digest,totp_enabled FROM accounts WHERE name=?",(name,)).fetchone()
+                    with db() as c:row=c.execute("SELECT role,digest,totp_enabled,totp_secret FROM accounts WHERE name=?",(name,)).fetchone()
                     if not row or not verify_password(password,row["digest"]):return self.send(401,{"error":"نام کاربری یا گذرواژه نادرست است"})
                     if row['totp_enabled']:
                         if not isinstance(self.connection,ssl.SSLSocket):return self.send(400,{'error':'برای ورود دومرحله‌ای باید پنل را با HTTPS باز کنی.'})
-                        challenge=secrets.token_urlsafe(32);PENDING_LOGINS[challenge]={'name':name,'role':row['role'],'expires':time.time()+300,'attempts':0}
+                        challenge=secrets.token_urlsafe(32);PENDING_LOGINS[challenge]={'name':name,'role':row['role'],'expires':time.time()+300,'attempts':0,'auth_stamp':_device_stamp(row),'remember_device':data.get('remember_device') is True}
                         return self.send(200,{'ok':True,'mfa_required':True,'challenge':challenge,'username':name})
                     setup_required=needs_totp_setup(name,row['role'])
                     session=_new_session(name,row["role"],not setup_required)
+                    role='mfa_setup' if setup_required else row['role']
+                    device=self.mobile_device(name,role,_device_stamp(row),data.get('remember_device'),session)
                     self.send_response(200);self.send_header("Content-Type","application/json; charset=utf-8");self.send_header("Cache-Control","no-store")
                     self.session_cookie(session)
-                    role='mfa_setup' if setup_required else row['role']
-                    payload=json.dumps({"ok":True,"username":name,"role":role,'mfa_setup_required':role=='mfa_setup'},ensure_ascii=False).encode();self.send_header("Content-Length",str(len(payload)));self.end_headers();self.wfile.write(payload);return
+                    payload=json.dumps({"ok":True,"username":name,"role":role,'mfa_setup_required':role=='mfa_setup',**device},ensure_ascii=False).encode();self.send_header("Content-Length",str(len(payload)));self.end_headers();self.wfile.write(payload);return
                 except Exception as e:return self.send(400,{"error":str(e)})
             if self.path=="/api/v1/auth/mfa/verify":
                 try:
@@ -5277,8 +5366,11 @@ def server(host,port):
                     pending['attempts']+=1
                     if pending['attempts']>5:PENDING_LOGINS.pop(challenge,None);return self.send(429,{'error':'تعداد تلاش‌ها زیاد شد؛ دوباره وارد شو.'})
                     with db() as c:
-                        c.execute('BEGIN IMMEDIATE');row=c.execute('SELECT role,totp_secret,totp_enabled,totp_last_step,recovery_codes FROM accounts WHERE name=?',(pending['name'],)).fetchone()
+                        c.execute('BEGIN IMMEDIATE');row=c.execute('SELECT role,digest,totp_secret,totp_enabled,totp_last_step,recovery_codes FROM accounts WHERE name=?',(pending['name'],)).fetchone()
                         if not row or not row['totp_enabled']:PENDING_LOGINS.pop(challenge,None);return self.send(401,{'error':'احراز هویت دومرحله‌ای در این حساب فعال نیست.','restart_login':True})
+                        if not hmac.compare_digest(pending.get('auth_stamp',''),_device_stamp(row)):
+                            PENDING_LOGINS.pop(challenge,None)
+                            return self.send(401,{'error':'درخواست ورود منقضی شده؛ دوباره وارد شو.','restart_login':True})
                         last_step=row['totp_last_step'];secret=_mfa_open(row['totp_secret']);matched=_totp_match(secret,data.get('code',''),last_step)
                         if matched=='replay':return self.send(401,{'error':'این کد قبلاً استفاده شده؛ صبر کن کد برنامه عوض شود و کد تازه را وارد کن.'})
                         if matched is not None:c.execute('UPDATE accounts SET totp_last_step=? WHERE name=?',(matched,pending['name']))
@@ -5286,14 +5378,18 @@ def server(host,port):
                             codes=json.loads(row['recovery_codes'] or '[]');remaining=_recovery_consume(codes,data.get('code',''))
                             if remaining is None:return self.send(401,{'error':'کد برنامه نادرست است؛ کد تازه را وارد کن یا از کد بازیابی استفاده کن.'})
                             c.execute('UPDATE accounts SET recovery_codes=? WHERE name=?',(json.dumps(remaining),pending['name']))
-                    PENDING_LOGINS.pop(challenge,None);session=_new_session(pending['name'],pending['role'],True)
+                    PENDING_LOGINS.pop(challenge,None);session=_new_session(pending['name'],row['role'],True)
+                    device=self.mobile_device(pending['name'],row['role'],pending.get('auth_stamp',''),pending.get('remember_device'),session)
                     self.send_response(200);self.send_header('Content-Type','application/json; charset=utf-8');self.send_header('Cache-Control','no-store');self.session_cookie(session)
-                    payload=json.dumps({'ok':True,'username':pending['name'],'role':pending['role']}).encode();self.send_header('Content-Length',str(len(payload)));self.end_headers();self.wfile.write(payload);return
+                    payload=json.dumps({'ok':True,'username':pending['name'],'role':row['role'],**device}).encode();self.send_header('Content-Length',str(len(payload)));self.end_headers();self.wfile.write(payload);return
                 except Exception as e:return self.send(400,{'error':str(e)})
             if self.path=="/api/v1/auth/logout":
                 from http.cookies import SimpleCookie
                 cookie=SimpleCookie(self.headers.get("Cookie",""));m=cookie.get("tunnelmgr_session")
-                if m:SESSIONS.pop(m.value,None)
+                if m:
+                    old=SESSIONS.pop(m.value,None)
+                    if old and old.get('device_hash'):
+                        with db() as c:c.execute('DELETE FROM mobile_admin_devices WHERE token_hash=?',(old['device_hash'],))
                 self.send_response(200);self.send_header("Content-Type","application/json");self.send_header("Set-Cookie","tunnelmgr_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"+('; Secure' if isinstance(self.connection,ssl.SSLSocket) else ''));self.send_header("Content-Length","11");self.end_headers();self.wfile.write(b'{"ok":true}');return
             role=self.role()
             if not role:return self.send(401,{"error":"unauthorized"})

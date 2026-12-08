@@ -158,6 +158,28 @@ class BotChecks(unittest.TestCase):
         self.state.observe('server:test', 'test', False, 130, 60, [1])
         self.assertEqual(0, self.state.connection.execute('SELECT COUNT(*) FROM notifications').fetchone()[0])
 
+    def test_mobile_outage_feed_is_structured_and_independent(self):
+        for key in ('server:node-a', 'tunnel:mesh-7', 'panel', 'resource:node-a:cpu', 'server:key:secret'):
+            self.state.observe(key, 'may contain private text', True, 100, 60, [])
+            self.state.observe(key, 'may contain private text', True, 160, 60, [])
+            self.state.observe(key, 'may contain private text', False, 180, 60, [])
+        self.assertEqual(0, self.state.connection.execute('SELECT COUNT(*) FROM notifications').fetchone()[0])
+        with patch.dict('os.environ',{'TUNNELMGR_TELEGRAM_STATE_DB':str(self.path)}):
+            first=t._mobile_outage_events(0,2)
+            self.assertTrue(first['ready'] and first['has_more'])
+            self.assertEqual([('server','node-a','down'),('server','node-a','up')],
+                             [(r['kind'],r['target'],r['state']) for r in first['items']])
+            second=t._mobile_outage_events(first['cursor'],2)
+            self.assertFalse(second['has_more'])
+            self.assertEqual(['down','up'],[r['state'] for r in second['items']])
+            self.assertNotIn('private text',json.dumps([first,second]))
+            self.assertEqual([],t._mobile_outage_events(second['cursor'])['items'])
+            newest=t._mobile_outage_events(0,1,latest=True)
+            self.assertEqual(second['cursor'],newest['cursor'])
+            self.assertEqual(('tunnel','mesh-7','up'),
+                             tuple(newest['items'][0][k] for k in ('kind','target','state')))
+
+
     def test_delivery_failure_does_not_block_command_polling(self):
         with self.state.connection:
             self.state.queue([1], 'test', 'hello')
