@@ -268,7 +268,7 @@ PY
       /bin/sh "$stage/run.sh" "$stage"; then
    bootstrap_handoff=1
    trap - EXIT TERM HUP INT
-   printf 'Updater bootstrap queued for delta.20.\n'
+   printf 'Updater bootstrap queued.\n'
    # delta.19 treats a zero child status as a completed release. Report a
    # deliberate handoff error so it cannot record the old version as updated
    # if the queued runner never starts. The bootstrap process later writes the

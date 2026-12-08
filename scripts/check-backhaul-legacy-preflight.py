@@ -166,6 +166,22 @@ class LegacyUpgrade(unittest.TestCase):
                     with self.assertRaisesRegex(M.UnownedBackhaulError, LEGACY_ERROR):
                         manager._check_systemd_inventory({'tunnels': {}})
 
+    def test_systemd_inventory_accepts_no_matches_with_unfiltered_listing(self):
+        manager = M.Manager()
+        ordinary = subprocess.CompletedProcess([], 0, 'sshd.service enabled enabled\n', '')
+        with patch.object(manager, 'command', return_value=ordinary) as command:
+            manager._check_systemd_inventory({'tunnels': {}})
+        self.assertEqual(command.call_count, 2)
+        for call in command.call_args_list:
+            self.assertNotIn('backhaul*.service', call.args[0])
+            self.assertIn('--type=service', call.args[0])
+
+    def test_systemd_inventory_still_rejects_real_command_failure(self):
+        manager = M.Manager()
+        with patch.object(manager, 'command', side_effect=M.ManagerError('systemd unavailable')):
+            with self.assertRaisesRegex(M.ManagerError, 'systemd unavailable'):
+                manager._check_systemd_inventory({'tunnels': {}})
+
     def test_corrupt_state_and_pending_core_swap_are_fatal(self):
         self.legacy()
         for path, content, error in (
@@ -415,7 +431,7 @@ else:
                 result = self.run_release()
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn(SKIP_NOTICE, result.stdout)
-                self.assertIn('delta.20', self.panel.read_text())
+                self.assertIn('delta.21', self.panel.read_text())
                 self.assertEqual(link.readlink(), target)
                 self.assertEqual(M.digest(link), old_sha)
                 self.assertEqual(target.stat().st_ino, old_inode)
@@ -448,7 +464,8 @@ else:
         hermetic = Path(self.env['PATH'].split(os.pathsep)[0])
         (hermetic / 'curl').unlink()
         for command in ('basename', 'cat', 'chmod', 'cp', 'dirname', 'mktemp', 'rm', 'sh', 'sha256sum'):
-            (hermetic / command).symlink_to(shutil.which(command))
+            if not (hermetic / command).exists():
+                (hermetic / command).symlink_to(shutil.which(command))
         stubs = self.folder / 'http-fixtures'
         self.fixture(stubs / 'sitecustomize.py', b'''
 import os
@@ -489,7 +506,7 @@ urllib.request.urlopen = fail
         result = self.run_release()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(SKIP_NOTICE, result.stdout)
-        self.assertIn('delta.20', self.panel.read_text())
+        self.assertIn('delta.21', self.panel.read_text())
         self.assertEqual(link.readlink(), target)
         for path in ('etc/backhaul', 'private/legacy-configs/legacy.toml',
                      'etc/systemd/system/backhaul-legacy.service', 'usr/local/bin/backhaul',
@@ -524,7 +541,7 @@ urllib.request.urlopen = fail
         self.assertLess(trace.index('health'), trace.index('backhaul'))
         self.assertEqual(trace.count('backhaul'), 1)
         self.assertEqual(self.manager.binary.read_bytes(), self.source.read_bytes())
-        self.assertIn('delta.20', self.panel.read_text())
+        self.assertIn('delta.21', self.panel.read_text())
         self.assertEqual(self.panel_unit.read_text(), 'panel unit v20')
         self.assertTrue(self.manager.service('is-active', 'owned'))
         self.assertFalse(self.notice.exists())
@@ -546,7 +563,7 @@ urllib.request.urlopen = fail
             "subprocess.run(['/bin/sh', 'update-release.sh'], timeout=1100)\n")
         # Model the installed delta.19 updater's real child deadline and its
         # post-child status write. The release driver itself is the current
-        # signed delta.20 installer and must return before touching the panel.
+        # signed delta.21 installer and must return before touching the panel.
         legacy = self.folder / 'legacy_delta19_updater.py'
         legacy.write_text(f'''import json,pathlib,re,subprocess,sys,time
 driver={str(self.release_driver)!r}
@@ -555,7 +572,7 @@ panel=pathlib.Path({str(self.panel)!r})
 result=subprocess.run(['/bin/sh',driver],timeout=1100,capture_output=True,text=True)
 match=re.search(r'APP_VERSION="([^"]+)"',panel.read_text())
 data={{'current_version':match.group(1) if match else 'delta.19',
-      'latest_version':'delta.20','update_available':result.returncode != 0,
+      'latest_version':'delta.21','update_available':result.returncode != 0,
       'state':'error' if result.returncode else 'updated',
       'updated_at':int(time.time()),
       'error':(result.stderr or 'Bootstrap was queued; release completion is pending.')[-300:] if result.returncode else None}}
@@ -567,7 +584,7 @@ raise SystemExit(1 if result.returncode else 0)
         old = subprocess.run([sys.executable, str(legacy)], capture_output=True, text=True,
                              env=self.env | ({'FAIL_HEALTH': '1'} if fail_health else {}), timeout=30)
         self.assertEqual(old.returncode, 1, old.stdout + old.stderr)
-        self.assertIn('Updater bootstrap queued for delta.20.', old.stdout)
+        self.assertIn('Updater bootstrap queued.', old.stdout)
         self.assertIn('delta.19', self.panel.read_text())
         # The old process has returned; without mutating its unit or setting
         # RemainAfterExit, systemd reports it inactive while the queued runner
@@ -599,7 +616,7 @@ if sys.argv[1:] == ['handoff-started']:
 result=subprocess.run(['/bin/sh',driver,'update'],capture_output=True,text=True,env=__import__('os').environ.copy())
 match=re.search(r'APP_VERSION="([^"]+)"',panel.read_text())
 data={{'current_version':match.group(1) if match else 'delta.19',
-      'latest_version':'delta.20','update_available':result.returncode != 0,
+      'latest_version':'delta.21','update_available':result.returncode != 0,
       'state':'updated' if result.returncode == 0 else 'error',
       'updated_at':int(time.time()),'error':None if result.returncode == 0 else (result.stderr or result.stdout)[-300:]}}
 status.write_text(json.dumps(data))
@@ -613,12 +630,12 @@ raise SystemExit(result.returncode)
                                 env=self.env | ({'FAIL_HEALTH': '1'} if fail_health else {}), timeout=30)
         return runner
 
-    def test_delta19_ui_updater_bootstraps_to_delta20(self):
+    def test_delta19_ui_updater_bootstraps_to_delta21(self):
         result = self.start_delta19_update_and_bootstrap()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('delta.20', self.panel.read_text())
+        self.assertIn('delta.21', self.panel.read_text())
         self.assertEqual(self.ui_update_status()['state'], 'updated')
-        self.assertEqual(self.ui_update_status()['current_version'], 'delta.20')
+        self.assertEqual(self.ui_update_status()['current_version'], 'delta.21')
         self.assertFalse(self.update_service_active.exists())
         self.assertNotIn('RemainAfterExit=yes', self.update_unit.read_text())
         trace = self.trace.read_text().splitlines()
@@ -735,7 +752,7 @@ raise SystemExit(result.returncode)
         self.assertIn('observer-health-200', trace)
         self.assertEqual(trace.count('health'), 3)
         self.assertLess(trace.index('observer-health-200'), trace.index('backhaul'))
-        self.assertIn('delta.20', self.panel.read_text())
+        self.assertIn('delta.21', self.panel.read_text())
         self.assertTrue(self.manager.service('is-active', 'owned'))
 
     def test_backhaul_failure_at_commit_rolls_back_panel_and_managed_runtime(self):
@@ -836,11 +853,11 @@ raise SystemExit(result.returncode)
         spec.loader.exec_module(updater)
         payload = io.BytesIO()
         with tarfile.open(fileobj=payload, mode='w:gz') as archive:
-            archive.add(release, arcname='avameshsystem-delta.20')
+            archive.add(release, arcname='avameshsystem-delta.21')
         with (patch.dict(os.environ, self.env),
               patch.object(updater, 'STATUS', self.status),
               patch.object(updater, 'INSTALLED_APP', self.panel),
-              patch.object(updater, 'remote_release', return_value=('fixture-sha', 'delta.20')),
+              patch.object(updater, 'remote_release', return_value=('fixture-sha', 'delta.21')),
               patch.object(updater, 'release_archive', return_value=('archive', 'signature')),
               patch.object(updater, 'request', side_effect=[payload.getvalue(), b'fixture signature'] * 2),
               patch.object(updater, 'verify_release_archive'),
@@ -865,7 +882,7 @@ raise SystemExit(result.returncode)
                                                     self.folder / 'status-at-health.json', installing=True,
                                                     notice_path=self.folder / 'absent-notice-at-health')
                 self.assertEqual((before_rollback['current_version'], before_rollback['state']),
-                                 ('delta.20', 'installing'))
+                                 ('delta.21', 'installing'))
                 self.assertIs(before_rollback['backhaul_upgrade_skipped'], False)
                 updater.check()
                 after_check = self.panel_status(self.panel, self.status)
@@ -890,7 +907,7 @@ raise SystemExit(result.returncode)
                                                         self.folder / 'status-at-health.json', installing=True,
                                                         notice_path=self.folder / 'absent-notice-at-health')
                     self.assertEqual((before_rollback['current_version'], before_rollback['state']),
-                                     ('delta.20', 'installing'))
+                                     ('delta.21', 'installing'))
                     self.assertIn('observer-health-200', self.trace.read_text().splitlines())
                     self.assertEqual(self.trace.read_text().splitlines().count('backhaul'), 0)
                 elif fail_backhaul:
@@ -907,16 +924,16 @@ raise SystemExit(result.returncode)
                                                         self.folder / 'status-at-health.json', installing=True,
                                                         notice_path=self.folder / 'absent-notice-at-health')
                     self.assertEqual((before_rollback['current_version'], before_rollback['state']),
-                                     ('delta.20', 'installing'))
+                                     ('delta.21', 'installing'))
                     self.assertIn('observer-health-200', self.trace.read_text().splitlines())
                     self.assertEqual(self.trace.read_text().splitlines().count('health'), 3)
                     self.assertEqual(self.trace.read_text().splitlines().count('backhaul'), 1)
                 else:
                     updater.install()
                     raw = json.loads(self.status.read_text())
-                    self.assertEqual((raw['current_version'], raw['state'], raw['error']), ('delta.20', 'updated', None))
+                    self.assertEqual((raw['current_version'], raw['state'], raw['error']), ('delta.21', 'updated', None))
                     status = self.panel_status(self.panel, self.status)
-                    self.assertEqual((status['current_version'], status['state']), ('delta.20', 'updated'))
+                    self.assertEqual((status['current_version'], status['state']), ('delta.21', 'updated'))
                     self.assertIs(status['backhaul_upgrade_skipped'], True)
                     updater.check()  # The scheduled version check also rewrites its JSON.
                     refreshed = self.panel_status(self.panel, self.status)
@@ -942,7 +959,7 @@ raise SystemExit(result.returncode)
         self.assertEqual(self.notice.is_file(), not fail_health and not fail_backhaul)
         return status, before_rollback, after_check
 
-    def test_delta18_updater_preserves_legacy_and_delta20_panel_displays_notice(self):
+    def test_delta18_updater_preserves_legacy_and_delta21_panel_displays_notice(self):
         status, _, _ = self.run_delta18_updater(fail_after_marker=False)
         self.assert_panel_notice(status)
 
@@ -950,7 +967,7 @@ raise SystemExit(result.returncode)
         status, before_rollback, _ = self.run_delta18_updater(fail_backhaul=True)
         self.assertEqual((status['current_version'], status['state']), ('delta.18', 'error'))
         self.assertEqual((before_rollback['current_version'], before_rollback['state']),
-                         ('delta.20', 'installing'))
+                         ('delta.21', 'installing'))
         self.assert_panel_update_rollback(status)
 
     def test_marker_survives_failure_and_rollback_and_open_panel_displays_notice(self):
@@ -991,7 +1008,7 @@ globalThis.fetch = async (route, options) => {
     if (servedIndex === undefined) throw new TypeError('Fixture panel is reconnecting');
     return new Response(servedIndex, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
 };
-const available = { state: 'available', current_version: 'delta.18', latest_version: 'delta.20',
+const available = { state: 'available', current_version: 'delta.18', latest_version: 'delta.21',
     checked_at: 1, update_available: true };
 const responses = [available, { ...available, checked_at: 2 }];
 if (beforeRollback) responses.push(beforeRollback);
@@ -1041,7 +1058,7 @@ if (beforeRollback) {
     const racedState = adminState();
     responses.push(available, { ...available, checked_at: 2 }, beforeRollback, afterCheck);
     actions.length = 0;
-    await createGithubFeatures({state: racedState, api, panelVersion: () => 'delta.20'}).runPanelUpdate();
+    await createGithubFeatures({state: racedState, api, panelVersion: () => 'delta.21'}).runPanelUpdate();
     assert.deepEqual(actions, ['check', 'apply']);
     assert.equal(responses.length, 0);
     assert.equal(racedState.panelUpdateStatus.backhaul_upgrade_skipped, true);
@@ -1104,10 +1121,10 @@ globalThis.fetch = async (route, options) => {
     return new Response('<!doctype html>', { headers: { 'Content-Type': 'text/html' } });
 };
 const { status, errorMessage } = JSON.parse(process.argv[2]);
-const available = { state: 'available', current_version: 'delta.18', latest_version: 'delta.20',
+const available = { state: 'available', current_version: 'delta.18', latest_version: 'delta.21',
     checked_at: 1, update_available: true };
 const checked = { ...available, checked_at: 2 };
-const installing = { ...available, current_version: 'delta.20', state: 'installing', error: null };
+const installing = { ...available, current_version: 'delta.21', state: 'installing', error: null };
 const responses = [available, checked, installing, status];
 const actions = [];
 const state = { role: 'admin', page: 'settings', panelUpdateStatus: null };

@@ -279,11 +279,13 @@ class Manager:
         for action in ('list-unit-files', 'list-units'):
             options = ['--all'] if action == 'list-units' else []
             result = self.command(['systemctl', action, *options, '--no-legend',
-                                   '--no-pager', '--plain', 'backhaul*.service'],
+                                   '--no-pager', '--plain', '--type=service'],
                                   operation='Backhaul systemd inventory check')
+            # Some systemd releases return exit 1 for an empty glob. Enumerate
+            # services first so a real command failure still fails closed.
             for line in result.stdout.splitlines():
                 fields = line.split()
-                if fields and fields[0] not in owned:
+                if fields and re.fullmatch(r'backhaul.*\.service', fields[0]) and fields[0] not in owned:
                     raise UnownedBackhaulError('An unowned Backhaul service exists; refusing installation.')
 
     def recover_source_change(self) -> None:
