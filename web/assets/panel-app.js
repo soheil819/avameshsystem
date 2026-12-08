@@ -3223,8 +3223,10 @@ var $$ = (s) => [...document.querySelectorAll(s)];
 var state = { tunnels: [], servers: [], serverStatus: [], serverUpdateProgress: {}, sharedMeshView: null, meshLayout: {}, localGeo: null, localGeoBusy: false, localGeoCheckedAt: 0, forwards: [], proxyLines: [], proxyForwards: [], meshProxyForwards: [], routedMesh: loadCachedRoutedMeshStatus(), routedMeshBusy: false, xrayStatus: null, proxyXrayStatus: null, haproxy: null, panelUpdateStatus: null, role: "viewer", page: "overview", busy: false, mfaChallenge: null, mfaStatus: null, username: null };
 var page = createPageNavigator(state, {
   onPageChange: () => {
+    if (!panelVisible()) return;
     void refreshSelfRoute();
-    if (state.page === "traffic") renderTrafficDashboard(state);
+    syncResourceEvents();
+    renderPageVisuals();
     if (state.page === "mesh") void loadRoutedMeshSnapshot();
   },
   refreshRoutedMeshStatus: () => {
@@ -3264,11 +3266,12 @@ function applyResourceItems(items) {
   const merged = new Map(state.serverStatus.map((status) => [status.id, status]));
   for (const item of items || []) merged.set(item.id, { ...merged.get(item.id) || {}, ...item });
   state.serverStatus = [...merged.values()];
-  if (!$("#app").hidden) {
+  if (!panelVisible()) return;
+  if (state.page === "overview") {
     renderOverviewResources();
     renderOverviewServerSummary();
-    if (state.page === "traffic") renderTrafficDashboard(state);
   }
+  if (state.page === "traffic") renderTrafficDashboard(state);
 }
 function startResourceEvents() {
   if (resourceEvents || ["mfa_setup", "mfa_verify"].includes(state.role)) return;
@@ -3287,9 +3290,33 @@ function startResourceEvents() {
     showLogin();
   });
 }
+function panelVisible() {
+  return !document.hidden && !$("#app").hidden && !["mfa_setup", "mfa_verify"].includes(state.role);
+}
+function syncResourceEvents() {
+  if (panelVisible() && ["overview", "traffic", "servers"].includes(state.page)) startResourceEvents();
+  else stopResourceEvents();
+}
 function startLiveEvents() {
-  startResourceEvents();
-  tunnelLiveStatus?.start();
+  if (panelVisible()) {
+    syncResourceEvents();
+    tunnelLiveStatus?.start();
+  }
+}
+function renderPageVisuals() {
+  if (state.page === "overview") {
+    renderOverviewResources();
+    renderOverviewServerSummary();
+    renderOverviewTunnelSummary();
+    renderOverviewGlobe();
+    renderGraph($("#miniGraph"), 720, 330);
+  } else if (state.page === "traffic") renderTrafficDashboard(state);
+  else if (state.page === "tunnels") {
+    renderTunnelCards();
+    renderTunnelRows();
+  } else if (state.page === "mesh") renderMeshGraph();
+  else if (state.page === "servers") renderServers();
+  else if (state.page === "accounts" && state.role === "admin") void loadAccounts();
 }
 function stopLiveEvents() {
   tunnelDetailGeneration++;
@@ -3559,15 +3586,18 @@ function applyTunnelLiveSnapshot(snapshot) {
   if (snapshot.mesh) {
     state.routedMesh = { ...state.routedMesh || { nodes: [] }, ...snapshot.mesh };
     if (state.routedMesh.nodes) saveCachedRoutedMeshStatus(state.routedMesh);
-    if (!meshMaintenance.isDeleting() && !state.routedMeshBusy && !$("#meshRoutedApply")?.disabled) renderRoutedMeshStatus(state.routedMesh);
+    if (state.page === "mesh" && !meshMaintenance.isDeleting() && !state.routedMeshBusy && !$("#meshRoutedApply")?.disabled) renderRoutedMeshStatus(state.routedMesh);
   }
   $("#tunnelCount").textContent = String(new Set(state.tunnels.map((tunnel) => tunnel.id)).size);
   $("#tunnelUp").textContent = String(new Set(state.tunnels.filter((tunnel) => !tunnel.desired_update?.pending && tunnel.health?.state === "up").map((tunnel) => tunnel.id)).size);
-  renderOverviewServerSummary();
-  renderTunnelCards();
-  renderTunnelRows();
-  renderMeshGraph();
-  renderOverviewTunnelSummary();
+  if (state.page === "overview") {
+    renderOverviewServerSummary();
+    renderOverviewTunnelSummary();
+  } else if (state.page === "tunnels") {
+    renderTunnelCards();
+    renderTunnelRows();
+  } else if (state.page === "mesh") renderMeshGraph();
+  else if (state.page === "servers") renderServers();
 }
 var tunnelDetailGeneration = 0;
 function loadLocalTunnelDetails(inventory, generation) {
@@ -3603,7 +3633,17 @@ async function refreshAll() {
     const proxyHost = $("#proxyForwardServer")?.value || "local";
     const forwardHost = $("#forwardServer")?.value || "local";
     const [t, s, ss, ff, df, pl, pf, mf, mv, ml] = await Promise.all([api("/api/v1/tunnels/snapshot"), api("/api/v1/servers"), api("/api/v1/servers/status").catch(() => ({ items: [] })), !mapOnly && state.role === "admin" ? api("/api/v1/forwards?view=host-status&server_id=" + encodeURIComponent(forwardHost)).catch(() => ({ items: [], service: null, failed: true })) : Promise.resolve(null), !mapOnly && state.role === "admin" ? api("/api/v1/forwards").catch(() => ({ items: [] })) : Promise.resolve({ items: [] }), state.role === "admin" ? api(mapOnly ? "/api/v1/proxy-lines?view=map" : "/api/v1/proxy-lines?view=host-status").catch(() => ({ items: [], service: null, failed: true })) : Promise.resolve(null), !mapOnly && state.role === "admin" && proxyHost !== "local" ? api("/api/v1/proxy-forwards?server_id=" + encodeURIComponent(proxyHost)).catch(() => ({ items: [], service: { state: "unreachable" } })) : Promise.resolve(null), state.role === "admin" ? api("/api/v1/proxy-forwards?server_id=all").catch(() => ({ items: [] })) : Promise.resolve({ items: [] }), api("/api/v1/mesh/shared-view").catch(() => ({ available: false })), api("/api/v1/mesh/layout").catch(() => null)]);
-    state.serverStatus = ss.items.map((x) => ({ ...x, resources: state.serverStatus.find((y) => y.id === x.id)?.resources }));
+    const previousStatus = new Map(state.serverStatus.map((value) => [value.id, value]));
+    const settingsByServer = new Map(s.items.map((value) => [value.id, value]));
+    state.serverStatus = ss.items.map((value) => {
+      const previous = previousStatus.get(value.id), settings = settingsByServer.get(value.id);
+      return {
+        ...value,
+        resources: previous?.resources,
+        telegram_resources_enabled: value.telegram_resources_enabled ?? settings?.telegram_resources_enabled ?? previous?.telegram_resources_enabled,
+        telegram_resource_metrics: value.telegram_resource_metrics ?? settings?.telegram_resource_metrics ?? previous?.telegram_resource_metrics
+      };
+    });
     state.tunnels = t.items;
     state.servers = s.items;
     state.dashboardForwards = df.items || [];
@@ -3651,26 +3691,6 @@ async function refreshAll() {
     $("#globalError").textContent = errorMessage(e);
   } finally {
     state.busy = false;
-  }
-}
-async function refreshReportButtons() {
-  if (state.role !== "admin" || state.page !== "servers" || state.sharedMeshView) return;
-  try {
-    const [servers, status] = await Promise.all([api("/api/v1/servers"), api("/api/v1/servers/status")]), settings = new Map(servers.items.map((item) => [item.id, item]));
-    if (state.sharedMeshView) return;
-    state.servers = servers.items;
-    state.serverStatus = status.items.map((item) => {
-      const config = settings.get(item.id);
-      return { ...item, ...Object.fromEntries(["telegram_resources_enabled", "telegram_resource_metrics"].filter((key) => config?.[key] !== void 0).map((key) => [key, config?.[key]])) };
-    });
-    const local = settings.get("local");
-    if (local) {
-      const old = state.serverStatus.find((item) => item.id === "local") || { id: "local" };
-      state.serverStatus = state.serverStatus.filter((item) => item.id !== "local");
-      state.serverStatus.unshift({ ...old, telegram_resources_enabled: local.telegram_resources_enabled, telegram_resource_metrics: local.telegram_resource_metrics });
-    }
-    renderServers();
-  } catch {
   }
 }
 async function refreshLocalGeo() {
@@ -3743,30 +3763,10 @@ function pendingFailureNotice(id) {
 IP \u0645\u0637\u0644\u0648\u0628 (\u0647\u0646\u0648\u0632 \u0627\u0639\u0645\u0627\u0644\u200C\u0646\u0634\u062F\u0647): ${label2} \xB7 runtime \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.` : "";
 }
 function render() {
-  const linkCount = new Set(state.tunnels.map((t) => t.id)).size, up = new Set(state.tunnels.filter((t) => !t.desired_update?.pending && t.health?.state === "up").map((t) => t.id)).size;
-  $("#tunnelCount").textContent = linkCount;
-  $("#tunnelUp").textContent = up;
-  renderOverviewServerSummary();
-  if (state.page === "traffic") renderTrafficDashboard(state);
-  renderTunnelCards();
-  renderTunnelRows();
-  renderMeshGraph();
-  $("#overviewTunnels").innerHTML = (() => {
-    const groups = /* @__PURE__ */ new Map();
-    for (const t of state.tunnels) {
-      const a = groups.get(t.id) || [];
-      a.push(t);
-      groups.set(t.id, a);
-    }
-    const rows = [...groups].slice(0, 6).map(([id, all]) => {
-      const peer = all.find((t) => String(t.server_id || "local") !== "local"), server = peer && state.servers.find((x) => x.id === peer.server_id), label2 = server?.id || peer?.server_id || all.find((t) => t.server_id === "local")?.metadata?.outer_peer || "\u0633\u0631\u0648\u0631 \u0645\u0642\u0627\u0628\u0644", host = server?.host || peer?.metadata?.outer_local || "", type = [...new Set(all.map(tunnelType))].join(" + "), ok = all.filter((t) => t.health?.state === "up").length, erSpan = all.some((t) => t.metadata?.transport === "erspan"), monitorOnly = all.every((t) => t.health?.state === "monitor-only"), active = all.every((t) => t.live?.active !== false), health = all.some((t) => t.desired_update?.pending) ? '<span class="pill warn">IP \u0645\u0637\u0644\u0648\u0628 \u0627\u0639\u0645\u0627\u0644\u200C\u0646\u0634\u062F\u0647 \xB7 runtime \u062A\u0623\u06CC\u06CC\u062F\u0646\u0634\u062F\u0647</span>' : ok === all.length || erSpan && ok > 0 ? statusPill({ state: "up" }, active) : monitorOnly ? statusPill({ state: "monitor-only" }, active) : ok ? '<span class="pill warn">\u067E\u0627\u06CC\u0634 \u06CC\u06A9\u200C\u0637\u0631\u0641\u0647</span>' : statusPill({ state: "down" }, active, tunnelInactiveReason(all)), rtt = all.map((t) => t.health?.rtt_ms).filter((x) => x != null);
-      return `<tr><td class="code">${escapeHtml(id)}</td><td>${escapeHtml(type)}</td><td>${escapeHtml(label2)}${host ? `<br><small class="code">${escapeHtml(host)}</small>` : ""}</td><td>${health}</td><td class="code">${rtt.length ? escapeHtml(Math.max(...rtt)) + " ms" : "\u2014"}</td></tr>`;
-    });
-    return rows.join("") || '<tr><td colspan="5" class="empty">\u062A\u0648\u0646\u0644\u06CC \u0628\u0631\u0627\u06CC \u067E\u0627\u06CC\u0634 \u0646\u06CC\u0633\u062A.</td></tr>';
-  })();
-  renderOverviewGlobe();
-  renderServers();
-  renderGraph($("#miniGraph"), 720, 330);
+  const ids = new Set(state.tunnels.map((t) => t.id)), up = new Set(state.tunnels.filter((t) => !t.desired_update?.pending && t.health?.state === "up").map((t) => t.id));
+  $("#tunnelCount").textContent = String(ids.size);
+  $("#tunnelUp").textContent = String(up.size);
+  if (state.page !== "servers") renderServers();
   const serverOptions = '<option value="local">\u0633\u0631\u0648\u0631 \u067E\u0646\u0644</option>' + state.servers.map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.id)} \xB7 ${escapeHtml(s.host)}</option>`).join("");
   for (const [sel, def] of [[$("#serverASelect"), "local"], [$("#serverBSelect"), state.servers[0]?.id || ""]]) {
     const old = sel.value;
@@ -3776,14 +3776,10 @@ function render() {
   const forwardServer = $("#forwardServer"), oldForwardServer = forwardServer.value;
   forwardServer.innerHTML = '<option value="local">' + (state.sharedMeshView ? "\u0627\u06CC\u0646 \u0633\u0631\u0648\u0631" : "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC \u067E\u0646\u0644") + "</option>" + state.servers.map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.id)} \xB7 ${escapeHtml(s.host)}</option>`).join("");
   forwardServer.value = [...forwardServer.options].some((o) => o.value === oldForwardServer) ? oldForwardServer : "local";
-  if (state.role === "admin") {
-    loadAccounts();
-    $("#nav [data-page=forwards]").hidden = false;
-  } else $("#nav [data-page=forwards]").hidden = true;
+  $("#nav [data-page=forwards]").hidden = state.role !== "admin";
   $("#nav [data-page=settings]").hidden = state.role !== "admin";
   $("#nav [data-page=proxy-lines]").hidden = state.role !== "admin";
-  renderForwards();
-  renderProxyLines();
+  if (panelVisible()) renderPageVisuals();
 }
 function renderTunnelCards() {
   const groups = /* @__PURE__ */ new Map();
@@ -5141,21 +5137,30 @@ api("/api/v1/auth/session").then(async (d) => {
   if (state.role === "admin") void checkPanelGithubUpdate().catch((error) => renderGithubUpdate({ state: "error", current_version: panelVersion(), update_available: false, error: errorMessage(error) }));
 }).catch(() => {
 });
-setInterval(() => {
-  if (!$("#app").hidden && !["mfa_setup", "mfa_verify"].includes(state.role)) {
-    refreshAll();
-    if (state.role === "admin") loadGithubUpdate();
+var lastAutoRefresh = performance.now();
+document.addEventListener("visibilitychange", () => {
+  if (!panelVisible()) {
+    stopLiveEvents();
+    return;
   }
+  startLiveEvents();
+  lastAutoRefresh = performance.now();
+  void refreshAll();
+  void refreshSelfRoute();
+});
+setInterval(() => {
+  if (!panelVisible() || state.busy) return;
+  const now = performance.now();
+  if (now - lastAutoRefresh < (tunnelEventsConnected ? 3e4 : 1e4)) return;
+  lastAutoRefresh = now;
+  void refreshAll();
+}, 5e3);
+setInterval(() => {
+  if (panelVisible() && state.role === "admin") void loadGithubUpdate();
 }, 6e4);
 setInterval(() => {
-  if (!$("#app").hidden && !["mfa_setup", "mfa_verify"].includes(state.role)) refreshAll();
-}, 1e4);
-setInterval(() => {
-  if (!$("#app").hidden) refreshReportButtons();
-}, 2e3);
-setInterval(() => {
-  void refreshSelfRoute();
+  if (panelVisible()) void refreshSelfRoute();
 }, 4e3);
 setInterval(() => {
-  if (!$("#app").hidden) void loadGithubSidebar();
+  if (panelVisible()) void loadGithubSidebar();
 }, 3e5);
