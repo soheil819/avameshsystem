@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """avaTUN API; delegates Backhaul operations to the installed Backhaul manager."""
 from __future__ import annotations
-import hashlib
+import gzip, hashlib
+from functools import lru_cache
 import base64, hmac, struct
 import argparse, getpass, ipaddress, json, math, os, pathlib, re, secrets, shlex, shutil, sqlite3, subprocess, sys, time
 import unicodedata
@@ -35,7 +36,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="delta.22"
+APP_VERSION="delta.23"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -4799,6 +4800,28 @@ def _update_server_host_locked(server_id,new_host,new_user=None,new_proxy_id=Non
         raise RuntimeError("به‌روزرسانی اطلاعات اتصال سرور ناموفق شد؛ اتصال قبلی حفظ شد: "+str(error))
     return {"ok":True,"server":server_id,"old_host":old_host,"host":new_host,"user":new_user,"proxy_server_id":new_proxy_id,'proxy_line_id':new_proxy_line_id,"location":new_location,"geoip":geoip_result,"geoip_error":geoip_error,"updated_tunnels":0,"updated_endpoints":0,"restarted_endpoints":0,"unavailable_servers":[]}
 
+def _accepts_static_gzip(value):
+    """Honor an explicit gzip preference over wildcard encoding."""
+    quality={}
+    for entry in value.lower().split(','):
+        coding, *parameters=entry.split(';')
+        coding=coding.strip()
+        if coding not in ('gzip','*'):continue
+        weight=1.0
+        for parameter in parameters:
+            name, sep, raw=parameter.strip().partition('=')
+            if name.strip()!='q':continue
+            try:weight=float(raw.strip()) if sep else 0
+            except ValueError:weight=0
+        quality[coding]=max(quality.get(coding,0),weight if 0<=weight<=1 else 0)
+    return quality.get('gzip',quality.get('*',0))>0
+
+@lru_cache(maxsize=24)
+def _static_variants(body):
+    etag='W/"'+hashlib.sha256(body).hexdigest()+'"'
+    packed=gzip.compress(body,compresslevel=5,mtime=0)
+    return etag,packed if len(packed)<len(body) else None
+
 def server(host,port):
     global MESH_EVENT_COORDINATOR
     require_https=os.environ.get('TUNNELMGR_REQUIRE_HTTPS','1')!='0'
@@ -4825,6 +4848,30 @@ def server(host,port):
             b=obj if isinstance(obj,bytes) else json.dumps(obj,ensure_ascii=False).encode();self.send_response(status);self.send_header("Content-Type",ctype);self.send_header("Cache-Control","no-store");self.send_header("Content-Length",str(len(b)));self.send_header("X-Content-Type-Options","nosniff")
             self.send_hsts()
             self.end_headers();self.wfile.write(b)
+        def send_static(self,body,ctype,revalidate=True):
+            # Only call for allowlisted, public files. HTML stays no-store and
+            # authentication/API data use send(), which never compresses or caches.
+            if revalidate or len(body)>=512:
+                etag,packed=_static_variants(body)
+            else:
+                etag,packed=None,None
+            not_modified=revalidate and etag and any(
+                tag.strip() in ('*',etag,etag[2:])
+                for tag in self.headers.get('If-None-Match','').split(','))
+            compressed=packed is not None and _accepts_static_gzip(self.headers.get('Accept-Encoding',''))
+            payload=packed if compressed else body
+            self.send_response(304 if not_modified else 200)
+            self.send_header('Cache-Control','no-cache' if revalidate else 'no-store')
+            self.send_header('Vary','Accept-Encoding')
+            if revalidate and etag:self.send_header('ETag',etag)
+            if not not_modified:
+                self.send_header('Content-Type',ctype)
+                self.send_header('Content-Length',str(len(payload)))
+                self.send_header('X-Content-Type-Options','nosniff')
+                if compressed:self.send_header('Content-Encoding','gzip')
+            self.send_hsts()
+            self.end_headers()
+            if not not_modified:self.wfile.write(payload)
         def is_secure(self):
             if isinstance(self.connection,ssl.SSLSocket):return True
             try:return ipaddress.ip_address(self.client_address[0]).is_loopback and self.headers.get('X-Forwarded-Proto','').lower()=='https'
@@ -4900,48 +4947,48 @@ def server(host,port):
             if route=="/telegram-miniapp":
                 f=pathlib.Path(__file__).resolve().parents[1]/"web/telegram-miniapp.html"
                 if not f.is_file():return self.send(404,{"error":"Telegram Mini App is not installed"})
-                return self.send(200,f.read_bytes(),"text/html; charset=utf-8")
+                return self.send_static(f.read_bytes(),"text/html; charset=utf-8",revalidate=False)
             if route=="/":
                 # Older bookmarks may still append credentials to the panel URL.
                 # Never keep those credentials in the address bar or access logs.
                 query=parse_qs(request.query,keep_blank_values=True)
                 if "password" in query or "username" in query:
                     self.send_response(302);self.send_header("Location","/#settings");self.send_header("Cache-Control","no-store");self.send_header("Content-Length","0");self.end_headers();return
-                f=pathlib.Path(__file__).resolve().parents[1]/"web/index.html";return self.send(200,f.read_bytes(),"text/html; charset=utf-8")
+                f=pathlib.Path(__file__).resolve().parents[1]/"web/index.html";return self.send_static(f.read_bytes(),"text/html; charset=utf-8",revalidate=False)
             if route=="/assets/Yekan.woff2":
                 f=pathlib.Path(__file__).resolve().parents[1]/"web/assets/Yekan.woff2";return self.send(200,f.read_bytes(),"font/woff2")
             if route=="/assets/ui-language.js":
                 f=pathlib.Path(__file__).resolve().parents[1]/"web/assets/ui-language.js"
                 if not f.is_file():return self.send(404,{"error":"Language asset is not installed"})
-                return self.send(200,f.read_bytes(),"text/javascript; charset=utf-8")
+                return self.send_static(f.read_bytes(),"text/javascript; charset=utf-8")
             if route=="/assets/panel-theme.js":
                 f=pathlib.Path(__file__).resolve().parents[1]/"web/assets/panel-theme.js"
                 if not f.is_file():return self.send(404,{"error":"Panel asset is not installed"})
-                return self.send(200,f.read_bytes(),"text/javascript; charset=utf-8")
+                return self.send_static(f.read_bytes(),"text/javascript; charset=utf-8")
             if route=="/assets/ui-locale.js":
                 f=pathlib.Path(__file__).resolve().parents[1]/"web/assets/ui-locale.js"
                 if not f.is_file():return self.send(404,{"error":"Panel asset is not installed"})
-                return self.send(200,f.read_bytes(),"text/javascript; charset=utf-8")
+                return self.send_static(f.read_bytes(),"text/javascript; charset=utf-8")
             if route=="/assets/panel-app.js":
                 f=pathlib.Path(__file__).resolve().parents[1]/"web/assets/panel-app.js"
                 if not f.is_file():return self.send(404,{"error":"Panel asset is not installed"})
-                return self.send(200,f.read_bytes(),"text/javascript; charset=utf-8")
+                return self.send_static(f.read_bytes(),"text/javascript; charset=utf-8")
             if route=="/assets/visual-theme.css":
                 f=pathlib.Path(__file__).resolve().parents[1]/"web/assets/visual-theme.css"
                 if not f.is_file():return self.send(404,{"error":"Panel theme asset is not installed"})
-                return self.send(200,f.read_bytes(),"text/css; charset=utf-8")
+                return self.send_static(f.read_bytes(),"text/css; charset=utf-8")
             if route=="/assets/telegram-miniapp.js":
                 f=pathlib.Path(__file__).resolve().parents[1]/"web/assets/telegram-miniapp.js"
                 if not f.is_file():return self.send(404,{"error":"Telegram Mini App asset is not installed"})
-                return self.send(200,f.read_bytes(),"text/javascript; charset=utf-8")
+                return self.send_static(f.read_bytes(),"text/javascript; charset=utf-8")
             if route in ("/assets/avatun-logo.png",):
                 f=pathlib.Path(__file__).resolve().parents[1]/"web"/route.lstrip("/");return self.send(200,f.read_bytes(),"image/png")
             if route=="/assets/world_neon_4096x2048.svg":
-                f=pathlib.Path(__file__).resolve().parents[1]/"web/assets/world_neon_4096x2048.svg";return self.send(200,f.read_bytes(),"image/svg+xml")
+                f=pathlib.Path(__file__).resolve().parents[1]/"web/assets/world_neon_4096x2048.svg";return self.send_static(f.read_bytes(),"image/svg+xml")
             if route=="/assets/world_equirectangular_4096x2048.svg":
-                f=pathlib.Path(__file__).resolve().parents[1]/"web/assets/world_equirectangular_4096x2048.svg";return self.send(200,f.read_bytes(),"image/svg+xml")
+                f=pathlib.Path(__file__).resolve().parents[1]/"web/assets/world_equirectangular_4096x2048.svg";return self.send_static(f.read_bytes(),"image/svg+xml")
             if route in ("/assets/mesh-central.svg", "/assets/mesh-iran.svg", "/assets/mesh-abroad.svg", "/assets/mesh-proxy.svg"):
-                f=pathlib.Path(__file__).resolve().parents[1]/"web"/route.lstrip("/");return self.send(200,f.read_bytes(),"image/svg+xml")
+                f=pathlib.Path(__file__).resolve().parents[1]/"web"/route.lstrip("/");return self.send_static(f.read_bytes(),"image/svg+xml")
             if route=="/admin":
                 self.send_response(302);self.send_header("Location","/#accounts");self.send_header("Content-Length","0");self.end_headers();return
             if route=="/health":return self.send(200,{"ok":True})
