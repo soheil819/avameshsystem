@@ -93,7 +93,8 @@ var labels = {
   "proxy-lines": "\u062E\u0637\u0648\u0637 \u067E\u0631\u0648\u06A9\u0633\u06CC",
   mesh: "\u0646\u0642\u0634\u0647 Mesh",
   servers: "\u0633\u0631\u0648\u0631\u0647\u0627",
-  accounts: "\u06A9\u0627\u0631\u0628\u0631\u0627\u0646",
+  accounts: "\u0645\u062F\u06CC\u0631\u0627\u0646 \u0633\u0631\u0648\u06CC\u0633",
+  "service-users": "\u06A9\u0627\u0631\u0628\u0631\u0627\u0646",
   settings: "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A",
   security: "\u0627\u0645\u0646\u06CC\u062A \u062D\u0633\u0627\u0628"
 };
@@ -103,7 +104,8 @@ var subtitles = {
   tunnels: "\u0645\u062F\u06CC\u0631\u06CC\u062A\u060C \u0633\u0644\u0627\u0645\u062A \u0648 \u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644\u200C\u0647\u0627",
   mesh: "\u0646\u0645\u0627\u06CC\u0634 \u06AF\u0631\u0627\u0641\u06CC\u06A9\u06CC \u06AF\u0631\u0647\u200C\u0647\u0627 \u0648 \u067E\u06CC\u0648\u0646\u062F\u0647\u0627\u06CC \u0634\u0628\u06A9\u0647",
   servers: "\u062B\u0628\u062A\u060C \u0627\u062A\u0635\u0627\u0644 \u0648 \u0646\u0635\u0628 \u067E\u0646\u0644 \u0631\u0648\u06CC \u0633\u0631\u0648\u0631\u0647\u0627",
-  accounts: "\u0645\u062F\u06CC\u0631\u06CC\u062A \u062F\u0633\u062A\u0631\u0633\u06CC \u06A9\u0627\u0631\u0628\u0631\u0627\u0646",
+  accounts: "\u0645\u062F\u06CC\u0631\u06CC\u062A \u062F\u0633\u062A\u0631\u0633\u06CC \u067E\u0646\u0644 \u0648 \u0645\u0634\u0627\u0647\u062F\u0647\u0654 \u0645\u062F\u06CC\u0631\u0627\u0646 \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F",
+  "service-users": "\u0645\u0634\u0627\u0647\u062F\u0647\u0654 \u06A9\u0627\u0631\u0628\u0631\u0627\u0646 \u0633\u0631\u0648\u06CC\u0633 \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F",
   forwards: "\u0641\u0648\u0631\u0648\u0627\u0631\u062F \u0648 \u062A\u0648\u0632\u06CC\u0639 TCP \u0631\u0648\u06CC \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u062A\u0648\u0646\u0644\u06CC",
   "proxy-lines": "\u0645\u062F\u06CC\u0631\u06CC\u062A \u062E\u0637\u0648\u0637 \u067E\u0631\u0648\u06A9\u0633\u06CC \u0648 \u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627\u06CC \u0622\u0646\u200C\u0647\u0627",
   settings: "\u062F\u0627\u0645\u0646\u0647\u060C \u06AF\u0648\u0627\u0647\u06CC TLS\u060C \u0631\u0628\u0627\u062A\u060C \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0648 \u0627\u0645\u0646\u06CC\u062A \u062D\u0633\u0627\u0628"
@@ -116,9 +118,11 @@ function createPageNavigator(state2, actions) {
     if (name === "security") name = "settings";
     if (!labels[name]) name = "overview";
     if (["mfa_setup", "mfa_verify"].includes(state2.role) && name !== "settings") name = "settings";
+    const adminOnly = ["accounts", "service-users"];
+    if (adminOnly.includes(name) && state2.role !== "admin") name = "overview";
     state2.page = name;
     document.querySelectorAll("[data-page]").forEach((button) => {
-      button.hidden = ["mfa_setup", "mfa_verify"].includes(state2.role) && button.dataset.page !== "settings";
+      button.hidden = ["mfa_setup", "mfa_verify"].includes(state2.role) && button.dataset.page !== "settings" || adminOnly.includes(button.dataset.page ?? "") && state2.role !== "admin";
       button.classList.toggle("active", button.dataset.page === name);
       if (button.dataset.page === name) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
@@ -3417,6 +3421,113 @@ function createAccountsFeature(api2, state2) {
   return { loadAccounts: loadAccounts2 };
 }
 
+// web/src/panel/pasarguard-directory.ts
+var statuses2 = {
+  active: "\u0641\u0639\u0627\u0644",
+  disabled: "\u063A\u06CC\u0631\u0641\u0639\u0627\u0644",
+  limited: "\u0645\u062D\u062F\u0648\u062F",
+  expired: "\u0645\u0646\u0642\u0636\u06CC",
+  on_hold: "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631"
+};
+function createPasarGuardDirectory(api2, canView) {
+  const loaders = /* @__PURE__ */ new Map();
+  const clearers = [];
+  for (const kind of ["users", "admins"]) {
+    const section = document.querySelector("#pasarGuardDirectory-" + kind);
+    if (!section) continue;
+    const message = section.querySelector('[role="status"]');
+    const list = section.querySelector("ul");
+    const actions = section.querySelector(".directory-pagination");
+    const prev = section.querySelector("[data-directory-prev]");
+    const next = section.querySelector("[data-directory-next]");
+    const retry = section.querySelector("[data-directory-retry]");
+    let trail = [];
+    let nextOffset = null;
+    let offset = 0;
+    let pending = null;
+    const clear = () => {
+      pending?.abort();
+      pending = null;
+      list.replaceChildren();
+      actions.hidden = true;
+      message.textContent = "";
+      retry.disabled = false;
+    };
+    clearers.push(clear);
+    const load = async (target, history) => {
+      clear();
+      if (!canView(kind)) return;
+      const request = new AbortController();
+      pending = request;
+      retry.disabled = true;
+      message.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0641\u0647\u0631\u0633\u062A \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F\u2026";
+      try {
+        const response = await api2(
+          "/api/v1/settings/ava-service/directory/" + kind + "?offset=" + target,
+          { signal: request.signal }
+        );
+        if (pending !== request || !canView(kind)) return;
+        offset = target;
+        trail = history;
+        nextOffset = response.next_offset;
+        if (response.state === "unconfigured") {
+          message.textContent = "\u0627\u0628\u062A\u062F\u0627 \u0622\u062F\u0631\u0633 \u067E\u0646\u0644 \u0648 \u06A9\u0644\u06CC\u062F \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u0631\u0627 \u062F\u0631 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0633\u0631\u0648\u06CC\u0633 \u0622\u0648\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F.";
+          return;
+        }
+        if (response.state === "forbidden") {
+          message.textContent = kind === "admins" ? "\u06A9\u0644\u06CC\u062F \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A \u06CC\u0627 \u0645\u062C\u0648\u0632 \u062E\u0648\u0627\u0646\u062F\u0646 \u0645\u062F\u06CC\u0631\u0627\u0646 \u0631\u0627 \u0646\u062F\u0627\u0631\u062F." : "\u06A9\u0644\u06CC\u062F \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A \u06CC\u0627 \u0645\u062C\u0648\u0632 \u062E\u0648\u0627\u0646\u062F\u0646 \u06A9\u0627\u0631\u0628\u0631\u0627\u0646 \u0631\u0627 \u0646\u062F\u0627\u0631\u062F.";
+          return;
+        }
+        if (response.state !== "connected" || !Array.isArray(response.items)) throw new Error("Invalid directory");
+        for (const item of response.items) {
+          const row = document.createElement("li");
+          const username = document.createElement("bdi");
+          username.textContent = item.username;
+          row.append(username);
+          if (item.status && Object.prototype.hasOwnProperty.call(statuses2, item.status)) {
+            row.append(" \xB7 ", statuses2[item.status]);
+          }
+          if (kind === "users" && item.operator) {
+            const operator = document.createElement("bdi");
+            operator.textContent = item.operator;
+            row.append(" \xB7 \u0645\u062F\u06CC\u0631: ", operator);
+          }
+          list.append(row);
+        }
+        message.textContent = response.items.length ? `${target + 1} \u062A\u0627 ${target + response.items.length} \u0627\u0632 ${response.total}` : "\u062D\u0633\u0627\u0628\u06CC \u0628\u0631\u0627\u06CC \u0646\u0645\u0627\u06CC\u0634 \u062F\u0631 \u0627\u06CC\u0646 \u0635\u0641\u062D\u0647 \u0646\u06CC\u0633\u062A.";
+        prev.disabled = history.length === 0;
+        next.disabled = nextOffset === null;
+        actions.hidden = prev.disabled && next.disabled;
+      } catch {
+        if (pending === request && canView(kind)) {
+          message.textContent = "\u0641\u0647\u0631\u0633\u062A \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A \u06CC\u0627 \u0627\u06CC\u0646 \u0628\u062E\u0634 \u0641\u0642\u0637 \u0631\u0648\u06CC \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC \u0641\u0639\u0627\u0644 \u0627\u0633\u062A.";
+        }
+      } finally {
+        if (pending === request) {
+          retry.disabled = false;
+          pending = null;
+        }
+      }
+    };
+    next.addEventListener("click", () => {
+      if (nextOffset !== null) void load(nextOffset, [...trail, offset]);
+    });
+    prev.addEventListener("click", () => {
+      if (trail.length) void load(trail[trail.length - 1], trail.slice(0, -1));
+    });
+    retry.addEventListener("click", () => {
+      void load(offset, trail);
+    });
+    loaders.set(kind, () => {
+      void load(0, []);
+    });
+  }
+  return {
+    loadPasarGuardDirectory: (kind) => loaders.get(kind)?.(),
+    clearPasarGuardDirectory: () => clearers.forEach((clear) => clear())
+  };
+}
+
 // web/src/panel/proxy-features.ts
 function element7(selector) {
   return document.querySelector(selector);
@@ -4556,9 +4667,9 @@ function createOverviewGlobe(state2) {
 function element13(selector) {
   return document.querySelector(selector);
 }
-function overviewServerCounts(servers, statuses2) {
+function overviewServerCounts(servers, statuses3) {
   const ids = /* @__PURE__ */ new Set(["local", ...servers.map((server) => server.id)]);
-  const known = new Map(statuses2.filter((server) => ids.has(server.id) && typeof server.reachable === "boolean").map((server) => [server.id, server.reachable]));
+  const known = new Map(statuses3.filter((server) => ids.has(server.id) && typeof server.reachable === "boolean").map((server) => [server.id, server.reachable]));
   return { total: ids.size, online: known.size ? [...known.values()].filter(Boolean).length : null };
 }
 function createOverviewResources({ state: state2, getPositions }) {
@@ -5191,6 +5302,8 @@ var page = createPageNavigator(state, {
     void refreshSelfRoute();
     syncResourceEvents();
     renderPageVisuals();
+    loadPasarGuardDirectory("admins");
+    loadPasarGuardDirectory("users");
     if (state.page === "mesh") void loadRoutedMeshSnapshot();
   },
   refreshRoutedMeshStatus: () => {
@@ -5324,7 +5437,10 @@ var { showLogin, signed, finishAuthentication } = createAuthentication({
   renderGithubUpdate,
   panelVersion,
   onSigned: startLiveEvents,
-  onLogout: stopLiveEvents
+  onLogout: () => {
+    clearPasarGuardDirectory();
+    stopLiveEvents();
+  }
 });
 tunnelLiveStatus = createTunnelLiveStatus(applyTunnelLiveSnapshot, showLogin, (connected) => {
   tunnelEventsConnected = connected;
@@ -7078,6 +7194,7 @@ $("#tunnelForm").onsubmit = async (e) => {
   await refreshAll();
 };
 var { loadAccounts } = createAccountsFeature(api, state);
+var { loadPasarGuardDirectory, clearPasarGuardDirectory } = createPasarGuardDirectory(api, (kind) => !$("#app").hidden && state.role === "admin" && state.page === (kind === "admins" ? "accounts" : "service-users"));
 showLogin();
 void loadPanelVersion();
 var hash = location.hash.slice(1);

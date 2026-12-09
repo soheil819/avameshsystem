@@ -10,6 +10,7 @@ import { createAvaService } from './ava-service';
 import { createMfaSecurity } from './mfa';
 import { createForwardFeature } from './forward-feature';
 import { createAccountsFeature } from './accounts';
+import { createPasarGuardDirectory } from './pasarguard-directory';
 import { createProxyFeatures, proxyServicePresentation } from './proxy-features';
 import { createServerUpdates } from './server-update';
 import { createTunnelActions } from './tunnel-actions';
@@ -83,6 +84,8 @@ const page = createPageNavigator(state, {
   void refreshSelfRoute();
   syncResourceEvents();
   renderPageVisuals();
+  loadPasarGuardDirectory('admins');
+  loadPasarGuardDirectory('users');
   if (state.page==='mesh') void loadRoutedMeshSnapshot();
  },
  refreshRoutedMeshStatus:()=>{if(state.page==='mesh')void loadRoutedMeshSnapshot()},
@@ -159,7 +162,7 @@ const { showLogin, signed, finishAuthentication } = createAuthentication({
  renderGithubUpdate,
  panelVersion,
  onSigned:startLiveEvents,
- onLogout:stopLiveEvents,
+ onLogout:()=>{clearPasarGuardDirectory();stopLiveEvents()},
 });
 tunnelLiveStatus=createTunnelLiveStatus(applyTunnelLiveSnapshot,showLogin,(connected)=>{
  tunnelEventsConnected=connected;
@@ -780,6 +783,8 @@ $('#tunnelForm').onsubmit=async (e:SubmitEvent)=>{
  showTunnelProgress('تونل آماده شد؛ در حال سنجش سرعت دوطرفه…');const speed=await runTunnelSpeedtest(id,serverA,serverB);hideTunnelProgress();$('#tunnelError').className='notice';$('#tunnelError').textContent=(editing?'تنظیمات تونل روی دو سرور ذخیره شد. پنجره باز می‌ماند؛ برای بستن، خودت «بستن» را بزن.':`تونل ${id} روی هر دو سرور ساخته و اجرا شد. پنجره باز می‌ماند؛ برای بستن، خودت «بستن» را بزن.`)+speedtestNotice(speed);submit.disabled=true;submit.textContent='انجام شد';await refreshAll();
 };
 const { loadAccounts } = createAccountsFeature(api,state);
+const { loadPasarGuardDirectory, clearPasarGuardDirectory } = createPasarGuardDirectory(api, (kind)=>
+ !$('#app').hidden && state.role==='admin' && state.page===(kind==='admins'?'accounts':'service-users'));
 showLogin();
 void loadPanelVersion();
 const hash=location.hash.slice(1);

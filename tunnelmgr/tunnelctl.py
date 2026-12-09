@@ -5016,7 +5016,7 @@ def server(host,port):
     try:ipaddress.ip_address(host)
     except ValueError as e:raise ValueError("bind host must be an IP address") from e
     from ava_service import PasarGuardCredential
-    from ava_subscriptions import ADMIN as AVA_ADMIN, CUSTOMER as AVA_CUSTOMER, PUBLIC as AVA_PUBLIC, AvaSubscriptions, Failure as AvaFailure
+    from ava_subscriptions import ADMIN as AVA_ADMIN, CUSTOMER as AVA_CUSTOMER, DIRECTORY as AVA_DIRECTORY, PUBLIC as AVA_PUBLIC, AvaSubscriptions, Failure as AvaFailure
     pasarguard_credential=PasarGuardCredential()
     ava_subscriptions=AvaSubscriptions(db,pasarguard_credential)
     resource_event=LatestEventFrame('resources')
@@ -5187,6 +5187,15 @@ def server(host,port):
                 except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
                 finally:ava_subscriptions.slots.release()
             if route==AVA_CUSTOMER and not request.query:return self.ava_customer_request('status')
+            if route in (AVA_DIRECTORY+'/users',AVA_DIRECTORY+'/admins'):
+                if not self.ava_service_admin(self.role()):return self.send(403,{'error':'Web admin over HTTPS required'})
+                if not server_rows():return self.send(404,{'error':'Central panel required'})
+                query=parse_qs(request.query,keep_blank_values=True)
+                values=query.get('offset',['0'])
+                if set(query)-{'offset'} or len(values)!=1 or not re.fullmatch(r'[0-9]{1,6}',values[0]):
+                    return self.send(400,{'error':'Invalid page'})
+                try:return self.send(200,ava_subscriptions.directory(route.rsplit('/',1)[1],int(values[0])))
+                except AvaFailure as exc:return self.send(exc.status,{'error':str(exc)})
             if route==AVA_ADMIN:
                 if not self.ava_service_admin(self.role()):return self.send(403,{'error':'Web admin over HTTPS required'})
                 if not server_rows():return self.send(404,{'error':'Central panel required'})

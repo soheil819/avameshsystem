@@ -6,7 +6,8 @@ export const labels: Record<string, string> = {
   'proxy-lines': 'خطوط پروکسی',
   mesh: 'نقشه Mesh',
   servers: 'سرورها',
-  accounts: 'کاربران',
+  accounts: 'مدیران سرویس',
+  'service-users': 'کاربران',
   settings: 'تنظیمات',
   security: 'امنیت حساب',
 };
@@ -17,7 +18,8 @@ const subtitles: Record<string, string> = {
   tunnels: 'مدیریت، سلامت و عملیات تونل‌ها',
   mesh: 'نمایش گرافیکی گره‌ها و پیوندهای شبکه',
   servers: 'ثبت، اتصال و نصب پنل روی سرورها',
-  accounts: 'مدیریت دسترسی کاربران',
+  accounts: 'مدیریت دسترسی پنل و مشاهدهٔ مدیران پاسارگارد',
+  'service-users': 'مشاهدهٔ کاربران سرویس پاسارگارد',
   forwards: 'فوروارد و توزیع TCP روی مسیرهای تونلی',
   'proxy-lines': 'مدیریت خطوط پروکسی و فورواردهای آن‌ها',
   settings: 'دامنه، گواهی TLS، ربات، به‌روزرسانی و امنیت حساب',
@@ -52,9 +54,12 @@ export function createPageNavigator(state: NavigationState, actions: NavigationA
     if (!labels[name]) name = 'overview';
     if (['mfa_setup', 'mfa_verify'].includes(state.role) && name !== 'settings') name = 'settings';
 
+    const adminOnly = ['accounts', 'service-users'];
+    if (adminOnly.includes(name) && state.role !== 'admin') name = 'overview';
     state.page = name;
     document.querySelectorAll<HTMLButtonElement>('[data-page]').forEach((button) => {
-      button.hidden = ['mfa_setup', 'mfa_verify'].includes(state.role) && button.dataset.page !== 'settings';
+      button.hidden = ['mfa_setup', 'mfa_verify'].includes(state.role) && button.dataset.page !== 'settings'
+        || adminOnly.includes(button.dataset.page ?? '') && state.role !== 'admin';
       button.classList.toggle('active', button.dataset.page === name);
       if (button.dataset.page === name) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');

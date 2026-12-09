@@ -11,6 +11,7 @@ import ssl
 import subprocess
 import tempfile
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 fixture=runpy.run_path(str(Path(__file__).with_name('check-panel-auth-policy.py')))
 panel=fixture['panel']
@@ -23,13 +24,28 @@ secret='test-only-synthetic-api-key'
 now=datetime.now(timezone.utc).replace(microsecond=0)
 users={i:{"id":i,"username":f"user{i}","created_at":now.isoformat(),
           "status":"active","expire":(now+timedelta(days=10)).isoformat(),
-          "used_traffic":12,"data_limit":100,"subscription_url":f"https://sub.example.com/{i}"} for i in (1,2)}
+          "used_traffic":12,"data_limit":100,"subscription_url":f"https://sub.example.com/{i}",
+          "admin":{"id":100,"username":"remote-owner","discord_webhook":"synthetic-private-webhook"}} for i in (1,2)}
 applied=[]
+blocked=set()
 
 def upstream(url,method='GET',data=None,key=None,max_bytes=0):
     if url.startswith(provider):
         assert key==secret
+    if url.startswith(provider+'/api/admins?'):
+        assert method=='GET'
+        if 'admins' in blocked:
+            raise subs.Failure(502, "Provider rejected the request", upstream_status=403)
+        query=parse_qs(urlsplit(url).query)
+        assert query['limit']==['25'] and query['sort']==['username']
+        offset=int(query['offset'][0])
+        admins=[dict(username=f'remote-admin-{index}',status='active',discord_webhook='synthetic-private-webhook',
+            permission_overrides={'secret':secret}) for index in range(26)]
+        return json.dumps({'admins':admins[offset:offset+25],'total':len(admins)}).encode()
     if url.startswith(provider+'/api/users?'):
+        assert method=='GET'
+        if 'users' in blocked:
+            raise subs.Failure(502, "Provider rejected the request", upstream_status=401)
         return json.dumps({'users':list(users.values()),'total':2}).encode()
     if url.startswith(provider+'/api/user/by-id/'):
         user=users[int(url.rsplit('/',1)[1])]
@@ -73,7 +89,30 @@ def main():
                     assert resp.getheader('Cache-Control')=='no-store'
                     return resp.status,json.loads(body) if resp.getheader('Content-Type','').startswith('application/json') else body
                 finally:c.close()
+            directory=lambda kind: subs.DIRECTORY+'/'+kind
+            assert request(directory('users'),session=user)==(200,{'state':'unconfigured','items':[],'next_offset':None})
+            for kind in ('users','admins'):
+                assert request(directory(kind))[0]==403
+                assert request(directory(kind),session=viewer)[0]==403
+                assert request(directory(kind),session=user,tls=False)[0]==403
+                assert request(directory(kind)+'?offset=2&offset=8',session=user)[0]==400
             assert request('/api/v1/settings/ava-service/pasarguard',{'action':'set','panel_url':provider,'key':secret},session=user)[0]==200
+            code, listing=request(directory('users'),session=user)
+            assert code==200 and listing=={'state':'connected','items':[
+                {'username':'user1','status':'active','operator':'remote-owner'},
+                {'username':'user2','status':'active','operator':'remote-owner'},
+            ],'total':2,'next_offset':None}
+            code, listing=request(directory('admins'),session=user)
+            assert code==200 and len(listing['items'])==25 and listing['next_offset']==25
+            assert listing['items'][0]=={'username':'remote-admin-0','status':'active'}
+            assert request(directory('admins')+'?offset=25',session=user)==(200,{'state':'connected',
+                'items':[{'username':'remote-admin-25','status':'active'}],'total':26,'next_offset':None})
+            with panel.db() as c:
+                assert [row['name'] for row in c.execute('SELECT name FROM accounts ORDER BY name')]==['admin','viewer']
+            for kind in ('users','admins'):
+                blocked.add(kind)
+                assert request(directory(kind),session=user)==(200,{'state':'forbidden','items':[],'next_offset':None})
+                blocked.remove(kind)
             assert request(subs.ADMIN,{'action':'issue'},session=viewer)[0]==403
             one_status,one=request(subs.ADMIN,{'action':'issue','username':'user1'},session=user)
             assert one_status==200 and len(one['issued'])==1 and one['next_offset'] is None
@@ -115,7 +154,7 @@ def main():
         assert a not in logs.getvalue() and b not in logs.getvalue() and secret not in logs.getvalue()
         for f in base.glob('test.sqlite3*'):
             assert a.encode() not in f.read_bytes() and b.encode() not in f.read_bytes()
-    print('Ava links: HTTPS, role isolation, issuance, proxy, queue, approval, revoke and log redaction passed')
+    print('Ava links and directory: HTTPS, projected lists, permissions, pagination, role isolation, issuance, proxy, approvals, revocation and log redaction passed')
 
 if __name__=='__main__':
     main()

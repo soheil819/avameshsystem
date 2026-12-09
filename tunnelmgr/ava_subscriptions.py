@@ -13,14 +13,16 @@ from ava_service import _PinnedHttps
 PUBLIC = "/ava/sub/"
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 ADMIN = "/api/v1/settings/ava-service/subscriptions"
+DIRECTORY = "/api/v1/settings/ava-service/directory"
 CUSTOMER = "/api/v1/ava-service/customer"
 MAX_SUB = 2 * 1024 * 1024
 
 
 class Failure(Exception):
-    def __init__(self, status, message):
+    def __init__(self, status, message, *, upstream_status=None):
         super().__init__(message)
         self.status = status
+        self.upstream_status = upstream_status
 
 
 def _utc(value):
@@ -64,7 +66,7 @@ def _https(url, method="GET", data=None, key=None, max_bytes=768 * 1024):
                          body=None if data is None else json.dumps(data).encode(), headers=headers)
             response = conn.getresponse()
             if response.status != 200:  # no redirect; never leak API key to a second host
-                raise Failure(502, "Provider rejected the request")
+                raise Failure(502, "Provider rejected the request", upstream_status=response.status)
             if response.getheader("Content-Encoding", "identity") != "identity":
                 raise Failure(502, "Unsupported provider response")
             result = response.read(max_bytes + 1)
@@ -101,6 +103,46 @@ class AvaSubscriptions:
         except (ValueError, UnicodeError):
             raise Failure(502, "Invalid provider response") from None
         return origin, result
+
+    def directory(self, kind, offset):
+        if kind not in ("users", "admins") or type(offset) is not int or not 0 <= offset <= 999999:
+            raise Failure(400, "Invalid directory page")
+        if not self.slots.acquire(blocking=False):
+            raise Failure(503, "Service busy")
+        try:
+            query = {"offset": offset, "limit": 25, "sort": "username"}
+            _, batch = self._api("/api/" + kind + "?" + urlencode(query))
+        except Failure as exc:
+            if exc.upstream_status in (401, 403):
+                return {"state": "forbidden", "items": [], "next_offset": None}
+            if exc.status == 503:
+                return {"state": "unconfigured", "items": [], "next_offset": None}
+            raise
+        finally:
+            self.slots.release()
+        if (not isinstance(batch, dict) or not isinstance(batch.get(kind), list)
+                or len(batch[kind]) > 25 or type(batch.get("total")) is not int or batch["total"] < 0):
+            raise Failure(502, "Invalid provider list")
+
+        def name(row):
+            username = row.get("username") if isinstance(row, dict) else None
+            if (not isinstance(username, str) or not 1 <= len(username) <= 255
+                    or any(ord(char) < 32 for char in username)):
+                raise Failure(502, "Invalid provider account")
+            return username
+
+        items = []
+        for row in batch[kind]:
+            item = {"username": name(row)}
+            status = row.get("status")
+            item["status"] = status if status in ("active", "disabled", "limited", "expired", "on_hold") else None
+            if kind == "users":
+                owner = row.get("admin")
+                item["operator"] = name(owner) if isinstance(owner, dict) and owner.get("username") else None
+            items.append(item)
+        following = offset + len(items)
+        return {"state": "connected", "items": items, "total": batch["total"],
+                "next_offset": following if items and following < batch["total"] and following <= 999999 else None}
 
     def _user(self, row):
         _, user = self._api("/api/user/by-id/" + str(row["user_id"]), provider=row["provider"])
