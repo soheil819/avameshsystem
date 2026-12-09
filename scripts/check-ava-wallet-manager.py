@@ -92,6 +92,12 @@ def main():
     stack.enter_context(patch.object(panel,'server_rows',return_value=[{'id':'synthetic'}]))
     stack.enter_context(patch.object(service,'_probe',return_value='connected'))
     stack.enter_context(patch.object(subs,'_https',side_effect=upstream))
+    panel_apps=[]
+    init=subs.AvaSubscriptions.__init__
+    def capture(app,*args,**kwargs):
+        init(app,*args,**kwargs)
+        panel_apps.append(app)
+    stack.enter_context(patch.object(subs.AvaSubscriptions,'__init__',capture))
     subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1',
         '-subj','/CN=panel.test','-keyout',str(base/'privkey.pem'),'-out',str(base/'fullchain.pem')],check=True,capture_output=True)
     with panel.db() as c:
@@ -315,12 +321,27 @@ def main():
         tokens={ident:token(ident) for ident in (1,7,8)}
         def customer(ident,x=None):
             return request(subs.CUSTOMER,x,token=tokens[ident])
-        assert customer(1)[1]['billing']=={'invoice':None}
+        assert customer(1)[1]['billing']['invoice'] is None
+        original=next(r for r in customer(1)[1]['billing']['history'] if r['id']=='legacy-1')
+        assert (original['days'],original['gb'],original['total_toman'])==(2,3,54000)
+        assert request(subs.ADMIN+'?billing=1',session=manager)[0]==403
+        assert request(subs.ADMIN+'?billing=1',session=root_session)[1]=={'billing':catalog()[1]['billing']}
         quote_bill={'action':'invoice','days':1,'gb':1}
         assert customer(8,quote_bill)[0]==409 # no configured retail price/card
         assert request(subs.CUSTOMER,quote_bill)[0]==404
         assert request(subs.CUSTOMER,quote_bill,token=tokens[1],tls=False)[0]==403
-        code,bill,_=customer(1,quote_bill)
+        permits=panel_apps[0].slots
+        acquired=[]
+        try:
+            for _ in range(5):
+                assert permits.acquire(blocking=False)
+                acquired.append(True)
+            code,bill,_=customer(1,quote_bill)
+            assert request(subs.ADMIN+'?billing=1',session=root_session)[0]==200
+            assert customer(1)[0]==200
+        finally:
+            for _ in acquired:
+                permits.release()
         assert code==200
         invoice=bill['invoice']
         assert invoice['total_toman']==22000 and invoice['status']=='awaiting_receipt'
@@ -401,6 +422,45 @@ def main():
         assert catalog({**direct_params,'action':'billing_reject','reason':'پرداخت پیدا نمی‌شود.'})[0]==200
         assert customer(7)[1]['billing']['invoice']['rejection_reason']=='پرداخت پیدا نمی‌شود.'
         assert all(b'1234567812345678' not in f.read_bytes() for f in base.glob('test.sqlite3*'))
+        # Mixed history retains rejected invoices, old rows, and recorded legacy quotes.
+        hist=customer(7)[1]['billing']['history']
+        assert len({r['id'] for r in hist})==len(hist)
+        paid_history=next(r for r in hist if r['id']==payable['id'])
+        assert paid_history['rejection_reason']=='پرداخت پیدا نمی‌شود.'
+        assert all(set(r)=={'id','status','created_at','days','gb','total_toman','rejection_reason'} for r in hist)
+        with panel.db() as c:
+            sub=c.execute("SELECT id FROM ava_subscriptions WHERE user_id=7").fetchone()[0]
+            inserted=[]
+            for _ in range(42):
+                inserted.append(c.execute("INSERT INTO ava_renewals(sub_id,status,requested_at) VALUES(?,'rejected','2020-12-01 10:11:12')",(sub,)).lastrowid)
+            old_id='legacy-'+str(inserted[-1])
+        def history(before=None, ident=7, bearer=None):
+            path=subs.CUSTOMER+('?history_before='+before if before is not None else '')
+            return request(path,token=bearer if bearer is not None else tokens[ident])
+        first=history()[1]['billing']
+        assert len(first['history'])==20 and first['next_before']
+        old=next(r for r in first['history'] if r['id']==old_id)
+        assert old['created_at']=='2020-12-01T10:11:12+00:00'
+        assert (old['days'],old['gb'],old['total_toman'],old['rejection_reason'])==(None,None,None,None)
+        assert history('invalid')[0]==400
+        assert history(first['next_before'],ident=8)[0]==400
+        assert request(subs.CUSTOMER+'?history_before='+first['next_before']+'&history_before=a',token=tokens[7])[0]==400
+        all_history=[];cursor=None
+        while True:
+            page=history(cursor)[1]['billing']
+            assert len(page['history'])<=20
+            all_history.extend(page['history'])
+            cursor=page['next_before']
+            if cursor is None:
+                break
+        assert [r['id'] for r in all_history if r['created_at']=='2020-12-01T10:11:12+00:00']==[
+            'legacy-'+str(i) for i in reversed(inserted)]
+        assert len(all_history)==42+len(hist)==len({r['id'] for r in all_history})
+        rotated=catalog({'action':'rotate','id':sub})[1]['path'].split('/')[-1]
+        assert history(first['next_before'])[0]==404
+        assert history(first['next_before'],bearer=rotated)[1]['billing']['history']==all_history[20:40]
+        assert history(bearer=rotated)[1]['billing']==first
+        assert b'1234567812345678' not in json.dumps(all_history).encode()
         blocked.add(100)
         assert app()[0]==401
         assert app({'action':'reject','id':6})[0]==401

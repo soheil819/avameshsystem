@@ -539,12 +539,8 @@ class AvaSubscriptions:
         connection=self.credential.current_connection()
         if not all(connection):
             raise Failure(503,"اتصال پاسارگارد تنظیم نشده.")
-        if not self.slots.acquire(blocking=False):
-            raise Failure(503,"سرویس مشغول است؛ دوباره امتحان کن.")
-        try:
-            _,admin=self._api("/api/admin",connection=connection)
-        finally:
-            self.slots.release()
+        # The HTTPS route holds a single permit for the operation (identity + provider work).
+        _,admin=self._api("/api/admin",connection=connection)
         role=admin.get("role") if isinstance(admin,dict) else None
         if not (isinstance(role,dict) and role.get("is_owner") is True
                 and type(admin.get("id")) is int and 0<admin["id"]<2**53
@@ -576,22 +572,20 @@ class AvaSubscriptions:
         except wallet.WalletError as exc:
             raise Failure(400,"مبلغ نهایی خارج از محدوده است.") from exc
 
-    def customer(self, token, action):
+    def customer(self, token, action, before=None):
         row = self._lookup(token)
         user=self._user(row)
         info = self._metadata(user)
         with self.db() as c:
+            c.execute("BEGIN IMMEDIATE" if action=="request" else "BEGIN")
+            # Verify again after the upstream read. The page and authentication share one snapshot.
+            self.billing.check_token(c,row,token)
             if action == "request":
-                c.execute("BEGIN IMMEDIATE")
-                # Revalidate in the write transaction after the upstream read.
-                if not c.execute("SELECT 1 FROM ava_subscriptions WHERE id=? AND token_hash=?",
-                                 (row["id"],sha256(token.encode()).hexdigest())).fetchone():
-                    raise Failure(404,"Subscription not found")
                 if info["status"] in ("unknown","disabled","on_hold") or not (info["expires_at"] or info["limit_bytes"]):
                     raise Failure(409,"This subscription requires manager review")
                 c.execute("INSERT OR IGNORE INTO ava_renewals(sub_id,status) VALUES(?,'pending')",(row["id"],))
             latest = c.execute("SELECT status FROM ava_renewals WHERE sub_id=? ORDER BY id DESC LIMIT 1",(row["id"],)).fetchone()
-        details=self.billing.status(row,user)
+            details=self.billing.status(c,row,user,before)
         return {**info,"renewal":latest["status"] if latest else None,
                 "billing":details}
 
@@ -612,14 +606,11 @@ class AvaSubscriptions:
                 current,admin=self._direct_admin()
                 with self.db() as c:
                     configured=current==provider and self._direct_rates(c,provider,admin) is not None
-                if configured and self.slots.acquire(blocking=False):
-                    try:
-                        query=urlencode({"ids":ids,"admin_ids":admin["id"],"limit":len(ids)},doseq=True)
-                        _,batch=self._api("/api/users?"+query,provider=provider)
-                        if isinstance(batch,dict) and isinstance(batch.get("users"),list) and len(batch["users"])<=len(ids):
-                            direct_ids={_identity(u) for u in batch["users"] if isinstance(u,dict) and self._owner(u,admin["id"])}
-                    finally:
-                        self.slots.release()
+                if configured:
+                    query=urlencode({"ids":ids,"admin_ids":admin["id"],"limit":len(ids)},doseq=True)
+                    _,batch=self._api("/api/users?"+query,provider=provider)
+                    if isinstance(batch,dict) and isinstance(batch.get("users"),list) and len(batch["users"])<=len(ids):
+                        direct_ids={_identity(u) for u in batch["users"] if isinstance(u,dict) and self._owner(u,admin["id"])}
             except Failure:
                 pass  # Don't infer ownership when the provider is unavailable.
         renewal_rows=[{**{k:r[k] for k in ("id","status","requested_at","days","username")},

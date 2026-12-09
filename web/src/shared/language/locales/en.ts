@@ -14,6 +14,7 @@ const en: LocaleDefinition = {
     'nav.servers': 'Servers',
     'nav.accounts': 'Service administrators',
     'nav.serviceUsers': 'Users',
+    'nav.serviceBilling': 'Renewals and receipts',
     'nav.settings': 'Settings',
     'mesh.apply.started': 'Request accepted. Progress for each server and link will appear here…',
     'mesh.apply.progress': 'Mesh apply is running. Current step: {phase}…',

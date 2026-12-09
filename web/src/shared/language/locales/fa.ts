@@ -14,6 +14,7 @@ const fa: LocaleDefinition = {
     'nav.servers': 'سرورها',
     'nav.accounts': 'مدیران سرویس',
     'nav.serviceUsers': 'کاربران',
+    'nav.serviceBilling': 'تمدیدها و رسیدها',
     'nav.settings': 'تنظیمات',
     'mesh.apply.started': 'درخواست ثبت شد؛ پیشرفت هر سرور و لینک همین‌جا نمایش داده می‌شود…',
     'mesh.apply.progress': 'اعمال Mesh در حال اجراست. مرحلهٔ جاری: {phase}…',

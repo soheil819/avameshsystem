@@ -1,3 +1,337 @@
+// web/src/panel/ava-billing.ts
+var captions = { pending: "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u0628\u0631\u0631\u0633\u06CC", review: "\u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0628\u0631\u0631\u0633\u06CC \u0645\u062F\u06CC\u0631 \u06A9\u0644", applying: "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u0645\u0627\u0644", approved: "\u062A\u0623\u06CC\u06CC\u062F \u0634\u062F", rejected: "\u0631\u062F \u0634\u062F", expired: "\u0645\u0646\u0642\u0636\u06CC \u0634\u062F" };
+var number = new Intl.NumberFormat("fa-IR");
+var toman = (n) => number.format(n) + " \u062A\u0648\u0645\u0627\u0646";
+var make = (tag, copy) => {
+  const node = document.createElement(tag);
+  if (copy !== void 0) node.textContent = copy;
+  return node;
+};
+var button = (copy, action2, style = "ghost") => {
+  const node = make("button", copy);
+  node.type = "button";
+  node.className = style;
+  node.onclick = action2;
+  return node;
+};
+var cardDigits = (raw) => raw.replace(/[۰-۹]/g, (c) => String(c.charCodeAt(0) - 1776)).replace(/[٠-٩]/g, (c) => String(c.charCodeAt(0) - 1632)).replace(/[\s-]/g, "");
+var message = (error) => error instanceof Error ? error.message : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F.";
+var field = (name, input) => {
+  const label3 = make("label");
+  label3.className = "field";
+  label3.append(make("span", name), input);
+  return label3;
+};
+function createAvaBilling(host, api2, path4, canView, refresh, standalone = false) {
+  const disclosure = standalone ? make("section") : make("details");
+  disclosure.className = "card ava-renewals";
+  disclosure.append(make(standalone ? "h2" : "summary", "\u062A\u0645\u062F\u06CC\u062F\u0647\u0627 \u0648 \u0631\u0633\u06CC\u062F\u0647\u0627\u06CC \u067E\u0631\u062F\u0627\u062E\u062A"));
+  const intro = make("p", "\u06A9\u0627\u0631\u0628\u0631 \u067E\u0633 \u0627\u0632 \u062F\u0631\u06CC\u0627\u0641\u062A \u0641\u0627\u06A9\u062A\u0648\u0631\u060C \u0645\u0628\u0644\u063A \u0631\u0627 \u062F\u0633\u062A\u06CC \u0648\u0627\u0631\u06CC\u0632 \u0645\u06CC\u200C\u06A9\u0646\u062F. \u0631\u0633\u06CC\u062F \u0648 \u0648\u0627\u0631\u06CC\u0632 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u061B \u0622\u0648\u0627\u0645\u0634 \u067E\u0631\u062F\u0627\u062E\u062A \u0631\u0627 \u062A\u0623\u06CC\u06CC\u062F \u0628\u0627\u0646\u06A9\u06CC \u0646\u0645\u06CC\u200C\u06A9\u0646\u062F.");
+  intro.className = "help";
+  const notice = make("p");
+  notice.className = "help";
+  notice.setAttribute("role", "status");
+  const card = make("input");
+  card.type = "text";
+  card.inputMode = "numeric";
+  card.autocomplete = "off";
+  card.maxLength = 21;
+  card.dir = "ltr";
+  card.required = true;
+  const holder = make("input");
+  holder.type = "text";
+  holder.autocomplete = "off";
+  holder.maxLength = 100;
+  holder.required = true;
+  const form = make("form");
+  form.className = "form";
+  const cardTitle = make("h3", "\u06A9\u0627\u0631\u062A \u062F\u0631\u06CC\u0627\u0641\u062A \u0648\u062C\u0647");
+  cardTitle.className = "wide";
+  const cardNotice = make("p", "\u0634\u0645\u0627\u0631\u0647 \u06A9\u0627\u0631\u062A \u0628\u0647 \u0645\u0634\u062A\u0631\u06CC\u0627\u0646 \u0647\u0645\u06CC\u0646 \u062D\u0633\u0627\u0628 \u0628\u0631\u0627\u06CC \u067E\u0631\u062F\u0627\u062E\u062A \u0641\u0627\u06A9\u062A\u0648\u0631 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F. \u0631\u0645\u0632\u060C CVV2 \u0648 \u062A\u0627\u0631\u06CC\u062E \u0627\u0646\u0642\u0636\u0627 \u0631\u0627 \u0648\u0627\u0631\u062F \u0646\u06A9\u0646.");
+  cardNotice.className = "wide help";
+  const save = make("button", "\u0630\u062E\u06CC\u0631\u0647\u0654 \u06A9\u0627\u0631\u062A");
+  save.type = "submit";
+  const actions = make("div");
+  actions.className = "wide actions";
+  actions.append(save);
+  form.append(cardTitle, cardNotice, field("\u0634\u0645\u0627\u0631\u0647 \u06A9\u0627\u0631\u062A (\u06F1\u06F6 \u0631\u0642\u0645)", card), field("\u0646\u0627\u0645 \u0635\u0627\u062D\u0628 \u06A9\u0627\u0631\u062A", holder), actions);
+  const list = make("div");
+  const refreshButton = button("\u062A\u0627\u0632\u0647\u200C\u0633\u0627\u0632\u06CC \u0631\u0633\u06CC\u062F\u0647\u0627", refresh);
+  const filter = make("select");
+  for (const [key, copy] of [["all", "\u0647\u0645\u0647\u0654 \u0648\u0636\u0639\u06CC\u062A\u200C\u0647\u0627"], ["pending", "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u0628\u0631\u0631\u0633\u06CC"], ["approved", "\u062A\u0623\u06CC\u06CC\u062F\u0634\u062F\u0647"], ["rejected", "\u0631\u062F\u0634\u062F\u0647"]])
+    filter.add(new Option(copy, key));
+  filter.onchange = renderRows;
+  const toolbar = make("div");
+  toolbar.className = "ava-billing-toolbar";
+  toolbar.append(field("\u0641\u06CC\u0644\u062A\u0631 \u0648\u0636\u0639\u06CC\u062A", filter), refreshButton);
+  disclosure.append(intro, notice, form, toolbar, list);
+  const dialog = make("dialog");
+  dialog.className = "card ava-billing-dialog";
+  const title = make("h2", "\u0628\u0631\u0631\u0633\u06CC \u0631\u0633\u06CC\u062F \u062A\u0645\u062F\u06CC\u062F");
+  const head = make("div");
+  head.className = "row";
+  const dismiss = button("\u0628\u0633\u062A\u0646", () => clearDialog(true));
+  head.append(title, dismiss);
+  const details = make("p");
+  details.className = "help";
+  const image = make("img");
+  image.alt = "\u0639\u06A9\u0633 \u0631\u0633\u06CC\u062F \u067E\u0631\u062F\u0627\u062E\u062A";
+  image.hidden = true;
+  const receiptState = make("p");
+  receiptState.className = "help";
+  receiptState.setAttribute("role", "status");
+  const affordance = make("div");
+  affordance.className = "actions";
+  const accept = button("\u062A\u0623\u06CC\u06CC\u062F \u0648 \u0627\u0639\u0645\u0627\u0644 \u062A\u0645\u062F\u06CC\u062F", () => void approve(), "");
+  const reject = button("\u0646\u0648\u0634\u062A\u0646 \u062F\u0644\u06CC\u0644 \u0631\u062F", () => {
+    rejectForm.hidden = false;
+    reason.focus();
+  }, "ghost");
+  affordance.append(accept, reject);
+  const reason = make("textarea");
+  reason.rows = 3;
+  reason.maxLength = 500;
+  reason.required = true;
+  const rejectForm = make("form");
+  rejectForm.hidden = true;
+  const rejectSubmit = make("button", "\u062B\u0628\u062A \u0631\u062F \u0648 \u0627\u0631\u0633\u0627\u0644 \u062F\u0644\u06CC\u0644");
+  rejectSubmit.type = "submit";
+  rejectSubmit.className = "danger";
+  rejectForm.append(field("\u062F\u0644\u06CC\u0644 \u0631\u062F\u060C \u0642\u0627\u0628\u0644 \u0645\u0634\u0627\u0647\u062F\u0647 \u0628\u0631\u0627\u06CC \u0645\u0634\u062A\u0631\u06CC", reason), rejectSubmit);
+  dialog.append(head, details, receiptState, image, affordance, rejectForm);
+  host.append(disclosure, dialog);
+  host.hidden = true;
+  let active = null, url = "", epoch = 0, busy = false, receiptReady = false, receiptAbort = null;
+  let current, dirty = false, saving = false;
+  function post3(data, signal) {
+    return api2(path4, { method: "POST", body: JSON.stringify(data), signal });
+  }
+  function clearImage() {
+    image.hidden = true;
+    image.removeAttribute("src");
+    if (url) URL.revokeObjectURL(url);
+    url = "";
+    receiptReady = false;
+  }
+  function clearDialog(close2) {
+    ++epoch;
+    receiptAbort?.abort();
+    receiptAbort = null;
+    active = null;
+    busy = false;
+    clearImage();
+    details.textContent = "";
+    receiptState.textContent = "";
+    reason.value = "";
+    rejectForm.hidden = true;
+    if (close2 && dialog.open) dialog.close();
+  }
+  dialog.addEventListener("close", () => {
+    if (!dialog.open) clearDialog(false);
+  });
+  dialog.addEventListener("cancel", (e) => {
+    if (busy) e.preventDefault();
+  });
+  function setButtons() {
+    const pending = active?.status === "pending";
+    affordance.hidden = !pending;
+    accept.disabled = busy || !receiptReady && active?.total_toman !== 0;
+    reject.disabled = busy;
+    rejectSubmit.disabled = busy;
+    dismiss.disabled = busy;
+  }
+  async function view(row) {
+    if (!canView() || !current || busy) return;
+    clearDialog(false);
+    active = row;
+    const generation = epoch;
+    details.textContent = summary(row);
+    dialog.showModal();
+    setButtons();
+    if (!row.receipt) {
+      receiptState.textContent = row.total_toman === 0 ? "\u0641\u0627\u06A9\u062A\u0648\u0631 \u0631\u0627\u06CC\u06AF\u0627\u0646 \u0627\u0633\u062A \u0648 \u0631\u0633\u06CC\u062F \u0644\u0627\u0632\u0645 \u0646\u062F\u0627\u0631\u062F." : "\u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u0641\u0627\u06A9\u062A\u0648\u0631 \u062A\u0635\u0648\u06CC\u0631\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647.";
+      return;
+    }
+    receiptState.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u062A\u0635\u0648\u06CC\u0631\u2026";
+    const request = new AbortController();
+    receiptAbort = request;
+    try {
+      const { image: encoded } = await post3({ action: "billing_receipt", id: row.id }, request.signal);
+      if (!canView() || generation !== epoch || request.signal.aborted) return;
+      if (typeof encoded !== "string" || encoded.length > 2796204 || !/^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(encoded))
+        throw Error("\u0641\u0631\u0645\u062A \u0631\u0633\u06CC\u062F \u0645\u0639\u062A\u0628\u0631 \u0646\u06CC\u0633\u062A.");
+      const raw = atob(encoded);
+      if (raw.length > 2097152) throw Error("\u062A\u0635\u0648\u06CC\u0631 \u0631\u0633\u06CC\u062F \u0628\u06CC\u0634 \u0627\u0632 \u062D\u062F \u0628\u0632\u0631\u06AF \u0627\u0633\u062A.");
+      const bytes2 = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+      url = URL.createObjectURL(new Blob([bytes2], { type: "image/jpeg" }));
+      image.src = url;
+      await image.decode();
+      if (generation !== epoch || !canView()) return;
+      image.hidden = false;
+      receiptReady = true;
+      receiptState.textContent = "";
+      setButtons();
+    } catch (error) {
+      if (canView() && generation === epoch && !request.signal.aborted) {
+        clearImage();
+        receiptState.textContent = message(error);
+      }
+    }
+  }
+  function summary(row) {
+    const rates = typeof row.charge_toman === "number" ? " \xB7 \u06A9\u0633\u0631 \u0627\u0632 \u06A9\u06CC\u0641 \u067E\u0648\u0644: " + toman(row.charge_toman) : "";
+    return row.username + " \xB7 " + number.format(row.days) + " \u0631\u0648\u0632\u060C " + number.format(row.gb) + " \u06AF\u06CC\u06AF \xB7 \u0645\u0628\u0644\u063A \u0641\u0627\u06A9\u062A\u0648\u0631: " + toman(row.total_toman) + rates;
+  }
+  async function approve() {
+    if (!active || !receiptReady && active.total_toman !== 0 || busy || active.status !== "pending" || !canView()) return;
+    const question = active.total_toman === 0 ? "\u062A\u0645\u062F\u06CC\u062F \u0631\u0627\u06CC\u06AF\u0627\u0646 \u0628\u0631\u0627\u06CC \u0645\u0634\u062A\u0631\u06CC \u0627\u0639\u0645\u0627\u0644 \u0634\u0648\u062F\u061F" : "\u0648\u0627\u0631\u06CC\u0632 " + toman(active.total_toman) + " \u0631\u0627 \u062C\u062F\u0627\u06AF\u0627\u0646\u0647 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0631\u062F\u06CC\u061F \u0628\u0627 \u062A\u0623\u06CC\u06CC\u062F\u060C \u062A\u0645\u062F\u06CC\u062F \u0627\u0639\u0645\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F.";
+    if (!window.confirm(question)) return;
+    await decide({ action: "billing_accept", id: active.id }, "\u062A\u0645\u062F\u06CC\u062F \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F.");
+  }
+  rejectForm.onsubmit = (ev) => {
+    ev.preventDefault();
+    if (!active || active.status !== "pending" || busy || !canView()) return;
+    const why = reason.value.trim();
+    if (!why) {
+      receiptState.textContent = "\u062F\u0644\u06CC\u0644 \u0631\u062F \u0631\u0627 \u0628\u0646\u0648\u06CC\u0633.";
+      reason.focus();
+      return;
+    }
+    void decide({ action: "billing_reject", id: active.id, reason: why }, "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0631\u062F \u0634\u062F \u0648 \u062F\u0644\u06CC\u0644 \u0628\u0631\u0627\u06CC \u0645\u0634\u062A\u0631\u06CC \u062B\u0628\u062A \u0634\u062F.");
+  };
+  async function decide(body, success) {
+    const generation = epoch;
+    busy = true;
+    setButtons();
+    try {
+      await post3(body);
+      if (canView() && generation === epoch) {
+        clearDialog(true);
+        notice.textContent = success;
+        refresh();
+      }
+    } catch (error) {
+      if (canView() && generation === epoch) receiptState.textContent = message(error);
+    } finally {
+      if (generation === epoch) {
+        busy = false;
+        setButtons();
+      }
+    }
+  }
+  form.oninput = () => {
+    dirty = true;
+  };
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    if (!canView() || !current || saving) return;
+    const digits = cardDigits(card.value), name = holder.value.trim();
+    if (!/^\d{16}$/.test(digits) || !name) {
+      notice.textContent = "\u0634\u0645\u0627\u0631\u0647\u0654 \u06F1\u06F6 \u0631\u0642\u0645\u06CC \u0648 \u0646\u0627\u0645 \u0635\u0627\u062D\u0628 \u06A9\u0627\u0631\u062A \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646.";
+      return;
+    }
+    if (!window.confirm("\u06A9\u0627\u0631\u062A \u0628\u0627 \u0686\u0647\u0627\u0631 \u0631\u0642\u0645 \u067E\u0627\u06CC\u0627\u0646\u06CC " + digits.slice(-4) + " \u0628\u0631\u0627\u06CC \u0641\u0627\u06A9\u062A\u0648\u0631\u0647\u0627\u06CC \u062C\u062F\u06CC\u062F \u0627\u06CC\u0646 \u062D\u0633\u0627\u0628 \u062B\u0628\u062A \u0634\u0648\u062F\u061F")) return;
+    saving = true;
+    save.disabled = true;
+    try {
+      await post3({ action: "billing_card", card: digits, holder: name });
+      if (canView() && current) {
+        dirty = false;
+        notice.textContent = "\u06A9\u0627\u0631\u062A \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F.";
+        refresh();
+      }
+    } catch (error) {
+      if (canView() && current) notice.textContent = message(error);
+    } finally {
+      saving = false;
+      save.disabled = false;
+    }
+  };
+  function render2(snapshot) {
+    if (!snapshot) {
+      close();
+      return;
+    }
+    current = snapshot;
+    host.hidden = false;
+    if (!dirty && !saving) {
+      card.value = snapshot.card || "";
+      holder.value = snapshot.holder || "";
+    }
+    renderRows();
+    if (active && !snapshot.requests.some((r) => r.id === active?.id && r.status === active?.status)) clearDialog(true);
+  }
+  function renderRows() {
+    list.replaceChildren();
+    if (!current) return;
+    const rows = current.requests.filter((row) => filter.value === "all" || row.status === filter.value || filter.value === "pending" && (row.status === "review" || row.status === "applying"));
+    if (!rows.length) list.append(make("p", filter.value === "all" ? "\u0641\u0639\u0644\u0627\u064B \u0631\u0633\u06CC\u062F\u06CC \u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u062D\u0633\u0627\u0628 \u062B\u0628\u062A \u0646\u0634\u062F\u0647." : "\u0641\u0627\u06A9\u062A\u0648\u0631\u06CC \u0628\u0627 \u0627\u06CC\u0646 \u0648\u0636\u0639\u06CC\u062A \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F."));
+    for (const row of rows) {
+      const item = make("div");
+      item.className = "ava-billing-row";
+      const copy = make("div");
+      copy.className = "ava-billing-copy";
+      const badge = make("span", captions[row.status] || "\u0646\u0627\u0645\u0634\u062E\u0635");
+      badge.className = "ava-billing-badge";
+      badge.dataset.state = row.status;
+      copy.append(badge, make("span", summary(row)));
+      if (row.rejection_reason) copy.append(make("span", "\u062F\u0644\u06CC\u0644 \u0631\u062F: " + row.rejection_reason));
+      item.append(copy);
+      if (row.receipt || row.status === "pending") item.append(button("\u0628\u0631\u0631\u0633\u06CC \u0641\u0627\u06A9\u062A\u0648\u0631 \u0648 \u0631\u0633\u06CC\u062F", () => void view(row)));
+      list.append(item);
+    }
+  }
+  function close() {
+    clearDialog(true);
+    host.hidden = true;
+    if (disclosure instanceof HTMLDetailsElement) disclosure.open = false;
+    notice.textContent = "";
+    list.replaceChildren();
+    form.reset();
+    filter.value = "all";
+    dirty = false;
+    current = void 0;
+  }
+  return { render: render2, close };
+}
+function createAvaBillingPage(host, status, api2, canView) {
+  const path4 = "/api/v1/settings/ava-service/subscriptions";
+  const billing = createAvaBilling(host, api2, path4, canView, () => void open(), true);
+  const retry = button("\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647", () => void open());
+  retry.hidden = true;
+  status.after(retry);
+  let generation = 0, request = null;
+  async function open() {
+    if (!canView()) return;
+    request?.abort();
+    request = new AbortController();
+    const turn = ++generation;
+    retry.hidden = true;
+    status.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0641\u0627\u06A9\u062A\u0648\u0631\u0647\u0627\u2026";
+    try {
+      const data = await api2(path4 + "?billing=1", { signal: request.signal });
+      if (!canView() || turn !== generation) return;
+      billing.render(data.billing ?? void 0);
+      retry.hidden = !!data.billing;
+      status.textContent = data.billing ? "" : "\u0627\u062A\u0635\u0627\u0644 \u062D\u0633\u0627\u0628 \u0645\u062F\u06CC\u0631 \u06A9\u0644 \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646.";
+    } catch (error) {
+      if (canView() && turn === generation) {
+        status.textContent = message(error);
+        retry.hidden = false;
+      }
+    }
+  }
+  function close() {
+    ++generation;
+    request?.abort();
+    request = null;
+    billing.close();
+    retry.hidden = true;
+    status.textContent = "";
+  }
+  return { open, close };
+}
+
 // web/src/panel/self-route.ts
 var path = "/api/v1/servers/self-route";
 var label = (value) => value.startsWith("jump:") ? "\u067E\u0631\u0648\u06A9\u0633\u06CC SSH \xB7 " + value.slice(5) : value.startsWith("outbound:") ? "\u0627\u0648\u062A\u0628\u0627\u0646\u062F Xray \xB7 " + value.slice(9) : "\u0645\u0633\u062A\u0642\u06CC\u0645";
@@ -95,6 +429,7 @@ var labels = {
   servers: "\u0633\u0631\u0648\u0631\u0647\u0627",
   accounts: "\u0645\u062F\u06CC\u0631\u0627\u0646 \u0633\u0631\u0648\u06CC\u0633",
   "service-users": "\u06A9\u0627\u0631\u0628\u0631\u0627\u0646",
+  "service-billing": "\u062A\u0645\u062F\u06CC\u062F\u0647\u0627 \u0648 \u0631\u0633\u06CC\u062F\u0647\u0627",
   settings: "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A",
   security: "\u0627\u0645\u0646\u06CC\u062A \u062D\u0633\u0627\u0628"
 };
@@ -106,6 +441,7 @@ var subtitles = {
   servers: "\u062B\u0628\u062A\u060C \u0627\u062A\u0635\u0627\u0644 \u0648 \u0646\u0635\u0628 \u067E\u0646\u0644 \u0631\u0648\u06CC \u0633\u0631\u0648\u0631\u0647\u0627",
   accounts: "\u0645\u062F\u06CC\u0631\u06CC\u062A \u062F\u0633\u062A\u0631\u0633\u06CC \u067E\u0646\u0644 \u0648 \u0645\u0634\u0627\u0647\u062F\u0647\u0654 \u0645\u062F\u06CC\u0631\u0627\u0646 \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F",
   "service-users": "\u0645\u0634\u0627\u0647\u062F\u0647\u0654 \u06A9\u0627\u0631\u0628\u0631\u0627\u0646 \u0633\u0631\u0648\u06CC\u0633 \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F",
+  "service-billing": "\u0628\u0631\u0631\u0633\u06CC \u0641\u0627\u06A9\u062A\u0648\u0631\u0647\u0627 \u0648 \u0631\u0633\u06CC\u062F\u0647\u0627\u06CC \u0645\u0634\u062A\u0631\u06CC\u0627\u0646 \u0645\u0633\u062A\u0642\u06CC\u0645",
   forwards: "\u0641\u0648\u0631\u0648\u0627\u0631\u062F \u0648 \u062A\u0648\u0632\u06CC\u0639 TCP \u0631\u0648\u06CC \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u062A\u0648\u0646\u0644\u06CC",
   "proxy-lines": "\u0645\u062F\u06CC\u0631\u06CC\u062A \u062E\u0637\u0648\u0637 \u067E\u0631\u0648\u06A9\u0633\u06CC \u0648 \u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627\u06CC \u0622\u0646\u200C\u0647\u0627",
   settings: "\u062F\u0627\u0645\u0646\u0647\u060C \u06AF\u0648\u0627\u0647\u06CC TLS\u060C \u0631\u0628\u0627\u062A\u060C \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0648 \u0627\u0645\u0646\u06CC\u062A \u062D\u0633\u0627\u0628"
@@ -118,7 +454,7 @@ function createPageNavigator(state2, actions) {
     if (name === "security") name = "settings";
     if (!labels[name]) name = "overview";
     if (["mfa_setup", "mfa_verify"].includes(state2.role) && name !== "settings") name = "settings";
-    const adminOnly = ["accounts", "service-users"];
+    const adminOnly = ["accounts", "service-users", "service-billing"];
     if (adminOnly.includes(name) && state2.role !== "admin") name = "overview";
     state2.page = name;
     document.querySelectorAll("[data-page]").forEach((button3) => {
@@ -281,7 +617,7 @@ function createAuthentication({
 // web/src/panel/ava-manager-users.ts
 var path2 = "/api/v1/ava-service/manager";
 var fmt = new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 2 });
-var toman = (n) => fmt.format(n) + " \u062A\u0648\u0645\u0627\u0646";
+var toman2 = (n) => fmt.format(n) + " \u062A\u0648\u0645\u0627\u0646";
 var states = { active: "\u0641\u0639\u0627\u0644", disabled: "\u063A\u06CC\u0631\u0641\u0639\u0627\u0644", limited: "\u062D\u062C\u0645 \u062A\u0645\u0627\u0645 \u0634\u062F\u0647", expired: "\u0645\u0646\u0642\u0636\u06CC", on_hold: "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631" };
 var el = (id) => document.getElementById(id);
 var post = (api2, obj) => api2(path2, { method: "POST", body: JSON.stringify(obj) });
@@ -400,11 +736,11 @@ function createManagerUsers(api2, canView, onWalletChange) {
       const q = await post(api2, { action: "quote_adjust", ...params });
       if (!canView() || user !== subject) return;
       if (q.amount > q.balance) {
-        note.textContent = "\u0645\u0648\u062C\u0648\u062F\u06CC \u06A9\u0627\u0641\u06CC \u0646\u06CC\u0633\u062A. \u0647\u0632\u06CC\u0646\u0647: " + toman(q.amount);
+        note.textContent = "\u0645\u0648\u062C\u0648\u062F\u06CC \u06A9\u0627\u0641\u06CC \u0646\u06CC\u0633\u062A. \u0647\u0632\u06CC\u0646\u0647: " + toman2(q.amount);
         return;
       }
       const action2 = params.direction === "add" ? "\u0627\u0641\u0632\u0627\u06CC\u0634" : "\u06A9\u0627\u0647\u0634";
-      const price = q.amount > 0 ? "\u06A9\u0633\u0631 \u0627\u0632 \u06A9\u06CC\u0641 \u067E\u0648\u0644: " + toman(q.amount) : q.amount < 0 ? "\u0628\u0631\u06AF\u0634\u062A \u0628\u0647 \u06A9\u06CC\u0641 \u067E\u0648\u0644: " + toman(-q.amount) : "\u0628\u062F\u0648\u0646 \u0647\u0632\u06CC\u0646\u0647";
+      const price = q.amount > 0 ? "\u06A9\u0633\u0631 \u0627\u0632 \u06A9\u06CC\u0641 \u067E\u0648\u0644: " + toman2(q.amount) : q.amount < 0 ? "\u0628\u0631\u06AF\u0634\u062A \u0628\u0647 \u06A9\u06CC\u0641 \u067E\u0648\u0644: " + toman2(-q.amount) : "\u0628\u062F\u0648\u0646 \u0647\u0632\u06CC\u0646\u0647";
       if (!window.confirm(action2 + " \u0628\u0631\u0627\u06CC " + subject.username + "\n" + price + "\u061F")) {
         note.textContent = price;
         return;
@@ -518,284 +854,6 @@ function createManagerAppearance() {
     apply();
   }
   return { open, close };
-}
-
-// web/src/panel/ava-billing.ts
-var captions = { pending: "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u0628\u0631\u0631\u0633\u06CC", review: "\u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0628\u0631\u0631\u0633\u06CC \u0645\u062F\u06CC\u0631 \u06A9\u0644", applying: "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u0645\u0627\u0644", approved: "\u062A\u0623\u06CC\u06CC\u062F \u0634\u062F", rejected: "\u0631\u062F \u0634\u062F", expired: "\u0645\u0646\u0642\u0636\u06CC \u0634\u062F" };
-var number = new Intl.NumberFormat("fa-IR");
-var toman2 = (n) => number.format(n) + " \u062A\u0648\u0645\u0627\u0646";
-var make = (tag, copy) => {
-  const node = document.createElement(tag);
-  if (copy !== void 0) node.textContent = copy;
-  return node;
-};
-var button = (copy, action2, style = "ghost") => {
-  const node = make("button", copy);
-  node.type = "button";
-  node.className = style;
-  node.onclick = action2;
-  return node;
-};
-var cardDigits = (raw) => raw.replace(/[۰-۹]/g, (c) => String(c.charCodeAt(0) - 1776)).replace(/[٠-٩]/g, (c) => String(c.charCodeAt(0) - 1632)).replace(/[\s-]/g, "");
-var message = (error) => error instanceof Error ? error.message : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F.";
-var field = (name, input) => {
-  const label3 = make("label");
-  label3.className = "field";
-  label3.append(make("span", name), input);
-  return label3;
-};
-function createAvaBilling(host, api2, path4, canView, refresh) {
-  const disclosure = make("details");
-  disclosure.className = "card ava-renewals";
-  disclosure.append(make("summary", "\u062A\u0645\u062F\u06CC\u062F\u0647\u0627 \u0648 \u0631\u0633\u06CC\u062F\u0647\u0627\u06CC \u067E\u0631\u062F\u0627\u062E\u062A"));
-  const intro = make("p", "\u06A9\u0627\u0631\u0628\u0631 \u067E\u0633 \u0627\u0632 \u062F\u0631\u06CC\u0627\u0641\u062A \u0641\u0627\u06A9\u062A\u0648\u0631\u060C \u0645\u0628\u0644\u063A \u0631\u0627 \u062F\u0633\u062A\u06CC \u0648\u0627\u0631\u06CC\u0632 \u0645\u06CC\u200C\u06A9\u0646\u062F. \u0631\u0633\u06CC\u062F \u0648 \u0648\u0627\u0631\u06CC\u0632 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u061B \u0622\u0648\u0627\u0645\u0634 \u067E\u0631\u062F\u0627\u062E\u062A \u0631\u0627 \u062A\u0623\u06CC\u06CC\u062F \u0628\u0627\u0646\u06A9\u06CC \u0646\u0645\u06CC\u200C\u06A9\u0646\u062F.");
-  intro.className = "help";
-  const notice = make("p");
-  notice.className = "help";
-  notice.setAttribute("role", "status");
-  const card = make("input");
-  card.type = "text";
-  card.inputMode = "numeric";
-  card.autocomplete = "off";
-  card.maxLength = 21;
-  card.dir = "ltr";
-  card.required = true;
-  const holder = make("input");
-  holder.type = "text";
-  holder.autocomplete = "off";
-  holder.maxLength = 100;
-  holder.required = true;
-  const form = make("form");
-  form.className = "form";
-  const cardTitle = make("h3", "\u06A9\u0627\u0631\u062A \u062F\u0631\u06CC\u0627\u0641\u062A \u0648\u062C\u0647");
-  cardTitle.className = "wide";
-  const cardNotice = make("p", "\u0634\u0645\u0627\u0631\u0647 \u06A9\u0627\u0631\u062A \u0628\u0647 \u0645\u0634\u062A\u0631\u06CC\u0627\u0646 \u0647\u0645\u06CC\u0646 \u062D\u0633\u0627\u0628 \u0628\u0631\u0627\u06CC \u067E\u0631\u062F\u0627\u062E\u062A \u0641\u0627\u06A9\u062A\u0648\u0631 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F. \u0631\u0645\u0632\u060C CVV2 \u0648 \u062A\u0627\u0631\u06CC\u062E \u0627\u0646\u0642\u0636\u0627 \u0631\u0627 \u0648\u0627\u0631\u062F \u0646\u06A9\u0646.");
-  cardNotice.className = "wide help";
-  const save = make("button", "\u0630\u062E\u06CC\u0631\u0647\u0654 \u06A9\u0627\u0631\u062A");
-  save.type = "submit";
-  const actions = make("div");
-  actions.className = "wide actions";
-  actions.append(save);
-  form.append(cardTitle, cardNotice, field("\u0634\u0645\u0627\u0631\u0647 \u06A9\u0627\u0631\u062A (\u06F1\u06F6 \u0631\u0642\u0645)", card), field("\u0646\u0627\u0645 \u0635\u0627\u062D\u0628 \u06A9\u0627\u0631\u062A", holder), actions);
-  const list = make("div");
-  const refreshButton = button("\u062A\u0627\u0632\u0647\u200C\u0633\u0627\u0632\u06CC \u0631\u0633\u06CC\u062F\u0647\u0627", refresh);
-  disclosure.append(intro, notice, form, refreshButton, list);
-  const dialog = make("dialog");
-  dialog.className = "card ava-billing-dialog";
-  const title = make("h2", "\u0628\u0631\u0631\u0633\u06CC \u0631\u0633\u06CC\u062F \u062A\u0645\u062F\u06CC\u062F");
-  const head = make("div");
-  head.className = "row";
-  const dismiss = button("\u0628\u0633\u062A\u0646", () => clearDialog(true));
-  head.append(title, dismiss);
-  const details = make("p");
-  details.className = "help";
-  const image = make("img");
-  image.alt = "\u0639\u06A9\u0633 \u0631\u0633\u06CC\u062F \u067E\u0631\u062F\u0627\u062E\u062A";
-  image.hidden = true;
-  const receiptState = make("p");
-  receiptState.className = "help";
-  receiptState.setAttribute("role", "status");
-  const affordance = make("div");
-  affordance.className = "actions";
-  const accept = button("\u062A\u0623\u06CC\u06CC\u062F \u0648 \u0627\u0639\u0645\u0627\u0644 \u062A\u0645\u062F\u06CC\u062F", () => void approve(), "");
-  const reject = button("\u0646\u0648\u0634\u062A\u0646 \u062F\u0644\u06CC\u0644 \u0631\u062F", () => {
-    rejectForm.hidden = false;
-    reason.focus();
-  }, "ghost");
-  affordance.append(accept, reject);
-  const reason = make("textarea");
-  reason.rows = 3;
-  reason.maxLength = 500;
-  reason.required = true;
-  const rejectForm = make("form");
-  rejectForm.hidden = true;
-  const rejectSubmit = make("button", "\u062B\u0628\u062A \u0631\u062F \u0648 \u0627\u0631\u0633\u0627\u0644 \u062F\u0644\u06CC\u0644");
-  rejectSubmit.type = "submit";
-  rejectSubmit.className = "danger";
-  rejectForm.append(field("\u062F\u0644\u06CC\u0644 \u0631\u062F\u060C \u0642\u0627\u0628\u0644 \u0645\u0634\u0627\u0647\u062F\u0647 \u0628\u0631\u0627\u06CC \u0645\u0634\u062A\u0631\u06CC", reason), rejectSubmit);
-  dialog.append(head, details, receiptState, image, affordance, rejectForm);
-  host.append(disclosure, dialog);
-  host.hidden = true;
-  let active = null, url = "", epoch = 0, busy = false, receiptReady = false, receiptAbort = null;
-  let current, dirty = false, saving = false;
-  function post3(data, signal) {
-    return api2(path4, { method: "POST", body: JSON.stringify(data), signal });
-  }
-  function clearImage() {
-    image.hidden = true;
-    image.removeAttribute("src");
-    if (url) URL.revokeObjectURL(url);
-    url = "";
-    receiptReady = false;
-  }
-  function clearDialog(close2) {
-    ++epoch;
-    receiptAbort?.abort();
-    receiptAbort = null;
-    active = null;
-    busy = false;
-    clearImage();
-    details.textContent = "";
-    receiptState.textContent = "";
-    reason.value = "";
-    rejectForm.hidden = true;
-    if (close2 && dialog.open) dialog.close();
-  }
-  dialog.addEventListener("close", () => {
-    if (!dialog.open) clearDialog(false);
-  });
-  dialog.addEventListener("cancel", (e) => {
-    if (busy) e.preventDefault();
-  });
-  function setButtons() {
-    const pending = active?.status === "pending";
-    affordance.hidden = !pending;
-    accept.disabled = busy || !receiptReady && active?.total_toman !== 0;
-    reject.disabled = busy;
-    rejectSubmit.disabled = busy;
-    dismiss.disabled = busy;
-  }
-  async function view(row) {
-    if (!canView() || !current || busy) return;
-    clearDialog(false);
-    active = row;
-    const generation = epoch;
-    details.textContent = summary(row);
-    dialog.showModal();
-    setButtons();
-    if (!row.receipt) {
-      receiptState.textContent = row.total_toman === 0 ? "\u0641\u0627\u06A9\u062A\u0648\u0631 \u0631\u0627\u06CC\u06AF\u0627\u0646 \u0627\u0633\u062A \u0648 \u0631\u0633\u06CC\u062F \u0644\u0627\u0632\u0645 \u0646\u062F\u0627\u0631\u062F." : "\u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u0641\u0627\u06A9\u062A\u0648\u0631 \u062A\u0635\u0648\u06CC\u0631\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647.";
-      return;
-    }
-    receiptState.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u062A\u0635\u0648\u06CC\u0631\u2026";
-    const request = new AbortController();
-    receiptAbort = request;
-    try {
-      const { image: encoded } = await post3({ action: "billing_receipt", id: row.id }, request.signal);
-      if (!canView() || generation !== epoch || request.signal.aborted) return;
-      if (typeof encoded !== "string" || encoded.length > 2796204 || !/^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(encoded))
-        throw Error("\u0641\u0631\u0645\u062A \u0631\u0633\u06CC\u062F \u0645\u0639\u062A\u0628\u0631 \u0646\u06CC\u0633\u062A.");
-      const raw = atob(encoded);
-      if (raw.length > 2097152) throw Error("\u062A\u0635\u0648\u06CC\u0631 \u0631\u0633\u06CC\u062F \u0628\u06CC\u0634 \u0627\u0632 \u062D\u062F \u0628\u0632\u0631\u06AF \u0627\u0633\u062A.");
-      const bytes2 = Uint8Array.from(raw, (c) => c.charCodeAt(0));
-      url = URL.createObjectURL(new Blob([bytes2], { type: "image/jpeg" }));
-      image.src = url;
-      await image.decode();
-      if (generation !== epoch || !canView()) return;
-      image.hidden = false;
-      receiptReady = true;
-      receiptState.textContent = "";
-      setButtons();
-    } catch (error) {
-      if (canView() && generation === epoch && !request.signal.aborted) {
-        clearImage();
-        receiptState.textContent = message(error);
-      }
-    }
-  }
-  function summary(row) {
-    const rates = typeof row.charge_toman === "number" ? " \xB7 \u06A9\u0633\u0631 \u0627\u0632 \u06A9\u06CC\u0641 \u067E\u0648\u0644: " + toman2(row.charge_toman) : "";
-    return row.username + " \xB7 " + number.format(row.days) + " \u0631\u0648\u0632\u060C " + number.format(row.gb) + " \u06AF\u06CC\u06AF \xB7 \u0645\u0628\u0644\u063A \u0641\u0627\u06A9\u062A\u0648\u0631: " + toman2(row.total_toman) + rates;
-  }
-  async function approve() {
-    if (!active || !receiptReady && active.total_toman !== 0 || busy || active.status !== "pending" || !canView()) return;
-    const question = active.total_toman === 0 ? "\u062A\u0645\u062F\u06CC\u062F \u0631\u0627\u06CC\u06AF\u0627\u0646 \u0628\u0631\u0627\u06CC \u0645\u0634\u062A\u0631\u06CC \u0627\u0639\u0645\u0627\u0644 \u0634\u0648\u062F\u061F" : "\u0648\u0627\u0631\u06CC\u0632 " + toman2(active.total_toman) + " \u0631\u0627 \u062C\u062F\u0627\u06AF\u0627\u0646\u0647 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0631\u062F\u06CC\u061F \u0628\u0627 \u062A\u0623\u06CC\u06CC\u062F\u060C \u062A\u0645\u062F\u06CC\u062F \u0627\u0639\u0645\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F.";
-    if (!window.confirm(question)) return;
-    await decide({ action: "billing_accept", id: active.id }, "\u062A\u0645\u062F\u06CC\u062F \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F.");
-  }
-  rejectForm.onsubmit = (ev) => {
-    ev.preventDefault();
-    if (!active || active.status !== "pending" || busy || !canView()) return;
-    const why = reason.value.trim();
-    if (!why) {
-      receiptState.textContent = "\u062F\u0644\u06CC\u0644 \u0631\u062F \u0631\u0627 \u0628\u0646\u0648\u06CC\u0633.";
-      reason.focus();
-      return;
-    }
-    void decide({ action: "billing_reject", id: active.id, reason: why }, "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0631\u062F \u0634\u062F \u0648 \u062F\u0644\u06CC\u0644 \u0628\u0631\u0627\u06CC \u0645\u0634\u062A\u0631\u06CC \u062B\u0628\u062A \u0634\u062F.");
-  };
-  async function decide(body, success) {
-    const generation = epoch;
-    busy = true;
-    setButtons();
-    try {
-      await post3(body);
-      if (canView() && generation === epoch) {
-        clearDialog(true);
-        notice.textContent = success;
-        refresh();
-      }
-    } catch (error) {
-      if (canView() && generation === epoch) receiptState.textContent = message(error);
-    } finally {
-      if (generation === epoch) {
-        busy = false;
-        setButtons();
-      }
-    }
-  }
-  form.oninput = () => {
-    dirty = true;
-  };
-  form.onsubmit = async (ev) => {
-    ev.preventDefault();
-    if (!canView() || !current || saving) return;
-    const digits = cardDigits(card.value), name = holder.value.trim();
-    if (!/^\d{16}$/.test(digits) || !name) {
-      notice.textContent = "\u0634\u0645\u0627\u0631\u0647\u0654 \u06F1\u06F6 \u0631\u0642\u0645\u06CC \u0648 \u0646\u0627\u0645 \u0635\u0627\u062D\u0628 \u06A9\u0627\u0631\u062A \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646.";
-      return;
-    }
-    if (!window.confirm("\u06A9\u0627\u0631\u062A \u0628\u0627 \u0686\u0647\u0627\u0631 \u0631\u0642\u0645 \u067E\u0627\u06CC\u0627\u0646\u06CC " + digits.slice(-4) + " \u0628\u0631\u0627\u06CC \u0641\u0627\u06A9\u062A\u0648\u0631\u0647\u0627\u06CC \u062C\u062F\u06CC\u062F \u0627\u06CC\u0646 \u062D\u0633\u0627\u0628 \u062B\u0628\u062A \u0634\u0648\u062F\u061F")) return;
-    saving = true;
-    save.disabled = true;
-    try {
-      await post3({ action: "billing_card", card: digits, holder: name });
-      if (canView() && current) {
-        dirty = false;
-        notice.textContent = "\u06A9\u0627\u0631\u062A \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F.";
-        refresh();
-      }
-    } catch (error) {
-      if (canView() && current) notice.textContent = message(error);
-    } finally {
-      saving = false;
-      save.disabled = false;
-    }
-  };
-  function render2(snapshot) {
-    if (!snapshot) {
-      close();
-      return;
-    }
-    current = snapshot;
-    host.hidden = false;
-    if (!dirty && !saving) {
-      card.value = snapshot.card || "";
-      holder.value = snapshot.holder || "";
-    }
-    list.replaceChildren();
-    if (!snapshot.requests.length) list.append(make("p", "\u0641\u0639\u0644\u0627\u064B \u0631\u0633\u06CC\u062F\u06CC \u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u062D\u0633\u0627\u0628 \u062B\u0628\u062A \u0646\u0634\u062F\u0647."));
-    for (const row of snapshot.requests) {
-      const item = make("div");
-      item.className = "ava-sub-row";
-      item.append(make("span", summary(row) + " \xB7 " + (captions[row.status] || "\u0646\u0627\u0645\u0634\u062E\u0635")));
-      if (row.rejection_reason) item.append(make("span", "\u062F\u0644\u06CC\u0644 \u0631\u062F: " + row.rejection_reason));
-      if (row.receipt || row.status === "pending") item.append(button("\u0628\u0631\u0631\u0633\u06CC \u0641\u0627\u06A9\u062A\u0648\u0631 \u0648 \u0631\u0633\u06CC\u062F", () => void view(row)));
-      list.append(item);
-    }
-    if (active && !snapshot.requests.some((r) => r.id === active?.id && r.status === active?.status)) clearDialog(true);
-  }
-  function close() {
-    clearDialog(true);
-    host.hidden = true;
-    disclosure.open = false;
-    notice.textContent = "";
-    list.replaceChildren();
-    form.reset();
-    dirty = false;
-    current = void 0;
-  }
-  return { render: render2, close };
 }
 
 // web/src/panel/ava-manager.ts
@@ -4159,7 +4217,6 @@ function createAvaSubscriptions(api2, canView) {
   const close = section.querySelector("#avaQrClose");
   let pendingLink = null;
   let generation = 0, handlingRenewal = false;
-  const billing = createAvaBilling(section.querySelector("#avaOwnerBilling"), api2, path3, canView, () => void loadRenewals());
   const pricing = section.querySelector("#avaDirectPricing");
   const priceForm = section.querySelector("#avaDirectPricingForm");
   const priceStatus = section.querySelector("#avaDirectPricingStatus");
@@ -4290,7 +4347,6 @@ function createAvaSubscriptions(api2, canView) {
     try {
       const data = await api2(path3);
       if (turn !== generation || !canView()) return;
-      billing.render(data.billing);
       queue.replaceChildren();
       if (!data.renewals.length) queue.append(text("p", "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062A\u0645\u062F\u06CC\u062F\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647."));
       for (const item of data.renewals) {
@@ -4364,7 +4420,6 @@ function createAvaSubscriptions(api2, canView) {
       }
     } catch {
       if (turn === generation && canView()) {
-        billing.close();
         queue.replaceChildren(text("p", "\u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627\u06CC \u062A\u0645\u062F\u06CC\u062F \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A."));
       }
     }
@@ -6556,6 +6611,8 @@ var page = createPageNavigator(state, {
     loadPasarGuardDirectory("users");
     if (canViewAvaUsers()) avaSubscriptions.open();
     else avaSubscriptions.close();
+    if (canViewAvaBilling()) void avaBillingPage.open();
+    else avaBillingPage.close();
     if (!canViewAvaAdmins()) avaWalletAdmin.close();
     if (state.page === "mesh") void loadRoutedMeshSnapshot();
   },
@@ -6693,6 +6750,7 @@ var { showLogin, signed, finishAuthentication } = createAuthentication({
   onLogout: () => {
     clearPasarGuardDirectory();
     avaSubscriptions.close();
+    avaBillingPage.close();
     avaWalletAdmin.close();
     adminWalletEditor.close();
     avaManager.close();
@@ -8453,6 +8511,8 @@ $("#tunnelForm").onsubmit = async (e) => {
 var { loadAccounts } = createAccountsFeature(api, state);
 var canViewAvaUsers = () => !$("#app").hidden && state.role === "admin" && state.page === "service-users";
 var avaSubscriptions = createAvaSubscriptions(api, canViewAvaUsers);
+var canViewAvaBilling = () => !$("#app").hidden && state.role === "admin" && state.page === "service-billing";
+var avaBillingPage = createAvaBillingPage($("#avaOwnerBilling"), $("#avaOwnerBillingStatus"), api, canViewAvaBilling);
 var canViewAvaAdmins = () => !$("#app").hidden && state.role === "admin" && state.page === "accounts";
 var avaWalletAdmin = createAvaWalletAdmin(api, canViewAvaAdmins);
 var avaManager = createAvaManager(api, () => {

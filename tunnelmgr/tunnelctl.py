@@ -163,7 +163,7 @@ ROUTED_MESH_STATUS_LOCK_WAIT_SECONDS=240
 MESH_EVENT_COORDINATOR=None
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
 
-DB_SCHEMA_VERSION=8
+DB_SCHEMA_VERSION=9
 
 class LatestEventFrame:
     def __init__(self,event):
@@ -5225,12 +5225,12 @@ def server(host,port):
                 if not isinstance(data,dict):raise ValueError()
                 return data
             except (ValueError,OSError):raise AvaFailure(400,'Invalid request') from None
-        def ava_customer_request(self,action):
+        def ava_customer_request(self,action,before=None):
             if not self.is_secure():return self.send(403,{'error':'HTTPS required'})
             credential=self.headers.get('Authorization','')
             token=credential[7:] if credential.startswith('Bearer ') else ''
             if not ava_subscriptions.slots.acquire(blocking=False):return self.send(503,{'error':'Service busy'})
-            try:return self.send(200,ava_subscriptions.customer(token,action))
+            try:return self.send(200,ava_subscriptions.customer(token,action,before))
             except AvaFailure as error:return self.ava_error(error)
             except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
             finally:ava_subscriptions.slots.release()
@@ -5291,7 +5291,15 @@ def server(host,port):
                 except AvaFailure as error:return self.ava_error(error)
                 except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
                 finally:ava_subscriptions.slots.release()
-            if route==AVA_CUSTOMER and not request.query:return self.ava_customer_request('status')
+            if route==AVA_CUSTOMER:
+                if not request.query:return self.ava_customer_request('status')
+                try:
+                    query=parse_qs(request.query,keep_blank_values=True,max_num_fields=1)
+                    if set(query)!={'history_before'} or len(query['history_before'])!=1 or not query['history_before'][0]:
+                        raise ValueError()
+                except ValueError:
+                    return self.send(400,{'error':'نشانهٔ صفحهٔ تاریخچه نامعتبر است.'})
+                return self.ava_customer_request('status',query['history_before'][0])
             if route==MANAGER_PORTAL:
                 scope=(self.session() or {}).get('ava_manager')
                 role=self.role()
@@ -5338,10 +5346,11 @@ def server(host,port):
                 if not server_rows():return self.send(404,{'error':'Central panel required'})
                 if request.query=='direct-pricing=1':
                     return self.manager_json(ava_subscriptions.direct_pricing)
+                if request.query=='billing=1':
+                    return self.manager_json(lambda: {'billing':ava_subscriptions.billing.portal(None)})
                 offset=parse_qs(request.query).get('offset',['0'])[0]
                 if not re.fullmatch(r'[0-9]{1,6}',offset):return self.send(400,{'error':'Invalid page'})
-                try:return self.send(200,ava_subscriptions.admin_list(int(offset)))
-                except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
+                return self.manager_json(lambda:ava_subscriptions.admin_list(int(offset)))
             if route=="/telegram-miniapp":
                 f=pathlib.Path(__file__).resolve().parents[1]/"web/telegram-miniapp.html"
                 if not f.is_file():return self.send(404,{"error":"Telegram Mini App is not installed"})

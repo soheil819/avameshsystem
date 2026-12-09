@@ -1,5 +1,5 @@
 """Private, manually reviewed payment invoices for PasarGuard subscriptions."""
-from base64 import b64decode, b64encode
+from base64 import b64decode, b64encode, urlsafe_b64decode, urlsafe_b64encode
 from binascii import Error as Base64Error
 from datetime import datetime, timezone
 import hmac
@@ -7,6 +7,7 @@ import json
 import re
 import secrets
 import sqlite3
+import struct
 import time
 from urllib.parse import urlencode
 
@@ -16,6 +17,7 @@ import ava_wallet as wallet
 MAX_IMAGE = 2 * 1024 * 1024
 MAX_BODY = ((MAX_IMAGE + 2) // 3) * 4 + 128
 EXPIRES = 30 * 60
+HISTORY_PAGE = 20
 RETENTION = 90 * 86400
 OPEN = ('awaiting_receipt', 'pending', 'applying', 'review')
 VISIBLE = "('pending','applying','review','approved','rejected')"
@@ -41,6 +43,7 @@ def migrate(c):
         state TEXT NOT NULL, expires INTEGER NOT NULL, reason TEXT,
         renewal INTEGER UNIQUE REFERENCES ava_renewals(id))""")
     c.execute("CREATE INDEX IF NOT EXISTS ava_billing_sub ON ava_billing_invoices(sub_id,seq DESC)")
+    c.execute("CREATE INDEX IF NOT EXISTS ava_renewals_history ON ava_renewals(sub_id,id DESC)")
     c.execute("CREATE INDEX IF NOT EXISTS ava_billing_owner ON ava_billing_invoices(provider,owner,seq DESC)")
     c.execute("""CREATE UNIQUE INDEX IF NOT EXISTS ava_billing_unsubmitted
         ON ava_billing_invoices(sub_id) WHERE state='awaiting_receipt' AND renewal IS NULL""")
@@ -145,29 +148,89 @@ class Billing:
     def expiry(row):
         return row['status']=='awaiting_receipt' and row['expires']<=int(time.time())
 
-    def view(self, row, user):
-        if row is None:
-            return None
+    def _visible_state(self, row, user):
         same = self.app._owner(user,row['owner'])
         state = row['status']
         if self.expiry(row) or (state=='awaiting_receipt' and not same):
             state = 'expired'
+        transfer_review = not same and state in ('pending','applying','review')
+        return ('review' if transfer_review else state), same, transfer_review
+
+    def view(self, row, user):
+        if row is None:
+            return None
+        state,same,transfer_review = self._visible_state(row,user)
         card = self.unpack(row['card'] if same and state=='awaiting_receipt' else None)
-        review_reason=None
-        if not same and state in ('pending','applying','review'):
-            state='review'
-            review_reason='مالک سرویس تغییر کرده؛ برای بررسی پرداخت با مسئول قبلی یا پشتیبانی تماس بگیر.'
         reason = row['reason']
         if state=='rejected' and not reason:
             reason = 'تمدید پس از بررسی اعمال نشد؛ با مسئول سرویس تماس بگیر.'
+        transfer_note='مالک سرویس تغییر کرده؛ برای بررسی پرداخت با مسئول قبلی یا پشتیبانی تماس بگیر.'
         return {'id':row['id'],'days':row['days'],'gb':row['gb'],'total_toman':row['total'],
                 **card,'status':state,'expires_at':datetime.fromtimestamp(row['expires'],timezone.utc).isoformat(),
-                'rejection_reason':reason, **({'review_reason':review_reason} if review_reason else {})}
+                'rejection_reason':reason, **({'review_reason':transfer_note} if transfer_review else {})}
 
-    def status(self, sub, user):
-        with self.app.db() as c:
-            row=self.latest(c,sub['id'])
-        return {'invoice':self.view(row,user)}
+    @staticmethod
+    def _cursor(kind, number):
+        # Account scope is checked by resolving this key against the current subscription in SQLite.
+        # It is independent of the access token so valid history survives subscription-token rotation.
+        return urlsafe_b64encode(struct.pack("!BQ",kind,number)).decode("ascii")
+
+    @classmethod
+    def _cursor_values(cls, value):
+        try:
+            if not isinstance(value,str) or not re.fullmatch(r"[A-Za-z0-9_-]{12}",value):
+                raise ValueError()
+            kind,number=struct.unpack("!BQ",urlsafe_b64decode(value))
+            if kind not in (0,1) or not 1<=number<=2**63-1 or cls._cursor(kind,number)!=value:
+                raise ValueError()
+            return kind,number
+        except (ValueError,TypeError,struct.error):
+            raise fail(400,'نشانهٔ صفحهٔ تاریخچه نامعتبر است.') from None
+
+    def status(self, c, sub, user, before=None):
+        sub_id=sub['id']
+        # Existing invoice timestamps were issued with a fixed 1800-second lifetime;
+        # subtract that original lifetime without rewriting any stored records.
+        values=(sub_id,sub['provider'],sub_id)
+        bounds=""
+        if before is not None:
+            kind,number=self._cursor_values(before)
+            if kind==1:
+                checkpoint=c.execute("SELECT expires-1800 AS created FROM ava_billing_invoices WHERE sub_id=? AND seq=?",(sub_id,number)).fetchone()
+            else:
+                checkpoint=c.execute("""SELECT COALESCE(CAST(strftime('%s',r.requested_at) AS INTEGER),-1) AS created
+                    FROM ava_renewals r WHERE r.sub_id=? AND r.id=? AND NOT EXISTS
+                    (SELECT 1 FROM ava_billing_invoices i WHERE i.renewal=r.id)""",(sub_id,number)).fetchone()
+            if checkpoint is None:
+                raise fail(400,'نشانهٔ صفحهٔ تاریخچه نامعتبر است.')
+            bounds="WHERE (created,kind,number)<(?,?,?)"
+            values+=checkpoint['created'],kind,number
+        rows=c.execute(f"""WITH recorded AS (
+                SELECT i.seq AS number,1 AS kind,i.id AS public_id,
+                       i.expires-1800 AS created,i.expires,i.owner,
+                       COALESCE(r.status,i.state) AS status,i.days,i.gb,i.total AS total_toman,
+                       i.reason AS rejection_reason
+                FROM ava_billing_invoices i LEFT JOIN ava_renewals r ON r.id=i.renewal
+                WHERE i.sub_id=?
+                UNION ALL
+                SELECT r.id AS number,0 AS kind,'legacy-'||r.id AS public_id,
+                       COALESCE(CAST(strftime('%s',r.requested_at) AS INTEGER),-1),NULL,NULL,
+                       r.status,COALESCE(h.days,r.days),h.gb,h.quote,NULL
+                FROM ava_renewals r LEFT JOIN ava_wallet_holds h ON h.renewal=r.id AND h.provider=?
+                WHERE r.sub_id=? AND NOT EXISTS (SELECT 1 FROM ava_billing_invoices i WHERE i.renewal=r.id)
+            ) SELECT * FROM recorded {bounds} ORDER BY created DESC,kind DESC,number DESC LIMIT ?""",
+            (*values,HISTORY_PAGE+1)).fetchall()
+        history=[]
+        for row in rows[:HISTORY_PAGE]:
+            # No card, receipt, username, bearer, wholesale cost, or secret is selected by this query.
+            status=self._visible_state(row,user)[0] if row['kind']==1 else row['status']
+            history.append({'id':row['public_id'],'status':status,
+                'created_at':datetime.fromtimestamp(row['created'],timezone.utc).isoformat() if row['created']>=0 else '',
+                'days':row['days'],'gb':row['gb'],'total_toman':row['total_toman'],
+                'rejection_reason':row['rejection_reason']})
+        anchor=rows[HISTORY_PAGE-1] if len(rows)>HISTORY_PAGE else None
+        return {'invoice':self.view(self.latest(c,sub_id),user),'history':history,
+                'next_before':self._cursor(anchor['kind'],anchor['number']) if anchor is not None else None}
 
     @staticmethod
     def bind(c, sub_id, invoice):

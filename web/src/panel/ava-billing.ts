@@ -21,9 +21,9 @@ const field=(name:string,input:HTMLElement)=>{
  label.append(make('span',name),input);return label;
 };
 
-export function createAvaBilling(host:HTMLElement,api:Api,path:string,canView:()=>boolean,refresh:()=>void){
- const disclosure=make('details');disclosure.className='card ava-renewals';
- disclosure.append(make('summary','تمدیدها و رسیدهای پرداخت'));
+export function createAvaBilling(host:HTMLElement,api:Api,path:string,canView:()=>boolean,refresh:()=>void,standalone=false){
+ const disclosure=standalone?make('section'):make('details');disclosure.className='card ava-renewals';
+ disclosure.append(make(standalone?'h2':'summary','تمدیدها و رسیدهای پرداخت'));
  const intro=make('p','کاربر پس از دریافت فاکتور، مبلغ را دستی واریز می‌کند. رسید و واریز را بررسی کن؛ آوامش پرداخت را تأیید بانکی نمی‌کند.');
  intro.className='help';
  const notice=make('p');notice.className='help';notice.setAttribute('role','status');
@@ -38,7 +38,13 @@ export function createAvaBilling(host:HTMLElement,api:Api,path:string,canView:()
  form.append(cardTitle,cardNotice,field('شماره کارت (۱۶ رقم)',card),field('نام صاحب کارت',holder),actions);
  const list=make('div');
  const refreshButton=button('تازه‌سازی رسیدها',refresh);
- disclosure.append(intro,notice,form,refreshButton,list);
+ const filter=make('select');
+ for(const [key,copy] of [['all','همهٔ وضعیت‌ها'],['pending','در انتظار بررسی'],['approved','تأییدشده'],['rejected','ردشده']])
+  filter.add(new Option(copy,key));
+ filter.onchange=renderRows;
+ const toolbar=make('div');toolbar.className='ava-billing-toolbar';
+ toolbar.append(field('فیلتر وضعیت',filter),refreshButton);
+ disclosure.append(intro,notice,form,toolbar,list);
 
  const dialog=make('dialog');dialog.className='card ava-billing-dialog';
  const title=make('h2','بررسی رسید تمدید');
@@ -139,20 +145,52 @@ export function createAvaBilling(host:HTMLElement,api:Api,path:string,canView:()
   if(!snapshot){close();return;}
   current=snapshot;host.hidden=false;
   if(!dirty&&!saving){card.value=snapshot.card||'';holder.value=snapshot.holder||'';}
+  renderRows();
+  if(active&&!snapshot.requests.some(r=>r.id===active?.id&&r.status===active?.status))clearDialog(true);
+ }
+ function renderRows(){
   list.replaceChildren();
-  if(!snapshot.requests.length)list.append(make('p','فعلاً رسیدی برای این حساب ثبت نشده.'));
-  for(const row of snapshot.requests){
-   const item=make('div');item.className='ava-sub-row';
-   item.append(make('span',summary(row)+' · '+(captions[row.status]||'نامشخص')));
-   if(row.rejection_reason)item.append(make('span','دلیل رد: '+row.rejection_reason));
+  if(!current)return;
+  const rows=current.requests.filter(row=>filter.value==='all'||row.status===filter.value||
+   (filter.value==='pending'&&(row.status==='review'||row.status==='applying')));
+  if(!rows.length)list.append(make('p',filter.value==='all'?'فعلاً رسیدی برای این حساب ثبت نشده.':'فاکتوری با این وضعیت پیدا نشد.'));
+  for(const row of rows){
+   const item=make('div');item.className='ava-billing-row';
+   const copy=make('div');copy.className='ava-billing-copy';
+   const badge=make('span',captions[row.status]||'نامشخص');
+   badge.className='ava-billing-badge';badge.dataset.state=row.status;
+   copy.append(badge,make('span',summary(row)));
+   if(row.rejection_reason)copy.append(make('span','دلیل رد: '+row.rejection_reason));
+   item.append(copy);
    if(row.receipt||row.status==='pending')item.append(button('بررسی فاکتور و رسید',()=>void view(row)));
    list.append(item);
   }
-  if(active&&!snapshot.requests.some(r=>r.id===active?.id&&r.status===active?.status))clearDialog(true);
  }
  function close(){
-  clearDialog(true);host.hidden=true;disclosure.open=false;notice.textContent='';list.replaceChildren();form.reset();
+  clearDialog(true);host.hidden=true;if(disclosure instanceof HTMLDetailsElement)disclosure.open=false;notice.textContent='';list.replaceChildren();form.reset();filter.value='all';
   dirty=false;current=undefined;
  }
  return {render,close};
+}
+
+export function createAvaBillingPage(host:HTMLElement,status:HTMLElement,api:Api,canView:()=>boolean){
+ const path='/api/v1/settings/ava-service/subscriptions';
+ const billing=createAvaBilling(host,api,path,canView,()=>void open(),true);
+ const retry=button('تلاش دوباره',()=>void open());retry.hidden=true;status.after(retry);
+ let generation=0,request:AbortController|null=null;
+ async function open(){
+  if(!canView())return;
+  request?.abort();request=new AbortController();
+  const turn=++generation;
+  retry.hidden=true;status.textContent='در حال دریافت فاکتورها…';
+  try{
+   const data=await api<{billing:BillingSnapshot|null}>(path+'?billing=1',{signal:request.signal});
+   if(!canView()||turn!==generation)return;
+   billing.render(data.billing??undefined);
+   retry.hidden=!!data.billing;
+   status.textContent=data.billing?'':'اتصال حساب مدیر کل پاسارگارد را بررسی کن.';
+  }catch(error){if(canView()&&turn===generation){status.textContent=message(error);retry.hidden=false;}}
+ }
+ function close(){++generation;request?.abort();request=null;billing.close();retry.hidden=true;status.textContent='';}
+ return {open,close};
 }

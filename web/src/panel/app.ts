@@ -1,3 +1,4 @@
+import {createAvaBillingPage} from './ava-billing';
 import { createSelfRouteControls } from './self-route';
 import { createAuthentication } from './auth';
 import { createAdminWalletEditor, createAvaManager, createAvaWalletAdmin } from './ava-manager';
@@ -90,6 +91,7 @@ const page = createPageNavigator(state, {
   loadPasarGuardDirectory('admins');
   loadPasarGuardDirectory('users');
   if(canViewAvaUsers()) avaSubscriptions.open(); else avaSubscriptions.close();
+  if(canViewAvaBilling()) void avaBillingPage.open(); else avaBillingPage.close();
   if(!canViewAvaAdmins())avaWalletAdmin.close();
   if (state.page==='mesh') void loadRoutedMeshSnapshot();
  },
@@ -167,7 +169,7 @@ const { showLogin, signed, finishAuthentication } = createAuthentication({
  renderGithubUpdate,
  panelVersion,
  onSigned:startLiveEvents,
- onLogout:()=>{clearPasarGuardDirectory();avaSubscriptions.close();avaWalletAdmin.close();adminWalletEditor.close();avaManager.close();stopLiveEvents()},
+ onLogout:()=>{clearPasarGuardDirectory();avaSubscriptions.close();avaBillingPage.close();avaWalletAdmin.close();adminWalletEditor.close();avaManager.close();stopLiveEvents()},
 });
 tunnelLiveStatus=createTunnelLiveStatus(applyTunnelLiveSnapshot,showLogin,(connected)=>{
  tunnelEventsConnected=connected;
@@ -790,6 +792,8 @@ $('#tunnelForm').onsubmit=async (e:SubmitEvent)=>{
 const { loadAccounts } = createAccountsFeature(api,state);
 const canViewAvaUsers=()=>!$('#app').hidden&&state.role==='admin'&&state.page==='service-users';
 const avaSubscriptions=createAvaSubscriptions(api,canViewAvaUsers);
+const canViewAvaBilling=()=>!$('#app').hidden&&state.role==='admin'&&state.page==='service-billing';
+const avaBillingPage=createAvaBillingPage($('#avaOwnerBilling'),$('#avaOwnerBillingStatus'),api,canViewAvaBilling);
 const canViewAvaAdmins=()=>!$('#app').hidden&&state.role==='admin'&&state.page==='accounts';
 const avaWalletAdmin=createAvaWalletAdmin(api,canViewAvaAdmins);
 // Use a clean document after switching identities so old admin data cannot linger in the DOM.
