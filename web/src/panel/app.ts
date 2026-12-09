@@ -1,6 +1,6 @@
 import { createSelfRouteControls } from './self-route';
 import { createAuthentication } from './auth';
-import { createAvaManager, createAvaWalletAdmin } from './ava-manager';
+import { createAdminWalletEditor, createAvaManager, createAvaWalletAdmin } from './ava-manager';
 import { escapeHtml as esc } from '../shared/html';
 import { createPageNavigator, labels } from './navigation';
 import { requestJson } from '../shared/api';
@@ -86,6 +86,7 @@ const page = createPageNavigator(state, {
   void refreshSelfRoute();
   syncResourceEvents();
   renderPageVisuals();
+  if(state.page!=='accounts')adminWalletEditor.close();
   loadPasarGuardDirectory('admins');
   loadPasarGuardDirectory('users');
   if(canViewAvaUsers()) avaSubscriptions.open(); else {avaSubscriptions.close();avaWalletAdmin.close();}
@@ -165,7 +166,7 @@ const { showLogin, signed, finishAuthentication } = createAuthentication({
  renderGithubUpdate,
  panelVersion,
  onSigned:startLiveEvents,
- onLogout:()=>{clearPasarGuardDirectory();avaSubscriptions.close();avaWalletAdmin.close();avaManager.close();stopLiveEvents()},
+ onLogout:()=>{clearPasarGuardDirectory();avaSubscriptions.close();avaWalletAdmin.close();adminWalletEditor.close();avaManager.close();stopLiveEvents()},
 });
 tunnelLiveStatus=createTunnelLiveStatus(applyTunnelLiveSnapshot,showLogin,(connected)=>{
  tunnelEventsConnected=connected;
@@ -791,9 +792,10 @@ const avaSubscriptions=createAvaSubscriptions(api,canViewAvaUsers);
 const avaWalletAdmin=createAvaWalletAdmin(api,canViewAvaUsers);
 // Use a clean document after switching identities so old admin data cannot linger in the DOM.
 const avaManager=createAvaManager(api,()=>{void api('/api/v1/auth/logout',{method:'POST',body:'{}'}).finally(showLogin);},()=>location.reload());
+const adminWalletEditor=createAdminWalletEditor(api,()=>panelVisible()&&state.role==='admin'&&state.page==='accounts',()=>loadPasarGuardDirectory('admins'));
 const { loadPasarGuardDirectory, clearPasarGuardDirectory } = createPasarGuardDirectory(api, (kind)=>
  !$('#app').hidden && state.role==='admin' && state.page===(kind==='admins'?'accounts':'service-users'),
- (id,action)=>{void avaSubscriptions.reveal(id,action)});
+ (id,action)=>{void avaSubscriptions.reveal(id,action)},admin=>adminWalletEditor.open(admin));
 showLogin();
 void loadPanelVersion();
 const hash=location.hash.slice(1);

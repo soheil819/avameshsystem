@@ -1,9 +1,10 @@
 import { createDirectoryUserRow, type DirectoryUser } from './pasarguard-user-row';
+import type { AdminWalletView } from './ava-manager';
 
 type Kind = 'users' | 'admins';
 type Directory = {
   state: 'connected' | 'unconfigured' | 'forbidden';
-  items: DirectoryUser[];
+  items: (DirectoryUser & {wallet?:AdminWalletView})[];
   next_offset: number | null;
   total?: number;
 };
@@ -26,6 +27,7 @@ export function createPasarGuardDirectory(
   api: <T>(path: string, options?: RequestInit) => Promise<T>,
   canView: (kind: Kind) => boolean,
   openLink: (id: number, action: 'show' | 'copy') => void,
+  editWallet?: (admin:{id:number;username:string;wallet:AdminWalletView}) => void,
 ) {
   const loaders = new Map<Kind, () => void>();
   const clearers: (() => void)[] = [];
@@ -127,6 +129,19 @@ export function createPasarGuardDirectory(
           row.append(username);
           if (item.status && Object.prototype.hasOwnProperty.call(statuses, item.status)) {
             row.append(' · ', statuses[item.status]);
+          }
+          if(editWallet&&typeof item.id==='number'&&item.wallet){
+            const metadata=item.wallet, id=item.id;
+            row.className='ava-admin-wallet-row';
+            const amount=document.createElement('span');amount.className='help';
+            const toman=(n:number)=>new Intl.NumberFormat('fa-IR').format(n)+' تومان';
+            amount.textContent='موجودی: '+toman(metadata.balance)+' · '+(metadata.rates
+              ? (metadata.custom?'تعرفهٔ اختصاصی':'تعرفهٔ پیش‌فرض')+': گیگ '+toman(metadata.rates.gb)+' / روز '+toman(metadata.rates.day)
+              : 'تعرفه تعیین نشده');
+            const edit=document.createElement('button');edit.type='button';edit.className='ghost';
+            edit.textContent='ویرایش کیف پول';edit.setAttribute('aria-label','ویرایش کیف پول '+item.username);
+            edit.onclick=()=>{if(canView(kind))editWallet({id,username:item.username,wallet:metadata});};
+            row.append(amount,edit);
           }
           rows.append(row);
         }

@@ -236,7 +236,14 @@ class AvaSubscriptions:
                     stamp = _utc(row.get(source))
                     if stamp is not None:
                         item[key] = stamp.isoformat()
+            elif type(row.get("id")) is int and 0<row["id"]<2**53:
+                item["id"]=row["id"]
             items.append(item)
+        if kind=="admins" and any("id" in item for item in items):
+            with self.db() as conn:
+                for item in items:
+                    if "id" in item:
+                        item["wallet"]=wallet.wallet_view(conn,connection[0],item["id"])
         following = offset + len(items)
         return {"state": "connected", "items": items, "total": batch["total"],
                 "next_offset": following if items and following < batch["total"] and following <= 999999 else None}
@@ -524,7 +531,7 @@ class AvaSubscriptions:
         with self.db() as c:
             subs=c.execute("SELECT id,username,token_hash IS NOT NULL AS enabled FROM ava_subscriptions ORDER BY id DESC LIMIT 51 OFFSET ?",(offset,)).fetchall()
             provider,_=self.credential.current_connection()
-            priced=bool(provider and wallet.rates(c,provider))
+            priced=bool(provider and wallet.pricing_enabled(c,provider))
             requests=c.execute("""SELECT r.id,r.status,r.requested_at,r.days,s.username
                 FROM ava_renewals r JOIN ava_subscriptions s ON s.id=r.sub_id
                 ORDER BY CASE r.status WHEN 'pending' THEN 0 WHEN 'review' THEN 1 ELSE 2 END,r.id DESC LIMIT 50""").fetchall()
@@ -577,6 +584,32 @@ class AvaSubscriptions:
                 c.execute("""INSERT INTO ava_wallet_rates VALUES(?,?,?) ON CONFLICT(provider)
                     DO UPDATE SET gb=excluded.gb,day=excluded.day""",(provider,*values))
             return {"ok":True}
+        if action=="configure_admin" and set(payload)=={"action","id","username","target","expected","rates","expected_rates","reference"}:
+            ident=wallet.number(payload["id"],1,2**53-1)
+            username,reference=payload["username"],payload["reference"]
+            if (not isinstance(username,str) or not 1<=len(username)<=255 or any(ord(x)<32 for x in username)
+                    or not isinstance(reference,str) or not re.fullmatch(r"[a-zA-Z0-9_-]{12,64}",reference)):
+                raise Failure(400,"اطلاعات ادمین نامعتبر است.")
+            connection=self.credential.sync_connection()
+            if connection[0]!=provider:
+                raise Failure(409,"پاسارگارد تغییر کرده؛ دوباره فهرست را بخوان.")
+            _,batch=self._api("/api/admins?"+urlencode({"ids":ident,"limit":2}),connection=connection)
+            if not isinstance(batch,dict) or not isinstance(batch.get("admins"),list):
+                raise Failure(502,"فهرست مدیران پاسارگارد در دسترس نیست.")
+            matches=[r for r in batch["admins"] if isinstance(r,dict) and type(r.get("id")) is int
+                     and r["id"]==ident and r.get("username")==username]
+            if len(matches)!=1:
+                raise Failure(404,"ادمین پاسارگارد پیدا نشد یا نامش تغییر کرده.")
+            with self.db() as c:
+                c.execute("BEGIN IMMEDIATE")
+                with self.credential.guard_sync_connection(connection) as current:
+                    if not current:
+                        raise Failure(409,"پاسارگارد تغییر کرده؛ دوباره فهرست را بخوان.")
+                    result=wallet.admin_config(c,provider,ident,target=payload["target"],expected=payload["expected"],
+                                               custom=payload["rates"],expected_custom=payload["expected_rates"],
+                                               reference=reference,actor=actor)
+                    c.commit()
+            return result
         if action=="credit" and set(payload)=={"action","username","amount","reference"}:
             username,reference=payload["username"],payload["reference"]
             if (not isinstance(username,str) or not 1<=len(username)<=128 or any(ord(x)<32 for x in username)
@@ -621,25 +654,35 @@ class AvaSubscriptions:
         action=payload.get("action")
         if action=="sales" and set(payload)=={"action",*wallet.SALES}:
             self.verify_manager(manager)
-            values=[wallet.number(payload[key]) for key in wallet.SALES]
             with self.db() as c:
-                c.execute("""INSERT INTO ava_wallet_sale_rates VALUES(?,?,?,?,?,?)
+                c.execute("BEGIN IMMEDIATE")
+                values=wallet.sale_prices(c,manager.provider,manager.admin_id,payload["retail_gb"],payload["retail_day"])
+                # Legacy reseller columns are retained only for old backups; not exposed or used.
+                c.execute("""INSERT INTO ava_wallet_sale_rates VALUES(?,?,?,?,0,0)
                     ON CONFLICT(provider,admin) DO UPDATE SET retail_gb=excluded.retail_gb,
-                    retail_day=excluded.retail_day,reseller_gb=excluded.reseller_gb,reseller_day=excluded.reseller_day""",
-                    (manager.provider,manager.admin_id,*values))
+                    retail_day=excluded.retail_day""",(manager.provider,manager.admin_id,*values))
             return {"ok":True}
-        if action=="quote" and set(payload)=={"action","days","gb","market"}:
+        if action=="quote" and set(payload)=={"action","id","days","gb"}:
+            ident=wallet.number(payload["id"],1,2**53-1)
             self.verify_manager(manager)
             with self.db() as c:
-                charge,quote=wallet.pricing(c,manager.provider,manager.admin_id,payload["days"],payload["gb"],payload["market"])
+                row=c.execute("""SELECT s.*,r.status FROM ava_renewals r JOIN ava_subscriptions s
+                    ON s.id=r.sub_id WHERE r.id=?""",(ident,)).fetchone()
+            if row is None:
+                raise Failure(404,"درخواست پیدا نشد.")
+            self._managed_user(row,manager)
+            if row["status"]!="pending":
+                raise Failure(409,"این درخواست دیگر در انتظار تأیید نیست.")
+            with self.db() as c:
+                charge,quote=wallet.pricing(c,manager.provider,manager.admin_id,payload["days"],payload["gb"],"retail")
                 return {"charge":charge,"quote":quote,"balance":wallet.balance(c,manager.provider,manager.admin_id)}
         if action=="reject" and set(payload)=={"action","id"}:
             ident=wallet.number(payload["id"],1,2**53-1)
             return self.decide(ident,manager.actor,scope=manager)
-        if action=="approve" and set(payload)=={"action","id","days","gb","market","expected"}:
+        if action=="approve" and set(payload)=={"action","id","days","gb","expected"}:
             ident=wallet.number(payload["id"],1,2**53-1)
             return self.decide(ident,manager.actor,wallet.number(payload["days"],0,366),scope=manager,
-                               gb=wallet.number(payload["gb"],0,10000),market=payload["market"],
+                               gb=wallet.number(payload["gb"],0,10000),
                                expected=wallet.number(payload["expected"]))
         raise Failure(400,"عملیات تمدید نامعتبر است.")
 
@@ -650,7 +693,7 @@ class AvaSubscriptions:
             with self.db() as c:
                 row=c.execute("""SELECT s.*,r.status FROM ava_renewals r JOIN ava_subscriptions s
                     ON s.id=r.sub_id WHERE r.id=?""",(request_id,)).fetchone()
-                paid_mode=bool(row and wallet.rates(c,row["provider"]))
+                paid_mode=bool(row and wallet.pricing_enabled(c,row["provider"]))
             if scope is not None:
                 if row is None:
                     raise Failure(404,"درخواست پیدا نشد.")
@@ -689,7 +732,7 @@ class AvaSubscriptions:
                 change["data_limit"]=limit+gb*wallet.GIB
             with self.db() as c:
                 c.execute("BEGIN IMMEDIATE")
-                if scope is None and wallet.rates(c,row["provider"]):
+                if scope is None and wallet.pricing_enabled(c,row["provider"]):
                     raise Failure(409,"برای تمدید با تعرفه، از حساب ادمین مسئول وارد شو.")
                 if not c.execute("""UPDATE ava_renewals SET status='applying',manager=?,days=?,target=?
                     WHERE id=? AND status='pending'""",(manager,days,target_text,request_id)).rowcount:

@@ -49,7 +49,9 @@ def upstream(url,method='GET',data=None,key=None,max_bytes=0):
     query=parse_qs(p.query)
     if p.path=='/api/admins':
         assert key==CENTRAL
-        return encoded({'admins':[r for r in admins.values() if r['username'] in query['username']]})
+        rows=[r for r in admins.values() if (not query.get('username') or r['username'] in query['username'])
+              and (not query.get('ids') or str(r['id']) in query['ids'])]
+        return encoded({'admins':rows,'total':len(rows)})
     if p.path=='/api/users':
         rows=[u for u in users.values() if (not owner or u['admin']['id']==owner)]
         if query.get('ids'):rows=[u for u in rows if str(u['id']) in query['ids']]
@@ -97,7 +99,7 @@ def main():
             finally:c.close()
         def central(x):return request(subs.MANAGER_WALLETS,x,root_session)
         def app(x=None,session=None):return request(subs.MANAGER_PORTAL,x,session or manager)
-        def actions(id,expected=31_000):return {'action':'approve','id':id,'days':2,'gb':3,'market':'reseller','expected':expected}
+        def actions(id,expected=31_000):return {'action':'approve','id':id,'days':2,'gb':3,'expected':expected}
 
         assert request('/api/v1/settings/ava-service/pasarguard',{'action':'set','panel_url':PROVIDER,'key':CENTRAL},root_session)[0]==200
         code,issue,_=request(subs.ADMIN,{'action':'issue'},root_session)
@@ -122,9 +124,14 @@ def main():
         assert app(actions(2))[0]==404
         assert app(actions(1))[0]==409  # no base rate
         assert central({'action':'rates','gb':9000,'day':2000})[0]==200
-        sale={'action':'sales','retail_gb':15000,'retail_day':4500,'reseller_gb':11000,'reseller_day':3000}
+        sale={'action':'sales','retail_gb':15000,'retail_day':4500}
+        assert app({**sale,'reseller_gb':1,'reseller_day':1})[0]==400
+        assert app({**sale,'retail_gb':8999})[0]==409
+        assert app({**sale,'retail_day':0})[0]==409
         assert app(sale)[0]==200
-        assert app({'action':'quote','days':2,'gb':3,'market':'reseller'})[1]=={'charge':31000,'quote':39000,'balance':0}
+        assert app({'action':'quote','id':2,'days':2,'gb':3})[0]==404
+        assert app({'action':'quote','id':1,'days':2,'gb':3,'market':'reseller'})[0]==400
+        assert app({'action':'quote','id':1,'days':2,'gb':3})[1]=={'charge':31000,'quote':54000,'balance':0}
         assert app(actions(1))[0]==409 and not writes
         credit={'action':'credit','username':'admin100','amount':100000,'reference':'fixture-topup-1'}
         assert central(credit)[1]['balance']==100000
@@ -154,6 +161,34 @@ def main():
         assert app({'action':'reject','id':5})[0]==404
         assert app({'action':'reject','id':5},other)[0]==200
         assert len(writes)==3
+        config={'action':'configure_admin','id':100,'username':'admin100','target':19000,'expected':38000,
+                'rates':{'gb':16000,'day':6000},'expected_rates':None,'reference':'fixture-wallet-edit-1'}
+        assert app(config)[0]==400
+        assert central({**config,'username':'admin200'})[0]==404
+        assert central(config)[1]['balance']==19000
+        assert central(config)[1]['balance']==19000
+        assert central({**config,'target':18000})[0]==409
+        assert central({**config,'reference':'fixture-wallet-edit-stale'})[0]==409
+        assert central({**config,'expected':19000,'reference':'fixture-wallet-rates-stale'})[0]==409
+        assert app({'action':'quote','id':6,'days':1,'gb':1})[0]==409 # stale below-cost sale config
+        assert app({**sale,'retail_gb':16000,'retail_day':6000})[0]==200
+        assert app({'action':'quote','id':6,'days':1,'gb':1})[1]['charge']==22000
+        admins_page=request(subs.DIRECTORY+'/admins',session=root_session)[1]['items']
+        assert next(row for row in admins_page if row['id']==100)['wallet']['balance']==19000
+        assert app()[1]['wallet']['sale']=={'retail_gb':16000,'retail_day':6000}
+        zero={**config,'id':200,'username':'admin200','target':0,'expected':0,'rates':{'gb':0,'day':500},
+              'reference':'fixture-wallet-edit-2'}
+        assert central(zero)[0]==200
+        assert app({'action':'sales','retail_gb':0,'retail_day':499},other)[0]==409
+        assert app({'action':'sales','retail_gb':0,'retail_day':500},other)[0]==200
+        free=app({'action':'quote','id':2,'days':0,'gb':1},other)
+        assert free[0]==200 and free[1]=={'charge':0,'quote':0,'balance':0}
+        assert app({'action':'approve','id':2,'days':0,'gb':1,'expected':0},other)[0]==200
+        assert users[2]['data_limit']==6*GIB and app(session=other)[1]['wallet']['balance']==0
+        assert app()[1]['wallet']['rates']=={'gb':16000,'day':6000}
+        assert central({**config,'target':19000,'expected':19000,'rates':None,'expected_rates':config['rates'],
+                         'reference':'fixture-wallet-edit-3'})[0]==200
+        assert central(config)[1]['rates']=={'gb':9000,'day':2000} # replay cannot restore obsolete override
         blocked.add(100)
         assert app()[0]==401
         assert app({'action':'reject','id':6})[0]==401
@@ -162,6 +197,6 @@ def main():
     for secret in KEYS.values():
         assert secret not in logs.getvalue()
         assert all(secret.encode() not in f.read_bytes() for f in base.glob('test.sqlite3*'))
- print('Ava wallet and manager: secure login, own-only reads/writes, Toman pricing, duplicate protection, and uncertain settlement passed')
+ print('Ava wallet and manager: secure login, own-only reads/writes, Toman overrides and zero-price floors, atomic edits, and uncertain settlement passed')
 
 if __name__=='__main__':main()

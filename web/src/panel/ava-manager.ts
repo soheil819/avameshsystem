@@ -13,7 +13,7 @@ const post=<T>(api:Api,path:string,data:object)=>api<T>(path,{method:'POST',body
 const msg=(e:unknown)=>e instanceof Error?e.message:'درخواست انجام نشد.';
 const ts=(iso:string)=>{const d=new Date(iso.replace(' ','T')+(iso.includes('T')?'':'Z'));return Number.isNaN(+d)?'':d.toLocaleString('fa-IR');};
 const states:Record<string,string>={pending:'در انتظار',applying:'در حال اعمال',review:'نیازمند بررسی مدیر کل',approved:'تأیید شد',rejected:'رد شد'};
-const saleKeys=['retail_gb','retail_day','reseller_gb','reseller_day'] as const;
+const saleKeys=['retail_gb','retail_day'] as const;
 function button(label:string,fn:()=>void){const e=document.createElement('button');e.type='button';e.textContent=label;e.onclick=fn;return e;}
 function label(text:string){const span=document.createElement('span');span.textContent=text;return span;}
 function formNumber(f:HTMLFormElement,k:string){return (f.elements.namedItem(k) as HTMLInputElement).valueAsNumber;}
@@ -70,12 +70,14 @@ export function createAvaManager(api:Api, logout:()=>void, reloadOnLogin?:()=>vo
   el('avaManagerRates').textContent=c?'گیگ: '+toman(c.gb)+' | روز: '+toman(c.day):'هنوز تنظیم نشده';
   for(const name of saleKeys){
    const f=sale.elements.namedItem(name) as HTMLInputElement;
+   f.min=String((name==='retail_gb'?c?.gb:c?.day)??0);
    if(document.activeElement!==f)f.value=data.wallet.sale?String(data.wallet.sale[name]):'';
   }
+  const saleSubmit=sale.querySelector('button');if(saleSubmit)saleSubmit.disabled=c===null;
   const activity=el('avaManagerActivity');activity.replaceChildren();
   for(const event of data.wallet.activity){
    const li=document.createElement('li');
-   const kind:Record<string,string>={credit:'شارژ',reserve:'رزرو تمدید',refund:'برگشت وجه'};
+   const kind:Record<string,string>={credit:'شارژ',reserve:'رزرو تمدید',refund:'برگشت وجه',adjustment:'اصلاح موجودی'};
    li.textContent=(kind[event.kind]||event.kind)+' · '+toman(event.amount)+' · '+ts(event.created);activity.append(li);
   }
   rows.replaceChildren();
@@ -84,25 +86,21 @@ export function createAvaManager(api:Api, logout:()=>void, reloadOnLogin?:()=>vo
    const row=document.createElement('div');row.className='ava-sub-row';
    row.append(label(item.username+' · '+(states[item.status]||'نامشخص')+' · '+ts(item.requested_at)));
    if(item.status==='pending'){
-    const days=document.createElement('input'),gb=document.createElement('input'),market=document.createElement('select');
+    const days=document.createElement('input'),gb=document.createElement('input');
     for(const [input,text,max] of [[days,'روز',366],[gb,'گیگ',10000]] as const){
      input.type='number';input.min='0';input.max=String(max);input.step='1';input.placeholder=text;input.setAttribute('aria-label',text);
     }
-    for(const [code,text] of [['retail','کاربر عادی'],['reseller','نماینده']]){
-     const o=document.createElement('option');o.value=code;o.textContent=text;market.append(o);
-    }
-    market.setAttribute('aria-label','نوع قیمت فروش');
     const reject=button('رد',()=>void action(row,async()=>{if(!window.confirm('این درخواست رد شود؟'))return false;await post(api,managerPath,{action:'reject',id:item.id});return true;}));
     const approve=button('بررسی مبلغ و تأیید',()=>void action(row,async()=>{
      const authEpoch=epoch;
-     const draft={days:days.value===''?0:days.valueAsNumber,gb:gb.value===''?0:gb.valueAsNumber,market:market.value};
+     const draft={days:days.value===''?0:days.valueAsNumber,gb:gb.value===''?0:gb.valueAsNumber};
      if(!days.checkValidity()||!gb.checkValidity()||!draft.days&&!draft.gb)throw Error('تعداد روز یا حجم را وارد کن.');
-     const q=await post<Quote>(api,managerPath,{action:'quote',...draft});
+     const q=await post<Quote>(api,managerPath,{action:'quote',id:item.id,...draft});
      if(q.balance<q.charge)throw Error('موجودی کافی نیست. هزینه: '+toman(q.charge));
      if(!active||epoch!==authEpoch||!window.confirm(item.username+'\nکسر از کیف پول: '+toman(q.charge)+(q.quote!==null?'\nقیمت فروش: '+toman(q.quote):'')))return false;
      await post(api,managerPath,{action:'approve',id:item.id,expected:q.charge,...draft});return true;
     }));
-    row.append(days,gb,market,approve,reject);
+    row.append(days,gb,approve,reject);
    }
    rows.append(row);
   }
@@ -173,4 +171,64 @@ export function createAvaWalletAdmin(api:Api,canView:()=>boolean){
   credit.reset();return 'شارژ ثبت شد. موجودی: '+toman(result.balance);
  });};
  return {close(){card.open=false;rates.reset();credit.reset();holds.replaceChildren();notice.textContent='';}};
+}
+
+export type AdminWalletView={
+ balance:number;held:number;
+ rates:{gb:number;day:number}|null;
+ custom:{gb:number;day:number}|null;
+};
+type EditableAdmin={id:number;username:string;wallet:AdminWalletView};
+
+export function createAdminWalletEditor(api:Api,canView:()=>boolean,refresh:()=>void){
+ const dialog=el<HTMLDialogElement>('avaAdminWalletEditor'),form=el<HTMLFormElement>('avaAdminWalletForm');
+ const submit=el<HTMLButtonElement>('avaAdminWalletSave'),notice=el('avaAdminWalletStatus');
+ const field=(k:string)=>form.elements.namedItem(k) as HTMLInputElement;
+ let selected:EditableAdmin|null=null,busy=false,reference:string|null=null;
+ function applyFields(){
+  field('gb').disabled=field('day').disabled=!field('custom').checked||busy;
+ }
+ function close(){
+  if(dialog.open)dialog.close();
+  selected=null;reference=null;form.reset();notice.textContent='';
+ }
+ dialog.addEventListener('close',()=>{if(!dialog.open){selected=null;reference=null;form.reset();notice.textContent='';}});
+ dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
+ el('avaAdminWalletClose').onclick=()=>{if(!busy)close();};
+ field('custom').onchange=applyFields;
+ form.oninput=()=>{if(!busy)reference=null;};
+ const open=(admin:EditableAdmin)=>{
+  if(!canView()||busy)return;
+  selected=admin;reference=null;notice.textContent='';
+  el('avaAdminWalletTitle').textContent='کیف پول '+admin.username;
+  el('avaAdminWalletInfo').textContent='موجودی: '+toman(admin.wallet.balance)+' · مسدود: '+toman(admin.wallet.held);
+  field('target').value=String(admin.wallet.balance);
+  field('custom').checked=admin.wallet.custom!==null;
+  field('gb').value=admin.wallet.rates===null?'':String(admin.wallet.rates.gb);
+  field('day').value=admin.wallet.rates===null?'':String(admin.wallet.rates.day);
+  applyFields();dialog.showModal();
+ };
+ form.onsubmit=async ev=>{
+  ev.preventDefault();
+  const admin=selected;
+  if(!admin||!canView()||busy)return;
+  const target=field('target').valueAsNumber;
+  const rates=field('custom').checked?{gb:field('gb').valueAsNumber,day:field('day').valueAsNumber}:null;
+  if(!Number.isSafeInteger(target)||target<0||(rates&&Object.values(rates).some(x=>!Number.isSafeInteger(x)||x<0))){
+   notice.textContent='موجودی و نرخ‌ها باید عدد صحیح صفر یا بیشتر باشن.';return;
+  }
+  if(!window.confirm('ثبت تنظیمات '+admin.username+'؟\nموجودی جدید: '+toman(target)+(rates?'\nتعرفهٔ اختصاصی: '+toman(rates.gb)+' برای هر گیگ، '+toman(rates.day)+' برای هر روز':'\nاستفاده از تعرفهٔ پیش‌فرض')) )return;
+  reference=reference??crypto.randomUUID();
+  busy=true;submit.disabled=true;
+  const fields=['target','custom'];fields.forEach(k=>field(k).disabled=true);applyFields();
+  notice.textContent='در حال ثبت…';
+  try{
+   const updated=await post<AdminWalletView>(api,rootPath,{action:'configure_admin',id:admin.id,username:admin.username,
+    target,expected:admin.wallet.balance,rates,expected_rates:admin.wallet.custom,reference});
+   if(!canView()||selected!==admin)return;
+   selected={...admin,wallet:updated};reference=null;close();refresh();
+  }catch(e){if(selected===admin&&canView())notice.textContent=msg(e);}
+  finally{busy=false;submit.disabled=false;fields.forEach(k=>field(k).disabled=false);applyFields();}
+ };
+ return {open,close};
 }

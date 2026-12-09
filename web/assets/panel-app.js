@@ -291,7 +291,7 @@ var ts = (iso) => {
   return Number.isNaN(+d) ? "" : d.toLocaleString("fa-IR");
 };
 var states = { pending: "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631", applying: "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u0645\u0627\u0644", review: "\u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0628\u0631\u0631\u0633\u06CC \u0645\u062F\u06CC\u0631 \u06A9\u0644", approved: "\u062A\u0623\u06CC\u06CC\u062F \u0634\u062F", rejected: "\u0631\u062F \u0634\u062F" };
-var saleKeys = ["retail_gb", "retail_day", "reseller_gb", "reseller_day"];
+var saleKeys = ["retail_gb", "retail_day"];
 function button(label3, fn) {
   const e = document.createElement("button");
   e.type = "button";
@@ -393,13 +393,16 @@ function createAvaManager(api2, logout, reloadOnLogin) {
     el("avaManagerRates").textContent = c ? "\u06AF\u06CC\u06AF: " + toman(c.gb) + " | \u0631\u0648\u0632: " + toman(c.day) : "\u0647\u0646\u0648\u0632 \u062A\u0646\u0638\u06CC\u0645 \u0646\u0634\u062F\u0647";
     for (const name of saleKeys) {
       const f = sale.elements.namedItem(name);
+      f.min = String((name === "retail_gb" ? c?.gb : c?.day) ?? 0);
       if (document.activeElement !== f) f.value = data.wallet.sale ? String(data.wallet.sale[name]) : "";
     }
+    const saleSubmit = sale.querySelector("button");
+    if (saleSubmit) saleSubmit.disabled = c === null;
     const activity = el("avaManagerActivity");
     activity.replaceChildren();
     for (const event of data.wallet.activity) {
       const li = document.createElement("li");
-      const kind = { credit: "\u0634\u0627\u0631\u0698", reserve: "\u0631\u0632\u0631\u0648 \u062A\u0645\u062F\u06CC\u062F", refund: "\u0628\u0631\u06AF\u0634\u062A \u0648\u062C\u0647" };
+      const kind = { credit: "\u0634\u0627\u0631\u0698", reserve: "\u0631\u0632\u0631\u0648 \u062A\u0645\u062F\u06CC\u062F", refund: "\u0628\u0631\u06AF\u0634\u062A \u0648\u062C\u0647", adjustment: "\u0627\u0635\u0644\u0627\u062D \u0645\u0648\u062C\u0648\u062F\u06CC" };
       li.textContent = (kind[event.kind] || event.kind) + " \xB7 " + toman(event.amount) + " \xB7 " + ts(event.created);
       activity.append(li);
     }
@@ -410,7 +413,7 @@ function createAvaManager(api2, logout, reloadOnLogin) {
       row.className = "ava-sub-row";
       row.append(label2(item.username + " \xB7 " + (states[item.status] || "\u0646\u0627\u0645\u0634\u062E\u0635") + " \xB7 " + ts(item.requested_at)));
       if (item.status === "pending") {
-        const days = document.createElement("input"), gb = document.createElement("input"), market = document.createElement("select");
+        const days = document.createElement("input"), gb = document.createElement("input");
         for (const [input, text, max] of [[days, "\u0631\u0648\u0632", 366], [gb, "\u06AF\u06CC\u06AF", 1e4]]) {
           input.type = "number";
           input.min = "0";
@@ -419,13 +422,6 @@ function createAvaManager(api2, logout, reloadOnLogin) {
           input.placeholder = text;
           input.setAttribute("aria-label", text);
         }
-        for (const [code, text] of [["retail", "\u06A9\u0627\u0631\u0628\u0631 \u0639\u0627\u062F\u06CC"], ["reseller", "\u0646\u0645\u0627\u06CC\u0646\u062F\u0647"]]) {
-          const o = document.createElement("option");
-          o.value = code;
-          o.textContent = text;
-          market.append(o);
-        }
-        market.setAttribute("aria-label", "\u0646\u0648\u0639 \u0642\u06CC\u0645\u062A \u0641\u0631\u0648\u0634");
         const reject = button("\u0631\u062F", () => void action2(row, async () => {
           if (!window.confirm("\u0627\u06CC\u0646 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0631\u062F \u0634\u0648\u062F\u061F")) return false;
           await post(api2, managerPath, { action: "reject", id: item.id });
@@ -433,15 +429,15 @@ function createAvaManager(api2, logout, reloadOnLogin) {
         }));
         const approve = button("\u0628\u0631\u0631\u0633\u06CC \u0645\u0628\u0644\u063A \u0648 \u062A\u0623\u06CC\u06CC\u062F", () => void action2(row, async () => {
           const authEpoch = epoch;
-          const draft = { days: days.value === "" ? 0 : days.valueAsNumber, gb: gb.value === "" ? 0 : gb.valueAsNumber, market: market.value };
+          const draft = { days: days.value === "" ? 0 : days.valueAsNumber, gb: gb.value === "" ? 0 : gb.valueAsNumber };
           if (!days.checkValidity() || !gb.checkValidity() || !draft.days && !draft.gb) throw Error("\u062A\u0639\u062F\u0627\u062F \u0631\u0648\u0632 \u06CC\u0627 \u062D\u062C\u0645 \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646.");
-          const q = await post(api2, managerPath, { action: "quote", ...draft });
+          const q = await post(api2, managerPath, { action: "quote", id: item.id, ...draft });
           if (q.balance < q.charge) throw Error("\u0645\u0648\u062C\u0648\u062F\u06CC \u06A9\u0627\u0641\u06CC \u0646\u06CC\u0633\u062A. \u0647\u0632\u06CC\u0646\u0647: " + toman(q.charge));
           if (!active || epoch !== authEpoch || !window.confirm(item.username + "\n\u06A9\u0633\u0631 \u0627\u0632 \u06A9\u06CC\u0641 \u067E\u0648\u0644: " + toman(q.charge) + (q.quote !== null ? "\n\u0642\u06CC\u0645\u062A \u0641\u0631\u0648\u0634: " + toman(q.quote) : ""))) return false;
           await post(api2, managerPath, { action: "approve", id: item.id, expected: q.charge, ...draft });
           return true;
         }));
-        row.append(days, gb, market, approve, reject);
+        row.append(days, gb, approve, reject);
       }
       rows.append(row);
     }
@@ -569,6 +565,98 @@ function createAvaWalletAdmin(api2, canView) {
     holds.replaceChildren();
     notice.textContent = "";
   } };
+}
+function createAdminWalletEditor(api2, canView, refresh) {
+  const dialog = el("avaAdminWalletEditor"), form = el("avaAdminWalletForm");
+  const submit = el("avaAdminWalletSave"), notice = el("avaAdminWalletStatus");
+  const field = (k) => form.elements.namedItem(k);
+  let selected = null, busy = false, reference = null;
+  function applyFields() {
+    field("gb").disabled = field("day").disabled = !field("custom").checked || busy;
+  }
+  function close() {
+    if (dialog.open) dialog.close();
+    selected = null;
+    reference = null;
+    form.reset();
+    notice.textContent = "";
+  }
+  dialog.addEventListener("close", () => {
+    if (!dialog.open) {
+      selected = null;
+      reference = null;
+      form.reset();
+      notice.textContent = "";
+    }
+  });
+  dialog.addEventListener("cancel", (e) => {
+    if (busy) e.preventDefault();
+  });
+  el("avaAdminWalletClose").onclick = () => {
+    if (!busy) close();
+  };
+  field("custom").onchange = applyFields;
+  form.oninput = () => {
+    if (!busy) reference = null;
+  };
+  const open = (admin) => {
+    if (!canView() || busy) return;
+    selected = admin;
+    reference = null;
+    notice.textContent = "";
+    el("avaAdminWalletTitle").textContent = "\u06A9\u06CC\u0641 \u067E\u0648\u0644 " + admin.username;
+    el("avaAdminWalletInfo").textContent = "\u0645\u0648\u062C\u0648\u062F\u06CC: " + toman(admin.wallet.balance) + " \xB7 \u0645\u0633\u062F\u0648\u062F: " + toman(admin.wallet.held);
+    field("target").value = String(admin.wallet.balance);
+    field("custom").checked = admin.wallet.custom !== null;
+    field("gb").value = admin.wallet.rates === null ? "" : String(admin.wallet.rates.gb);
+    field("day").value = admin.wallet.rates === null ? "" : String(admin.wallet.rates.day);
+    applyFields();
+    dialog.showModal();
+  };
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const admin = selected;
+    if (!admin || !canView() || busy) return;
+    const target = field("target").valueAsNumber;
+    const rates = field("custom").checked ? { gb: field("gb").valueAsNumber, day: field("day").valueAsNumber } : null;
+    if (!Number.isSafeInteger(target) || target < 0 || rates && Object.values(rates).some((x) => !Number.isSafeInteger(x) || x < 0)) {
+      notice.textContent = "\u0645\u0648\u062C\u0648\u062F\u06CC \u0648 \u0646\u0631\u062E\u200C\u0647\u0627 \u0628\u0627\u06CC\u062F \u0639\u062F\u062F \u0635\u062D\u06CC\u062D \u0635\u0641\u0631 \u06CC\u0627 \u0628\u06CC\u0634\u062A\u0631 \u0628\u0627\u0634\u0646.";
+      return;
+    }
+    if (!window.confirm("\u062B\u0628\u062A \u062A\u0646\u0638\u06CC\u0645\u0627\u062A " + admin.username + "\u061F\n\u0645\u0648\u062C\u0648\u062F\u06CC \u062C\u062F\u06CC\u062F: " + toman(target) + (rates ? "\n\u062A\u0639\u0631\u0641\u0647\u0654 \u0627\u062E\u062A\u0635\u0627\u0635\u06CC: " + toman(rates.gb) + " \u0628\u0631\u0627\u06CC \u0647\u0631 \u06AF\u06CC\u06AF\u060C " + toman(rates.day) + " \u0628\u0631\u0627\u06CC \u0647\u0631 \u0631\u0648\u0632" : "\n\u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u0627\u0632 \u062A\u0639\u0631\u0641\u0647\u0654 \u067E\u06CC\u0634\u200C\u0641\u0631\u0636"))) return;
+    reference = reference ?? crypto.randomUUID();
+    busy = true;
+    submit.disabled = true;
+    const fields = ["target", "custom"];
+    fields.forEach((k) => field(k).disabled = true);
+    applyFields();
+    notice.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062B\u0628\u062A\u2026";
+    try {
+      const updated = await post(api2, rootPath, {
+        action: "configure_admin",
+        id: admin.id,
+        username: admin.username,
+        target,
+        expected: admin.wallet.balance,
+        rates,
+        expected_rates: admin.wallet.custom,
+        reference
+      });
+      if (!canView() || selected !== admin) return;
+      selected = { ...admin, wallet: updated };
+      reference = null;
+      close();
+      refresh();
+    } catch (e) {
+      if (selected === admin && canView()) notice.textContent = msg(e);
+    } finally {
+      busy = false;
+      submit.disabled = false;
+      fields.forEach((k) => field(k).disabled = false);
+      applyFields();
+    }
+  };
+  return { open, close };
 }
 
 // web/src/shared/html.ts
@@ -3869,7 +3957,7 @@ var statuses = {
   expired: "\u0645\u0646\u0642\u0636\u06CC",
   on_hold: "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631"
 };
-function createPasarGuardDirectory(api2, canView, openLink) {
+function createPasarGuardDirectory(api2, canView, openLink, editWallet) {
   const loaders = /* @__PURE__ */ new Map();
   const clearers = [];
   for (const kind of ["users", "admins"]) {
@@ -3976,6 +4064,23 @@ function createPasarGuardDirectory(api2, canView, openLink) {
           row.append(username);
           if (item.status && Object.prototype.hasOwnProperty.call(statuses, item.status)) {
             row.append(" \xB7 ", statuses[item.status]);
+          }
+          if (editWallet && typeof item.id === "number" && item.wallet) {
+            const metadata = item.wallet, id = item.id;
+            row.className = "ava-admin-wallet-row";
+            const amount2 = document.createElement("span");
+            amount2.className = "help";
+            const toman2 = (n) => new Intl.NumberFormat("fa-IR").format(n) + " \u062A\u0648\u0645\u0627\u0646";
+            amount2.textContent = "\u0645\u0648\u062C\u0648\u062F\u06CC: " + toman2(metadata.balance) + " \xB7 " + (metadata.rates ? (metadata.custom ? "\u062A\u0639\u0631\u0641\u0647\u0654 \u0627\u062E\u062A\u0635\u0627\u0635\u06CC" : "\u062A\u0639\u0631\u0641\u0647\u0654 \u067E\u06CC\u0634\u200C\u0641\u0631\u0636") + ": \u06AF\u06CC\u06AF " + toman2(metadata.rates.gb) + " / \u0631\u0648\u0632 " + toman2(metadata.rates.day) : "\u062A\u0639\u0631\u0641\u0647 \u062A\u0639\u06CC\u06CC\u0646 \u0646\u0634\u062F\u0647");
+            const edit = document.createElement("button");
+            edit.type = "button";
+            edit.className = "ghost";
+            edit.textContent = "\u0648\u06CC\u0631\u0627\u06CC\u0634 \u06A9\u06CC\u0641 \u067E\u0648\u0644";
+            edit.setAttribute("aria-label", "\u0648\u06CC\u0631\u0627\u06CC\u0634 \u06A9\u06CC\u0641 \u067E\u0648\u0644 " + item.username);
+            edit.onclick = () => {
+              if (canView(kind)) editWallet({ id, username: item.username, wallet: metadata });
+            };
+            row.append(amount2, edit);
           }
           rows.append(row);
         }
@@ -5816,6 +5921,7 @@ var page = createPageNavigator(state, {
     void refreshSelfRoute();
     syncResourceEvents();
     renderPageVisuals();
+    if (state.page !== "accounts") adminWalletEditor.close();
     loadPasarGuardDirectory("admins");
     loadPasarGuardDirectory("users");
     if (canViewAvaUsers()) avaSubscriptions.open();
@@ -5960,6 +6066,7 @@ var { showLogin, signed, finishAuthentication } = createAuthentication({
     clearPasarGuardDirectory();
     avaSubscriptions.close();
     avaWalletAdmin.close();
+    adminWalletEditor.close();
     avaManager.close();
     stopLiveEvents();
   }
@@ -7722,12 +7829,14 @@ var avaWalletAdmin = createAvaWalletAdmin(api, canViewAvaUsers);
 var avaManager = createAvaManager(api, () => {
   void api("/api/v1/auth/logout", { method: "POST", body: "{}" }).finally(showLogin);
 }, () => location.reload());
+var adminWalletEditor = createAdminWalletEditor(api, () => panelVisible() && state.role === "admin" && state.page === "accounts", () => loadPasarGuardDirectory("admins"));
 var { loadPasarGuardDirectory, clearPasarGuardDirectory } = createPasarGuardDirectory(
   api,
   (kind) => !$("#app").hidden && state.role === "admin" && state.page === (kind === "admins" ? "accounts" : "service-users"),
   (id, action2) => {
     void avaSubscriptions.reveal(id, action2);
-  }
+  },
+  (admin) => adminWalletEditor.open(admin)
 );
 showLogin();
 void loadPanelVersion();

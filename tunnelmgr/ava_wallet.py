@@ -17,6 +17,14 @@ def migrate(conn):
     statements = (
         """CREATE TABLE IF NOT EXISTS ava_wallet_rates(
           provider TEXT PRIMARY KEY, gb INTEGER NOT NULL, day INTEGER NOT NULL)""",
+        """CREATE TABLE IF NOT EXISTS ava_wallet_admin_rates(
+          provider TEXT NOT NULL, admin INTEGER NOT NULL, gb INTEGER NOT NULL, day INTEGER NOT NULL,
+          PRIMARY KEY(provider,admin))""",
+        """CREATE TABLE IF NOT EXISTS ava_wallet_admin_edits(
+          provider TEXT NOT NULL, reference TEXT NOT NULL, admin INTEGER NOT NULL,
+          operation TEXT NOT NULL, actor TEXT NOT NULL,
+          created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY(provider,reference))""",
         """CREATE TABLE IF NOT EXISTS ava_wallet_sale_rates(
           provider TEXT NOT NULL, admin INTEGER NOT NULL,
           retail_gb INTEGER NOT NULL, retail_day INTEGER NOT NULL,
@@ -54,7 +62,7 @@ def rates(conn, provider):
     return dict(row) if row is not None else None
 
 
-SALES=('retail_gb','retail_day','reseller_gb','reseller_day')
+SALES=('retail_gb','retail_day')
 
 
 def sales(conn, provider, admin):
@@ -63,18 +71,88 @@ def sales(conn, provider, admin):
     return dict(row) if row is not None else None
 
 
+def admin_rates(conn,provider,admin):
+    row=conn.execute('SELECT gb,day FROM ava_wallet_admin_rates WHERE provider=? AND admin=?',
+                     (provider,admin)).fetchone()
+    return dict(row) if row is not None else None
+
+
+def pricing_enabled(conn,provider):
+    return rates(conn,provider) is not None or conn.execute(
+        'SELECT 1 FROM ava_wallet_admin_rates WHERE provider=? LIMIT 1',(provider,)).fetchone() is not None
+
+
+def held_amount(conn,provider,admin):
+    return conn.execute("""SELECT COALESCE(SUM(charge),0) FROM ava_wallet_holds
+        WHERE provider=? AND admin=? AND state='held'""",(provider,admin)).fetchone()[0]
+
+
+def _admin_rate_pair(value):
+    if value is None:
+        return None
+    if not isinstance(value,dict) or set(value)!={'gb','day'}:
+        raise WalletError("Invalid amount")
+    return {k:number(v) for k,v in value.items()}
+
+
+def admin_config(conn,provider,admin,*,target,expected,custom,expected_custom,reference,actor):
+    import json
+    number(admin,1,2**53-1);number(target);number(expected)
+    custom=_admin_rate_pair(custom)
+    expected_custom=_admin_rate_pair(expected_custom)
+    operation=json.dumps({'expected':expected,'target':target,'rates':custom,'previous_rates':expected_custom},
+                         sort_keys=True,separators=(',',':'))
+    prior=conn.execute('SELECT operation,admin FROM ava_wallet_admin_edits WHERE provider=? AND reference=?',
+                       (provider,reference)).fetchone()
+    if prior is not None:
+        if prior['operation']!=operation or prior['admin']!=admin:
+            raise WalletError("Wallet edit reference already used")
+        return wallet_view(conn,provider,admin)
+    if balance(conn,provider,admin)!=expected or admin_rates(conn,provider,admin)!=expected_custom:
+        raise WalletError("Wallet configuration changed; refresh")
+    number(target+held_amount(conn,provider,admin))
+    conn.execute("INSERT INTO ava_wallet_admin_edits(provider,reference,admin,operation,actor) VALUES(?,?,?,?,?)",
+                 (provider,reference,admin,operation,actor))
+    if target!=expected:
+        entry(conn,provider,admin,target-expected,'adjustment',reference,actor)
+    if custom is None:
+        conn.execute('DELETE FROM ava_wallet_admin_rates WHERE provider=? AND admin=?',(provider,admin))
+    else:
+        conn.execute("""INSERT INTO ava_wallet_admin_rates VALUES(?,?,?,?) ON CONFLICT(provider,admin)
+          DO UPDATE SET gb=excluded.gb,day=excluded.day""",(provider,admin,custom['gb'],custom['day']))
+    return wallet_view(conn,provider,admin)
+
+
+def wallet_view(conn,provider,admin):
+    custom=admin_rates(conn,provider,admin)
+    return {'balance':balance(conn,provider,admin),'held':held_amount(conn,provider,admin),
+            'rates':custom if custom is not None else rates(conn,provider),'custom':custom}
+
+
+def sale_prices(conn, provider, admin, gb, day):
+    values=(number(gb),number(day))
+    base=admin_rates(conn,provider,admin) or rates(conn,provider)
+    if base is None:
+        raise WalletError("Base rates not configured")
+    if values[0]<base['gb'] or values[1]<base['day']:
+        raise WalletError("Sale rate below purchase rate")
+    return values
+
+
 def pricing(conn, provider, admin, days, gb, market):
     number(days,0,366);number(gb,0,10000)
     if not days and not gb:
         raise WalletError("Choose days or data")
-    if market not in ('retail','reseller'):
+    if market!='retail':
         raise WalletError("Invalid sales category")
-    base=rates(conn,provider)
+    base=admin_rates(conn,provider,admin) or rates(conn,provider)
     if base is None:
         raise WalletError("Base rates not configured")
     sale=sales(conn,provider,admin)
     charge=number(days*base['day']+gb*base['gb'])
-    quote=number(days*sale[market+'_day']+gb*sale[market+'_gb']) if sale else None
+    if sale and ((days and sale['retail_day']<base['day']) or (gb and sale['retail_gb']<base['gb'])):
+        raise WalletError("Sale rate below purchase rate")
+    quote=number(days*sale['retail_day']+gb*sale['retail_gb']) if sale else None
     return charge,quote
 
 
@@ -123,8 +201,5 @@ def settle(conn, renewal, state, actor):
 def summary(conn, provider, admin):
     rows=conn.execute("""SELECT amount,kind,reference,created FROM ava_wallet_entries
         WHERE provider=? AND admin=? ORDER BY id DESC LIMIT 20""",(provider,admin)).fetchall()
-    held=conn.execute("""SELECT COALESCE(SUM(charge),0) FROM ava_wallet_holds
-        WHERE provider=? AND admin=? AND state='held'""",(provider,admin)).fetchone()[0]
-    return {'balance':balance(conn,provider,admin),'held':held,
-            'rates':rates(conn,provider),'sale':sales(conn,provider,admin),
-            'activity':[dict(row) for row in rows]}
+    value=wallet_view(conn,provider,admin)
+    return {**value,'sale':sales(conn,provider,admin),'activity':[dict(row) for row in rows]}

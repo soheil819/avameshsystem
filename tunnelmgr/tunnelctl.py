@@ -163,7 +163,7 @@ ROUTED_MESH_STATUS_LOCK_WAIT_SECONDS=240
 MESH_EVENT_COORDINATOR=None
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
 
-DB_SCHEMA_VERSION=4
+DB_SCHEMA_VERSION=5
 
 class LatestEventFrame:
     def __init__(self,event):
@@ -5190,10 +5190,13 @@ def server(host,port):
                 translations={'Invalid amount':'مبلغ یا تعداد نامعتبر است.',
                   'Choose days or data':'روز یا حجم را مشخص کن.',
                   'Invalid sales category':'نوع قیمت فروش نامعتبر است.',
-                  'Base rates not configured':'مدیر کل هنوز نرخ پایه را وارد نکرده.',
+                  'Base rates not configured':'مدیر کل هنوز تعرفهٔ خرید این ادمین را تعیین نکرده.',
+                  'Sale rate below purchase rate':'قیمت فروش هر گیگ یا روز نمی‌تواند از تعرفهٔ خرید همان مورد کمتر باشد. قیمت فروش را اصلاح کن.',
                   'Base rate changed; request a fresh quote':'نرخ پایه تغییر کرد؛ دوباره مبلغ را بگیر.',
                   'Insufficient wallet balance':'موجودی کیف پول کافی نیست.',
                   'Credit reference already used':'شناسهٔ شارژ قبلاً استفاده شده.',
+                  'Wallet edit reference already used':'این شناسهٔ تغییر قبلاً استفاده شده.',
+                  'Wallet configuration changed; refresh':'موجودی یا تعرفه تغییر کرده. فهرست را تازه‌سازی و دوباره بررسی کن.',
                   'Renewal has no open wallet hold':'وجه مسدودی برای این تمدید وجود ندارد.'}
                 return self.send(409,{'error':translations.get(str(error),'عملیات کیف پول نامعتبر است.')})
             except sqlite3.Error:
@@ -5264,6 +5267,7 @@ def server(host,port):
                 try:return self.send(200,ava_subscriptions.directory(kind,int(offset),
                                      query.get('sort',['username'])[0],query.get('direction',['asc'])[0]))
                 except AvaFailure as exc:return self.send(exc.status,{'error':str(exc)})
+                except sqlite3.Error:return self.send(503,{'error':'کیف پول موقتاً در دسترس نیست.'})
             if route==AVA_ADMIN:
                 if not self.ava_service_admin(self.role()):return self.send(403,{'error':'Web admin over HTTPS required'})
                 if not server_rows():return self.send(404,{'error':'Central panel required'})
