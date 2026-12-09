@@ -1,21 +1,41 @@
 type Api = <T>(path: string, options?: RequestInit) => Promise<T>;
-type CredentialStatus = {configured: boolean};
+type Connection = 'not_configured' | 'checking' | 'connected' | 'denied' | 'tls_error' | 'limited' | 'unavailable';
+type CredentialStatus = {configured: boolean; panel_url: string | null; connection: Connection; checked_at: string | null};
+
+const labels: Record<Connection, string> = {
+  not_configured: 'تنظیم نشده',
+  checking: 'در حال بررسی…',
+  connected: 'متصل؛ کلید API تأیید شد',
+  denied: 'متصل نشد؛ کلید یا مجوز آن رد شد',
+  tls_error: 'متصل نشد؛ خطای گواهی HTTPS',
+  limited: 'متصل نشد؛ محدودیت تعداد درخواست‌ها',
+  unavailable: 'متصل نشد؛ پاسخ معتبر از API نرسید',
+};
 
 export function createAvaService(api: Api) {
   const path = '/api/v1/settings/ava-service/pasarguard';
   const card = document.querySelector<HTMLElement>('#avaServiceCard')!;
   const form = document.querySelector<HTMLFormElement>('#avaServiceForm')!;
+  const address = document.querySelector<HTMLInputElement>('#pasarGuardPanelUrl')!;
   const input = document.querySelector<HTMLInputElement>('#pasarGuardApiKey')!;
   const message = document.querySelector<HTMLElement>('#avaServiceStatus')!;
   const clear = document.querySelector<HTMLButtonElement>('#avaServiceClear')!;
+  const check = document.querySelector<HTMLButtonElement>('#avaServiceCheck')!;
   const submit = document.querySelector<HTMLButtonElement>('#avaServiceSet')!;
   let ready = false;
   let busy = false;
 
+  function controls() {
+    check.disabled = clear.disabled = busy || !ready;
+    address.disabled = input.disabled = submit.disabled = busy;
+  }
+
   function render(status: CredentialStatus) {
     ready = status.configured;
-    message.textContent = ready ? 'کلید در حافظهٔ سرور فعال است.' : 'کلیدی وارد نشده است.';
-    clear.disabled = !ready;
+    address.value = status.panel_url || '';
+    const checked = status.checked_at ? ' | آخرین بررسی: ' + new Date(status.checked_at).toLocaleString('fa-IR') : '';
+    message.textContent = 'وضعیت اتصال: ' + (labels[status.connection] || labels.unavailable) + checked;
+    controls();
   }
 
   async function loadAvaService() {
@@ -25,32 +45,36 @@ export function createAvaService(api: Api) {
     try {
       render(await api<CredentialStatus>(path));
       if (location.hash === '#settings') card.hidden = false;
-    } catch { /* Non-central servers and non-web-admin sessions have no card. */ }
+    } catch { /* No card for non-central servers or non-web-admin sessions. */ }
   }
 
-  async function change(action: 'set' | 'clear') {
-    if (busy || card.hidden || (action === 'clear' && !ready)) return;
+  async function change(action: 'set' | 'clear' | 'check') {
+    if (busy || card.hidden || (action !== 'set' && !ready)) return;
     const key = input.value.trim();
-    if (action === 'set' && !key) return;
+    const panel_url = address.value.trim();
+    if (action === 'set' && (!key || !panel_url)) return;
     busy = true;
     input.value = '';
-    input.disabled = submit.disabled = clear.disabled = true;
+    controls();
+    if (action !== 'clear') message.textContent = 'وضعیت اتصال: ' + labels.checking;
     try {
       render(await api<CredentialStatus>(path, {
         method: 'POST',
-        body: JSON.stringify(action === 'set' ? {action, key} : {action}),
+        body: JSON.stringify(action === 'set' ? {action, key, panel_url} : {action}),
       }));
     } catch {
-      message.textContent = 'تغییر کلید انجام نشد.';
+      message.textContent = action === 'set'
+        ? 'کلید ثبت نشد. آدرس HTTPS و قالب کلید را بررسی کنید.'
+        : 'درخواست انجام نشد.';
     } finally {
       busy = false;
-      input.disabled = submit.disabled = false;
-      clear.disabled = !ready;
+      controls();
     }
   }
 
   form.addEventListener('submit', event => {event.preventDefault(); void change('set');});
   clear.addEventListener('click', () => {void change('clear');});
+  check.addEventListener('click', () => {void change('check');});
   window.addEventListener('hashchange', () => {if (location.hash !== '#settings') input.value = '';});
   return {loadAvaService};
 }

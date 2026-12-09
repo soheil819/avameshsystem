@@ -2,6 +2,7 @@
 """Exercise the actual credential endpoint with synthetic data and temporary state."""
 import contextlib
 import http.client
+import io
 import json
 from pathlib import Path
 import runpy
@@ -12,10 +13,12 @@ from unittest.mock import patch
 
 fixture = runpy.run_path(str(Path(__file__).with_name('check-panel-auth-policy.py')))
 panel = fixture['panel']
+import ava_service
 running_panel = fixture['running_panel']
 path = '/api/v1/settings/ava-service/pasarguard'
 sentinel = 'synthetic-only-ava-service-api-key'
 origin = 'https://panel.test:8765'
+upstream_url = 'https://pasarguard.example.com'
 
 
 def run():
@@ -23,6 +26,7 @@ def run():
         base = Path(root)
         for k, v in {'BASE': base, 'DB': base/'test.sqlite3', 'PANEL_TLS_DIR': base, 'SESSIONS': {}}.items():
             stack.enter_context(patch.object(panel, k, v))
+        probe = stack.enter_context(patch.object(ava_service, '_probe', return_value='connected'))
         rows = stack.enter_context(patch.object(panel, 'server_rows', return_value=[{'id': 'test-node'}]))
         subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
                         '-days', '1', '-subj', '/CN=panel.test', '-keyout', str(base/'privkey.pem'),
@@ -51,7 +55,7 @@ def run():
                 return resp.status, json.loads(data)
             finally: c.close()
 
-        update = {'action':'set','key':sentinel}
+        update = {'action':'set','key':sentinel,'panel_url':upstream_url + '/dashboard/'}
         with running_panel(https='0') as port:
             assert req(port, auth=None)[0] == 401
             assert req(port, update, auth=viewer)[0] == 403
@@ -61,17 +65,56 @@ def run():
             rows.return_value = []
             assert req(port, update)[0] == 404
             rows.return_value = [{'id':'test-node'}]
-            assert req(port, {'action':'set','key':'bad'})[0] == 400
-            assert req(port) == (200, {'configured': False})
-            assert req(port, update) == (200, {'configured': True})
-            assert req(port) == (200, {'configured': True})
-            assert req(port, {'action':'clear'}) == (200, {'configured': False})
-            assert req(port, update) == (200, {'configured': True})
+            for bad in ('http://example.com','https://user@example.com','https://panel.example.com?key=x'):
+                assert req(port, {**update,'panel_url':bad})[0] == 400
+            assert not req(port)[1]['configured']
+            probe.assert_not_called()
+            code, result = req(port, update)
+            assert code == 200 and result['configured'] and result['panel_url'] == upstream_url
+            assert result['connection'] == 'connected' and result['checked_at']
+            probe.assert_called_once_with(upstream_url,sentinel)
+            assert req(port)[1] == result
+            probe.return_value = 'denied'
+            assert req(port, {'action':'check'})[1]['connection'] == 'denied'
+            assert req(port, {'action':'clear'})[1]['connection'] == 'not_configured'
+            assert req(port, {'action':'check'})[0] == 400
+            assert req(port, update)[1]['configured']
         with running_panel(https='0') as port:
-            assert req(port) == (200, {'configured': False})
+            assert not req(port)[1]['configured']
         assert all(sentinel.encode() not in p.read_bytes() for p in base.glob('test.sqlite3*'))
     print('Ava Service: role, TLS, origin, topology, status, clear and restart passed')
 
 
+def check_transport():
+    class FakeResponse(io.BytesIO):
+        status = 200
+        def getheader(self, _key, _default): return "application/json"
+
+    with patch.object(ava_service, '_PinnedHttps') as connection:
+        conn = connection.return_value
+        conn.getresponse.return_value = FakeResponse(b'{"username":"fixture"}')
+        assert ava_service._probe(upstream_url, sentinel) == 'connected'
+        conn.request.assert_called_once_with('GET', '/api/admin',
+            headers={'X-Api-Key': sentinel, 'Accept':'application/json'})
+        conn.reset_mock()
+        conn.getresponse.return_value.status = 302
+        assert ava_service._probe(upstream_url, sentinel) == 'unavailable'
+        assert conn.request.call_count == 1
+        conn.getresponse.return_value.status = 401
+        assert ava_service._probe(upstream_url, sentinel) == 'denied'
+        conn.getresponse.side_effect = ssl.SSLCertVerificationError('fixture')
+        assert ava_service._probe(upstream_url, sentinel) == 'tls_error'
+
+    import socket
+    for addr in ('127.0.0.1','169.254.169.254','10.0.0.1','224.0.0.1','::ffff:8.8.8.8'):
+        with patch.object(socket,'getaddrinfo',return_value=[(socket.AF_INET,0,0,'',(addr,443))]):
+            try:
+                ava_service._public_address('pasarguard.example.com',443)
+            except ValueError:
+                continue
+            raise AssertionError('unsafe destination accepted')
+
+
 if __name__ == '__main__':
+    check_transport()
     run()

@@ -915,20 +915,37 @@ function createPanelTlsSettings(api2) {
 }
 
 // web/src/panel/ava-service.ts
+var labels2 = {
+  not_configured: "\u062A\u0646\u0638\u06CC\u0645 \u0646\u0634\u062F\u0647",
+  checking: "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC\u2026",
+  connected: "\u0645\u062A\u0635\u0644\u061B \u06A9\u0644\u06CC\u062F API \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F",
+  denied: "\u0645\u062A\u0635\u0644 \u0646\u0634\u062F\u061B \u06A9\u0644\u06CC\u062F \u06CC\u0627 \u0645\u062C\u0648\u0632 \u0622\u0646 \u0631\u062F \u0634\u062F",
+  tls_error: "\u0645\u062A\u0635\u0644 \u0646\u0634\u062F\u061B \u062E\u0637\u0627\u06CC \u06AF\u0648\u0627\u0647\u06CC HTTPS",
+  limited: "\u0645\u062A\u0635\u0644 \u0646\u0634\u062F\u061B \u0645\u062D\u062F\u0648\u062F\u06CC\u062A \u062A\u0639\u062F\u0627\u062F \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627",
+  unavailable: "\u0645\u062A\u0635\u0644 \u0646\u0634\u062F\u061B \u067E\u0627\u0633\u062E \u0645\u0639\u062A\u0628\u0631 \u0627\u0632 API \u0646\u0631\u0633\u06CC\u062F"
+};
 function createAvaService(api2) {
   const path2 = "/api/v1/settings/ava-service/pasarguard";
   const card = document.querySelector("#avaServiceCard");
   const form = document.querySelector("#avaServiceForm");
+  const address = document.querySelector("#pasarGuardPanelUrl");
   const input = document.querySelector("#pasarGuardApiKey");
   const message = document.querySelector("#avaServiceStatus");
   const clear = document.querySelector("#avaServiceClear");
+  const check = document.querySelector("#avaServiceCheck");
   const submit = document.querySelector("#avaServiceSet");
   let ready = false;
   let busy = false;
+  function controls() {
+    check.disabled = clear.disabled = busy || !ready;
+    address.disabled = input.disabled = submit.disabled = busy;
+  }
   function render2(status) {
     ready = status.configured;
-    message.textContent = ready ? "\u06A9\u0644\u06CC\u062F \u062F\u0631 \u062D\u0627\u0641\u0638\u0647\u0654 \u0633\u0631\u0648\u0631 \u0641\u0639\u0627\u0644 \u0627\u0633\u062A." : "\u06A9\u0644\u06CC\u062F\u06CC \u0648\u0627\u0631\u062F \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.";
-    clear.disabled = !ready;
+    address.value = status.panel_url || "";
+    const checked = status.checked_at ? " | \u0622\u062E\u0631\u06CC\u0646 \u0628\u0631\u0631\u0633\u06CC: " + new Date(status.checked_at).toLocaleString("fa-IR") : "";
+    message.textContent = "\u0648\u0636\u0639\u06CC\u062A \u0627\u062A\u0635\u0627\u0644: " + (labels2[status.connection] || labels2.unavailable) + checked;
+    controls();
   }
   async function loadAvaService2() {
     input.value = "";
@@ -941,23 +958,24 @@ function createAvaService(api2) {
     }
   }
   async function change(action) {
-    if (busy || card.hidden || action === "clear" && !ready) return;
+    if (busy || card.hidden || action !== "set" && !ready) return;
     const key = input.value.trim();
-    if (action === "set" && !key) return;
+    const panel_url = address.value.trim();
+    if (action === "set" && (!key || !panel_url)) return;
     busy = true;
     input.value = "";
-    input.disabled = submit.disabled = clear.disabled = true;
+    controls();
+    if (action !== "clear") message.textContent = "\u0648\u0636\u0639\u06CC\u062A \u0627\u062A\u0635\u0627\u0644: " + labels2.checking;
     try {
       render2(await api2(path2, {
         method: "POST",
-        body: JSON.stringify(action === "set" ? { action, key } : { action })
+        body: JSON.stringify(action === "set" ? { action, key, panel_url } : { action })
       }));
     } catch {
-      message.textContent = "\u062A\u063A\u06CC\u06CC\u0631 \u06A9\u0644\u06CC\u062F \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F.";
+      message.textContent = action === "set" ? "\u06A9\u0644\u06CC\u062F \u062B\u0628\u062A \u0646\u0634\u062F. \u0622\u062F\u0631\u0633 HTTPS \u0648 \u0642\u0627\u0644\u0628 \u06A9\u0644\u06CC\u062F \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F." : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F.";
     } finally {
       busy = false;
-      input.disabled = submit.disabled = false;
-      clear.disabled = !ready;
+      controls();
     }
   }
   form.addEventListener("submit", (event) => {
@@ -966,6 +984,9 @@ function createAvaService(api2) {
   });
   clear.addEventListener("click", () => {
     void change("clear");
+  });
+  check.addEventListener("click", () => {
+    void change("check");
   });
   window.addEventListener("hashchange", () => {
     if (location.hash !== "#settings") input.value = "";
@@ -2122,12 +2143,12 @@ function updateOptions(select, html) {
   select.value = selected;
 }
 function rewritePhaseLabel(phase) {
-  const labels2 = {
+  const labels3 = {
     discovering: "\u0634\u0646\u0627\u0633\u0627\u06CC\u06CC \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \u0648 \u0645\u0642\u0635\u062F\u0647\u0627\u06CC \u0645\u0631\u062A\u0628\u0637",
     rewriting_forwards: "\u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC \u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627",
     mesh_reconcile: "\u0647\u0645\u0627\u0647\u0646\u06AF\u200C\u0633\u0627\u0632\u06CC Mesh (\u0634\u0627\u0645\u0644 Pango)"
   };
-  return phase ? labels2[phase] || `\u0645\u0631\u062D\u0644\u0647\u0654 \u06AF\u0632\u0627\u0631\u0634\u200C\u0634\u062F\u0647: ${phase}` : "\u0645\u0631\u062D\u0644\u0647 \u0627\u0632 \u0633\u0631\u0648\u0631 \u06AF\u0632\u0627\u0631\u0634 \u0646\u0634\u062F\u0647";
+  return phase ? labels3[phase] || `\u0645\u0631\u062D\u0644\u0647\u0654 \u06AF\u0632\u0627\u0631\u0634\u200C\u0634\u062F\u0647: ${phase}` : "\u0645\u0631\u062D\u0644\u0647 \u0627\u0632 \u0633\u0631\u0648\u0631 \u06AF\u0632\u0627\u0631\u0634 \u0646\u0634\u062F\u0647";
 }
 function renderSharedServerRows(view) {
   const listed = new Map((view.nodes || []).map((node) => [node.id, node]));
@@ -4763,11 +4784,11 @@ async function loadPangoCapabilities() {
   try {
     const caps = await api("/api/v1/tunnels/pango-capabilities");
     pangoModeCapabilities = caps.modes || [];
-    const select = $("#pangoTransport"), labels2 = { tcp: "TCP", udp: "UDP", ipx: "IPX \u062E\u0627\u0645", dns: "DNS mimicry", ssh: "SSH mimicry", "PGprotocol-NUM1": "PGprotocol-NUM1", "PGprotocol-NUM2": "PGprotocol-NUM2", "PGprotocol-NUM3": "PGprotocol-NUM3", tcpfwd: "TCP Forward", tls: "TLS", ws: "WebSocket", wss: "WebSocket TLS", xhttp: "XHTTP", xhttps: "XHTTPS" };
+    const select = $("#pangoTransport"), labels3 = { tcp: "TCP", udp: "UDP", ipx: "IPX \u062E\u0627\u0645", dns: "DNS mimicry", ssh: "SSH mimicry", "PGprotocol-NUM1": "PGprotocol-NUM1", "PGprotocol-NUM2": "PGprotocol-NUM2", "PGprotocol-NUM3": "PGprotocol-NUM3", tcpfwd: "TCP Forward", tls: "TLS", ws: "WebSocket", wss: "WebSocket TLS", xhttp: "XHTTP", xhttps: "XHTTPS" };
     select.replaceChildren(...pangoModeCapabilities.flatMap((mode) => mode.transports.map((value) => {
       const option = document.createElement("option");
       option.value = value;
-      option.textContent = labels2[value] || value;
+      option.textContent = labels3[value] || value;
       return option;
     })));
     const profile = $("#pango_ipx_profile");

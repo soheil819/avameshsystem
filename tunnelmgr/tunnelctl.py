@@ -5284,7 +5284,7 @@ def server(host,port):
             if route=="/api/v1/settings/ava-service/pasarguard":
                 if not self.ava_service_admin(role):return self.send(403,{'error':'Web admin over HTTPS required'})
                 if not server_rows():return self.send(404,{'error':'Ava Service is available on the central panel only'})
-                return self.send(200,{'configured':pasarguard_credential.configured()})
+                return self.send(200,pasarguard_credential.status())
             if route=="/api/v1/settings/github":
                 if role!="admin":return self.send(403,{"error":"admin role required"})
                 return self.send(200,{'configured':(BASE/'github-dashboard-token.enc').is_file(),'repository':f'{GITHUB_DASHBOARD_OWNER}/{GITHUB_DASHBOARD_REPOSITORY}'})
