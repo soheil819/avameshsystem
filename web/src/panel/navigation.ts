@@ -36,6 +36,7 @@ type NavigationActions = {
   renderOverviewGlobe: () => void;
   loadMfaSecurity: () => void;
   loadPanelTls: () => void;
+  loadAvaService: () => void;
   loadTelegramSettings: () => void;
   loadGithubUpdate: () => void;
   loadGithubSettings: () => void;
@@ -81,7 +82,10 @@ export function createPageNavigator(state: NavigationState, actions: NavigationA
     const panelTlsCard = document.querySelector<HTMLElement>('#panelTlsCard');
     if (panelTlsCard) panelTlsCard.hidden = !(isAdmin || isMfaSetup);
 
+    const avaServiceCard = document.querySelector<HTMLElement>('#avaServiceCard');
+    if (avaServiceCard && !isAdmin) avaServiceCard.hidden = true;
     if (isAdmin) {
+      actions.loadAvaService();
       actions.loadPanelTls();
       actions.loadTelegramSettings();
       actions.loadGithubUpdate();

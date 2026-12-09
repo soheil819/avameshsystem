@@ -6,6 +6,7 @@ import { requestJson } from '../shared/api';
 import { createGithubFeatures } from './github';
 import { createTelegramSettings } from './telegram-settings';
 import { createPanelTlsSettings } from './panel-tls';
+import { createAvaService } from './ava-service';
 import { createMfaSecurity } from './mfa';
 import { createForwardFeature } from './forward-feature';
 import { createAccountsFeature } from './accounts';
@@ -88,6 +89,7 @@ const page = createPageNavigator(state, {
  renderOverviewGlobe:()=>renderOverviewGlobe(),
  loadMfaSecurity:()=>{void loadMfaSecurity()},
  loadPanelTls:()=>{void loadPanelTls()},
+ loadAvaService:()=>{void loadAvaService()},
  loadTelegramSettings:()=>{void loadTelegramSettings()},
  loadGithubUpdate:()=>{void loadGithubUpdate()},
  loadGithubSettings:()=>{void loadGithubSettings()},
@@ -140,6 +142,7 @@ function api<T = Record<string, any>>(path:string, options:RequestInit = {}):Pro
 const { renderGithubUpdate, loadGithubUpdate, loadGithubSidebar, loadGithubSettings, checkPanelGithubUpdate, runPanelUpdate } = createGithubFeatures({state,api,page,panelVersion:()=>panelVersion(),refreshAll:()=>refreshAll(),renderServers:()=>renderServers()});
 const { loadTelegramSettings } = createTelegramSettings(api);
 const { loadPanelTls } = createPanelTlsSettings(api);
+const { loadAvaService } = createAvaService(api);
 const { runServerUpdate, showServerUpdateDialog } = createServerUpdates({state,api,panelVersion:()=>panelVersion(),refreshAll:()=>refreshAll()});
 const { loadMfaSecurity } = createMfaSecurity({state,api,page,refreshAll:()=>refreshAll()});
 function showTunnelProgress(message:string):void{$('#tunnelProgressLabel').textContent=message;$('#tunnelProgress').hidden=false}

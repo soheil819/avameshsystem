@@ -142,7 +142,10 @@ function createPageNavigator(state2, actions) {
     });
     const panelTlsCard = document.querySelector("#panelTlsCard");
     if (panelTlsCard) panelTlsCard.hidden = !(isAdmin || isMfaSetup);
+    const avaServiceCard = document.querySelector("#avaServiceCard");
+    if (avaServiceCard && !isAdmin) avaServiceCard.hidden = true;
     if (isAdmin) {
+      actions.loadAvaService();
       actions.loadPanelTls();
       actions.loadTelegramSettings();
       actions.loadGithubUpdate();
@@ -909,6 +912,65 @@ function createPanelTlsSettings(api2) {
     }
   });
   return { loadPanelTls: loadPanelTls2 };
+}
+
+// web/src/panel/ava-service.ts
+function createAvaService(api2) {
+  const path2 = "/api/v1/settings/ava-service/pasarguard";
+  const card = document.querySelector("#avaServiceCard");
+  const form = document.querySelector("#avaServiceForm");
+  const input = document.querySelector("#pasarGuardApiKey");
+  const message = document.querySelector("#avaServiceStatus");
+  const clear = document.querySelector("#avaServiceClear");
+  const submit = document.querySelector("#avaServiceSet");
+  let ready = false;
+  let busy = false;
+  function render2(status) {
+    ready = status.configured;
+    message.textContent = ready ? "\u06A9\u0644\u06CC\u062F \u062F\u0631 \u062D\u0627\u0641\u0638\u0647\u0654 \u0633\u0631\u0648\u0631 \u0641\u0639\u0627\u0644 \u0627\u0633\u062A." : "\u06A9\u0644\u06CC\u062F\u06CC \u0648\u0627\u0631\u062F \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.";
+    clear.disabled = !ready;
+  }
+  async function loadAvaService2() {
+    input.value = "";
+    card.hidden = true;
+    if (location.protocol !== "https:") return;
+    try {
+      render2(await api2(path2));
+      if (location.hash === "#settings") card.hidden = false;
+    } catch {
+    }
+  }
+  async function change(action) {
+    if (busy || card.hidden || action === "clear" && !ready) return;
+    const key = input.value.trim();
+    if (action === "set" && !key) return;
+    busy = true;
+    input.value = "";
+    input.disabled = submit.disabled = clear.disabled = true;
+    try {
+      render2(await api2(path2, {
+        method: "POST",
+        body: JSON.stringify(action === "set" ? { action, key } : { action })
+      }));
+    } catch {
+      message.textContent = "\u062A\u063A\u06CC\u06CC\u0631 \u06A9\u0644\u06CC\u062F \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F.";
+    } finally {
+      busy = false;
+      input.disabled = submit.disabled = false;
+      clear.disabled = !ready;
+    }
+  }
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void change("set");
+  });
+  clear.addEventListener("click", () => {
+    void change("clear");
+  });
+  window.addEventListener("hashchange", () => {
+    if (location.hash !== "#settings") input.value = "";
+  });
+  return { loadAvaService: loadAvaService2 };
 }
 
 // web/src/panel/mfa.ts
@@ -3239,6 +3301,9 @@ var page = createPageNavigator(state, {
   loadPanelTls: () => {
     void loadPanelTls();
   },
+  loadAvaService: () => {
+    void loadAvaService();
+  },
   loadTelegramSettings: () => {
     void loadTelegramSettings();
   },
@@ -3333,6 +3398,7 @@ function api(path2, options = {}) {
 var { renderGithubUpdate, loadGithubUpdate, loadGithubSidebar, loadGithubSettings, checkPanelGithubUpdate, runPanelUpdate } = createGithubFeatures({ state, api, page, panelVersion: () => panelVersion(), refreshAll: () => refreshAll(), renderServers: () => renderServers() });
 var { loadTelegramSettings } = createTelegramSettings(api);
 var { loadPanelTls } = createPanelTlsSettings(api);
+var { loadAvaService } = createAvaService(api);
 var { runServerUpdate, showServerUpdateDialog } = createServerUpdates({ state, api, panelVersion: () => panelVersion(), refreshAll: () => refreshAll() });
 var { loadMfaSecurity } = createMfaSecurity({ state, api, page, refreshAll: () => refreshAll() });
 function showTunnelProgress(message) {

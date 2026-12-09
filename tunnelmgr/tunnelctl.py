@@ -5013,6 +5013,8 @@ def server(host,port):
         return require_admin_totp and role=='admin' and name!='avatun-telegram'
     try:ipaddress.ip_address(host)
     except ValueError as e:raise ValueError("bind host must be an IP address") from e
+    from ava_service import PasarGuardCredential
+    pasarguard_credential=PasarGuardCredential()
     resource_event=LatestEventFrame('resources')
     tunnel_event=LatestEventFrame('tunnels')
     class H(BaseHTTPRequestHandler):
@@ -5064,6 +5066,10 @@ def server(host,port):
             if isinstance(self.connection,ssl.SSLSocket):return True
             try:return ipaddress.ip_address(self.client_address[0]).is_loopback and self.headers.get('X-Forwarded-Proto','').lower()=='https'
             except ValueError:return False
+        def ava_service_admin(self,role):
+            session=self.session() or {}
+            return (role=='admin' and self.is_secure() and not session.get('telegram_id')
+                and not session.get('device_hash') and session.get('name')!='avatun-telegram')
         def send_hsts(self):
             if self.is_secure():
                 self.send_header('Strict-Transport-Security','max-age=15552000' if require_https else 'max-age=0')
@@ -5275,6 +5281,10 @@ def server(host,port):
             if route=="/api/v1/github/overview":
                 try:return self.send(200,github_dashboard_status())
                 except Exception as e:return self.send(502,{'error':str(e)[:200]})
+            if route=="/api/v1/settings/ava-service/pasarguard":
+                if not self.ava_service_admin(role):return self.send(403,{'error':'Web admin over HTTPS required'})
+                if not server_rows():return self.send(404,{'error':'Ava Service is available on the central panel only'})
+                return self.send(200,{'configured':pasarguard_credential.configured()})
             if route=="/api/v1/settings/github":
                 if role!="admin":return self.send(403,{"error":"admin role required"})
                 return self.send(200,{'configured':(BASE/'github-dashboard-token.enc').is_file(),'repository':f'{GITHUB_DASHBOARD_OWNER}/{GITHUB_DASHBOARD_REPOSITORY}'})
@@ -5651,6 +5661,19 @@ def server(host,port):
                     if result.get('error'):return self.send(400,result)
                     return self.send(202,result)
                 except Exception as e:return self.send(400,{'error':str(e)})
+            if self.path=="/api/v1/settings/ava-service/pasarguard":
+                if not self.ava_service_admin(role):return self.send(403,{'error':'Web admin over HTTPS required'})
+                if not server_rows():return self.send(404,{'error':'Ava Service is available on the central panel only'})
+                origin=self.headers.get('Origin','')
+                host=self.headers.get('Host','')
+                if not host or origin not in ('https://'+host,'https://'+host.removesuffix(':443')) or self.headers.get_content_type()!='application/json':
+                    return self.send(403,{'error':'Same-origin JSON required'})
+                try:
+                    if not 1<=int(self.headers.get('Content-Length','0'))<=4096:raise ValueError()
+                    status=pasarguard_credential.update(self.body())
+                except (ValueError,TypeError):
+                    return self.send(400,{'error':'Invalid credential request'})
+                return self.send(200,status)
             if self.path=="/api/v1/settings/github":
                 if role!="admin":return self.send(403,{"error":"admin role required"})
                 if not self.is_secure():return self.send(400,{'error':'برای ذخیرهٔ توکن GitHub، پنل را با HTTPS باز کن.'})
