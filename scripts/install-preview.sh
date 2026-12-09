@@ -262,7 +262,8 @@ install -o root -g root -m 0644 "$ROOT/tunnelmgr/tunnelctl.py" /opt/tunnelmgr/tu
 install -o root -g root -m 0644 \
     "$ROOT/tunnelmgr/ava_service.py" "$ROOT/tunnelmgr/ava_subscriptions.py" \
     "$ROOT/tunnelmgr/ava_wallet.py" "$ROOT/tunnelmgr/ava_adjustments.py" \
-    "$ROOT/tunnelmgr/ava_billing.py" "$ROOT/tunnelmgr/ava_topups.py" "$ROOT/tunnelmgr/ava_external.py" /opt/tunnelmgr/tunnelmgr/
+    "$ROOT/tunnelmgr/ava_billing.py" "$ROOT/tunnelmgr/ava_topups.py" "$ROOT/tunnelmgr/ava_external.py" \
+    "$ROOT/tunnelmgr/ava_mmd.py" "$ROOT/tunnelmgr/ava_mmd_provider.py" /opt/tunnelmgr/tunnelmgr/
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/mesh_self_route.py" /opt/tunnelmgr/tunnelmgr/mesh_self_route.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/server_cleanup.py" /opt/tunnelmgr/tunnelmgr/server_cleanup.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/ssh_fallback.py" /opt/tunnelmgr/tunnelmgr/ssh_fallback.py

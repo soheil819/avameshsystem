@@ -1,0 +1,111 @@
+type Api = <T>(path:string, options?:RequestInit)=>Promise<T>;
+type Account = {id:number;name:string;enabled:boolean;revoked:boolean};
+type Directory = {configured:boolean;admin_base:string|null;subscription_base:string|null;checked_at:string|null;users:Account[];next_offset:number|null};
+const endpoint='/api/v1/settings/ava-service/mmd-provider';
+const avapath=/^\/ava\/mmd\/sub\/[A-Za-z0-9_-]{43}$/;
+
+export function createMmdProvider(api:Api){
+ const card=document.querySelector<HTMLElement>('#avaMmdProvider')!;
+ const form=document.querySelector<HTMLFormElement>('#avaMmdProviderForm')!;
+ const admin=document.querySelector<HTMLInputElement>('#avaMmdAdminBase')!;
+ const subscriber=document.querySelector<HTMLInputElement>('#avaMmdSubBase')!;
+ const session=document.querySelector<HTMLInputElement>('#avaMmdSession')!;
+ const sync=document.querySelector<HTMLButtonElement>('#avaMmdSync')!;
+ const clear=document.querySelector<HTMLButtonElement>('#avaMmdProviderClear')!;
+ const next=document.querySelector<HTMLButtonElement>('#avaMmdNext')!;
+ const prev=document.querySelector<HTMLButtonElement>('#avaMmdPrev')!;
+ const output=document.querySelector<HTMLInputElement>('#avaMmdAvaLink')!;
+ const status=document.querySelector<HTMLElement>('#avaMmdProviderStatus')!;
+ const rows=document.querySelector<HTMLElement>('#avaMmdUsers')!;
+ let version=0, busy=false, configured=false, page=0, nextPage:number|null=null;
+
+ function buttons(){
+  form.querySelectorAll('input,button').forEach(el=>(el as HTMLInputElement|HTMLButtonElement).disabled=busy);
+  sync.disabled=clear.disabled=busy||!configured;
+  prev.disabled=busy||page===0;next.disabled=busy||nextPage===null;
+  rows.querySelectorAll<HTMLButtonElement>('button').forEach(el=>el.disabled=busy);
+ }
+ function error(e:unknown){status.textContent=e instanceof Error?e.message:'درخواست MMD انجام نشد.';}
+ const change=<T>(body:Record<string,string|number>)=>api<T>(endpoint,{method:'POST',body:JSON.stringify(body)});
+ function action(title:string,fn:()=>void){
+  const button=document.createElement('button');button.type='button';button.className='ghost';
+  button.textContent=title;button.onclick=fn;return button;
+ }
+ function render(data:Directory){
+  configured=data.configured;
+  nextPage=data.next_offset;
+  admin.value=data.admin_base||'';
+  subscriber.value=data.subscription_base||'';
+  rows.replaceChildren();
+  for(const entry of data.users){
+   const row=document.createElement('div');row.className='ava-sub-row';
+   const label=document.createElement('span');
+   label.textContent=entry.name+' · '+(entry.revoked?'لینک لغو شده':entry.enabled?'فعال':'غیرفعال');
+   row.append(label);
+   if(entry.enabled&&!entry.revoked)row.append(action('نمایش لینک Ava',()=>void userAction(entry,'reveal')));
+   if(entry.enabled)row.append(action('صدور لینک جدید',()=>void userAction(entry,'rotate')));
+   if(!entry.revoked)row.append(action('لغو لینک',()=>void userAction(entry,'revoke')));
+   rows.append(row);
+  }
+  status.textContent=(configured?'زمان آخرین همگام‌سازی: '+(data.checked_at?new Date(data.checked_at).toLocaleString('fa-IR'):'—'):'اتصال تنظیم نشده است.');
+  buttons();
+ }
+ async function refresh(offset=0){
+  const turn=++version;
+  output.hidden=true;output.value='';
+  const data=await api<Directory>(endpoint+(offset?'?offset='+offset:''));
+  if(version!==turn||location.hash!=='#settings')return;
+  page=offset;
+  render(data);
+  card.hidden=false;
+ }
+ async function load(){
+  card.hidden=true;session.value='';output.value='';output.hidden=true;
+  if(location.protocol!=='https:')return;
+  try{await refresh();}catch{/* only central HTTPS admins */}
+ }
+ async function run(body:Record<string,string|number>){
+  if(card.hidden||busy)return;
+  busy=true;buttons();status.textContent='در حال انجام…';
+  // Save or import only after authenticated provider validation succeeds.
+  try{
+   const result=await change<{count?:number}>(body);
+   await refresh();
+   if(typeof result.count==='number'&&!card.hidden)
+    status.textContent='همگام‌سازی شد: '+result.count.toLocaleString('fa-IR')+' کاربر.';
+  }catch(e){if(!card.hidden)error(e);}
+  finally{busy=false;buttons();}
+ }
+ async function userAction(entry:Account,kind:'reveal'|'revoke'|'rotate'){
+  if(card.hidden||busy)return;
+  if(kind==='rotate'&&!confirm('لینک قبلی این کاربر از اعتبار بیفتد و لینک تازه صادر شود؟'))return;
+  if(kind==='revoke'&&!confirm('لینک Ava این کاربر لغو شود؟'))return;
+  const turn=version;
+  output.hidden=true;output.value='';
+  busy=true;buttons();
+  try{
+   const result=await change<{path?:string}>({action:kind,id:entry.id});
+   if(turn!==version||card.hidden)return;
+   if(kind==='revoke'){await refresh(page);return;}
+   if(!result.path||!avapath.test(result.path))throw Error('لینک Ava معتبر نیست.');
+   if(kind==='rotate')await refresh(page);
+   if(card.hidden)return;
+   output.value=location.origin+result.path;
+   output.hidden=false;output.focus();output.select();
+   status.textContent='این لینک خصوصی است؛ فقط به صاحب سرویس بده.';
+  }catch(e){if(!card.hidden)error(e);}
+  finally{busy=false;buttons();}
+ }
+ form.addEventListener('submit',ev=>{
+  ev.preventDefault();
+  const value=session.value.trim();
+  session.value='';
+  if(value)void run({action:'configure',session:value,admin_base:admin.value.trim(),subscription_base:subscriber.value.trim()});
+ });
+ sync.onclick=()=>void run({action:'sync'});
+ clear.onclick=()=>{if(confirm('اتصال MMD پاک شود؟ لینک‌های Ava برای MMD هم از دسترس خارج می‌شوند.'))void run({action:'clear'});};
+ prev.onclick=()=>{if(!busy&&page)void refresh(Math.max(0,page-75)).catch(error);};
+ next.onclick=()=>{if(!busy&&nextPage!==null)void refresh(nextPage).catch(error);};
+ window.addEventListener('hashchange',()=>{if(location.hash!=='#settings'){card.hidden=true;session.value='';output.value='';output.hidden=true;++version;}});
+ return {load};
+}

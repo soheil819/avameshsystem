@@ -1,4 +1,5 @@
 import { createAvaMmd } from './ava-mmd';
+import { createMmdProvider } from './ava-mmd-provider';
 
 type Api = <T>(path: string, options?: RequestInit) => Promise<T>;
 type Connection = 'not_configured' | 'checking' | 'connected' | 'denied' | 'tls_error' | 'limited' | 'unavailable' | 'unchecked' | 'storage_error';
@@ -18,6 +19,7 @@ const labels: Record<Connection, string> = {
 
 export function createAvaService(api: Api) {
   const mmd = createAvaMmd(api);
+  const mmdProvider = createMmdProvider(api);
   const path = '/api/v1/settings/ava-service/pasarguard';
   const card = document.querySelector<HTMLElement>('#avaServiceCard')!;
   const form = document.querySelector<HTMLFormElement>('#avaServiceForm')!;
@@ -59,6 +61,7 @@ export function createAvaService(api: Api) {
 
   async function loadAvaService() {
     void mmd.load();
+    void mmdProvider.load();
     input.value = '';
     card.hidden = true;
     if (location.protocol !== 'https:') return;

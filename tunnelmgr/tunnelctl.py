@@ -163,7 +163,7 @@ ROUTED_MESH_STATUS_LOCK_WAIT_SECONDS=240
 MESH_EVENT_COORDINATOR=None
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
 
-DB_SCHEMA_VERSION=11
+DB_SCHEMA_VERSION=12
 
 class LatestEventFrame:
     def __init__(self,event):
@@ -206,6 +206,8 @@ def db():
 def _migrate_db(c):
     from ava_subscriptions import migrate as migrate_ava_subscriptions
     migrate_ava_subscriptions(c)
+    from ava_mmd_provider import migrate as migrate_mmd_provider
+    migrate_mmd_provider(c)
     c.execute("CREATE TABLE IF NOT EXISTS tunnels(id TEXT PRIMARY KEY,kind TEXT NOT NULL,mode TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,metadata TEXT NOT NULL DEFAULT '{}')")
     legacy=c.execute("SELECT id,metadata FROM tunnels WHERE kind LIKE 'backhaul-%'").fetchall()
     for row in legacy:
@@ -5017,6 +5019,7 @@ def server(host,port):
     except ValueError as e:raise ValueError("bind host must be an IP address") from e
     from ava_service import CredentialStorageError, PasarGuardCredential
     from ava_mmd import MmdError, MmdInventory, ROUTE as MMD_ROUTE
+    from ava_mmd_provider import MmdProvider, PUBLIC as MMD_PUBLIC, ROUTE as MMD_PROVIDER
     from ava_subscriptions import ADMIN as AVA_ADMIN, CUSTOMER as AVA_CUSTOMER, DIRECTORY as AVA_DIRECTORY, PUBLIC as AVA_PUBLIC, AvaSubscriptions, Failure as AvaFailure
     from ava_subscriptions import MANAGER_LOGIN, MANAGER_PORTAL, MANAGER_ROLE, MANAGER_USERS, MANAGER_WALLETS
     from ava_billing import ACTIONS as BILLING_ACTIONS, MAX_BODY as BILLING_MAX_BODY
@@ -5041,6 +5044,7 @@ def server(host,port):
     pasarguard_credential=PasarGuardCredential(BASE)
     ava_subscriptions=AvaSubscriptions(db,pasarguard_credential,BASE)
     ava_mmd=MmdInventory(BASE)
+    mmd_provider=MmdProvider(db,BASE)
     resource_event=LatestEventFrame('resources')
     tunnel_event=LatestEventFrame('tunnels')
     class H(BaseHTTPRequestHandler):
@@ -5101,7 +5105,7 @@ def server(host,port):
                 self.send_header('Strict-Transport-Security','max-age=15552000' if require_https else 'max-age=0')
         def parse_request(self):
             if not super().parse_request():return False
-            if self.path.startswith(AVA_PUBLIC) and not self.is_secure():
+            if self.path.startswith((AVA_PUBLIC,MMD_PUBLIC)) and not self.is_secure():
                 self.close_connection=True
                 self.send(403,{'error':'HTTPS required'})
                 return False
@@ -5322,6 +5326,25 @@ def server(host,port):
             from urllib.parse import urlsplit, parse_qs
             request=urlsplit(self.path)
             route=request.path
+            if route.startswith(MMD_PUBLIC):
+                host=self.headers.get('Host','')
+                if (not self.is_secure() or not server_rows()
+                     or request.query not in ('','html=1','view=html')
+                     or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.\-]{0,252}(?::[0-9]{1,5})?',host)):
+                    return self.send(404,{'error':'Subscription not found'})
+                if not mmd_provider.downloads.acquire(blocking=False):
+                    return self.send(503,{'error':'Subscription temporarily busy'})
+                try:
+                    accept='text/html' if request.query else self.headers.get('Accept','')
+                    data,mime=mmd_provider.public(route[len(MMD_PUBLIC):],accept,authority=host)
+                    return self.send(200,data,mime)
+                except MmdError as error:
+                    label='Subscription not found' if error.status==404 else 'Subscription temporarily unavailable'
+                    return self.send(error.status,{'error':label})
+                except sqlite3.Error:
+                    return self.send(503,{'error':'Subscription temporarily unavailable'})
+                finally:
+                    mmd_provider.downloads.release()
             if route.startswith(AVA_PUBLIC):
                 if request.query or not self.is_secure():return self.send(404,{'error':'Subscription not found'})
                 if not ava_subscriptions.slots.acquire(blocking=False):return self.send(503,{'error':'Service busy'})
@@ -5536,6 +5559,15 @@ def server(host,port):
             if route=="/api/v1/github/overview":
                 try:return self.send(200,github_dashboard_status())
                 except Exception as e:return self.send(502,{'error':str(e)[:200]})
+            if route==MMD_PROVIDER:
+                if not self.ava_service_admin(role):return self.send(403,{'error':'Web admin over HTTPS required'})
+                if not server_rows():return self.send(404,{'error':'Ava Service is available on the central panel only'})
+                query=request.query
+                if query and not re.fullmatch(r'offset=[0-9]{1,5}',query):
+                    return self.send(400,{'error':'Invalid page'})
+                try:return self.send(200,mmd_provider.status(int(query[7:]) if query else 0))
+                except MmdError as error:return self.send(error.status,{'error':str(error)})
+                except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
             if route==MMD_ROUTE:
                 if not self.ava_service_admin(role):return self.send(403,{'error':'Web admin over HTTPS required'})
                 if request.query or not server_rows():return self.send(404,{'error':'Ava Service is available on the central panel only'})
@@ -5891,6 +5923,16 @@ def server(host,port):
                     if old and old.get('device_hash'):
                         with db() as c:c.execute('DELETE FROM mobile_admin_devices WHERE token_hash=?',(old['device_hash'],))
                 self.send_response(200);self.send_header("Content-Type","application/json");self.send_header("Set-Cookie","tunnelmgr_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"+('; Secure' if isinstance(self.connection,ssl.SSLSocket) else ''));self.send_header("Cache-Control","no-store");self.send_header("Content-Length","11");self.end_headers();self.wfile.write(b'{"ok":true}');return
+            if self.path==MMD_PROVIDER:
+                role=self.role()
+                if not self.ava_service_admin(role) or not self.same_origin_ava():
+                    return self.reject_ava_customer_post(403,'Web admin over same-origin HTTPS required')
+                if not server_rows():
+                    return self.reject_ava_customer_post(404,'Ava Service is available on the central panel only')
+                try:return self.send(200,mmd_provider.update(self.ava_body()))
+                except AvaFailure as error:return self.ava_error(error)
+                except MmdError as error:return self.send(error.status,{'error':str(error)})
+                except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
             if self.path==MMD_ROUTE:
                 role=self.role()
                 if not self.ava_service_admin(role) or not self.same_origin_ava():
@@ -6418,7 +6460,7 @@ def server(host,port):
             except Exception as e:return self.send(400,{"error":str(e)})
         def log_message(self,fmt,*args):
             message=fmt%args
-            message=re.sub(r'/ava/sub/[A-Za-z0-9_-]+','/ava/sub/[redacted]',message)
+            message=re.sub(r'/ava/(mmd/)?sub/[A-Za-z0-9_-]+',r'/ava/\1sub/[redacted]',message)
             message=re.sub(r"(?i)(password|token|secret)=([^&\s]+)",r"\1=[redacted]",message)
             print("api:",message,file=sys.stderr)
     print(f"API on http://{host}:{port} and https://{host}:{port}; password authentication enabled",flush=True)
