@@ -792,7 +792,7 @@ var palettes = [
 ];
 
 // web/src/panel/ava-manager-appearance.ts
-function createManagerAppearance() {
+function createManagerAppearance(activate, dismiss) {
   const panel = document.querySelector("#avaManagerAppearance");
   const toggle = document.querySelector("#avaManagerThemeToggle");
   const layout = document.querySelector("#avaManagerLayout");
@@ -821,12 +821,12 @@ function createManagerAppearance() {
     toggle.setAttribute("aria-expanded", String(expanded));
   }
   toggle.onclick = () => {
-    if (key) show(panel.hidden);
+    if (key) activate();
   };
   function escape(e) {
     if (e.key === "Escape" && !panel.hidden) {
       e.preventDefault();
-      show(false);
+      dismiss();
       toggle.focus();
     }
   }
@@ -853,7 +853,7 @@ function createManagerAppearance() {
     color.value = typeof values.palette === "string" && ids.has(values.palette) ? values.palette : "teal";
     apply();
   }
-  return { open, close };
+  return { open, close, show };
 }
 
 // web/src/panel/ava-topups.ts
@@ -1296,10 +1296,37 @@ function createAvaManager(api2, logout, reloadOnLogin) {
   const prev = el2("avaManagerPrev"), next = el2("avaManagerNext");
   let back = [], cursor = null, following = null;
   let busy = false, version = 0, epoch = 0, active = false;
-  const appearance = createManagerAppearance();
-  const billing = createAvaBilling(el2("avaManagerBilling"), api2, managerPath, () => active, () => void load());
+  const pages = ["overview", "users", "renewals", "wallet", "pricing", "settings"];
+  let page2 = "overview";
+  const tabs = Array.from(view.querySelectorAll("[data-rep-nav]"));
+  const content = Array.from(view.querySelectorAll("[data-rep-view]"));
+  const title = el2("avaRepTitle");
+  const appearance = createManagerAppearance(() => go("settings", true), () => go("overview"));
+  const billing = createAvaBilling(el2("avaManagerBilling"), api2, managerPath, () => active && page2 === "renewals", () => void load(), true);
   const topups = createAvaTopups(el2("avaManagerTopups"), api2, managerPath, () => active, false, () => void load());
-  const users = createManagerUsers(api2, () => active, () => void load());
+  const users = createManagerUsers(api2, () => active && page2 === "users", () => void load());
+  function go(next2, focus = false, refresh = true) {
+    if (!active) return;
+    page2 = next2;
+    for (const tab of tabs) {
+      const current = tab.dataset.repNav === next2;
+      tab.classList.toggle("active", current);
+      if (current) {
+        tab.setAttribute("aria-current", "page");
+        title.textContent = tab.textContent;
+      } else tab.removeAttribute("aria-current");
+    }
+    for (const panel of content) panel.hidden = panel.dataset.repView !== next2;
+    appearance.show(next2 === "settings");
+    if (next2 !== "renewals") billing.close();
+    if (refresh && next2 === "renewals") void load();
+    if (next2 === "users") users.reload();
+    if (focus) title.focus({ preventScroll: true });
+  }
+  for (const tab of tabs) {
+    const next2 = pages.find((candidate) => candidate === tab.dataset.repNav);
+    if (next2) tab.onclick = () => go(next2, true);
+  }
   function resetLogin() {
     key.value = "";
     keyForm.hidden = true;
@@ -1318,7 +1345,7 @@ function createAvaManager(api2, logout, reloadOnLogin) {
     rows.replaceChildren();
     resetLogin();
     sale.reset();
-    for (const id of ["avaManagerName", "avaManagerBalance", "avaManagerHeld", "avaManagerRates", "avaManagerActivity", "avaManagerNotice"]) el2(id).replaceChildren();
+    for (const id of ["avaManagerName", "avaManagerBalance", "avaManagerHeld", "avaManagerWalletBalance", "avaManagerWalletHeld", "avaManagerRates", "avaManagerActivity", "avaManagerNotice"]) el2(id).replaceChildren();
   }
   el2("avaSwitchLogin").onclick = () => {
     const p = login.querySelector("input[type=password]");
@@ -1359,8 +1386,8 @@ function createAvaManager(api2, logout, reloadOnLogin) {
     cursor = null;
     el2("avaManagerName").textContent = "\u0627\u062F\u0645\u06CC\u0646 \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F: " + name;
     appearance.open(name);
+    go("overview", false, false);
     void load();
-    users.reload();
   }
   async function load() {
     if (!active) return;
@@ -1380,9 +1407,9 @@ function createAvaManager(api2, logout, reloadOnLogin) {
     }
   }
   function render2(data) {
-    billing.render(data.billing);
-    el2("avaManagerBalance").textContent = toman3(data.wallet.balance);
-    el2("avaManagerHeld").textContent = toman3(data.wallet.held);
+    if (page2 === "renewals") billing.render(data.billing);
+    for (const id of ["avaManagerBalance", "avaManagerWalletBalance"]) el2(id).textContent = toman3(data.wallet.balance);
+    for (const id of ["avaManagerHeld", "avaManagerWalletHeld"]) el2(id).textContent = toman3(data.wallet.held);
     const c = data.wallet.rates;
     el2("avaManagerRates").textContent = c ? "\u06AF\u06CC\u06AF: " + toman3(c.gb) + " | \u0631\u0648\u0632: " + toman3(c.day) : "\u0647\u0646\u0648\u0632 \u062A\u0646\u0638\u06CC\u0645 \u0646\u0634\u062F\u0647";
     for (const name of saleKeys) {
@@ -1483,8 +1510,8 @@ function createAvaManager(api2, logout, reloadOnLogin) {
       back = [];
       cursor = null;
       void load();
-      void topups.load();
-      users.reload();
+      if (page2 === "wallet") void topups.load();
+      if (page2 === "users") users.reload();
     }
   };
   return { open, close };

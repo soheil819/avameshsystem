@@ -8,7 +8,18 @@
  .forward-paths-cell{white-space:normal;min-width:510px}.forward-backend-grid{display:grid;grid-template-columns:repeat(2,minmax(220px,1fr));gap:8px;min-width:480px}.forward-path-item{min-width:0;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:color-mix(in srgb,var(--bg) 70%,var(--paper));display:grid;gap:4px}.forward-path-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.forward-path-head strong{font-size:12px}.forward-path-address{display:block;direction:ltr;text-align:left;overflow-wrap:anywhere;font:600 12px/1.5 ui-monospace,monospace;color:var(--ink)}.forward-actions{display:flex;gap:6px}.forward-actions button{padding:7px 10px}.algorithm-pill{white-space:normal}@media(max-width:1100px){.forward-backend-grid{grid-template-columns:1fr}}.tunnel-table{min-width:1060px}.panel-update-notice{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.panel-update-notice[hidden]{display:none}.ava-service-status{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin-top:12px}.ava-service-status>.pill{border-width:1px;border-style:solid;border-radius:999px;padding:5px 12px;font-size:12px;font-weight:650;white-space:normal}.ava-service-status>.help{margin:0}.ava-service-status>.help:empty{display:none}
 .ava-sub-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}.ava-sub-row input[type=number]{width:90px}#avaSubscriptionManager{margin-top:16px}
 .ava-qr-dialog{border-radius:16px;max-width:min(420px,calc(100vw - 32px));padding:20px;text-align:center}.ava-qr-dialog canvas{display:block;width:min(300px,100%);height:auto;margin:12px auto;image-rendering:pixelated}.ava-qr-dialog::backdrop{background:#0009}.ava-sub-row>.field{flex:1;min-width:190px}
-.ava-manager-portal{display:block;min-height:100vh;padding:14px}.ava-manager-portal[hidden]{display:none}.ava-manager-portal .row{flex-wrap:wrap;gap:12px}.ava-manager-portal details{margin:12px 0}.ava-manager-theme-panel{margin-block:12px;padding:12px 16px;border:1px solid var(--line);border-radius:8px;background:var(--palette-panel-alt)}.ava-manager-theme-panel .help{margin:0}.ava-manager-theme-panel .help:empty{display:none}.ava-billing-dialog{width:min(580px,calc(100vw - 32px));max-height:88vh;overflow:auto}.ava-billing-dialog::backdrop{background:#0009}.ava-billing-dialog img{display:block;max-inline-size:100%;max-block-size:54vh;object-fit:contain;margin:12px auto}.ava-billing-dialog textarea{display:block;min-inline-size:100%;margin-block:8px}.ava-billing-dialog form{margin-block:12px}.ava-topups .form{margin-block:12px}.ava-topups .ava-billing-copy p{margin:0}.ava-topups .ava-topup-preview{max-inline-size:min(100%,400px);max-block-size:260px;object-fit:contain;justify-self:start}.ava-topups input[type="file"]{max-inline-size:100%}.ava-topups .ava-billing-row{margin-block-start:8px}.ava-billing-toolbar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:end;gap:12px;margin-block:16px}.ava-billing-toolbar .field{margin:0}.ava-billing-row{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;padding-block:12px;border-top:1px solid var(--line);align-items:center}.ava-billing-row>div{min-width:0}.ava-billing-copy{display:grid;gap:5px;overflow-wrap:anywhere}.ava-billing-badge{display:inline-flex;justify-self:start;align-items:center;border:1px solid currentColor;border-radius:20px;padding:3px 10px;font-weight:700;color:var(--ink)}.ava-billing-badge[data-state="approved"]{color:#8ce5b5;background:#163927}.ava-billing-badge[data-state="rejected"]{color:#ffb5b5;background:#421e26}html[data-layout-theme="atlas"] .ava-billing-badge[data-state="approved"]{color:#235333;background:#e4efe3}html[data-layout-theme="atlas"] .ava-billing-badge[data-state="rejected"]{color:#8f2f37;background:#f8e6e5}.ava-manager-portal .ava-sub-row{border-top:1px solid var(--line);padding-block:12px}.ava-manager-portal .form{margin-top:10px}.ava-admin-wallet-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:9px 0;border-bottom:1px solid var(--line)}.ava-admin-wallet-row>:last-child{margin-inline-start:auto}#avaAdminWalletEditor,#avaUserAdjustment{width:min(560px,calc(100vw - 32px));max-height:85vh;overflow:auto}#avaAdminWalletEditor::backdrop,#avaUserAdjustment::backdrop{background:#0009}</style>
+.ava-manager-portal{display:block;min-height:100vh;padding:14px}
+.ava-rep-layout{display:grid;grid-template-columns:minmax(205px,240px) minmax(0,1fr);align-items:start;gap:22px;max-width:1390px;margin:12px auto}
+.ava-rep-sidebar{height:auto;min-height:0;top:14px;padding:14px;border:1px solid var(--palette-line);border-radius:16px;box-shadow:none;background:var(--palette-sidebar)}
+.ava-rep-sidebar .brand{gap:9px;color:var(--ink);font-size:15px;margin-block-end:15px}
+.ava-rep-nav{display:grid;gap:7px}.ava-rep-nav button{min-height:43px;white-space:normal;overflow-wrap:anywhere}.ava-rep-nav button:focus-visible{outline:2px solid var(--palette-highlight);outline-offset:2px}
+.ava-rep-main{min-width:0}.ava-rep-header{min-height:70px;margin-block-end:17px}.ava-rep-header h1{margin:0}.ava-rep-header p{margin:3px 0 0}.ava-rep-header .actions{gap:8px;flex-wrap:wrap}
+.ava-rep-status:empty{display:none}.ava-rep-status{min-height:22px}
+.ava-rep-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:12px}.ava-rep-metrics strong{display:block;font-size:clamp(16px,2vw,21px);line-height:1.55;margin-block-start:5px;overflow-wrap:anywhere}.ava-rep-overview-note{margin-top:12px}
+#avaManagerAppearance{background:var(--palette-panel)}#avaManagerAppearance h3{margin:0 0 8px}
+@media(max-width:850px){.ava-rep-layout{grid-template-columns:minmax(0,1fr);gap:12px;margin:0 auto}.ava-rep-sidebar{position:static;padding:11px}.ava-rep-sidebar .brand{margin-block-end:8px}.ava-rep-nav{grid-template-columns:repeat(3,minmax(0,1fr));overflow:visible}.ava-rep-nav button{text-align:center;padding:6px;min-width:0}.ava-rep-header{min-height:0;margin-block-end:12px}}
+@media(max-width:390px){.ava-rep-nav{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.ava-manager-portal[hidden]{display:none}.ava-manager-portal .row{flex-wrap:wrap;gap:12px}.ava-manager-portal details{margin:12px 0}.ava-manager-theme-panel{margin-block:12px;padding:12px 16px;border:1px solid var(--line);border-radius:8px;background:var(--palette-panel-alt)}.ava-manager-theme-panel .help{margin:0}.ava-manager-theme-panel .help:empty{display:none}.ava-billing-dialog{width:min(580px,calc(100vw - 32px));max-height:88vh;overflow:auto}.ava-billing-dialog::backdrop{background:#0009}.ava-billing-dialog img{display:block;max-inline-size:100%;max-block-size:54vh;object-fit:contain;margin:12px auto}.ava-billing-dialog textarea{display:block;min-inline-size:100%;margin-block:8px}.ava-billing-dialog form{margin-block:12px}.ava-topups .form{margin-block:12px}.ava-topups .ava-billing-copy p{margin:0}.ava-topups .ava-topup-preview{max-inline-size:min(100%,400px);max-block-size:260px;object-fit:contain;justify-self:start}.ava-topups input[type="file"]{max-inline-size:100%}.ava-topups .ava-billing-row{margin-block-start:8px}.ava-billing-toolbar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:end;gap:12px;margin-block:16px}.ava-billing-toolbar .field{margin:0}.ava-billing-row{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;padding-block:12px;border-top:1px solid var(--line);align-items:center}.ava-billing-row>div{min-width:0}.ava-billing-copy{display:grid;gap:5px;overflow-wrap:anywhere}.ava-billing-badge{display:inline-flex;justify-self:start;align-items:center;border:1px solid currentColor;border-radius:20px;padding:3px 10px;font-weight:700;color:var(--ink)}.ava-billing-badge[data-state="approved"]{color:#8ce5b5;background:#163927}.ava-billing-badge[data-state="rejected"]{color:#ffb5b5;background:#421e26}html[data-layout-theme="atlas"] .ava-billing-badge[data-state="approved"]{color:#235333;background:#e4efe3}html[data-layout-theme="atlas"] .ava-billing-badge[data-state="rejected"]{color:#8f2f37;background:#f8e6e5}.ava-manager-portal .ava-sub-row{border-top:1px solid var(--line);padding-block:12px}.ava-manager-portal .form{margin-top:10px}.ava-admin-wallet-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:9px 0;border-bottom:1px solid var(--line)}.ava-admin-wallet-row>:last-child{margin-inline-start:auto}#avaAdminWalletEditor,#avaUserAdjustment{width:min(560px,calc(100vw - 32px));max-height:85vh;overflow:auto}#avaAdminWalletEditor::backdrop,#avaUserAdjustment::backdrop{background:#0009}</style>
 <style>
 .path-select{border:1px solid var(--line);border-radius:10px;padding:12px;min-width:0}.path-select legend{font-size:12px;color:var(--muted);font-weight:700;padding:0 6px}.path-option{display:flex;align-items:center;gap:10px;padding:9px;border-bottom:1px solid var(--line);flex-wrap:wrap}.path-option:last-child{border-bottom:0}.path-option input{width:auto;min-height:auto}.path-option input[type=number]{width:74px;min-height:32px;padding:3px 5px}.path-option input[type=text]{width:190px;min-height:32px;padding:3px 7px}.path-option code{margin-right:auto;direction:ltr;color:var(--muted)}.path-option .path-priority{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}.path-option .path-priority select{width:auto;min-height:32px;padding:4px 8px}
 .mesh-node-art{pointer-events:none;transition:filter .2s,opacity .2s}.mesh-node-card-wrap:hover .mesh-node-art,.mesh-node-card-wrap.selected .mesh-node-art{filter:drop-shadow(0 0 10px #35d2a566)}.mesh-node-card-wrap.selected .mesh-node-art{filter:drop-shadow(0 0 14px #35d2a588)}.mesh-node-label{fill:#eff7f8;font:700 18px "B Yekan","B Yekan+",Tahoma,Arial;text-anchor:middle;pointer-events:none}.mesh-node-host{fill:#9cafb5;font:13px "B Yekan","B Yekan+",ui-monospace,monospace;text-anchor:middle;pointer-events:none}.mesh-node-meta{fill:#75d6bc;font:11px "B Yekan",Tahoma,Arial;text-anchor:middle;pointer-events:none}.mesh-node-card-wrap{cursor:grab;touch-action:none}.mesh-node-card-wrap:active{cursor:grabbing}.mesh-node-status{stroke:#10201f;stroke-width:4}.mesh-node-status.online{fill:#39daa0;filter:drop-shadow(0 0 7px #39daa0)}.mesh-node-status.offline{fill:#ef7479}.mesh-node-status.unknown{fill:#e9bb68}
@@ -436,10 +447,63 @@ html[data-layout-theme="atlas"] .ava-user-list{--user-bg:#f5f4ed;--user-line:#c9
 <p id="avaManagerLoginError" role="status" class="error"></p>
 </form>
 </div>
-<div class="login-wrap ava-manager-portal" id="avaManagerView" hidden>
-<section class="card" style="width:min(920px,100%);margin:24px auto">
-<div class="row"><div><h1>مدیریت کاربران آوامش</h1><p id="avaManagerName" class="help"></p></div><div class="actions"><button id="avaManagerThemeToggle" type="button" class="ghost" aria-expanded="false" aria-controls="avaManagerAppearance">تم و رنگ پنل</button><button id="avaManagerReload" type="button" class="ghost">تازه‌سازی</button><button id="avaManagerLogout" type="button" class="ghost">خروج</button></div></div>
-<div class="ava-manager-theme-panel" id="avaManagerAppearance" role="region" aria-labelledby="avaManagerThemeToggle" hidden>
+<div class="ava-manager-portal" id="avaManagerView" hidden>
+<div class="ava-rep-layout">
+<aside class="ava-rep-sidebar">
+<div class="brand"><img class="logo" src="/assets/avatun-logo.png" alt=""><span>پنل نمایندهٔ آوامش</span></div>
+<nav class="nav ava-rep-nav" aria-label="منوی پنل نماینده">
+<button type="button" class="active" aria-current="page" data-rep-nav="overview" aria-controls="avaRepOverview">نمای کلی</button>
+<button type="button" data-rep-nav="users" aria-controls="avaRepUsers">کاربران من</button>
+<button type="button" data-rep-nav="renewals" aria-controls="avaRepRenewals">تمدیدها و رسیدها</button>
+<button type="button" data-rep-nav="wallet" aria-controls="avaRepWallet">کیف پول</button>
+<button type="button" data-rep-nav="pricing" aria-controls="avaRepPricing">تعرفهٔ فروش</button>
+<button type="button" data-rep-nav="settings" aria-controls="avaRepSettings">تنظیمات</button>
+</nav>
+</aside>
+<div class="ava-rep-main">
+<header class="ava-rep-header row"><div><h1 id="avaRepTitle" tabindex="-1">نمای کلی</h1><p id="avaManagerName" class="help"></p></div><div class="actions"><button id="avaManagerThemeToggle" type="button" class="ghost" aria-expanded="false" aria-controls="avaManagerAppearance">تم و رنگ پنل</button><button id="avaManagerReload" type="button" class="ghost">تازه‌سازی</button><button id="avaManagerLogout" type="button" class="ghost">خروج</button></div></header>
+<p role="status" id="avaManagerNotice" class="help ava-rep-status"></p>
+<section id="avaRepOverview" data-rep-view="overview" aria-labelledby="avaRepTitle">
+<div class="ava-rep-metrics">
+<div class="card"><span class="help">موجودی قابل استفاده</span><strong id="avaManagerBalance">—</strong></div>
+<div class="card"><span class="help">وجه مسدود در انتظار بررسی</span><strong id="avaManagerHeld">—</strong></div>
+<div class="card"><span class="help">تعرفهٔ خرید از مدیر کل</span><strong id="avaManagerRates">—</strong></div>
+</div>
+<div class="card ava-rep-overview-note"><h2>مدیریت سرویس</h2><p class="help">کاربرهای خودت، رسیدهای تمدید و وضعیت کیف پول از منوی پنل در دسترس‌اند.</p></div>
+</section>
+<section id="avaRepUsers" data-rep-view="users" aria-labelledby="avaRepTitle" hidden>
+<div class="card">
+<p class="help">افزایش از کیف پول کسر می‌شود. کاهش فقط از حجم یا زمان باقی‌ماندهٔ خریدهای ثبت‌شده در آوامش است و با همان قیمت خرید به کیف پول برمی‌گردد.</p>
+<p id="avaManagerUserStatus" role="status" class="help"></p>
+<div id="avaManagerUsers"></div>
+<div class="actions"><button type="button" class="ghost" id="avaManagerUsersPrev" hidden>قبلی</button><button type="button" class="ghost" id="avaManagerUsersNext" hidden>بعدی</button></div>
+</div>
+</section>
+<section id="avaRepRenewals" data-rep-view="renewals" aria-labelledby="avaRepTitle" hidden>
+<div id="avaManagerBilling" hidden></div>
+<details class="card ava-renewals"><summary>درخواست‌های تمدید بدون فاکتور</summary>
+<div id="avaManagerRenewals"></div>
+<div class="actions"><button type="button" id="avaManagerPrev" class="ghost" hidden>قبلی</button><button type="button" id="avaManagerNext" class="ghost" hidden>بعدی</button></div>
+</details>
+</section>
+<section id="avaRepWallet" data-rep-view="wallet" aria-labelledby="avaRepTitle" hidden>
+<div class="ava-rep-metrics">
+<div class="card"><span class="help">موجودی قابل استفاده</span><strong id="avaManagerWalletBalance">—</strong></div>
+<div class="card"><span class="help">وجه مسدود</span><strong id="avaManagerWalletHeld">—</strong></div>
+</div>
+<div id="avaManagerTopups"></div>
+<details class="card ava-renewals"><summary>گردش‌های اخیر کیف پول</summary><ul id="avaManagerActivity"></ul></details>
+</section>
+<section id="avaRepPricing" data-rep-view="pricing" aria-labelledby="avaRepTitle" hidden>
+<div class="card"><p class="help">قیمت فروش کاربر عادی نمی‌تواند از نرخ خرید همان واحد کمتر باشد. صفر فقط وقتی مجاز است که نرخ خرید آن واحد صفر باشد.</p>
+<form class="form" id="avaManagerSale">
+<label class="field"><span>کاربر عادی، هر گیگ (تومان)</span><input name="retail_gb" type="number" min="0" max="1000000000000" required></label>
+<label class="field"><span>کاربر عادی، هر روز (تومان)</span><input name="retail_day" type="number" min="0" max="1000000000000" required></label>
+<div class="wide actions"><button>ذخیرهٔ قیمت‌ها</button></div></form></div>
+</section>
+<section id="avaRepSettings" data-rep-view="settings" aria-labelledby="avaRepTitle" hidden>
+<div class="ava-manager-theme-panel" id="avaManagerAppearance" role="region" aria-labelledby="avaRepThemeTitle" hidden>
+<h3 id="avaRepThemeTitle">تم و رنگ پنل</h3>
 <p class="help">این انتخاب فقط برای حساب نماینده در همین مرورگر ذخیره می‌شود.</p>
 <div class="form">
 <label class="field"><span>تم چیدمان</span><select id="avaManagerLayout"><option value="classic">نئون</option><option value="atlas">اطلس</option></select></label>
@@ -447,21 +511,6 @@ html[data-layout-theme="atlas"] .ava-user-list{--user-bg:#f5f4ed;--user-line:#c9
 </div>
 <p id="avaManagerAppearanceStatus" class="help" role="status"></p>
 </div>
-<p role="status" id="avaManagerNotice" class="help"></p>
-<div id="avaManagerTopups"></div>
-<div id="avaManagerBilling" hidden></div>
-<div class="row"><div><span class="help">موجودی قابل استفاده</span><p id="avaManagerBalance"></p></div><div><span class="help">وجه مسدود در انتظار بررسی</span><p id="avaManagerHeld"></p></div><div><span class="help">تعرفهٔ خرید از مدیر کل</span><p id="avaManagerRates"></p></div></div>
-<details><summary>قیمت فروش به کاربران خودم</summary><p class="help">قیمت فروش کاربر عادی نمی‌تواند از نرخ خرید همان واحد کمتر باشد. صفر فقط وقتی مجاز است که نرخ خرید آن واحد صفر باشد.</p>
-<form class="form" id="avaManagerSale">
-<label class="field"><span>کاربر عادی، هر گیگ (تومان)</span><input name="retail_gb" type="number" min="0" max="1000000000000" required></label>
-<label class="field"><span>کاربر عادی، هر روز (تومان)</span><input name="retail_day" type="number" min="0" max="1000000000000" required></label>
-<div class="wide actions"><button>ذخیرهٔ قیمت‌ها</button></div></form></details>
-<section style="margin-block:24px">
-<h2>کاربران من</h2>
-<p class="help">افزایش از کیف پول کسر می‌شود. کاهش فقط از حجم یا زمان باقی‌ماندهٔ خریدهای ثبت‌شده در آوامش است و با همان قیمت خرید به کیف پول برمی‌گردد.</p>
-<p id="avaManagerUserStatus" role="status" class="help"></p>
-<div id="avaManagerUsers"></div>
-<div class="actions"><button type="button" class="ghost" id="avaManagerUsersPrev" hidden>قبلی</button><button type="button" class="ghost" id="avaManagerUsersNext" hidden>بعدی</button></div>
 </section>
 <dialog id="avaUserAdjustment" class="card" aria-labelledby="avaUserAdjustmentTitle">
 <form class="form" id="avaUserAdjustmentForm">
@@ -473,10 +522,8 @@ html[data-layout-theme="atlas"] .ava-user-list{--user-bg:#f5f4ed;--user-line:#c9
 <div class="wide actions"><button id="avaUserAdjustmentSubmit">محاسبهٔ مبلغ و تأیید تغییر</button></div>
 <p class="wide help" id="avaUserAdjustmentNotice" role="status"></p>
 </form>
-</dialog><h2>درخواست‌های کاربران من</h2><div id="avaManagerRenewals"></div>
-<div class="actions"><button type="button" id="avaManagerPrev" class="ghost" hidden>قبلی</button><button type="button" id="avaManagerNext" class="ghost" hidden>بعدی</button></div>
-<details><summary>گردش‌های اخیر کیف پول</summary><ul id="avaManagerActivity"></ul></details>
-</section></div>
+</dialog>
+</div></div></div>
 <div class="shell" id="app" hidden>
 <aside><div class="brand"><img class="logo" src="/assets/avatun-logo.png" alt=""><span>avameshsystem <small class="app-version">—</small></span></div><nav class="nav" id="nav"><button data-page="overview" data-i18n="nav.overview" class="active">نمای کلی</button><button data-page="traffic" data-i18n="nav.traffic">مصرف ترافیک</button><button data-page="tunnels" data-i18n="nav.tunnels">تونل‌ها</button><button data-page="forwards" data-i18n="nav.forwards">پورت‌فوروارد</button><button data-page="proxy-lines" data-i18n="nav.proxy-lines">خطوط پروکسی</button><button data-page="mesh" data-i18n="nav.mesh">نقشه Mesh</button><button data-page="servers" data-i18n="nav.servers">سرورها</button><button data-page="accounts" data-i18n="nav.accounts">مدیران سرویس</button><button data-page="service-users" data-i18n="nav.serviceUsers">کاربران</button><button data-page="service-billing" data-i18n="nav.serviceBilling">تمدیدها و رسیدها</button><button data-page="settings" data-i18n="nav.settings">تنظیمات</button></nav><div class="aside-bottom"><a class="gh-brand" href="https://github.com/soheil819/avameshsystem" target="_blank" rel="noopener noreferrer"><span>GitHub · avameshsystem</span><span class="gh-repo">soheil819/avameshsystem</span></a><div class="gh-stats"><a id="githubStarLink" href="https://github.com/soheil819/avameshsystem/stargazers" target="_blank" rel="noopener noreferrer" aria-label="ستاره‌های مخزن GitHub">★ <b id="githubStarCount">—</b></a><button type="button" id="githubGoalsToggle" aria-expanded="false">هدف‌ها · <b id="githubGoalCount">—</b></button></div><div class="gh-status" id="githubSidebarStatus" aria-live="polite">در حال اتصال به GitHub…</div><div class="gh-goals-list" id="githubGoalsList" hidden></div><button type="button" class="gh-connect" id="githubConnectButton" hidden>اتصال GitHub در تنظیمات</button></div></aside>
 <main class="main"><div class="top"><div><h1 id="pageTitle">نمای کلی</h1><p id="subtitle">وضعیت زنده تونل‌ها و گره‌های شبکه</p></div><div class="right"><span class="conn" id="connection">در حال اتصال…</span><span class="conn app-version-badge app-version" aria-label="نسخهٔ پنل">—</span><button class="ghost" id="refresh" title="بازخوانی وضعیت و داده‌ها؛ نسخهٔ پنل تغییر نمی‌کند">بازخوانی داده‌ها</button><button class="ghost" id="logout">خروج</button></div></div><div class="error" id="globalError"></div><div class="notice panel-update-notice" id="panelUpdateNotice" hidden role="status" aria-live="polite"><span id="panelUpdateNoticeText"></span><button type="button" id="panelUpdateNoticeButton">به‌روزرسانی پنل</button></div>

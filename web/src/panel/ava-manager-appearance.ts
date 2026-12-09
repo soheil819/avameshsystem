@@ -1,6 +1,6 @@
 import {palettes} from './palette-registry';
 
-export function createManagerAppearance() {
+export function createManagerAppearance(activate:()=>void, dismiss:()=>void) {
  const panel=document.querySelector<HTMLElement>('#avaManagerAppearance')!;
  const toggle=document.querySelector<HTMLButtonElement>('#avaManagerThemeToggle')!;
  const layout=document.querySelector<HTMLSelectElement>('#avaManagerLayout')!;
@@ -26,9 +26,9 @@ export function createManagerAppearance() {
   panel.hidden=!expanded;
   toggle.setAttribute('aria-expanded',String(expanded));
  }
- toggle.onclick=()=>{if(key)show(panel.hidden);};
+ toggle.onclick=()=>{if(key)activate();};
  function escape(e:KeyboardEvent){
-  if(e.key==='Escape'&&!panel.hidden){e.preventDefault();show(false);toggle.focus();}
+  if(e.key==='Escape'&&!panel.hidden){e.preventDefault();dismiss();toggle.focus();}
  }
  panel.addEventListener('keydown',escape);
  toggle.addEventListener('keydown',escape);
@@ -45,5 +45,5 @@ export function createManagerAppearance() {
   color.value=typeof values.palette==='string'&&ids.has(values.palette)?values.palette:'teal';
   apply();
  }
- return {open,close};
+ return {open,close,show};
 }

@@ -29,16 +29,42 @@ export function createAvaManager(api:Api, logout:()=>void, reloadOnLogin?:()=>vo
  const prev=el<HTMLButtonElement>('avaManagerPrev'), next=el<HTMLButtonElement>('avaManagerNext');
  let back:(number|null)[]=[],cursor:number|null=null,following:number|null=null;
  let busy=false,version=0,epoch=0,active=false;
- const appearance=createManagerAppearance();
- const billing=createAvaBilling(el('avaManagerBilling'),api,managerPath,()=>active,()=>void load());
+ const pages=['overview','users','renewals','wallet','pricing','settings'] as const;
+ type Page=typeof pages[number];
+ let page:Page='overview';
+ const tabs=Array.from(view.querySelectorAll<HTMLButtonElement>('[data-rep-nav]'));
+ const content=Array.from(view.querySelectorAll<HTMLElement>('[data-rep-view]'));
+ const title=el('avaRepTitle');
+ const appearance=createManagerAppearance(()=>go('settings',true),()=>go('overview'));
+ const billing=createAvaBilling(el('avaManagerBilling'),api,managerPath,()=>active&&page==='renewals',()=>void load(),true);
  const topups=createAvaTopups(el('avaManagerTopups'),api,managerPath,()=>active,false,()=>void load());
- const users=createManagerUsers(api,()=>active,()=>void load());
+ const users=createManagerUsers(api,()=>active&&page==='users',()=>void load());
+ function go(next:Page,focus=false,refresh=true){
+  if(!active)return;
+  page=next;
+  for(const tab of tabs){
+   const current=tab.dataset.repNav===next;
+   tab.classList.toggle('active',current);
+   if(current){tab.setAttribute('aria-current','page');title.textContent=tab.textContent;}
+   else tab.removeAttribute('aria-current');
+  }
+  for(const panel of content)panel.hidden=panel.dataset.repView!==next;
+  appearance.show(next==='settings');
+  if(next!=='renewals')billing.close();
+  if(refresh&&next==='renewals')void load();
+  if(next==='users')users.reload();
+  if(focus)title.focus({preventScroll:true});
+ }
+ for(const tab of tabs){
+  const next=pages.find(candidate=>candidate===tab.dataset.repNav);
+  if(next)tab.onclick=()=>go(next,true);
+ }
  function resetLogin(){
   key.value='';keyForm.hidden=true;login.hidden=false;el('avaManagerLoginError').textContent='';
  }
  function close(){
   active=false;++version;++epoch;users.close();appearance.close();billing.close();topups.close();view.hidden=true;rows.replaceChildren();resetLogin();sale.reset();
-  for(const id of ['avaManagerName','avaManagerBalance','avaManagerHeld','avaManagerRates','avaManagerActivity','avaManagerNotice'])el(id).replaceChildren();
+  for(const id of ['avaManagerName','avaManagerBalance','avaManagerHeld','avaManagerWalletBalance','avaManagerWalletHeld','avaManagerRates','avaManagerActivity','avaManagerNotice'])el(id).replaceChildren();
  }
  el('avaSwitchLogin').onclick=()=>{const p=login.querySelector<HTMLInputElement>('input[type=password]');if(p)p.value='';login.hidden=true;keyForm.hidden=false;key.focus();};
  el('avaBackToLogin').onclick=resetLogin;
@@ -57,7 +83,7 @@ export function createAvaManager(api:Api, logout:()=>void, reloadOnLogin?:()=>vo
  function open(name:string){
   el('loginView').hidden=true;el('app').hidden=true;keyForm.hidden=true;key.value='';
   view.hidden=false;active=true;++epoch;back=[];cursor=null;el('avaManagerName').textContent='ادمین پاسارگارد: '+name;
-  appearance.open(name);void load();users.reload();
+  appearance.open(name);go('overview',false,false);void load();
  }
  async function load(){
   if(!active)return;
@@ -72,9 +98,9 @@ export function createAvaManager(api:Api, logout:()=>void, reloadOnLogin?:()=>vo
   }
  }
  function render(data:Snapshot){
-  billing.render(data.billing);
-  el('avaManagerBalance').textContent=toman(data.wallet.balance);
-  el('avaManagerHeld').textContent=toman(data.wallet.held);
+  if(page==='renewals')billing.render(data.billing);
+  for(const id of ['avaManagerBalance','avaManagerWalletBalance'])el(id).textContent=toman(data.wallet.balance);
+  for(const id of ['avaManagerHeld','avaManagerWalletHeld'])el(id).textContent=toman(data.wallet.held);
   const c=data.wallet.rates;
   el('avaManagerRates').textContent=c?'گیگ: '+toman(c.gb)+' | روز: '+toman(c.day):'هنوز تنظیم نشده';
   for(const name of saleKeys){
@@ -131,7 +157,7 @@ export function createAvaManager(api:Api, logout:()=>void, reloadOnLogin?:()=>vo
  };
  prev.onclick=()=>{if(!busy&&back.length){cursor=back.pop()??null;void load();}};
  next.onclick=()=>{if(!busy&&following!==null){back.push(cursor);cursor=following;void load();}};
- el('avaManagerReload').onclick=()=>{if(!busy){back=[];cursor=null;void load();void topups.load();users.reload();}};
+ el('avaManagerReload').onclick=()=>{if(!busy){back=[];cursor=null;void load();if(page==='wallet')void topups.load();if(page==='users')users.reload();}};
  return {open,close};
 }
 
