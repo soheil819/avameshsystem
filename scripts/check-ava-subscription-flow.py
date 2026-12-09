@@ -11,6 +11,8 @@ import runpy
 import ssl
 import subprocess
 import tempfile
+from queue import Queue
+from threading import Event
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -53,7 +55,9 @@ def upstream(url,method='GET',data=None,key=None,max_bytes=0):
         offset=int(query.get('offset',[0])[0]); limit=int(query.get('limit',[25])[0])
         return json.dumps({'users':data[offset:offset+limit],'total':len(data)}).encode()
     if url.startswith(provider+'/api/user/by-id/'):
-        user=users[int(url.rsplit('/',1)[1])]
+        user=users.get(int(url.rsplit('/',1)[1]))
+        if user is None:
+            raise subs.Failure(502, 'Missing account', upstream_status=404)
         if method=='PUT':
             assert list(data)==['expire']
             applied.append(user['id'])
@@ -81,8 +85,37 @@ def main():
         user=panel._new_session('admin','admin')
         viewer=panel._new_session('viewer','viewer')
         ctx=ssl.create_default_context(cafile=str(base/'fullchain.pem'));ctx.check_hostname=False
+        wake=Event()
+        stopped=Event()
+        sleeps=Queue()
+        original_loop=subs.AvaSubscriptions.sync_loop
+
+        class StopWorker(Exception):
+            pass
+
+        def test_worker(instance, is_central):
+            def wait(delay):
+                sleeps.put(delay)
+                if not wake.wait(10) or stopped.is_set():
+                    raise StopWorker()
+                wake.clear()
+            try:
+                original_loop(instance,is_central,wait=wait)
+            except StopWorker:
+                pass
+
+        def background_cycle(expected_delay):
+            wake.set()
+            assert sleeps.get(timeout=5)==expected_delay
+
+        def stop_worker():
+            stopped.set()
+            wake.set()
+
+        stack.callback(stop_worker)
+        stack.enter_context(patch.object(subs.AvaSubscriptions,'sync_loop',test_worker))
         logs=io.StringIO()
-        with contextlib.redirect_stderr(logs),fixture['running_panel'](https='0') as port:
+        with contextlib.redirect_stderr(logs),fixture['running_panel'](https='0',ava_sync=True) as port:
             def request(path,payload=None,*,session=None,token=None,tls=True):
                 c=http.client.HTTPSConnection('127.0.0.1',port,context=ctx,timeout=4) if tls else http.client.HTTPConnection('127.0.0.1',port,timeout=4)
                 headers={'Host':'panel.test:8765','Origin':origin,'Connection':'close','Content-Type':'application/json'}
@@ -94,6 +127,7 @@ def main():
                     assert resp.getheader('Cache-Control')=='no-store'
                     return resp.status,json.loads(body) if resp.getheader('Content-Type','').startswith('application/json') else body
                 finally:c.close()
+            assert sleeps.get(timeout=5)==subs.SYNC_INTERVAL
             directory=lambda kind: subs.DIRECTORY+'/'+kind
             assert request(directory('users'),session=user)==(200,{'state':'unconfigured','items':[],'next_offset':None})
             for kind in ('users','admins'):
@@ -169,13 +203,14 @@ def main():
                           (provider,3,'user3',now.isoformat(),sha256(legacy_token.encode()).hexdigest()))
                 c.execute("INSERT INTO ava_subscriptions(provider,user_id,username,created_at,token_hash) VALUES(?,?,?,?,NULL)",
                           (provider,4,'user4',now.isoformat()))
-            do_import={'action':'import','offset':0}
-            assert request(subs.ADMIN,do_import,session=viewer)[0]==403
-            assert request(subs.ADMIN,do_import,session=user,tls=False)[0]==403
-            outcome=request(subs.ADMIN,do_import,session=user)
-            assert outcome==(200,{'created':21,'processed':25,'next_offset':25}), (outcome, logs.getvalue()[-2000:])
-            assert request(subs.ADMIN,{**do_import,'offset':25},session=user)==(200,{'created':3,'processed':3,'next_offset':None})
-            assert request(subs.ADMIN,do_import,session=user)==(200,{'created':0,'processed':25,'next_offset':25})
+            assert request(subs.ADMIN,{'action':'import','offset':0},session=user)[0]==400
+            # Reading the directory is query-only; the worker creates new links independently.
+            assert request(directory('users'),session=user)[0]==200
+            assert request(subs.ADMIN,{'action':'reveal','id':5},session=user)[0]==404
+            background_cycle(subs.SYNC_INTERVAL)
+            with panel.db() as c:
+                assert c.execute("SELECT COUNT(*) FROM ava_subscriptions").fetchone()[0]==28
+                assert c.execute("SELECT COUNT(*) FROM ava_subscription_links").fetchone()[0]==26
             action={'action':'reveal','id':5}
             assert request(subs.ADMIN,action,session=viewer)[0]==403
             assert request(subs.ADMIN,action,session=user,tls=False)[0]==403
@@ -183,10 +218,31 @@ def main():
             assert code==200 and set(item)=={'path'}
             imported_token=item['path'].rsplit('/',1)[1]
             assert request(subs.ADMIN,action,session=user)==(200,item)
+            # Provider changes are reflected in the live directory/customer metadata.
+            updated_expire=(now+timedelta(days=20)).isoformat()
+            users[5].update(used_traffic=78,data_limit=150,expire=updated_expire)
+            del users[6]
+            users[29]={**users[5],'id':29,'username':'user29'}
+            added={'action':'reveal','id':29}
+            assert request(subs.ADMIN,added,session=user)[0]==404
+            changed=request(directory('users'),session=user)[1]
+            assert changed['total']==28 and 6 not in {row['id'] for row in changed['items']}
+            row=next(row for row in changed['items'] if row['id']==5)
+            assert (row['used_bytes'],row['limit_bytes'],row['expires_at'])==(78,150,updated_expire)
+            assert request(subs.CUSTOMER,token=imported_token)[1]['used_bytes']==78
+            assert request(subs.ADMIN,{**action,'id':6},session=user)[0]==404
             blocked.add('users')
             try:
-                assert request(subs.ADMIN,do_import,session=user)[0]==502
-            finally: blocked.remove('users')
+                background_cycle(subs.SYNC_INTERVAL*2)
+                assert request(subs.ADMIN,added,session=user)[0]==404
+            finally:
+                blocked.remove('users')
+            background_cycle(subs.SYNC_INTERVAL)
+            new_link=request(subs.ADMIN,added,session=user)
+            assert new_link[0]==200 and new_link[1]!=item
+            background_cycle(subs.SYNC_INTERVAL)
+            assert request(subs.ADMIN,added,session=user)==new_link
+            assert request(subs.ADMIN,action,session=user)==(200,item)
             assert request(subs.ADMIN,{**action,'id':3},session=user)[0]==409
             with panel.db() as c:
                 value=c.execute("SELECT token_hash FROM ava_subscriptions WHERE provider=? AND user_id=3",(provider,)).fetchone()[0]
@@ -198,7 +254,7 @@ def main():
         assert all(item not in logs.getvalue() for item in (a,b,secret,imported_token))
         for f in base.glob('test.sqlite3*'):
             assert all(item.encode() not in f.read_bytes() for item in (a,b,secret,imported_token))
-    print('Ava links and directory: HTTPS, projected lists, permissions, pagination, role isolation, issuance, proxy, approvals, revocation and log redaction passed')
+    print('Ava links and directory: HTTPS, projected lists, permissions, pagination, live account changes, automatic link sync/recovery, role isolation, proxy, approvals, revocation and log redaction passed')
 
 if __name__=='__main__':
     main()

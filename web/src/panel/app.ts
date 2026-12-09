@@ -786,10 +786,10 @@ $('#tunnelForm').onsubmit=async (e:SubmitEvent)=>{
 };
 const { loadAccounts } = createAccountsFeature(api,state);
 const canViewAvaUsers=()=>!$('#app').hidden&&state.role==='admin'&&state.page==='service-users';
-const avaSubscriptions=createAvaSubscriptions(api,canViewAvaUsers,()=>loadPasarGuardDirectory('users'));
+const avaSubscriptions=createAvaSubscriptions(api,canViewAvaUsers);
 const { loadPasarGuardDirectory, clearPasarGuardDirectory } = createPasarGuardDirectory(api, (kind)=>
  !$('#app').hidden && state.role==='admin' && state.page===(kind==='admins'?'accounts':'service-users'),
- (id,action)=>{void avaSubscriptions.reveal(id,action)},ready=>avaSubscriptions.setImportReady(ready));
+ (id,action)=>{void avaSubscriptions.reveal(id,action)});
 showLogin();
 void loadPanelVersion();
 const hash=location.hash.slice(1);

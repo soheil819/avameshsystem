@@ -16,7 +16,6 @@ export function createPasarGuardDirectory(
   api: <T>(path: string, options?: RequestInit) => Promise<T>,
   canView: (kind: Kind) => boolean,
   openLink: (id: number, action: 'show' | 'copy') => void,
-  setImportReady: (ready: boolean) => void,
 ) {
   const loaders = new Map<Kind, () => void>();
   const clearers: (() => void)[] = [];
@@ -34,46 +33,62 @@ export function createPasarGuardDirectory(
     let nextOffset: number | null = null;
     let offset = 0;
     let pending: AbortController | null = null;
-    const clear = () => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const stop = () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
       pending?.abort();
       pending = null;
-      list.replaceChildren();
-      list.hidden = true;
-      if (kind === 'users') setImportReady(false);
-      actions.hidden = true;
-      message.textContent = '';
       retry.disabled = false;
     };
+    const resetRows = () => {
+      list.replaceChildren();
+      list.inert = false;
+      list.hidden = true;
+      actions.hidden = true;
+      nextOffset = null;
+    };
+    const clear = () => {
+      stop();
+      resetRows();
+      message.textContent = '';
+    };
     clearers.push(clear);
-    const load = async (target: number, history: number[]) => {
-      clear();
-      if (!canView(kind)) return;
+    const load = async (target: number, history: number[], automatic = false) => {
+      stop();
+      if (!canView(kind)) { clear(); return; }
+      if (!automatic) message.textContent = 'در حال دریافت فهرست پاسارگارد…';
       const request = new AbortController();
       pending = request;
       retry.disabled = true;
-      message.textContent = 'در حال دریافت فهرست پاسارگارد…';
       try {
         const response = await api<Directory>('/api/v1/settings/ava-service/directory/' + kind + '?offset=' + target,
           { signal: request.signal });
         if (pending !== request || !canView(kind)) return;
         offset = target;
         trail = history;
-        nextOffset = response.next_offset;
         if (response.state === 'unconfigured') {
+          resetRows();
           message.textContent = 'ابتدا آدرس پنل و کلید پاسارگارد را در تنظیمات سرویس آوا وارد کنید.';
           return;
         }
         if (response.state === 'forbidden') {
+          resetRows();
           message.textContent = kind === 'admins'
             ? 'کلید پاسارگارد نامعتبر است یا مجوز خواندن مدیران را ندارد.'
             : 'کلید پاسارگارد نامعتبر است یا مجوز خواندن کاربران را ندارد.';
           return;
         }
         if (response.state !== 'connected' || !Array.isArray(response.items)) throw new Error('Invalid directory');
-        if (kind === 'users') setImportReady(true);
+        if (!response.items.length && target > 0) {
+          void load(history[history.length - 1] ?? 0, history.slice(0, -1), automatic);
+          return;
+        }
+        nextOffset = response.next_offset;
+        const rows = document.createDocumentFragment();
         for (const item of response.items) {
           if (kind === 'users') {
-            list.append(createDirectoryUserRow(item, openLink));
+            rows.append(createDirectoryUserRow(item, openLink));
             continue;
           }
           const row = document.createElement('li');
@@ -83,8 +98,12 @@ export function createPasarGuardDirectory(
           if (item.status && Object.prototype.hasOwnProperty.call(statuses, item.status)) {
             row.append(' · ', statuses[item.status]);
           }
-          list.append(row);
+          rows.append(row);
         }
+        // Avoid stealing keyboard focus when a background read yields the same content.
+        const html = Array.from(rows.children).map(row => row.outerHTML).join('');
+        if (html !== list.innerHTML) list.replaceChildren(rows);
+        list.inert = false;
         list.hidden = response.items.length === 0;
         message.textContent = response.items.length
           ? `${target + 1} تا ${target + response.items.length} از ${response.total}`
@@ -94,19 +113,33 @@ export function createPasarGuardDirectory(
         actions.hidden = prev.disabled && next.disabled;
       } catch {
         if (pending === request && canView(kind)) {
-          message.textContent = 'فهرست پاسارگارد در دسترس نیست یا این بخش فقط روی پنل مرکزی فعال است.';
+          message.textContent = list.hidden
+            ? 'فهرست پاسارگارد در دسترس نیست یا این بخش فقط روی پنل مرکزی فعال است.'
+            : 'دریافت اطلاعات جدید ناموفق بود؛ فهرست قبلی نمایش داده می‌شود.';
+          if (!list.hidden) {
+            // Do not allow actions against a stale directory until it has refreshed.
+            list.inert = true;
+          }
         }
       } finally {
         if (pending === request) {
-          retry.disabled = false;
+            retry.disabled = false;
           pending = null;
+          if (canView(kind)) timer = setTimeout(function refresh() {
+            if (!canView(kind)) return;
+            if (document.hidden) {
+              timer = setTimeout(refresh, 30000);
+              return;
+            }
+            void load(offset, trail, true);
+          }, 30000);
         }
       }
     };
     next.addEventListener('click', () => { if (nextOffset !== null) void load(nextOffset, [...trail, offset]); });
     prev.addEventListener('click', () => { if (trail.length) void load(trail[trail.length - 1], trail.slice(0, -1)); });
     retry.addEventListener('click', () => { void load(offset, trail); });
-    loaders.set(kind, () => { void load(0, []); });
+    loaders.set(kind, () => { clear(); void load(0, []); });
   }
   return {
     loadPasarGuardDirectory: (kind: Kind) => loaders.get(kind)?.(),

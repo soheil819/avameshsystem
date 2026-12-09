@@ -2,13 +2,11 @@ import {avaSubscriptionUrl,paintAvaSubscriptionQr} from './ava-subscription-qr';
 
 type Api=<T>(path:string, options?:RequestInit)=>Promise<T>;
 type Snapshot = {renewals:{id:number;username:string;status:string}[]};
-type Imported={created:number;processed:number;next_offset:number|null};
 const path='/api/v1/settings/ava-service/subscriptions';
 const statusLabels:Record<string,string>={pending:'در انتظار تأیید',applying:'در حال اعمال',review:'نیازمند بررسی',approved:'تمدید شد',rejected:'رد شد'};
 
-export function createAvaSubscriptions(api:Api, canView:()=>boolean, refreshRows:()=>void) {
+export function createAvaSubscriptions(api:Api, canView:()=>boolean) {
   const section=document.querySelector<HTMLElement>('#pasarGuardDirectory-users')!;
-  const imports=section.querySelector<HTMLButtonElement>('#avaImportUsers')!;
   const notice=section.querySelector<HTMLElement>('#avaImportNotice')!;
   const queue=section.querySelector<HTMLElement>('#avaRenewalList')!;
   const refresh=section.querySelector<HTMLButtonElement>('#avaRefreshRequests')!;
@@ -18,8 +16,8 @@ export function createAvaSubscriptions(api:Api, canView:()=>boolean, refreshRows
   const copy=section.querySelector<HTMLButtonElement>('#avaQrCopy')!;
   const download=section.querySelector<HTMLButtonElement>('#avaQrDownload')!;
   const close=section.querySelector<HTMLButtonElement>('#avaQrClose')!;
-  let importRun:AbortController|null=null, pendingLink:AbortController|null=null;
-  let generation=0, handlingRenewal=false, importReady=false;
+  let pendingLink:AbortController|null=null;
+  let generation=0, handlingRenewal=false;
 
   const post=<T>(body:Record<string,unknown>,sig?:AbortSignal)=>api<T>(path,{method:'POST',body:JSON.stringify(body),signal:sig});
   function text(kind:'p'|'span',value:string) { const node=document.createElement(kind);node.textContent=value;return node; }
@@ -67,36 +65,11 @@ export function createAvaSubscriptions(api:Api, canView:()=>boolean, refreshRows
         notice.textContent=reason.includes('Legacy link')
           ? 'لینک قدیمی همچنان معتبره، ولی بعد از صدور اولیه قابل بازیابی نیست.'
           : reason.includes('revoked') ? 'لینک این کاربر قبلاً لغو شده.'
-          : reason.includes('Import this user') ? 'اول «درون‌ریزی و ساخت لینک» رو بزن.'
-          : 'لینک در دسترس نیست؛ وضعیت درون‌ریزی و اتصال پاسارگارد رو بررسی کن.';
+          : reason.includes('not yet available') ? 'لینک هنوز ساخته نشده؛ بعد از همگام‌سازی خودکار دوباره امتحان کن.'
+          : 'لینک در دسترس نیست؛ اتصال پاسارگارد رو بررسی کن.';
       }
     } finally{if(pendingLink===request)pendingLink=null;}
   }
-  async function doImport() {
-    if(!canView()||!importReady||importRun)return;
-    const controller=new AbortController(); importRun=controller;
-    imports.disabled=true;
-    let offset:number|null=0, created=0, processed=0;
-    try {
-      while(offset!==null) {
-        if(!canView()||importRun!==controller)return;
-        notice.textContent='درون‌ریزی کاربران… '+processed+' بررسی، '+created+' لینک جدید';
-        const result:Imported=await post<Imported>({action:'import',offset},controller.signal);
-        if(!canView()||importRun!==controller)return;
-        if(!Number.isSafeInteger(result.created)||!Number.isSafeInteger(result.processed)||
-          (result.next_offset!==null&&(!Number.isSafeInteger(result.next_offset)||result.next_offset<=offset))) throw new Error();
-        created+=result.created;processed+=result.processed;offset=result.next_offset;
-      }
-      notice.textContent=processed+' کاربر بررسی شد؛ '+created+' لینک جدید ساخته شد. لینک‌های قبلی تغییر نکردند.';
-      refreshRows();
-    } catch {
-      if(canView()&&importRun===controller)notice.textContent='درون‌ریزی کامل نشد. دوباره امتحان کن؛ لینک‌های ساخته‌شده دوباره صادر نمی‌شن.';
-    } finally{
-      if(importRun===controller){importRun=null;imports.disabled=!importReady;}
-    }
-  }
-  imports.onclick=()=>void doImport();
-
   async function loadRenewals() {
     if(!canView())return;
     const turn=++generation;
@@ -132,12 +105,10 @@ export function createAvaSubscriptions(api:Api, canView:()=>boolean, refreshRows
   refresh.onclick=()=>void loadRenewals();
   return {
     reveal,
-    setImportReady(ready:boolean){importReady=ready;imports.disabled=Boolean(importRun)||!ready;},
     open(){void loadRenewals();},
     close(){
       ++generation;
-      importRun?.abort();importRun=null;pendingLink?.abort();pendingLink=null;
-      importReady=false;imports.disabled=true;
+      pendingLink?.abort();pendingLink=null;
       queue.replaceChildren();notice.textContent='';
       if(dialog.open)dialog.close();clearDialog();
     },

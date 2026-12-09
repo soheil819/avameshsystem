@@ -1,10 +1,13 @@
 """Stable, revocable customer links and manager-approved PasarGuard renewals."""
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import http.client
 import json
 import re
 import secrets
+import sqlite3
+import time
 from threading import BoundedSemaphore, Lock
 from urllib.parse import urlencode, urlsplit
 
@@ -16,6 +19,8 @@ ADMIN = "/api/v1/settings/ava-service/subscriptions"
 DIRECTORY = "/api/v1/settings/ava-service/directory"
 CUSTOMER = "/api/v1/ava-service/customer"
 MAX_SUB = 2 * 1024 * 1024
+SYNC_INTERVAL = 60
+SYNC_MAX_BACKOFF = 300
 
 
 class Failure(Exception):
@@ -98,8 +103,8 @@ class AvaSubscriptions:
         self.slots = BoundedSemaphore(6)
         self.approve_lock = Lock()
 
-    def _api(self, path, method="GET", data=None, provider=None):
-        origin, key = self.credential.current_connection()
+    def _api(self, path, method="GET", data=None, provider=None, connection=None):
+        origin, key = connection[:2] if connection is not None else self.credential.current_connection()
         if not origin or not key or provider is not None and provider != origin:
             raise Failure(503, "Provider connection not configured")
         try:
@@ -160,7 +165,12 @@ class AvaSubscriptions:
                 "next_offset": following if items and following < batch["total"] and following <= 999999 else None}
 
     def _user(self, row):
-        _, user = self._api("/api/user/by-id/" + str(row["user_id"]), provider=row["provider"])
+        try:
+            _, user = self._api("/api/user/by-id/" + str(row["user_id"]), provider=row["provider"])
+        except Failure as exc:
+            if exc.upstream_status == 404:
+                raise Failure(404, "Provider account no longer available") from None
+            raise
         if _identity(user) != (row["user_id"], row["username"], row["created_at"]):
             raise Failure(409, "Provider account changed. Manager review required.")
         return user
@@ -184,7 +194,7 @@ class AvaSubscriptions:
                 LEFT JOIN ava_subscription_links l ON l.sub_id=s.id
                 WHERE s.provider=? AND s.user_id=?""", (origin, user_id)).fetchone()
             if not row:
-                raise Failure(404, "Import this user first")
+                raise Failure(404, "Subscription link not yet available")
             if not row["token_hash"]:
                 raise Failure(410, "Subscription link revoked")
             if not row["token_enc"]:
@@ -199,15 +209,40 @@ class AvaSubscriptions:
             raise Failure(503, "Subscription could not be decrypted") from None
         return {"path": PUBLIC + token}
 
-    def import_page(self, offset):
-        if not self.slots.acquire(blocking=False):
-            raise Failure(503, "Service busy")
-        try:
-            return self.issue_batch(offset, include_paths=False)
-        finally:
-            self.slots.release()
+    def sync_users(self):
+        """One read-only provider sweep; persist stable Ava links only for new identities."""
+        connection = self.credential.sync_connection()
+        if not connection[0] or not connection[1]:
+            return
+        offset = 0
+        while offset is not None:
+            if self.credential.sync_connection() != connection:
+                return
+            # Reserve at most one slot for background work; leave the other slots for requests.
+            if not self.slots.acquire(blocking=False):
+                raise Failure(503, "Service busy")
+            try:
+                page = self.issue_batch(offset, include_paths=False, sync_connection=connection)
+            finally:
+                self.slots.release()
+            offset = page["next_offset"]
+            if offset is not None:
+                time.sleep(0.1)
 
-    def issue_batch(self, offset, username=None, *, include_paths=True):
+    def sync_loop(self, is_central, *, wait=time.sleep):
+        """Serial background sync, independent of browser sessions; slow down on failure."""
+        delay = 0
+        while True:
+            if delay:
+                wait(delay)
+            try:
+                if self.credential.current_connection()[1] and is_central():
+                    self.sync_users()
+                delay = SYNC_INTERVAL
+            except (Failure, sqlite3.Error):
+                delay = min(max(delay, SYNC_INTERVAL) * 2, SYNC_MAX_BACKOFF)
+
+    def issue_batch(self, offset, username=None, *, include_paths=True, sync_connection=None):
         if type(offset) is not int or not 0 <= offset <= 1000000:
             raise Failure(400, "Invalid page")
         if username is not None and (not isinstance(username,str) or not re.fullmatch(r"[A-Za-z0-9._@+-]{1,128}",username)):
@@ -215,7 +250,7 @@ class AvaSubscriptions:
         query={"offset":offset,"limit":25,"sort":"username"}
         if username is not None:
             query={"username":username,"limit":2}
-        origin, batch = self._api("/api/users?"+urlencode(query))
+        origin, batch = self._api("/api/users?"+urlencode(query), connection=sync_connection)
         if not isinstance(batch, dict) or not isinstance(batch.get("users"), list) or len(batch["users"]) > 25:
             raise Failure(502, "Invalid provider list")
         identities = [_identity(user) for user in batch["users"]]
@@ -233,23 +268,38 @@ class AvaSubscriptions:
         issued = []
         imported = 0
         cipher = None
+        guard = self.credential.guard_sync_connection(sync_connection) if sync_connection else nullcontext(True)
         with self.db() as c:
-            c.execute("BEGIN IMMEDIATE")
-            for user_id, account_name, created in identities:
-                old = c.execute("SELECT id,username,created_at,token_hash FROM ava_subscriptions WHERE provider=? AND user_id=?",
-                                (origin,user_id)).fetchone()
-                if old:
-                    continue    # bulk never replaces or revives an existing/revoked link
-                token = secrets.token_urlsafe(32)
-                row = c.execute("INSERT INTO ava_subscriptions(provider,user_id,username,created_at,token_hash) VALUES(?,?,?,?,?)",
-                                (origin,user_id,account_name,created,sha256(token.encode()).hexdigest()))
-                if cipher is None:
-                    cipher = self._link_cipher(c, create=True)
-                c.execute("INSERT INTO ava_subscription_links(sub_id, token_enc) VALUES (?,?)",
-                          (row.lastrowid, cipher.encrypt(token.encode()).decode()))
-                imported += 1
-                if include_paths:
-                    issued.append({"id":row.lastrowid,"username":account_name,"path":PUBLIC+token})
+            if sync_connection and identities:
+                holders = ",".join("?" for _ in identities)
+                existing = {row[0] for row in c.execute(
+                    "SELECT user_id FROM ava_subscriptions WHERE provider=? AND user_id IN (" + holders + ")",
+                    (origin, *(item[0] for item in identities)))}
+                missing = [item for item in identities if item[0] not in existing]
+            else:
+                missing = identities
+            if missing:
+                c.execute("BEGIN IMMEDIATE")
+            with guard as current:
+                if not current:
+                    raise Failure(503, "Provider connection changed")
+                for user_id, account_name, created in missing:
+                    old = c.execute("SELECT id,username,created_at,token_hash FROM ava_subscriptions WHERE provider=? AND user_id=?",
+                                    (origin,user_id)).fetchone()
+                    if old:
+                        continue    # bulk never replaces or revives an existing/revoked link
+                    token = secrets.token_urlsafe(32)
+                    row = c.execute("INSERT INTO ava_subscriptions(provider,user_id,username,created_at,token_hash) VALUES(?,?,?,?,?)",
+                                    (origin,user_id,account_name,created,sha256(token.encode()).hexdigest()))
+                    if cipher is None:
+                        cipher = self._link_cipher(c, create=True)
+                    c.execute("INSERT INTO ava_subscription_links(sub_id, token_enc) VALUES (?,?)",
+                              (row.lastrowid, cipher.encrypt(token.encode()).decode()))
+                    imported += 1
+                    if include_paths:
+                        issued.append({"id":row.lastrowid,"username":account_name,"path":PUBLIC+token})
+                if missing:
+                    c.commit()
         following = offset + len(identities)
         next_offset = following if username is None and identities and following < total else None
         return ({"issued":issued,"next_offset":next_offset} if include_paths else

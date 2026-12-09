@@ -1,4 +1,5 @@
 """Server-only PasarGuard credential and read-only connection check."""
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import http.client
 import ipaddress
@@ -208,6 +209,7 @@ class PasarGuardCredential:
         self._connection = "not_configured"
         self._checked_at = None
         self._generation = 0
+        self._sync_revision = 0
         self._probe_pending = False
         try:
             restored = self._store.load()
@@ -231,6 +233,16 @@ class PasarGuardCredential:
         with self._lock:
             return self._origin, self._key
 
+    def sync_connection(self):
+        with self._lock:
+            return self._origin, self._key, self._sync_revision
+
+    @contextmanager
+    def guard_sync_connection(self, expected):
+        # Serialize only local writes, never network calls, with clearing/rotating the key.
+        with self._lock:
+            yield expected == (self._origin, self._key, self._sync_revision)
+
     def update(self, payload):
         if not isinstance(payload, dict):
             raise ValueError("Invalid credential request")
@@ -243,6 +255,7 @@ class PasarGuardCredential:
                 self._key = self._origin = self._checked_at = None
                 self._connection = "not_configured"
                 self._generation += 1
+                self._sync_revision += 1
                 self._probe_pending = False
                 return self._status()
             setting = set(payload) == {"action", "key", "panel_url"} and payload["action"] == "set"
@@ -272,6 +285,7 @@ class PasarGuardCredential:
                 except Exception:
                     raise CredentialStorageError("Could not persist credential") from None
                 self._origin, self._key = origin, key
+                self._sync_revision += 1
             self._connection = result
             self._checked_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
             return self._status()

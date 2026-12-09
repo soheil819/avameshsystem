@@ -3220,9 +3220,8 @@ function paintAvaSubscriptionQr(value, origin, canvas) {
 // web/src/panel/ava-subscriptions.ts
 var path2 = "/api/v1/settings/ava-service/subscriptions";
 var statusLabels = { pending: "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u062A\u0623\u06CC\u06CC\u062F", applying: "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u0645\u0627\u0644", review: "\u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0628\u0631\u0631\u0633\u06CC", approved: "\u062A\u0645\u062F\u06CC\u062F \u0634\u062F", rejected: "\u0631\u062F \u0634\u062F" };
-function createAvaSubscriptions(api2, canView, refreshRows) {
+function createAvaSubscriptions(api2, canView) {
   const section = document.querySelector("#pasarGuardDirectory-users");
-  const imports = section.querySelector("#avaImportUsers");
   const notice = section.querySelector("#avaImportNotice");
   const queue = section.querySelector("#avaRenewalList");
   const refresh = section.querySelector("#avaRefreshRequests");
@@ -3232,8 +3231,8 @@ function createAvaSubscriptions(api2, canView, refreshRows) {
   const copy = section.querySelector("#avaQrCopy");
   const download = section.querySelector("#avaQrDownload");
   const close = section.querySelector("#avaQrClose");
-  let importRun = null, pendingLink = null;
-  let generation = 0, handlingRenewal = false, importReady = false;
+  let pendingLink = null;
+  let generation = 0, handlingRenewal = false;
   const post = (body, sig) => api2(path2, { method: "POST", body: JSON.stringify(body), signal: sig });
   function text(kind, value) {
     const node = document.createElement(kind);
@@ -3305,41 +3304,12 @@ function createAvaSubscriptions(api2, canView, refreshRows) {
     } catch (error) {
       if (canView() && pendingLink === request) {
         const reason = error instanceof Error ? error.message : "";
-        notice.textContent = reason.includes("Legacy link") ? "\u0644\u06CC\u0646\u06A9 \u0642\u062F\u06CC\u0645\u06CC \u0647\u0645\u0686\u0646\u0627\u0646 \u0645\u0639\u062A\u0628\u0631\u0647\u060C \u0648\u0644\u06CC \u0628\u0639\u062F \u0627\u0632 \u0635\u062F\u0648\u0631 \u0627\u0648\u0644\u06CC\u0647 \u0642\u0627\u0628\u0644 \u0628\u0627\u0632\u06CC\u0627\u0628\u06CC \u0646\u06CC\u0633\u062A." : reason.includes("revoked") ? "\u0644\u06CC\u0646\u06A9 \u0627\u06CC\u0646 \u06A9\u0627\u0631\u0628\u0631 \u0642\u0628\u0644\u0627\u064B \u0644\u063A\u0648 \u0634\u062F\u0647." : reason.includes("Import this user") ? "\u0627\u0648\u0644 \xAB\u062F\u0631\u0648\u0646\u200C\u0631\u06CC\u0632\u06CC \u0648 \u0633\u0627\u062E\u062A \u0644\u06CC\u0646\u06A9\xBB \u0631\u0648 \u0628\u0632\u0646." : "\u0644\u06CC\u0646\u06A9 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A\u061B \u0648\u0636\u0639\u06CC\u062A \u062F\u0631\u0648\u0646\u200C\u0631\u06CC\u0632\u06CC \u0648 \u0627\u062A\u0635\u0627\u0644 \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u0631\u0648 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646.";
+        notice.textContent = reason.includes("Legacy link") ? "\u0644\u06CC\u0646\u06A9 \u0642\u062F\u06CC\u0645\u06CC \u0647\u0645\u0686\u0646\u0627\u0646 \u0645\u0639\u062A\u0628\u0631\u0647\u060C \u0648\u0644\u06CC \u0628\u0639\u062F \u0627\u0632 \u0635\u062F\u0648\u0631 \u0627\u0648\u0644\u06CC\u0647 \u0642\u0627\u0628\u0644 \u0628\u0627\u0632\u06CC\u0627\u0628\u06CC \u0646\u06CC\u0633\u062A." : reason.includes("revoked") ? "\u0644\u06CC\u0646\u06A9 \u0627\u06CC\u0646 \u06A9\u0627\u0631\u0628\u0631 \u0642\u0628\u0644\u0627\u064B \u0644\u063A\u0648 \u0634\u062F\u0647." : reason.includes("not yet available") ? "\u0644\u06CC\u0646\u06A9 \u0647\u0646\u0648\u0632 \u0633\u0627\u062E\u062A\u0647 \u0646\u0634\u062F\u0647\u061B \u0628\u0639\u062F \u0627\u0632 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u062E\u0648\u062F\u06A9\u0627\u0631 \u062F\u0648\u0628\u0627\u0631\u0647 \u0627\u0645\u062A\u062D\u0627\u0646 \u06A9\u0646." : "\u0644\u06CC\u0646\u06A9 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A\u061B \u0627\u062A\u0635\u0627\u0644 \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u0631\u0648 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646.";
       }
     } finally {
       if (pendingLink === request) pendingLink = null;
     }
   }
-  async function doImport() {
-    if (!canView() || !importReady || importRun) return;
-    const controller = new AbortController();
-    importRun = controller;
-    imports.disabled = true;
-    let offset = 0, created = 0, processed = 0;
-    try {
-      while (offset !== null) {
-        if (!canView() || importRun !== controller) return;
-        notice.textContent = "\u062F\u0631\u0648\u0646\u200C\u0631\u06CC\u0632\u06CC \u06A9\u0627\u0631\u0628\u0631\u0627\u0646\u2026 " + processed + " \u0628\u0631\u0631\u0633\u06CC\u060C " + created + " \u0644\u06CC\u0646\u06A9 \u062C\u062F\u06CC\u062F";
-        const result = await post({ action: "import", offset }, controller.signal);
-        if (!canView() || importRun !== controller) return;
-        if (!Number.isSafeInteger(result.created) || !Number.isSafeInteger(result.processed) || result.next_offset !== null && (!Number.isSafeInteger(result.next_offset) || result.next_offset <= offset)) throw new Error();
-        created += result.created;
-        processed += result.processed;
-        offset = result.next_offset;
-      }
-      notice.textContent = processed + " \u06A9\u0627\u0631\u0628\u0631 \u0628\u0631\u0631\u0633\u06CC \u0634\u062F\u061B " + created + " \u0644\u06CC\u0646\u06A9 \u062C\u062F\u06CC\u062F \u0633\u0627\u062E\u062A\u0647 \u0634\u062F. \u0644\u06CC\u0646\u06A9\u200C\u0647\u0627\u06CC \u0642\u0628\u0644\u06CC \u062A\u063A\u06CC\u06CC\u0631 \u0646\u06A9\u0631\u062F\u0646\u062F.";
-      refreshRows();
-    } catch {
-      if (canView() && importRun === controller) notice.textContent = "\u062F\u0631\u0648\u0646\u200C\u0631\u06CC\u0632\u06CC \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F. \u062F\u0648\u0628\u0627\u0631\u0647 \u0627\u0645\u062A\u062D\u0627\u0646 \u06A9\u0646\u061B \u0644\u06CC\u0646\u06A9\u200C\u0647\u0627\u06CC \u0633\u0627\u062E\u062A\u0647\u200C\u0634\u062F\u0647 \u062F\u0648\u0628\u0627\u0631\u0647 \u0635\u0627\u062F\u0631 \u0646\u0645\u06CC\u200C\u0634\u0646.";
-    } finally {
-      if (importRun === controller) {
-        importRun = null;
-        imports.disabled = !importReady;
-      }
-    }
-  }
-  imports.onclick = () => void doImport();
   async function loadRenewals() {
     if (!canView()) return;
     const turn = ++generation;
@@ -3389,21 +3359,13 @@ function createAvaSubscriptions(api2, canView, refreshRows) {
   refresh.onclick = () => void loadRenewals();
   return {
     reveal,
-    setImportReady(ready) {
-      importReady = ready;
-      imports.disabled = Boolean(importRun) || !ready;
-    },
     open() {
       void loadRenewals();
     },
     close() {
       ++generation;
-      importRun?.abort();
-      importRun = null;
       pendingLink?.abort();
       pendingLink = null;
-      importReady = false;
-      imports.disabled = true;
       queue.replaceChildren();
       notice.textContent = "";
       if (dialog.open) dialog.close();
@@ -3591,7 +3553,7 @@ var statuses = {
   expired: "\u0645\u0646\u0642\u0636\u06CC",
   on_hold: "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631"
 };
-function createPasarGuardDirectory(api2, canView, openLink, setImportReady) {
+function createPasarGuardDirectory(api2, canView, openLink) {
   const loaders = /* @__PURE__ */ new Map();
   const clearers = [];
   for (const kind of ["users", "admins"]) {
@@ -3608,24 +3570,37 @@ function createPasarGuardDirectory(api2, canView, openLink, setImportReady) {
     let nextOffset = null;
     let offset = 0;
     let pending = null;
-    const clear = () => {
+    let timer = null;
+    const stop = () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
       pending?.abort();
       pending = null;
-      list.replaceChildren();
-      list.hidden = true;
-      if (kind === "users") setImportReady(false);
-      actions.hidden = true;
-      message.textContent = "";
       retry.disabled = false;
     };
+    const resetRows = () => {
+      list.replaceChildren();
+      list.inert = false;
+      list.hidden = true;
+      actions.hidden = true;
+      nextOffset = null;
+    };
+    const clear = () => {
+      stop();
+      resetRows();
+      message.textContent = "";
+    };
     clearers.push(clear);
-    const load = async (target, history) => {
-      clear();
-      if (!canView(kind)) return;
+    const load = async (target, history, automatic = false) => {
+      stop();
+      if (!canView(kind)) {
+        clear();
+        return;
+      }
+      if (!automatic) message.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0641\u0647\u0631\u0633\u062A \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F\u2026";
       const request = new AbortController();
       pending = request;
       retry.disabled = true;
-      message.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0641\u0647\u0631\u0633\u062A \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F\u2026";
       try {
         const response = await api2(
           "/api/v1/settings/ava-service/directory/" + kind + "?offset=" + target,
@@ -3634,20 +3609,26 @@ function createPasarGuardDirectory(api2, canView, openLink, setImportReady) {
         if (pending !== request || !canView(kind)) return;
         offset = target;
         trail = history;
-        nextOffset = response.next_offset;
         if (response.state === "unconfigured") {
+          resetRows();
           message.textContent = "\u0627\u0628\u062A\u062F\u0627 \u0622\u062F\u0631\u0633 \u067E\u0646\u0644 \u0648 \u06A9\u0644\u06CC\u062F \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u0631\u0627 \u062F\u0631 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0633\u0631\u0648\u06CC\u0633 \u0622\u0648\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F.";
           return;
         }
         if (response.state === "forbidden") {
+          resetRows();
           message.textContent = kind === "admins" ? "\u06A9\u0644\u06CC\u062F \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A \u06CC\u0627 \u0645\u062C\u0648\u0632 \u062E\u0648\u0627\u0646\u062F\u0646 \u0645\u062F\u06CC\u0631\u0627\u0646 \u0631\u0627 \u0646\u062F\u0627\u0631\u062F." : "\u06A9\u0644\u06CC\u062F \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A \u06CC\u0627 \u0645\u062C\u0648\u0632 \u062E\u0648\u0627\u0646\u062F\u0646 \u06A9\u0627\u0631\u0628\u0631\u0627\u0646 \u0631\u0627 \u0646\u062F\u0627\u0631\u062F.";
           return;
         }
         if (response.state !== "connected" || !Array.isArray(response.items)) throw new Error("Invalid directory");
-        if (kind === "users") setImportReady(true);
+        if (!response.items.length && target > 0) {
+          void load(history[history.length - 1] ?? 0, history.slice(0, -1), automatic);
+          return;
+        }
+        nextOffset = response.next_offset;
+        const rows = document.createDocumentFragment();
         for (const item of response.items) {
           if (kind === "users") {
-            list.append(createDirectoryUserRow(item, openLink));
+            rows.append(createDirectoryUserRow(item, openLink));
             continue;
           }
           const row = document.createElement("li");
@@ -3657,8 +3638,11 @@ function createPasarGuardDirectory(api2, canView, openLink, setImportReady) {
           if (item.status && Object.prototype.hasOwnProperty.call(statuses, item.status)) {
             row.append(" \xB7 ", statuses[item.status]);
           }
-          list.append(row);
+          rows.append(row);
         }
+        const html = Array.from(rows.children).map((row) => row.outerHTML).join("");
+        if (html !== list.innerHTML) list.replaceChildren(rows);
+        list.inert = false;
         list.hidden = response.items.length === 0;
         message.textContent = response.items.length ? `${target + 1} \u062A\u0627 ${target + response.items.length} \u0627\u0632 ${response.total}` : "\u062D\u0633\u0627\u0628\u06CC \u0628\u0631\u0627\u06CC \u0646\u0645\u0627\u06CC\u0634 \u062F\u0631 \u0627\u06CC\u0646 \u0635\u0641\u062D\u0647 \u0646\u06CC\u0633\u062A.";
         prev.disabled = history.length === 0;
@@ -3666,12 +3650,23 @@ function createPasarGuardDirectory(api2, canView, openLink, setImportReady) {
         actions.hidden = prev.disabled && next.disabled;
       } catch {
         if (pending === request && canView(kind)) {
-          message.textContent = "\u0641\u0647\u0631\u0633\u062A \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A \u06CC\u0627 \u0627\u06CC\u0646 \u0628\u062E\u0634 \u0641\u0642\u0637 \u0631\u0648\u06CC \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC \u0641\u0639\u0627\u0644 \u0627\u0633\u062A.";
+          message.textContent = list.hidden ? "\u0641\u0647\u0631\u0633\u062A \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A \u06CC\u0627 \u0627\u06CC\u0646 \u0628\u062E\u0634 \u0641\u0642\u0637 \u0631\u0648\u06CC \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC \u0641\u0639\u0627\u0644 \u0627\u0633\u062A." : "\u062F\u0631\u06CC\u0627\u0641\u062A \u0627\u0637\u0644\u0627\u0639\u0627\u062A \u062C\u062F\u06CC\u062F \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F\u061B \u0641\u0647\u0631\u0633\u062A \u0642\u0628\u0644\u06CC \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.";
+          if (!list.hidden) {
+            list.inert = true;
+          }
         }
       } finally {
         if (pending === request) {
           retry.disabled = false;
           pending = null;
+          if (canView(kind)) timer = setTimeout(function refresh() {
+            if (!canView(kind)) return;
+            if (document.hidden) {
+              timer = setTimeout(refresh, 3e4);
+              return;
+            }
+            void load(offset, trail, true);
+          }, 3e4);
         }
       }
     };
@@ -3685,6 +3680,7 @@ function createPasarGuardDirectory(api2, canView, openLink, setImportReady) {
       void load(offset, trail);
     });
     loaders.set(kind, () => {
+      clear();
       void load(0, []);
     });
   }
@@ -7364,14 +7360,13 @@ $("#tunnelForm").onsubmit = async (e) => {
 };
 var { loadAccounts } = createAccountsFeature(api, state);
 var canViewAvaUsers = () => !$("#app").hidden && state.role === "admin" && state.page === "service-users";
-var avaSubscriptions = createAvaSubscriptions(api, canViewAvaUsers, () => loadPasarGuardDirectory("users"));
+var avaSubscriptions = createAvaSubscriptions(api, canViewAvaUsers);
 var { loadPasarGuardDirectory, clearPasarGuardDirectory } = createPasarGuardDirectory(
   api,
   (kind) => !$("#app").hidden && state.role === "admin" && state.page === (kind === "admins" ? "accounts" : "service-users"),
   (id, action2) => {
     void avaSubscriptions.reveal(id, action2);
-  },
-  (ready) => avaSubscriptions.setImportReady(ready)
+  }
 );
 showLogin();
 void loadPanelVersion();
