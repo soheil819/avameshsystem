@@ -10,7 +10,8 @@ import runpy
 import ssl
 import subprocess
 import tempfile
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs
 
 fixture=runpy.run_path(str(Path(__file__).with_name('check-panel-auth-policy.py')))
 panel=fixture['panel']
@@ -20,6 +21,8 @@ ADMIN='https://admin.example.net:8443'
 SUB='https://sub.example.net'
 PRIVATE_ADMIN_PATH='/private-provider-route'
 SESSION='fixture-only-vpn-ui-signed-session'
+PANEL_PASS='fixture-only-pass%&+ ی'
+PANEL_OTP='028163'
 SOURCE1='private-upstream-sub-alice'
 SOURCE2='private-upstream-sub-bob'
 ADMIN_VPN_PASS='synthetic-inbound-password'
@@ -37,8 +40,18 @@ calls=[]
 blocked=set()
 
 
-def fake_request(origin,path,accept,limit,*,session=None):
+def fake_request(origin,path,accept,limit,*,session=None,form=None):
     calls.append((origin,path,accept))
+    if origin==ADMIN and path==PRIVATE_ADMIN_PATH+'/ava-login-capabilities':
+        assert session is None and form is None
+        return json.dumps({} if 'unpatched' in blocked else {'loginCredentialLogging':'redacted-v1'}).encode(),'application/json'
+    if origin==ADMIN and path==PRIVATE_ADMIN_PATH+'/login':
+        assert session is None and form['username']=='fixture-admin' and form['password']==PANEL_PASS
+        if 'twoFactorCode' not in form:
+            return b'{"success":false,"obj":{"twoFactorRequired":true}}','application/json',[]
+        assert form['twoFactorCode']==PANEL_OTP
+        cookie='vpn-ui='+SESSION+'; Path=/private-provider-route/; HttpOnly; Secure'
+        return b'{"success":true}', 'application/json', [cookie]
     if origin==ADMIN:
         assert session==SESSION and path.startswith(PRIVATE_ADMIN_PATH+'/panel/api/inbounds/')
         suffix=path.rsplit('/',1)[1]
@@ -69,7 +82,41 @@ def fake_request(origin,path,accept,limit,*,session=None):
     return RAW,'text/plain'
 
 
+def check_login_transport():
+    cap=MagicMock(status=200)
+    cap.getheader.return_value='application/json'
+    cap.read.return_value=b'{"loginCredentialLogging":"redacted-v1"}'
+    ok=MagicMock(status=200)
+    ok.getheader.return_value='application/json'
+    ok.getheaders.return_value=[('Set-Cookie','vpn-ui='+SESSION+'; HttpOnly; Secure')]
+    ok.read.return_value=b'{"success":true}'
+    redirected=MagicMock(status=307)
+    redirected.getheader.side_effect=lambda name, default: 'https://unrelated.test/login' if name=='Location' else default
+    conn=MagicMock()
+    with patch.object(provider,'_PinnedHttps',return_value=conn) as secure:
+        conn.getresponse.side_effect=[cap,ok]
+        assert provider._login(ADMIN,PRIVATE_ADMIN_PATH,'fixture-admin',PANEL_PASS,PANEL_OTP)==SESSION
+        first,second=conn.request.call_args_list
+        assert first.args==('GET',PRIVATE_ADMIN_PATH+'/ava-login-capabilities') and 'body' not in first.kwargs
+        assert second.args==('POST',PRIVATE_ADMIN_PATH+'/login')
+        assert parse_qs(second.kwargs['body'].decode())=={'username':['fixture-admin'],'password':[PANEL_PASS],'twoFactorCode':[PANEL_OTP]}
+        assert 'Cookie' not in second.kwargs['headers']
+        for call in secure.call_args_list:
+            ctx=call.kwargs['context']
+            assert ctx.check_hostname and ctx.verify_mode==ssl.CERT_REQUIRED
+        conn.reset_mock()
+        conn.getresponse.side_effect=[cap,redirected]
+        try:
+            provider._login(ADMIN,PRIVATE_ADMIN_PATH,'fixture-admin',PANEL_PASS)
+        except provider.MmdError as error:
+            assert error.status==502 and PANEL_PASS not in str(error)
+        else:
+            raise AssertionError('redirect was treated as successful MMD login')
+        assert conn.request.call_count==2
+
+
 def main():
+    check_login_transport()
     with tempfile.TemporaryDirectory() as root,contextlib.ExitStack() as stack:
         root=Path(root)
         for key,value in {'BASE':root,'DB':root/'state.sqlite3','PANEL_TLS_DIR':root,'SESSIONS':{}}.items():
@@ -112,6 +159,22 @@ def main():
             assert call(route,{**configure,'subscription_base':'https://[::1]/sub'})[0]==400
             assert not calls
             assert call(route)[1]['configured'] is False
+            login={key:value for key,value in configure.items() if key!='session'}
+            login.update(action='login',username='fixture-admin',password=PANEL_PASS,code=PANEL_OTP)
+            assert call(route,login,auth=viewer)[0]==403
+            assert call(route,login,origin='https://unrelated.test')[0]==403
+            assert call(route,{**login,'code':'x'})[0]==400
+            assert not calls
+            blocked.add('unpatched')
+            assert call(route,login)[0]==409
+            assert [url for _,url,_ in calls]==[PRIVATE_ADMIN_PATH+'/ava-login-capabilities']
+            blocked.remove('unpatched')
+            bad_status,bad_reply=call(route,{**login,'code':''})
+            assert bad_status==409 and 'دومرحله‌ای' in bad_reply['error']
+            assert call(route)[1]['configured'] is False
+            assert call(route,login)==(200,{'ok':True,'count':2})
+            config=provider.MmdProvider(panel.db,root)._config()
+            assert config['session']==SESSION and {'username','password','code'}.isdisjoint(config)
             assert call(route,configure)==(200,{'ok':True,'count':2})
             status=call(route)[1]
             identities={row['name']:row['id'] for row in status['users']}
@@ -158,7 +221,7 @@ def main():
             assert existing.status()['configured'] is True
             response_views=json.dumps([status,existing.status()]).encode()
             files=(root/'state.sqlite3').read_bytes()+(root/'ava-mmd-provider-private'/'credential.enc').read_bytes()
-            for secret in (SESSION,SOURCE1,SOURCE2,ADMIN_VPN_PASS,HIDDEN_PASSWORD,alink,blink,replacement):
+            for secret in (SESSION,PANEL_PASS,PANEL_OTP,SOURCE1,SOURCE2,ADMIN_VPN_PASS,HIDDEN_PASSWORD,alink,blink,replacement):
                 assert secret.encode() not in files+response_views+logs.getvalue().encode()
             assert call(route,{'action':'clear'})[0]==200
             assert call(replacement,auth=None)[0]==404

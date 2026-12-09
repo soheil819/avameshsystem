@@ -4,13 +4,14 @@ from hashlib import sha256
 from html import escape
 import hmac
 import http.client
+from http.cookies import CookieError, SimpleCookie
 import json
 import re
 import secrets
 import ssl
 from threading import BoundedSemaphore, Lock
 import time
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 from ava_mmd import ARTIFACT, MAX_BODY, MmdError, _Links, _origin
 from ava_service import CredentialStore, _PinnedHttps
@@ -57,7 +58,7 @@ def _cookie(value):
     raise MmdError(400,'مقدار کوکی نشست vpn-ui معتبر نیست.')
 
 
-def _request(origin,path,accept,limit,*,session=None):
+def _request(origin,path,accept,limit,*,session=None,form=None):
     parts=urlsplit(origin)
     try:
         conn=_PinnedHttps(parts.hostname, port=parts.port or 443,
@@ -67,7 +68,12 @@ def _request(origin,path,accept,limit,*,session=None):
                      'User-Agent':'Mozilla/5.0 (AvaMeshSystem MMD gateway)'}
             if session:
                 headers.update({'Cookie':'vpn-ui='+session,'X-Requested-With':'XMLHttpRequest'})
-            conn.request('GET',path,headers=headers)
+            if form is None:
+                conn.request('GET',path,headers=headers)
+            else:
+                headers.update({'Content-Type':'application/x-www-form-urlencoded',
+                                'X-Requested-With':'XMLHttpRequest','Cache-Control':'no-store'})
+                conn.request('POST',path,body=urlencode(form).encode('ascii'),headers=headers)
             response=conn.getresponse()
             mime=response.getheader('Content-Type','').split(';',1)[0].strip().lower()
             if response.status in (401,403,404) and session:
@@ -77,6 +83,8 @@ def _request(origin,path,accept,limit,*,session=None):
             data=response.read(limit+1)
             if len(data)>limit:
                 raise MmdError(502,'پاسخ MMD از حد مجاز بزرگ‌تر است.')
+            if form is not None:
+                return data,mime,[value for name,value in response.getheaders() if name.lower()=='set-cookie']
             return data,mime
         finally:
             conn.close()
@@ -84,6 +92,47 @@ def _request(origin,path,accept,limit,*,session=None):
         if isinstance(error,MmdError):
             raise
         raise MmdError(502,'ارتباط امن با MMD برقرار نشد.') from None
+
+
+def _login(origin,path,username,password,code=''):
+    if (not isinstance(username,str) or not 1<=len(username)<=128 or not username.isprintable()
+            or not isinstance(password,str) or not 1<=len(password)<=512 or not password.isprintable()
+            or not isinstance(code,str) or code and not re.fullmatch(r'[0-9]{6}',code)):
+        raise MmdError(400,'نام کاربری، رمز یا کد دومرحله‌ای MMD معتبر نیست.')
+    try:
+        raw,mime=_request(origin,path+'/ava-login-capabilities','application/json',4096)
+        if mime!='application/json' or json.loads(raw)!={'loginCredentialLogging':'redacted-v1'}:
+            raise ValueError()
+    except (MmdError,ValueError,TypeError):
+        raise MmdError(409,'ورود با رمز غیرفعال است: حذف رمز از لاگ و اعلان MMD تأیید نشد.') from None
+    form={'username':username,'password':password}
+    if code:
+        form['twoFactorCode']=code
+    raw,mime,cookies=_request(origin,path+'/login','application/json',16384,form=form)
+    try:
+        result=json.loads(raw)
+        if mime!='application/json' or not isinstance(result,dict):
+            raise ValueError()
+    except (ValueError,UnicodeError):
+        raise MmdError(502,'پاسخ ورود MMD معتبر نیست.') from None
+    if result.get('success') is not True:
+        detail=result.get('obj')
+        if not code and isinstance(detail,dict) and detail.get('twoFactorRequired') is True:
+            raise MmdError(409,'برای ورود به MMD نام کاربری، رمز و کد دومرحله‌ای را وارد کن.')
+        raise MmdError(409,'MMD اطلاعات ورود را نپذیرفت.')
+    try:
+        values=[]
+        for header in cookies:
+            parsed=SimpleCookie()
+            parsed.load(header)
+            cookie=parsed.get('vpn-ui')
+            if cookie is not None and cookie['httponly']:
+                values.append(_cookie(cookie.value))
+        if len(values)==1:
+            return values[0]
+    except (MmdError,CookieError,ValueError):
+        pass
+    raise MmdError(502,'نشست معتبر پس از ورود از MMD دریافت نشد.')
 
 
 def _account(item):
@@ -213,7 +262,7 @@ class MmdProvider:
 
     def update(self,payload):
         action=payload.get('action')
-        if action in ('configure','sync'):
+        if action in ('configure','login','sync'):
             if not self.network.acquire(blocking=False):
                 raise MmdError(503,'همگام‌سازی MMD در حال اجراست.')
             try:
@@ -259,10 +308,16 @@ class MmdProvider:
         action=payload.get('action')
         with self.lock:
             prior=self._config(required=False)
-        if action=='configure' and set(payload)=={'action','admin_base','subscription_base','session'}:
+        required={'action','admin_base','subscription_base'}
+        fields=set(payload)
+        if (action=='configure' and fields==required|{'session'}
+                or action=='login' and fields==required|{'username','password','code'}):
             ao,ap=_address(payload['admin_base'])
             so,sp=_address(payload['subscription_base'],subscription=True)
-            session=_cookie(payload['session'])
+            if action=='login':
+                session=_login(ao,ap,payload.pop('username'),payload.pop('password'),payload.pop('code'))
+            else:
+                session=_cookie(payload['session'])
             scope=secrets.token_urlsafe(18)
             fingerprint_key=secrets.token_urlsafe(32)
             if prior and (ao,ap,so,sp)==tuple(prior[k] for k in ('admin_origin','admin_path','sub_origin','sub_path')):

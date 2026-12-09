@@ -10,6 +10,12 @@ export function createMmdProvider(api:Api){
  const admin=document.querySelector<HTMLInputElement>('#avaMmdAdminBase')!;
  const subscriber=document.querySelector<HTMLInputElement>('#avaMmdSubBase')!;
  const session=document.querySelector<HTMLInputElement>('#avaMmdSession')!;
+ const mode=document.querySelector<HTMLSelectElement>('#avaMmdAuthMode')!;
+ const loginFields=document.querySelector<HTMLElement>('#avaMmdLoginFields')!;
+ const sessionField=document.querySelector<HTMLElement>('#avaMmdSessionField')!;
+ const username=document.querySelector<HTMLInputElement>('#avaMmdUsername')!;
+ const password=document.querySelector<HTMLInputElement>('#avaMmdPassword')!;
+ const code=document.querySelector<HTMLInputElement>('#avaMmdCode')!;
  const sync=document.querySelector<HTMLButtonElement>('#avaMmdSync')!;
  const clear=document.querySelector<HTMLButtonElement>('#avaMmdProviderClear')!;
  const next=document.querySelector<HTMLButtonElement>('#avaMmdNext')!;
@@ -20,7 +26,11 @@ export function createMmdProvider(api:Api){
  let version=0, busy=false, configured=false, page=0, nextPage:number|null=null;
 
  function buttons(){
-  form.querySelectorAll('input,button').forEach(el=>(el as HTMLInputElement|HTMLButtonElement).disabled=busy);
+  form.querySelectorAll<HTMLInputElement|HTMLButtonElement|HTMLSelectElement>('input,button,select').forEach(el=>el.disabled=busy);
+  const withPassword=mode.value==='login';
+  loginFields.hidden=!withPassword;sessionField.hidden=withPassword;
+  username.disabled=password.disabled=code.disabled=busy||!withPassword;
+  session.disabled=busy||withPassword;
   sync.disabled=clear.disabled=busy||!configured;
   prev.disabled=busy||page===0;next.disabled=busy||nextPage===null;
   rows.querySelectorAll<HTMLButtonElement>('button').forEach(el=>el.disabled=busy);
@@ -59,8 +69,10 @@ export function createMmdProvider(api:Api){
   render(data);
   card.hidden=false;
  }
+ function clearSecrets(){session.value=password.value=code.value='';}
+ mode.onchange=()=>{clearSecrets();buttons();};
  async function load(){
-  card.hidden=true;session.value='';output.value='';output.hidden=true;
+  card.hidden=true;clearSecrets();output.value='';output.hidden=true;
   if(location.protocol!=='https:')return;
   try{await refresh();}catch{/* only central HTTPS admins */}
  }
@@ -69,7 +81,9 @@ export function createMmdProvider(api:Api){
   busy=true;buttons();status.textContent='در حال انجام…';
   // Save or import only after authenticated provider validation succeeds.
   try{
-   const result=await change<{count?:number}>(body);
+   const request=change<{count?:number}>(body);
+   delete body.password;delete body.code;delete body.session;
+   const result=await request;
    await refresh();
    if(typeof result.count==='number'&&!card.hidden)
     status.textContent='همگام‌سازی شد: '+result.count.toLocaleString('fa-IR')+' کاربر.';
@@ -98,14 +112,17 @@ export function createMmdProvider(api:Api){
  }
  form.addEventListener('submit',ev=>{
   ev.preventDefault();
-  const value=session.value.trim();
-  session.value='';
-  if(value)void run({action:'configure',session:value,admin_base:admin.value.trim(),subscription_base:subscriber.value.trim()});
+  const addresses={admin_base:admin.value.trim(),subscription_base:subscriber.value.trim()};
+  const body=mode.value==='login'
+    ? {...addresses,action:'login',username:username.value.trim(),password:password.value,code:code.value.trim()}
+    : {...addresses,action:'configure',session:session.value.trim()};
+  clearSecrets();
+  void run(body);
  });
  sync.onclick=()=>void run({action:'sync'});
  clear.onclick=()=>{if(confirm('اتصال MMD پاک شود؟ لینک‌های Ava برای MMD هم از دسترس خارج می‌شوند.'))void run({action:'clear'});};
  prev.onclick=()=>{if(!busy&&page)void refresh(Math.max(0,page-75)).catch(error);};
  next.onclick=()=>{if(!busy&&nextPage!==null)void refresh(nextPage).catch(error);};
- window.addEventListener('hashchange',()=>{if(location.hash!=='#settings'){card.hidden=true;session.value='';output.value='';output.hidden=true;++version;}});
+ window.addEventListener('hashchange',()=>{if(location.hash!=='#settings'){card.hidden=true;clearSecrets();username.value='';output.value='';output.hidden=true;++version;}});
  return {load};
 }

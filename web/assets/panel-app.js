@@ -2619,6 +2619,12 @@ function createMmdProvider(api2) {
   const admin = document.querySelector("#avaMmdAdminBase");
   const subscriber = document.querySelector("#avaMmdSubBase");
   const session = document.querySelector("#avaMmdSession");
+  const mode = document.querySelector("#avaMmdAuthMode");
+  const loginFields = document.querySelector("#avaMmdLoginFields");
+  const sessionField = document.querySelector("#avaMmdSessionField");
+  const username = document.querySelector("#avaMmdUsername");
+  const password = document.querySelector("#avaMmdPassword");
+  const code = document.querySelector("#avaMmdCode");
   const sync = document.querySelector("#avaMmdSync");
   const clear = document.querySelector("#avaMmdProviderClear");
   const next = document.querySelector("#avaMmdNext");
@@ -2628,7 +2634,12 @@ function createMmdProvider(api2) {
   const rows = document.querySelector("#avaMmdUsers");
   let version = 0, busy = false, configured = false, page2 = 0, nextPage = null;
   function buttons() {
-    form.querySelectorAll("input,button").forEach((el3) => el3.disabled = busy);
+    form.querySelectorAll("input,button,select").forEach((el3) => el3.disabled = busy);
+    const withPassword = mode.value === "login";
+    loginFields.hidden = !withPassword;
+    sessionField.hidden = withPassword;
+    username.disabled = password.disabled = code.disabled = busy || !withPassword;
+    session.disabled = busy || withPassword;
     sync.disabled = clear.disabled = busy || !configured;
     prev.disabled = busy || page2 === 0;
     next.disabled = busy || nextPage === null;
@@ -2676,9 +2687,16 @@ function createMmdProvider(api2) {
     render2(data);
     card.hidden = false;
   }
+  function clearSecrets() {
+    session.value = password.value = code.value = "";
+  }
+  mode.onchange = () => {
+    clearSecrets();
+    buttons();
+  };
   async function load() {
     card.hidden = true;
-    session.value = "";
+    clearSecrets();
     output.value = "";
     output.hidden = true;
     if (location.protocol !== "https:") return;
@@ -2693,7 +2711,11 @@ function createMmdProvider(api2) {
     buttons();
     status2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0646\u062C\u0627\u0645\u2026";
     try {
-      const result = await change(body);
+      const request = change(body);
+      delete body.password;
+      delete body.code;
+      delete body.session;
+      const result = await request;
       await refresh();
       if (typeof result.count === "number" && !card.hidden)
         status2.textContent = "\u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0634\u062F: " + result.count.toLocaleString("fa-IR") + " \u06A9\u0627\u0631\u0628\u0631.";
@@ -2737,9 +2759,10 @@ function createMmdProvider(api2) {
   }
   form.addEventListener("submit", (ev) => {
     ev.preventDefault();
-    const value = session.value.trim();
-    session.value = "";
-    if (value) void run({ action: "configure", session: value, admin_base: admin.value.trim(), subscription_base: subscriber.value.trim() });
+    const addresses = { admin_base: admin.value.trim(), subscription_base: subscriber.value.trim() };
+    const body = mode.value === "login" ? { ...addresses, action: "login", username: username.value.trim(), password: password.value, code: code.value.trim() } : { ...addresses, action: "configure", session: session.value.trim() };
+    clearSecrets();
+    void run(body);
   });
   sync.onclick = () => void run({ action: "sync" });
   clear.onclick = () => {
@@ -2754,7 +2777,8 @@ function createMmdProvider(api2) {
   window.addEventListener("hashchange", () => {
     if (location.hash !== "#settings") {
       card.hidden = true;
-      session.value = "";
+      clearSecrets();
+      username.value = "";
       output.value = "";
       output.hidden = true;
       ++version;
