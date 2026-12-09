@@ -1,10 +1,12 @@
 import {createAvaSubscriptions} from './ava-subscriptions';
 type Api = <T>(path: string, options?: RequestInit) => Promise<T>;
-type Connection = 'not_configured' | 'checking' | 'connected' | 'denied' | 'tls_error' | 'limited' | 'unavailable';
-type CredentialStatus = {configured: boolean; panel_url: string | null; connection: Connection; checked_at: string | null};
+type Connection = 'not_configured' | 'checking' | 'connected' | 'denied' | 'tls_error' | 'limited' | 'unavailable' | 'unchecked' | 'storage_error';
+type CredentialStatus = {configured: boolean; panel_url: string | null; connection: Connection; checked_at: string | null; save_error?: Connection};
 
 const labels: Record<Connection, string> = {
   not_configured: 'تنظیم نشده',
+  unchecked: 'کلید بازیابی شد · اتصال هنوز بررسی نشده',
+  storage_error: 'کلید ذخیره‌شده قابل بازیابی نیست',
   checking: 'در حال بررسی…',
   connected: 'متصل · کلید API تأیید شد',
   denied: 'متصل نشد؛ کلید یا مجوز آن رد شد',
@@ -26,10 +28,12 @@ export function createAvaService(api: Api) {
   const check = document.querySelector<HTMLButtonElement>('#avaServiceCheck')!;
   const submit = document.querySelector<HTMLButtonElement>('#avaServiceSet')!;
   let ready = false;
+  let storageError = false;
   let busy = false;
 
   function controls() {
-    check.disabled = clear.disabled = busy || !ready;
+    check.disabled = busy || !ready;
+    clear.disabled = busy || (!ready && !storageError);
     address.disabled = input.disabled = submit.disabled = busy;
   }
 
@@ -41,10 +45,14 @@ export function createAvaService(api: Api) {
 
   function render(status: CredentialStatus) {
     ready = status.configured;
+    storageError = status.connection === 'storage_error';
     address.value = status.panel_url || '';
     const state = status.connection;
-    const tone = state === 'connected' ? 'up' : state === 'checking' || state === 'limited' ? 'warn' : state === 'not_configured' ? '' : 'down';
-    setBadge(tone, labels[state] || labels.unavailable, status.checked_at);
+    const tone = state === 'connected' ? 'up' : state === 'checking' || state === 'limited' || state === 'unchecked' ? 'warn' : state === 'not_configured' ? '' : 'down';
+    if (status.save_error) {
+      setBadge('down', 'کلید جدید ذخیره نشد. ' + labels[status.save_error] +
+        (ready ? ' کلید قبلی بدون تغییر است.' : ''));
+    } else setBadge(tone, labels[state] || labels.unavailable, status.checked_at);
     controls();
   }
 
@@ -59,7 +67,8 @@ export function createAvaService(api: Api) {
   }
 
   async function change(action: 'set' | 'clear' | 'check') {
-    if (busy || card.hidden || (action !== 'set' && !ready)) return;
+    if (busy || card.hidden || (action === 'check' && !ready) ||
+        (action === 'clear' && !ready && !storageError)) return;
     const key = input.value.trim();
     const panel_url = address.value.trim();
     if (action === 'set' && (!key || !panel_url)) return;
@@ -75,7 +84,7 @@ export function createAvaService(api: Api) {
       subscriptions?.refresh(ready);
     } catch {
       setBadge('down', action === 'set'
-        ? 'کلید ثبت نشد؛ آدرس HTTPS و قالب کلید را بررسی کنید.'
+        ? 'کلید ثبت نشد. آدرس HTTPS، قالب کلید و امکان ذخیره روی سرور را بررسی کنید.'
         : 'درخواست انجام نشد');
     } finally {
       busy = false;

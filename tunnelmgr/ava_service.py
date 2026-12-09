@@ -1,11 +1,15 @@
-"""Runtime-only credential and read-only PasarGuard connection check."""
+"""Server-only PasarGuard credential and read-only connection check."""
 from datetime import datetime, timezone
 import http.client
 import ipaddress
 import json
+import os
+from pathlib import Path
 import re
 import socket
 import ssl
+import stat
+import tempfile
 from threading import Lock
 from urllib.parse import urlsplit
 
@@ -84,14 +88,136 @@ def _probe(origin, key):
         return "unavailable"
 
 
+class CredentialStorageError(RuntimeError):
+    pass
+
+
+def _validate_key(key):
+    if not isinstance(key, str) or not re.fullmatch(r"[!-~]{16,512}", key):
+        raise ValueError("Invalid API key format")
+    return key
+
+
+class CredentialStore:
+    """Separate from installed code and SQLite backups; never stores plaintext."""
+    def __init__(self, state_dir):
+        self.root = Path(state_dir) / "pasarguard-private"
+        self.blob = self.root / "credential.enc"
+        self.wrapping_key = self.root / "wrapping.key"
+
+    def _directory(self, create=False):
+        if create:
+            try:
+                self.root.mkdir(mode=0o700)
+            except FileExistsError:
+                pass
+            else:
+                self._sync_dir(self.root.parent)
+        info = self.root.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise OSError("Unsafe credential directory")
+
+    def _read(self, path, limit):
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                    or stat.S_IMODE(info.st_mode) != 0o600 or not 0 < info.st_size <= limit):
+                raise OSError("Unsafe credential file")
+            data = stream.read(limit + 1)
+            if not 0 < len(data) <= limit:
+                raise OSError("Invalid credential file")
+            return data
+
+    @staticmethod
+    def _sync_dir(path):
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    def _write(self, path, data, *, replace):
+        fd, name = tempfile.mkstemp(prefix=".new-", dir=self.root)
+        temp = Path(name)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if replace:
+                os.replace(temp, path)
+            else:
+                os.link(temp, path, follow_symlinks=False)
+            self._sync_dir(self.root)
+        finally:
+            temp.unlink(missing_ok=True)
+
+    def _fernet(self, create=False):
+        from cryptography.fernet import Fernet
+        try:
+            key = self._read(self.wrapping_key, 64)
+        except FileNotFoundError:
+            if not create:
+                raise
+            # Never create a new wrapping key over an existing credential.
+            try:
+                self.blob.lstat()
+            except FileNotFoundError:
+                pass
+            else:
+                raise OSError("Credential needs its original wrapping key") from None
+            try:
+                self._write(self.wrapping_key, Fernet.generate_key(), replace=False)
+            except FileExistsError:
+                pass
+            key = self._read(self.wrapping_key, 64)
+        return Fernet(key)
+
+    def load(self):
+        try:
+            self._directory()
+            blob = self._read(self.blob, 4096)
+        except FileNotFoundError:
+            return None
+        data = json.loads(self._fernet().decrypt(blob))
+        if not isinstance(data, dict) or set(data) != {"v", "panel_url", "api_key"} or data["v"] != 1:
+            raise ValueError("Invalid stored credential")
+        return _panel_origin(data["panel_url"]), _validate_key(data["api_key"])
+
+    def save(self, origin, key):
+        self._directory(create=True)
+        blob = self._fernet(create=True).encrypt(json.dumps(
+            {"v": 1, "panel_url": origin, "api_key": key}, separators=(",", ":")).encode())
+        self._write(self.blob, blob, replace=True)
+
+    def clear(self):
+        try:
+            self._directory()
+            self.blob.unlink()
+        except FileNotFoundError:
+            return
+        self._sync_dir(self.root)
+
+
 class PasarGuardCredential:
-    def __init__(self):
+    def __init__(self, state_dir):
         self._lock = Lock()
+        self._store = CredentialStore(state_dir)
         self._key = None
         self._origin = None
         self._connection = "not_configured"
         self._checked_at = None
         self._generation = 0
+        self._probe_pending = False
+        try:
+            restored = self._store.load()
+        except Exception:
+            # Decryption/permissions failure must not crash the panel or expose secrets.
+            self._connection = "storage_error"
+        else:
+            if restored is not None:
+                self._origin, self._key = restored
+                self._connection = "unchecked"
 
     def _status(self):
         return {"configured": self._key is not None, "panel_url": self._origin,
@@ -105,40 +231,47 @@ class PasarGuardCredential:
         with self._lock:
             return self._origin, self._key
 
-    def current_key(self):
-        """For future server-side API requests. Never serialize or log."""
-        with self._lock:
-            return self._key
-
     def update(self, payload):
         if not isinstance(payload, dict):
             raise ValueError("Invalid credential request")
         with self._lock:
             if payload == {"action": "clear"}:
-                self._key = None
-                self._origin = None
+                try:
+                    self._store.clear()
+                except Exception:
+                    raise CredentialStorageError("Could not clear saved credential") from None
+                self._key = self._origin = self._checked_at = None
                 self._connection = "not_configured"
-                self._checked_at = None
                 self._generation += 1
+                self._probe_pending = False
                 return self._status()
-            if set(payload) == {"action", "key", "panel_url"} and payload["action"] == "set":
-                key = payload["key"]
-                if not isinstance(key, str) or not re.fullmatch(r"[!-~]{16,512}", key):
-                    raise ValueError("Invalid API key format")
-                self._origin = _panel_origin(payload["panel_url"])
-                self._key = key
-            elif payload != {"action": "check"} or self._key is None:
+            setting = set(payload) == {"action", "key", "panel_url"} and payload["action"] == "set"
+            if setting:
+                key = _validate_key(payload["key"])
+                origin = _panel_origin(payload["panel_url"])
+            elif payload == {"action": "check"} and self._key is not None:
+                if self._probe_pending:
+                    return {**self._status(), "connection": "checking"}
+                origin, key = self._origin, self._key
+            else:
                 raise ValueError("Invalid credential request")
-            elif self._connection == "checking":
-                return self._status()
             self._generation += 1
             generation = self._generation
-            origin, key = self._origin, self._key
-            self._connection = "checking"
-            self._checked_at = None
+            self._probe_pending = True
         result = _probe(origin, key)
         with self._lock:
-            if self._generation == generation:
-                self._connection = result
-                self._checked_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            if self._generation != generation:
+                return self._status()
+            self._probe_pending = False
+            if setting:
+                if result != "connected":
+                    # Do not replace the existing credential with an invalid or unverified key.
+                    return {**self._status(), "save_error": result}
+                try:
+                    self._store.save(origin, key)
+                except Exception:
+                    raise CredentialStorageError("Could not persist credential") from None
+                self._origin, self._key = origin, key
+            self._connection = result
+            self._checked_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
             return self._status()

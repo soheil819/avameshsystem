@@ -5015,9 +5015,9 @@ def server(host,port):
         return require_admin_totp and role=='admin' and name!='avatun-telegram'
     try:ipaddress.ip_address(host)
     except ValueError as e:raise ValueError("bind host must be an IP address") from e
-    from ava_service import PasarGuardCredential
+    from ava_service import CredentialStorageError, PasarGuardCredential
     from ava_subscriptions import ADMIN as AVA_ADMIN, CUSTOMER as AVA_CUSTOMER, DIRECTORY as AVA_DIRECTORY, PUBLIC as AVA_PUBLIC, AvaSubscriptions, Failure as AvaFailure
-    pasarguard_credential=PasarGuardCredential()
+    pasarguard_credential=PasarGuardCredential(BASE)
     ava_subscriptions=AvaSubscriptions(db,pasarguard_credential)
     resource_event=LatestEventFrame('resources')
     tunnel_event=LatestEventFrame('tunnels')
@@ -5665,6 +5665,8 @@ def server(host,port):
                     return self.send(403,{'error':'Same-origin JSON required'})
                 try:
                     status=pasarguard_credential.update(json.loads(raw))
+                except CredentialStorageError:
+                    return self.send(503,{'error':'Credential storage unavailable'})
                 except (ValueError,TypeError):
                     return self.send(400,{'error':'Invalid credential request'})
                 return self.send(200,status)

@@ -7,8 +7,10 @@ import json
 from pathlib import Path
 import runpy
 import ssl
+import stat
 import subprocess
 import tempfile
+from threading import Event, Thread
 from unittest.mock import patch
 
 fixture = runpy.run_path(str(Path(__file__).with_name('check-panel-auth-policy.py')))
@@ -78,11 +80,43 @@ def run():
             assert req(port, {'action':'check'})[1]['connection'] == 'denied'
             assert req(port, {'action':'clear'})[1]['connection'] == 'not_configured'
             assert req(port, {'action':'check'})[0] == 400
+            probe.return_value = 'connected'
             assert req(port, update)[1]['configured']
+            probe.return_value = 'denied'
+            rejected = req(port, {**update, 'key': 'irrelevant-second-key-not-valid'})[1]
+            assert rejected['save_error'] == 'denied' and rejected['configured']
+        private = base/'pasarguard-private'
+        blob, wrapping = private/'credential.enc', private/'wrapping.key'
+        assert stat.S_IMODE(private.stat().st_mode) == 0o700
+        assert all(stat.S_IMODE(p.stat().st_mode) == 0o600 for p in (blob, wrapping))
+        assert sentinel.encode() not in blob.read_bytes()
+        assert upstream_url.encode() not in blob.read_bytes()
         with running_panel(https='0') as port:
-            assert not req(port)[1]['configured']
+            restored = req(port)[1]
+            assert restored == {'configured':True, 'panel_url':upstream_url, 'connection':'unchecked', 'checked_at':None}
+            probe.return_value = 'connected'
+            assert req(port, {'action':'check'})[1]['connection'] == 'connected'
+            probe.assert_called_with(upstream_url, sentinel)
+            with patch.object(ava_service.CredentialStore, 'save', side_effect=OSError):
+                assert req(port, update)[0] == 503
+            assert req(port)[1]['configured']
+        original = blob.read_bytes()
+        wrapping.unlink()
+        with running_panel(https='0') as port:
+            assert req(port)[1]['connection'] == 'storage_error'
+            assert req(port, update)[0] == 503
+            assert blob.read_bytes() == original and not wrapping.exists()
+            assert req(port, {'action':'clear'})[1]['connection'] == 'not_configured'
+            assert not blob.exists()
+            assert req(port, update)[1]['configured']
+            blob.chmod(0o644)
+        with running_panel(https='0') as port:
+            assert req(port)[1]['connection'] == 'storage_error'
+            assert req(port, {'action':'clear'})[0] == 200
+        with running_panel(https='0') as port:
+            assert req(port)[1]['connection'] == 'not_configured'
         assert all(sentinel.encode() not in p.read_bytes() for p in base.glob('test.sqlite3*'))
-    print('Ava Service: role, TLS, origin, topology, status, clear and restart passed')
+    print('Ava Service: role, TLS, origin, topology, status, encryption, atomic save errors, safe restart and clear passed')
 
 
 def check_transport():
@@ -115,6 +149,31 @@ def check_transport():
             raise AssertionError('unsafe destination accepted')
 
 
+def check_pending_set_cannot_restore_deleted_key():
+    began, release = Event(), Event()
+
+    def probe(_origin, _key):
+        began.set()
+        assert release.wait(5)
+        return 'connected'
+
+    with tempfile.TemporaryDirectory() as root, patch.object(ava_service, '_probe', side_effect=probe):
+        credential = ava_service.PasarGuardCredential(root)
+        outcomes = []
+        task = Thread(target=lambda: outcomes.append(credential.update(
+            {'action':'set','key':sentinel,'panel_url':upstream_url})), daemon=True)
+        task.start()
+        try:
+            assert began.wait(5)
+            assert not credential.update({'action':'clear'})['configured']
+        finally:
+            release.set()
+            task.join(5)
+        assert not task.is_alive() and len(outcomes) == 1 and not outcomes[0]['configured']
+        assert not ava_service.PasarGuardCredential(root).status()['configured']
+
+
 if __name__ == '__main__':
     check_transport()
+    check_pending_set_cannot_restore_deleted_key()
     run()

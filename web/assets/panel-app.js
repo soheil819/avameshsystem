@@ -2787,6 +2787,8 @@ function createAvaSubscriptions(card, api2) {
 // web/src/panel/ava-service.ts
 var labels2 = {
   not_configured: "\u062A\u0646\u0638\u06CC\u0645 \u0646\u0634\u062F\u0647",
+  unchecked: "\u06A9\u0644\u06CC\u062F \u0628\u0627\u0632\u06CC\u0627\u0628\u06CC \u0634\u062F \xB7 \u0627\u062A\u0635\u0627\u0644 \u0647\u0646\u0648\u0632 \u0628\u0631\u0631\u0633\u06CC \u0646\u0634\u062F\u0647",
+  storage_error: "\u06A9\u0644\u06CC\u062F \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 \u0642\u0627\u0628\u0644 \u0628\u0627\u0632\u06CC\u0627\u0628\u06CC \u0646\u06CC\u0633\u062A",
   checking: "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC\u2026",
   connected: "\u0645\u062A\u0635\u0644 \xB7 \u06A9\u0644\u06CC\u062F API \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F",
   denied: "\u0645\u062A\u0635\u0644 \u0646\u0634\u062F\u061B \u06A9\u0644\u06CC\u062F \u06CC\u0627 \u0645\u062C\u0648\u0632 \u0622\u0646 \u0631\u062F \u0634\u062F",
@@ -2807,9 +2809,11 @@ function createAvaService(api2) {
   const check = document.querySelector("#avaServiceCheck");
   const submit = document.querySelector("#avaServiceSet");
   let ready = false;
+  let storageError = false;
   let busy = false;
   function controls() {
-    check.disabled = clear.disabled = busy || !ready;
+    check.disabled = busy || !ready;
+    clear.disabled = busy || !ready && !storageError;
     address.disabled = input.disabled = submit.disabled = busy;
   }
   function setBadge(tone, label2, checked = null) {
@@ -2819,10 +2823,13 @@ function createAvaService(api2) {
   }
   function render2(status) {
     ready = status.configured;
+    storageError = status.connection === "storage_error";
     address.value = status.panel_url || "";
     const state2 = status.connection;
-    const tone = state2 === "connected" ? "up" : state2 === "checking" || state2 === "limited" ? "warn" : state2 === "not_configured" ? "" : "down";
-    setBadge(tone, labels2[state2] || labels2.unavailable, status.checked_at);
+    const tone = state2 === "connected" ? "up" : state2 === "checking" || state2 === "limited" || state2 === "unchecked" ? "warn" : state2 === "not_configured" ? "" : "down";
+    if (status.save_error) {
+      setBadge("down", "\u06A9\u0644\u06CC\u062F \u062C\u062F\u06CC\u062F \u0630\u062E\u06CC\u0631\u0647 \u0646\u0634\u062F. " + labels2[status.save_error] + (ready ? " \u06A9\u0644\u06CC\u062F \u0642\u0628\u0644\u06CC \u0628\u062F\u0648\u0646 \u062A\u063A\u06CC\u06CC\u0631 \u0627\u0633\u062A." : ""));
+    } else setBadge(tone, labels2[state2] || labels2.unavailable, status.checked_at);
     controls();
   }
   async function loadAvaService2() {
@@ -2839,7 +2846,7 @@ function createAvaService(api2) {
     }
   }
   async function change(action2) {
-    if (busy || card.hidden || action2 !== "set" && !ready) return;
+    if (busy || card.hidden || action2 === "check" && !ready || action2 === "clear" && !ready && !storageError) return;
     const key = input.value.trim();
     const panel_url = address.value.trim();
     if (action2 === "set" && (!key || !panel_url)) return;
@@ -2854,7 +2861,7 @@ function createAvaService(api2) {
       }));
       subscriptions?.refresh(ready);
     } catch {
-      setBadge("down", action2 === "set" ? "\u06A9\u0644\u06CC\u062F \u062B\u0628\u062A \u0646\u0634\u062F\u061B \u0622\u062F\u0631\u0633 HTTPS \u0648 \u0642\u0627\u0644\u0628 \u06A9\u0644\u06CC\u062F \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F." : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F");
+      setBadge("down", action2 === "set" ? "\u06A9\u0644\u06CC\u062F \u062B\u0628\u062A \u0646\u0634\u062F. \u0622\u062F\u0631\u0633 HTTPS\u060C \u0642\u0627\u0644\u0628 \u06A9\u0644\u06CC\u062F \u0648 \u0627\u0645\u06A9\u0627\u0646 \u0630\u062E\u06CC\u0631\u0647 \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F." : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F");
     } finally {
       busy = false;
       controls();
