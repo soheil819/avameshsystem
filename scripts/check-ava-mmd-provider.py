@@ -44,9 +44,11 @@ def fake_request(origin,path,accept,limit,*,session=None,form=None):
     calls.append((origin,path,accept))
     if origin==ADMIN and path==PRIVATE_ADMIN_PATH+'/login':
         assert session is None and form['username']=='fixture-admin' and form['password']==PANEL_PASS
-        if 'twoFactorCode' not in form:
+        if 'twoFactorCode' not in form and 'requires_otp' in blocked:
             return b'{"success":false,"obj":{"twoFactorRequired":true}}','application/json',[]
-        assert form['twoFactorCode']==PANEL_OTP
+        if 'twoFactorCode' in form:
+            assert form['twoFactorCode']==PANEL_OTP
+        blocked.discard('expired')
         cookie='vpn-ui='+SESSION+'; Path=/private-provider-route/; HttpOnly; Secure'
         return b'{"success":true}', 'application/json', [cookie]
     if origin==ADMIN:
@@ -158,14 +160,30 @@ def main():
             assert call(route,login,origin='https://unrelated.test')[0]==403
             assert call(route,{**login,'code':'x'})[0]==400
             assert not calls
+            blocked.add('requires_otp')
             bad_status,bad_reply=call(route,{**login,'code':''})
             assert bad_status==409 and 'دومرحله‌ای' in bad_reply['error']
             assert [url for _,url,_ in calls]==[PRIVATE_ADMIN_PATH+'/login']
             assert call(route)[1]['configured'] is False
             assert call(route,login)==(200,{'ok':True,'count':2})
             config=provider.MmdProvider(panel.db,root)._config()
-            assert config['session']==SESSION and {'username','password','code'}.isdisjoint(config)
+            assert config['session']==SESSION and config['login']=={
+                'username':'fixture-admin','password':PANEL_PASS,'used_2fa':True}
+            assert PANEL_OTP not in json.dumps(config,ensure_ascii=False)
+            blocked.add('expired')
+            calls.clear()
+            assert call(route,{'action':'sync'})[0]==409
+            assert not any(url==PRIVATE_ADMIN_PATH+'/login' for _,url,_ in calls)
+            blocked.difference_update(('expired','requires_otp'))
+            assert call(route,{**login,'code':''})==(200,{'ok':True,'count':2})
+            restarted=provider.MmdProvider(panel.db,root)._config()
+            assert restarted['login']=={'username':'fixture-admin','password':PANEL_PASS,'used_2fa':False}
+            blocked.add('expired')
+            calls.clear()
+            assert call(route,{'action':'sync'})==(200,{'ok':True,'count':2})
+            assert sum(url==PRIVATE_ADMIN_PATH+'/login' for _,url,_ in calls)==1
             assert call(route,configure)==(200,{'ok':True,'count':2})
+            assert 'login' not in provider.MmdProvider(panel.db,root)._config()
             status=call(route)[1]
             identities={row['name']:row['id'] for row in status['users']}
             assert set(identities)=={'alice','bob'}

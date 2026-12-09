@@ -171,7 +171,7 @@ class MmdProvider:
 
     def _save(self,config):
         try:
-            blob=self._cipher(create=True).encrypt(json.dumps(config,separators=(',',':')).encode())
+            blob=self._cipher(create=True).encrypt(json.dumps(config,ensure_ascii=False,separators=(',',':')).encode())
             self.store._write(self.store.blob,blob,replace=True)
         except Exception:
             raise MmdError(503,'ذخیرهٔ امن اتصال MMD ممکن نشد.') from None
@@ -308,8 +308,11 @@ class MmdProvider:
                 or action=='login' and fields==required|{'username','password','code'}):
             ao,ap=_address(payload['admin_base'])
             so,sp=_address(payload['subscription_base'],subscription=True)
+            credentials=None
             if action=='login':
-                session=_login(ao,ap,payload.pop('username'),payload.pop('password'),payload.pop('code'))
+                username,password,code=(payload.pop(k) for k in ('username','password','code'))
+                session=_login(ao,ap,username,password,code)
+                credentials={'username':username,'password':password,'used_2fa':bool(code)}
             else:
                 session=_cookie(payload['session'])
             scope=secrets.token_urlsafe(18)
@@ -319,11 +322,23 @@ class MmdProvider:
                 fingerprint_key=prior['fingerprint_key']
             cfg={'admin_origin':ao,'admin_path':ap,'sub_origin':so,'sub_path':sp,
                  'session':session,'scope':scope,'fingerprint_key':fingerprint_key}
+            if credentials is not None:
+                cfg['login']=credentials
         elif action=='sync' and set(payload)=={'action'} and prior:
             cfg=dict(prior)
         else:
             raise MmdError(400,'تنظیمات اتصال MMD ناقص است.')
-        users=self._collect(cfg)
+        try:
+            users=self._collect(cfg)
+        except MmdError as error:
+            # Only an explicit sync may refresh a stale session, at most once.
+            # Public subscription probes never submit saved admin credentials.
+            credentials=cfg.get('login')
+            if action!='sync' or error.status!=409 or not credentials or credentials.get('used_2fa'):
+                raise
+            cfg['session']=_login(cfg['admin_origin'],cfg['admin_path'],
+                                  credentials['username'],credentials['password'])
+            users=self._collect(cfg)
         cfg['checked_at']=datetime.now(timezone.utc).isoformat()
         with self.lock:
             if self._config(required=False)!=prior:
