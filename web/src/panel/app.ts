@@ -1,5 +1,6 @@
 import { createSelfRouteControls } from './self-route';
 import { createAuthentication } from './auth';
+import { createAvaManager, createAvaWalletAdmin } from './ava-manager';
 import { escapeHtml as esc } from '../shared/html';
 import { createPageNavigator, labels } from './navigation';
 import { requestJson } from '../shared/api';
@@ -87,7 +88,7 @@ const page = createPageNavigator(state, {
   renderPageVisuals();
   loadPasarGuardDirectory('admins');
   loadPasarGuardDirectory('users');
-  if(canViewAvaUsers()) avaSubscriptions.open(); else avaSubscriptions.close();
+  if(canViewAvaUsers()) avaSubscriptions.open(); else {avaSubscriptions.close();avaWalletAdmin.close();}
   if (state.page==='mesh') void loadRoutedMeshSnapshot();
  },
  refreshRoutedMeshStatus:()=>{if(state.page==='mesh')void loadRoutedMeshSnapshot()},
@@ -140,7 +141,7 @@ function renderPageVisuals():void{
 function stopLiveEvents():void{tunnelDetailGeneration++;stopResourceEvents();tunnelLiveStatus?.stop();tunnelEventsConnected=false}
 function api<T = Record<string, any>>(path:string, options:RequestInit = {}):Promise<T>{
  return requestJson<T>(path, options, (requestPath, status, payload) => {
-  if(status===401 && (requestPath!=='/api/v1/auth/mfa/verify'||payload.restart_login))showLogin();
+  if(status===401 && requestPath!=='/api/v1/auth/pasarguard' && (requestPath!=='/api/v1/auth/mfa/verify'||payload.restart_login))showLogin();
   if(status===429 && requestPath==='/api/v1/auth/mfa/verify')showLogin();
  });
 }
@@ -164,7 +165,7 @@ const { showLogin, signed, finishAuthentication } = createAuthentication({
  renderGithubUpdate,
  panelVersion,
  onSigned:startLiveEvents,
- onLogout:()=>{clearPasarGuardDirectory();avaSubscriptions.close();stopLiveEvents()},
+ onLogout:()=>{clearPasarGuardDirectory();avaSubscriptions.close();avaWalletAdmin.close();avaManager.close();stopLiveEvents()},
 });
 tunnelLiveStatus=createTunnelLiveStatus(applyTunnelLiveSnapshot,showLogin,(connected)=>{
  tunnelEventsConnected=connected;
@@ -787,6 +788,8 @@ $('#tunnelForm').onsubmit=async (e:SubmitEvent)=>{
 const { loadAccounts } = createAccountsFeature(api,state);
 const canViewAvaUsers=()=>!$('#app').hidden&&state.role==='admin'&&state.page==='service-users';
 const avaSubscriptions=createAvaSubscriptions(api,canViewAvaUsers);
+const avaWalletAdmin=createAvaWalletAdmin(api,canViewAvaUsers);
+const avaManager=createAvaManager(api,()=>{void api('/api/v1/auth/logout',{method:'POST',body:'{}'}).finally(showLogin);});
 const { loadPasarGuardDirectory, clearPasarGuardDirectory } = createPasarGuardDirectory(api, (kind)=>
  !$('#app').hidden && state.role==='admin' && state.page===(kind==='admins'?'accounts':'service-users'),
  (id,action)=>{void avaSubscriptions.reveal(id,action)});
@@ -796,6 +799,7 @@ const hash=location.hash.slice(1);
 if(labels[hash])page(hash);
 api('/api/v1/auth/session').then(async d=>{
  if(!d.ok)return;
+ if(d.role==='ava_manager'){avaManager.open(d.username);return;}
  state.role=d.role;
  state.username=d.username;
  void refreshRoutedMeshStatus(state.routedMesh??undefined,false);

@@ -1,5 +1,7 @@
 """Stable, revocable customer links and manager-approved PasarGuard renewals."""
 from contextlib import nullcontext
+from dataclasses import dataclass, field
+import hmac
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import http.client
@@ -12,12 +14,17 @@ from threading import BoundedSemaphore, Lock
 from urllib.parse import urlencode, urlsplit
 
 from ava_service import CredentialStore, _PinnedHttps
+import ava_wallet as wallet
 
 PUBLIC = "/ava/sub/"
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 ADMIN = "/api/v1/settings/ava-service/subscriptions"
 DIRECTORY = "/api/v1/settings/ava-service/directory"
 CUSTOMER = "/api/v1/ava-service/customer"
+MANAGER_LOGIN = "/api/v1/auth/pasarguard"
+MANAGER_PORTAL = "/api/v1/ava-service/manager"
+MANAGER_WALLETS = "/api/v1/settings/ava-service/wallets"
+MANAGER_ROLE = "ava_manager"
 MAX_SUB = 2 * 1024 * 1024
 SYNC_INTERVAL = 60
 SYNC_MAX_BACKOFF = 300
@@ -43,7 +50,34 @@ def _utc(value):
         return None
 
 
+@dataclass(frozen=True)
+class Manager:
+    provider: str
+    admin_id: int
+    username: str
+    key: str = field(repr=False)
+
+    @property
+    def connection(self):
+        return self.provider, self.key
+
+    @property
+    def actor(self):
+        return "pasarguard:" + str(self.admin_id)
+
+
+def _own_user_key(admin):
+    role=admin.get("role") if isinstance(admin,dict) else None
+    permissions=role.get("permissions") if isinstance(role,dict) and role.get("is_owner") is False else None
+    users=permissions.get("users") if isinstance(permissions,dict) else None
+    if not isinstance(users,dict):
+        return False
+    scope=lambda action: isinstance(users.get(action),dict) and type(users[action].get("scope")) is int and users[action]["scope"]==1
+    return scope("read") and scope("update")
+
+
 def migrate(c):
+    wallet.migrate(c)
     c.execute("""CREATE TABLE IF NOT EXISTS ava_subscriptions(
         id INTEGER PRIMARY KEY, provider TEXT NOT NULL, user_id INTEGER NOT NULL,
         username TEXT NOT NULL, created_at TEXT NOT NULL, token_hash TEXT UNIQUE,
@@ -207,9 +241,96 @@ class AvaSubscriptions:
         return {"state": "connected", "items": items, "total": batch["total"],
                 "next_offset": following if items and following < batch["total"] and following <= 999999 else None}
 
-    def _user(self, row):
+    def _manager_identity(self, connection):
         try:
-            _, user = self._api("/api/user/by-id/" + str(row["user_id"]), provider=row["provider"])
+            _, admin=self._api("/api/admin",connection=connection)
+        except Failure as exc:
+            if exc.upstream_status in (401,403):
+                raise Failure(401,"کلید ورود پاسارگارد نامعتبر یا منقضی شده.") from None
+            raise
+        if not (isinstance(admin,dict) and type(admin.get("id")) is int and 0<admin["id"]<2**53
+                and isinstance(admin.get("username"),str) and 1<=len(admin["username"])<=255
+                and admin.get("status") in ("active","limited") and admin.get("is_disabled") is not True
+                and _own_user_key(admin)):
+            raise Failure(403,"کلید اختصاصی با مجوز خواندن و ویرایش فقط کاربران خودت لازم است.")
+        return admin["id"],admin["username"]
+
+    def manager_login(self, key):
+        origin, central_key=self.credential.current_connection()
+        if not origin or not central_key:
+            raise Failure(503,"اتصال پاسارگارد تنظیم نشده.")
+        if (not isinstance(key,str) or not re.fullmatch(r"pg_key_[a-fA-F0-9-]{36}",key)
+                or hmac.compare_digest(key,central_key)):
+            raise Failure(401,"کلید ورود پاسارگارد نامعتبر است.")
+        ident,username=self._manager_identity((origin,key))
+        return Manager(origin,ident,username,key)
+
+    def verify_manager(self, manager):
+        if self.credential.current_connection()[0]!=manager.provider:
+            raise Failure(401,"اتصال پاسارگارد تغییر کرده؛ دوباره وارد شو.")
+        if self._manager_identity(manager.connection)!=(manager.admin_id,manager.username):
+            raise Failure(401,"هویت پاسارگارد تغییر کرده؛ دوباره وارد شو.")
+
+    @staticmethod
+    def _owner(user, admin_id):
+        owner=user.get("admin")
+        return isinstance(owner,dict) and type(owner.get("id")) is int and owner["id"]==admin_id
+
+    def _managed_user(self,row,manager):
+        if row["provider"]!=manager.provider:
+            raise Failure(404,"درخواست پیدا نشد.")
+        try:
+            user=self._user(row,connection=manager.connection)
+        except Failure as exc:
+            if exc.status in (404,409) or exc.upstream_status in (401,403):
+                raise Failure(404,"درخواست پیدا نشد.") from None
+            raise
+        if not self._owner(user,manager.admin_id):
+            raise Failure(404,"درخواست پیدا نشد.")
+        return user
+
+    def manager_portal(self, manager, before=None):
+        self.verify_manager(manager)
+        page=[]
+        scan=before or 2**63-1
+        # Paginate by the caller's visible requests only. Check current provider ownership in batches.
+        deadline=time.monotonic()+15
+        while len(page)<26:
+            if time.monotonic()>deadline:
+                raise Failure(503,"خواندن درخواست‌ها طول کشید؛ دوباره امتحان کن.")
+            with self.db() as c:
+                rows=c.execute("""SELECT r.id AS renewal, r.status, r.requested_at, r.days, s.*
+                    FROM ava_renewals r JOIN ava_subscriptions s ON s.id=r.sub_id
+                    WHERE s.provider=? AND r.id<? ORDER BY r.id DESC LIMIT 50""",(manager.provider,scan)).fetchall()
+            if not rows:
+                break
+            ids=sorted({r["user_id"] for r in rows})
+            query=urlencode({"ids":ids,"admin_ids":manager.admin_id,"limit":len(ids)},doseq=True)
+            _,batch=self._api("/api/users?"+query,connection=manager.connection)
+            if not isinstance(batch,dict) or not isinstance(batch.get("users"),list) or len(batch["users"])>len(ids):
+                raise Failure(502,"فهرست پاسارگارد معتبر نیست.")
+            by_id={}
+            for user in batch["users"]:
+                key=_identity(user)
+                if self._owner(user,manager.admin_id):
+                    by_id[key]=user
+            for row in rows:
+                if (row["user_id"],row["username"],row["created_at"]) not in by_id:
+                    continue
+                page.append({"id":row["renewal"],"username":row["username"],"status":row["status"],
+                             "requested_at":row["requested_at"],"days":row["days"]})
+                if len(page)==26:
+                    break
+            scan=rows[-1]["renewal"]
+            if len(rows)<50:
+                break
+        with self.db() as c:
+            value=wallet.summary(c,manager.provider,manager.admin_id)
+        return {"renewals":page[:25],"next_before":page[24]["id"] if len(page)>25 else None,"wallet":value}
+
+    def _user(self, row, connection=None):
+        try:
+            _, user = self._api("/api/user/by-id/" + str(row["user_id"]), provider=row["provider"], connection=connection)
         except Failure as exc:
             if exc.upstream_status == 404:
                 raise Failure(404, "Provider account no longer available") from None
@@ -393,7 +514,7 @@ class AvaSubscriptions:
                 if not c.execute("SELECT 1 FROM ava_subscriptions WHERE id=? AND token_hash=?",
                                  (row["id"],sha256(token.encode()).hexdigest())).fetchone():
                     raise Failure(404,"Subscription not found")
-                if info["status"] in ("unknown","disabled","on_hold") or not info["expires_at"]:
+                if info["status"] in ("unknown","disabled","on_hold") or not (info["expires_at"] or info["limit_bytes"]):
                     raise Failure(409,"This subscription requires manager review")
                 c.execute("INSERT OR IGNORE INTO ava_renewals(sub_id,status) VALUES(?,'pending')",(row["id"],))
             latest = c.execute("SELECT status FROM ava_renewals WHERE sub_id=? ORDER BY id DESC LIMIT 1",(row["id"],)).fetchone()
@@ -402,11 +523,13 @@ class AvaSubscriptions:
     def admin_list(self, offset=0):
         with self.db() as c:
             subs=c.execute("SELECT id,username,token_hash IS NOT NULL AS enabled FROM ava_subscriptions ORDER BY id DESC LIMIT 51 OFFSET ?",(offset,)).fetchall()
+            provider,_=self.credential.current_connection()
+            priced=bool(provider and wallet.rates(c,provider))
             requests=c.execute("""SELECT r.id,r.status,r.requested_at,r.days,s.username
                 FROM ava_renewals r JOIN ava_subscriptions s ON s.id=r.sub_id
                 ORDER BY CASE r.status WHEN 'pending' THEN 0 WHEN 'review' THEN 1 ELSE 2 END,r.id DESC LIMIT 50""").fetchall()
         return {"subscriptions":[dict(row) for row in subs[:50]],"renewals":[dict(row) for row in requests],
-                "next_offset":offset+50 if len(subs)>50 else None}
+                "paid_mode":priced,"next_offset":offset+50 if len(subs)>50 else None}
 
     def revoke(self, sub_id):
         with self.approve_lock,self.db() as c:
@@ -432,38 +555,163 @@ class AvaSubscriptions:
                       (sub_id,cipher.encrypt(token.encode()).decode()))
         return {"id":sub_id,"username":row["username"],"path":PUBLIC+token}
 
-    def decide(self, request_id, manager, days=None):
+    def _provider(self):
+        origin,key=self.credential.current_connection()
+        if not origin or not key:
+            raise Failure(503,"اتصال پاسارگارد تنظیم نشده.")
+        return origin
+
+    def wallet_admin(self, payload=None, actor=None):
+        provider=self._provider()
+        if payload is None:
+            with self.db() as c:
+                holds=c.execute("""SELECT h.renewal,h.admin,h.charge,r.status,s.username
+                  FROM ava_wallet_holds h JOIN ava_renewals r ON r.id=h.renewal
+                  JOIN ava_subscriptions s ON s.id=r.sub_id
+                  WHERE h.provider=? AND h.state='held' ORDER BY h.renewal DESC LIMIT 50""",(provider,)).fetchall()
+                return {"rates":wallet.rates(c,provider),"holds":[dict(r) for r in holds]}
+        action=payload.get("action")
+        if action=="rates" and set(payload)=={"action","gb","day"}:
+            values=wallet.number(payload["gb"]),wallet.number(payload["day"])
+            with self.db() as c:
+                c.execute("""INSERT INTO ava_wallet_rates VALUES(?,?,?) ON CONFLICT(provider)
+                    DO UPDATE SET gb=excluded.gb,day=excluded.day""",(provider,*values))
+            return {"ok":True}
+        if action=="credit" and set(payload)=={"action","username","amount","reference"}:
+            username,reference=payload["username"],payload["reference"]
+            if (not isinstance(username,str) or not 1<=len(username)<=128 or any(ord(x)<32 for x in username)
+                    or not isinstance(reference,str) or not re.fullmatch(r"[a-zA-Z0-9_-]{12,64}",reference)):
+                raise Failure(400,"اطلاعات شارژ نامعتبر است.")
+            amount=wallet.number(payload["amount"],1)
+            _,batch=self._api("/api/admins?"+urlencode({"username":username,"limit":2}),provider=provider)
+            if not isinstance(batch,dict) or not isinstance(batch.get("admins"),list):
+                raise Failure(502,"فهرست مدیران پاسارگارد در دسترس نیست.")
+            matches=[r for r in batch["admins"] if isinstance(r,dict) and r.get("username")==username
+                     and type(r.get("id")) is int and 0<r["id"]<2**53]
+            if len(matches)!=1:
+                raise Failure(404,"ادمین پاسارگارد پیدا نشد.")
+            with self.db() as c:
+                c.execute("BEGIN IMMEDIATE")
+                result=wallet.credit(c,provider,matches[0]["id"],amount,reference,actor)
+            return {"balance":result}
+        if action in ("capture","refund") and set(payload)=={"action","id"}:
+            ident=wallet.number(payload["id"],1,2**53-1)
+            with self.approve_lock:
+                with self.db() as c:
+                    row=c.execute("""SELECT s.*,h.original,h.target FROM ava_wallet_holds h
+                      JOIN ava_renewals r ON r.id=h.renewal JOIN ava_subscriptions s ON s.id=r.sub_id
+                      WHERE h.renewal=? AND h.provider=? AND h.state='held'
+                      AND r.status IN ('applying','review')""",(ident,provider)).fetchone()
+                if not row:
+                    raise Failure(404,"تمدید نیازمند بررسی پیدا نشد.")
+                provider_user=self._user(row)
+                expected=json.loads(row["target"] if action=="capture" else row["original"])
+                for key,value in expected.items():
+                    matches=(_utc(provider_user.get(key))==_utc(value)) if key=="expire" else (type(provider_user.get(key)) is int and provider_user[key]==value)
+                    if not matches:
+                        raise Failure(409,"دادهٔ فعلی پاسارگارد با نتیجهٔ انتخاب‌شده مطابقت ندارد؛ مبلغ مسدود ماند.")
+                with self.db() as c:
+                    c.execute("BEGIN IMMEDIATE")
+                    wallet.settle(c,ident,"captured" if action=="capture" else "refunded",actor)
+                    c.execute("UPDATE ava_renewals SET status=? WHERE id=?",("approved" if action=="capture" else "rejected",ident))
+            return {"ok":True}
+        raise Failure(400,"عملیات کیف پول نامعتبر است.")
+
+    def manager_action(self, manager, payload):
+        action=payload.get("action")
+        if action=="sales" and set(payload)=={"action",*wallet.SALES}:
+            self.verify_manager(manager)
+            values=[wallet.number(payload[key]) for key in wallet.SALES]
+            with self.db() as c:
+                c.execute("""INSERT INTO ava_wallet_sale_rates VALUES(?,?,?,?,?,?)
+                    ON CONFLICT(provider,admin) DO UPDATE SET retail_gb=excluded.retail_gb,
+                    retail_day=excluded.retail_day,reseller_gb=excluded.reseller_gb,reseller_day=excluded.reseller_day""",
+                    (manager.provider,manager.admin_id,*values))
+            return {"ok":True}
+        if action=="quote" and set(payload)=={"action","days","gb","market"}:
+            self.verify_manager(manager)
+            with self.db() as c:
+                charge,quote=wallet.pricing(c,manager.provider,manager.admin_id,payload["days"],payload["gb"],payload["market"])
+                return {"charge":charge,"quote":quote,"balance":wallet.balance(c,manager.provider,manager.admin_id)}
+        if action=="reject" and set(payload)=={"action","id"}:
+            ident=wallet.number(payload["id"],1,2**53-1)
+            return self.decide(ident,manager.actor,scope=manager)
+        if action=="approve" and set(payload)=={"action","id","days","gb","market","expected"}:
+            ident=wallet.number(payload["id"],1,2**53-1)
+            return self.decide(ident,manager.actor,wallet.number(payload["days"],0,366),scope=manager,
+                               gb=wallet.number(payload["gb"],0,10000),market=payload["market"],
+                               expected=wallet.number(payload["expected"]))
+        raise Failure(400,"عملیات تمدید نامعتبر است.")
+
+    def decide(self, request_id, manager, days=None, *, scope=None, gb=0, market="retail", expected=None):
         with self.approve_lock:
+            if scope is not None:
+                self.verify_manager(scope)
             with self.db() as c:
                 row=c.execute("""SELECT s.*,r.status FROM ava_renewals r JOIN ava_subscriptions s
                     ON s.id=r.sub_id WHERE r.id=?""",(request_id,)).fetchone()
-                if row is None or row["status"]!="pending":
-                    raise Failure(409,"Request is not pending")
-                if days is None:
+                paid_mode=bool(row and wallet.rates(c,row["provider"]))
+            if scope is not None:
+                if row is None:
+                    raise Failure(404,"درخواست پیدا نشد.")
+                user=self._managed_user(row,scope)
+            else:
+                user=None
+            if row is None or row["status"]!="pending":
+                raise Failure(409,"Request is not pending")
+            if days is None:
+                with self.db() as c:
                     c.execute("UPDATE ava_renewals SET status='rejected',manager=? WHERE id=?",(manager,request_id))
-                    return {"status":"rejected"}
-                if not row["token_hash"]:
-                    raise Failure(409,"Subscription was revoked")
-            if type(days) is not int or not 1<=days<=366:
+                return {"status":"rejected"}
+            if not row["token_hash"]:
+                raise Failure(409,"Subscription was revoked")
+            if scope is None and paid_mode:
+                raise Failure(409,"برای تمدید با تعرفه، از حساب ادمین مسئول وارد شو.")
+            if type(days) is not int or not 0<=days<=366 or not (days or gb):
                 raise Failure(400,"Invalid renewal period")
-            user=self._user(row)
-            exp=_utc(user.get("expire"))
-            if not exp or user.get("status") not in ("active","expired","limited"):
+            user=user or self._user(row)
+            if user.get("status") not in ("active","expired","limited"):
                 raise Failure(409,"This subscription requires manager review")
-            target=(max(exp,datetime.now(timezone.utc))+timedelta(days=days)).replace(microsecond=0)
-            target_text=target.isoformat()
+            change,original={},{}
+            target_text=None
+            if days:
+                exp=_utc(user.get("expire"))
+                if not exp:
+                    raise Failure(409,"حساب تاریخ انقضای قابل تمدید ندارد.")
+                original["expire"]=exp.isoformat()
+                target_text=(max(exp,datetime.now(timezone.utc))+timedelta(days=days)).replace(microsecond=0).isoformat()
+                change["expire"]=target_text
+            if gb:
+                limit=user.get("data_limit")
+                if type(limit) is not int or not 0<limit or limit+gb*wallet.GIB>2**53-1:
+                    raise Failure(409,"برای حساب نامحدود یا سقف نامعتبر نمی‌شود حجم اضافه کرد.")
+                original["data_limit"]=limit
+                change["data_limit"]=limit+gb*wallet.GIB
             with self.db() as c:
-                c.execute("UPDATE ava_renewals SET status='applying',manager=?,days=?,target=? WHERE id=?",
-                          (manager,days,target_text,request_id))
+                c.execute("BEGIN IMMEDIATE")
+                if scope is None and wallet.rates(c,row["provider"]):
+                    raise Failure(409,"برای تمدید با تعرفه، از حساب ادمین مسئول وارد شو.")
+                if not c.execute("""UPDATE ava_renewals SET status='applying',manager=?,days=?,target=?
+                    WHERE id=? AND status='pending'""",(manager,days,target_text,request_id)).rowcount:
+                    raise Failure(409,"Request is not pending")
+                charge,quote=(None,None) if scope is None else wallet.reserve(
+                    c,request_id,scope.provider,scope.admin_id,days,gb,market,json.dumps(original),json.dumps(change),manager,expected)
             try:
-                # Replace with an absolute expiry. Never reset quota or clear usage.
-                _, updated=self._api("/api/user/by-id/"+str(row["user_id"]), "PUT", {"expire":target_text},row["provider"])
-                if _identity(updated)!=_identity(user) or _utc(updated.get("expire"))!=target:
+                # The manager's own-scoped key is used for the provider write, never the global key.
+                conn=scope.connection if scope is not None else None
+                _, updated=self._api("/api/user/by-id/"+str(row["user_id"]), "PUT", change,row["provider"],connection=conn)
+                if (_identity(updated)!=_identity(user)
+                    or (scope is not None and not self._owner(updated,scope.admin_id))
+                    or ("expire" in change and _utc(updated.get("expire"))!=_utc(target_text))
+                    or ("data_limit" in change and updated.get("data_limit")!=change["data_limit"])):
                     raise Failure(502,"Provider did not confirm renewal")
             except Exception:
                 with self.db() as c:
                     c.execute("UPDATE ava_renewals SET status='review' WHERE id=?",(request_id,))
-                raise Failure(502,"Renewal needs manual reconciliation; do not retry automatically") from None
+                raise Failure(502,"نتیجهٔ تمدید قطعی نیست؛ مدیر کل باید بررسی کند. دوباره ارسال نکن.") from None
             with self.db() as c:
+                c.execute("BEGIN IMMEDIATE")
+                if scope is not None:
+                    wallet.settle(c,request_id,"captured",manager)
                 c.execute("UPDATE ava_renewals SET status='approved' WHERE id=?",(request_id,))
-            return {"status":"approved","expires_at":target_text}
+            return {"status":"approved","expires_at":target_text,**({"charged":charge,"quoted":quote} if scope else {})}

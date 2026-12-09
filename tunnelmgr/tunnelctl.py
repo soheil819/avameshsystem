@@ -163,7 +163,7 @@ ROUTED_MESH_STATUS_LOCK_WAIT_SECONDS=240
 MESH_EVENT_COORDINATOR=None
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
 
-DB_SCHEMA_VERSION=3
+DB_SCHEMA_VERSION=4
 
 class LatestEventFrame:
     def __init__(self,event):
@@ -5017,6 +5017,24 @@ def server(host,port):
     except ValueError as e:raise ValueError("bind host must be an IP address") from e
     from ava_service import CredentialStorageError, PasarGuardCredential
     from ava_subscriptions import ADMIN as AVA_ADMIN, CUSTOMER as AVA_CUSTOMER, DIRECTORY as AVA_DIRECTORY, PUBLIC as AVA_PUBLIC, AvaSubscriptions, Failure as AvaFailure
+    from ava_subscriptions import MANAGER_LOGIN, MANAGER_PORTAL, MANAGER_ROLE, MANAGER_WALLETS
+    from ava_wallet import WalletError
+    manager_attempts={}
+    manager_attempts_lock=threading.Lock()
+
+    def allow_manager_attempt(ip):
+        stamp=time.monotonic()
+        with manager_attempts_lock:
+            for address,(start,_) in list(manager_attempts.items()):
+                if stamp-start>=60:
+                    manager_attempts.pop(address,None)
+            if ip not in manager_attempts and len(manager_attempts)>=1024:
+                return False
+            start,count=manager_attempts.get(ip,(stamp,0))
+            if count>=10:
+                return False
+            manager_attempts[ip]=(start,count+1)
+            return True
     pasarguard_credential=PasarGuardCredential(BASE)
     ava_subscriptions=AvaSubscriptions(db,pasarguard_credential,BASE)
     resource_event=LatestEventFrame('resources')
@@ -5118,6 +5136,11 @@ def server(host,port):
             value=morsel.value; entry=SESSIONS.get(value)
             if not entry:return None
             if entry['expires']<time.time():SESSIONS.pop(value,None);return None
+            if entry.get('ava_manager') is not None:
+                scope=entry['ava_manager']
+                if not self.is_secure() or pasarguard_credential.current_connection()[0]!=scope.provider:
+                    return None
+                return MANAGER_ROLE
             if entry.get('telegram_id') and entry.get('telegram_role') in ('admin','viewer'):
                 try:
                     config=load_telegram_miniapp_config()
@@ -5152,6 +5175,31 @@ def server(host,port):
             if not token:return {}
             SESSIONS[session]['device_hash']=_device_hash(token)
             return {'device_key':token}
+        def same_origin_ava(self):
+            host=self.headers.get('Host','')
+            origin=self.headers.get('Origin')
+            return self.is_secure() and bool(host) and origin in ('https://'+host,'https://'+host.removesuffix(':443'))
+        def manager_json(self, operation):
+            if not ava_subscriptions.slots.acquire(blocking=False):
+                return self.send(503,{'error':'سرویس مشغول است؛ دوباره امتحان کن.'})
+            try:
+                return self.send(200,operation())
+            except AvaFailure as error:
+                return self.ava_error(error)
+            except WalletError as error:
+                translations={'Invalid amount':'مبلغ یا تعداد نامعتبر است.',
+                  'Choose days or data':'روز یا حجم را مشخص کن.',
+                  'Invalid sales category':'نوع قیمت فروش نامعتبر است.',
+                  'Base rates not configured':'مدیر کل هنوز نرخ پایه را وارد نکرده.',
+                  'Base rate changed; request a fresh quote':'نرخ پایه تغییر کرد؛ دوباره مبلغ را بگیر.',
+                  'Insufficient wallet balance':'موجودی کیف پول کافی نیست.',
+                  'Credit reference already used':'شناسهٔ شارژ قبلاً استفاده شده.',
+                  'Renewal has no open wallet hold':'وجه مسدودی برای این تمدید وجود ندارد.'}
+                return self.send(409,{'error':translations.get(str(error),'عملیات کیف پول نامعتبر است.')})
+            except sqlite3.Error:
+                return self.send(503,{'error':'سرویس موقتاً در دسترس نیست.'})
+            finally:
+                ava_subscriptions.slots.release()
         def ava_error(self,error):
             return self.send(error.status,{'error':str(error)})
         def ava_body(self):
@@ -5187,6 +5235,21 @@ def server(host,port):
                 except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
                 finally:ava_subscriptions.slots.release()
             if route==AVA_CUSTOMER and not request.query:return self.ava_customer_request('status')
+            if route==MANAGER_PORTAL:
+                scope=(self.session() or {}).get('ava_manager')
+                role=self.role()
+                if scope is None or role!=MANAGER_ROLE:
+                    return self.send(403 if role else 401,{'error':'ورود ادمین پاسارگارد لازم است.'})
+                query=parse_qs(request.query,keep_blank_values=True)
+                val=query.get('before',[])
+                if set(query)-{'before'} or ('before' in query and (len(val)!=1 or not re.fullmatch(r'[1-9][0-9]{0,15}',val[0]))):
+                    return self.send(400,{'error':'صفحه نامعتبر است.'})
+                if not server_rows():return self.send(404,{'error':'فقط پنل مرکزی'})
+                return self.manager_json(lambda:ava_subscriptions.manager_portal(scope,int(val[0]) if val else None))
+            if route==MANAGER_WALLETS:
+                if not self.ava_service_admin(self.role()):return self.send(403,{'error':'مدیر کل با HTTPS لازم است.'})
+                if request.query or not server_rows():return self.send(404,{'error':'فقط پنل مرکزی'})
+                return self.manager_json(ava_subscriptions.wallet_admin)
             if route in (AVA_DIRECTORY+'/users',AVA_DIRECTORY+'/admins'):
                 if not self.ava_service_admin(self.role()):return self.send(403,{'error':'Web admin over HTTPS required'})
                 if not server_rows():return self.send(404,{'error':'Central panel required'})
@@ -5263,6 +5326,7 @@ def server(host,port):
                 return self.send(200,{"ok":bool(role),"username":active['name'] if role else None,"role":role})
             role=self.role()
             if not role:return self.send(401,{"error":"sign in required"})
+            if role==MANAGER_ROLE:return self.send(403,{'error':'فقط بخش تمدید کاربران خودت در دسترس است.'})
             if role in ('mfa_setup','mfa_verify') and route not in ('/api/v1/auth/mfa','/api/v1/settings/panel-tls'):
                 return self.send(403,{"error":"Complete multi-factor authentication before using the panel"})
             if route=='/api/v1/mobile/outages':
@@ -5530,6 +5594,37 @@ def server(host,port):
                 except Exception as e:return self.send(502,{"error":str(e)})
             return self.send(404,{"error":"not found"})
         def do_POST(self):
+            if self.path in (MANAGER_LOGIN,MANAGER_PORTAL,MANAGER_WALLETS):
+                try:
+                    data=self.ava_body()
+                    if not self.same_origin_ava():
+                        raise AvaFailure(403,'درخواست HTTPS از همین پنل لازم است.')
+                    if not server_rows():
+                        raise AvaFailure(404,'فقط پنل مرکزی')
+                    if self.path==MANAGER_LOGIN:
+                        if set(data)!={'key'}:raise AvaFailure(400,'درخواست ورود نامعتبر است.')
+                        if not allow_manager_attempt(self.client_address[0]):
+                            raise AvaFailure(429,'تعداد تلاش‌ها زیاد شد؛ یک دقیقه صبر کن.')
+                        if not ava_subscriptions.slots.acquire(blocking=False):
+                            raise AvaFailure(503,'سرویس مشغول است.')
+                        try:scope=ava_subscriptions.manager_login(data['key'])
+                        finally:ava_subscriptions.slots.release()
+                        session=_new_session(scope.username,MANAGER_ROLE)
+                        SESSIONS[session].update({'ava_manager':scope,'expires':time.time()+7200})
+                        body=json.dumps({'ok':True,'role':MANAGER_ROLE,'username':scope.username},ensure_ascii=False).encode()
+                        self.send_response(200);self.send_header('Content-Type','application/json; charset=utf-8')
+                        self.send_header('Cache-Control','no-store');self.session_cookie(session);self.send_hsts()
+                        self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body);return
+                    if self.path==MANAGER_PORTAL:
+                        scope=(self.session() or {}).get('ava_manager')
+                        role=self.role()
+                        if scope is None or role!=MANAGER_ROLE:
+                            raise AvaFailure(403 if role else 401,'ورود ادمین پاسارگارد لازم است.')
+                        return self.manager_json(lambda:ava_subscriptions.manager_action(scope,data))
+                    if not self.ava_service_admin(self.role()):raise AvaFailure(403,'مدیر کل با HTTPS لازم است.')
+                    return self.manager_json(lambda:ava_subscriptions.wallet_admin(data,self.session()['name']))
+                except AvaFailure as error:
+                    return self.ava_error(error)
             if self.path in (AVA_CUSTOMER,AVA_ADMIN):
                 try:
                     payload=self.ava_body()
@@ -5652,7 +5747,7 @@ def server(host,port):
                     old=SESSIONS.pop(m.value,None)
                     if old and old.get('device_hash'):
                         with db() as c:c.execute('DELETE FROM mobile_admin_devices WHERE token_hash=?',(old['device_hash'],))
-                self.send_response(200);self.send_header("Content-Type","application/json");self.send_header("Set-Cookie","tunnelmgr_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"+('; Secure' if isinstance(self.connection,ssl.SSLSocket) else ''));self.send_header("Content-Length","11");self.end_headers();self.wfile.write(b'{"ok":true}');return
+                self.send_response(200);self.send_header("Content-Type","application/json");self.send_header("Set-Cookie","tunnelmgr_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"+('; Secure' if isinstance(self.connection,ssl.SSLSocket) else ''));self.send_header("Cache-Control","no-store");self.send_header("Content-Length","11");self.end_headers();self.wfile.write(b'{"ok":true}');return
             if self.path=="/api/v1/settings/ava-service/pasarguard":
                 # Consume the bounded POST body before sending a TLS rejection, but
                 # only parse it after the browser administrator checks pass.
@@ -5681,6 +5776,7 @@ def server(host,port):
                 return self.send(200,status)
             role=self.role()
             if not role:return self.send(401,{"error":"unauthorized"})
+            if role==MANAGER_ROLE:return self.send(403,{"error":"فقط بخش تمدید کاربران خودت در دسترس است."})
             if role in ('mfa_setup','mfa_verify') and self.path!='/api/v1/auth/mfa' and not (role=='mfa_setup' and self.path=='/api/v1/settings/panel-tls'):
                 return self.send(403,{'error':'Complete multi-factor authentication before using the panel'})
             retry_match=re.fullmatch(r"/api/v1/tunnels/([a-z0-9][a-z0-9_-]{0,47})/retry-update",self.path)

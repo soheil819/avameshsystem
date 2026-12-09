@@ -1,0 +1,176 @@
+type Api=<T>(path:string,opts?:RequestInit)=>Promise<T>;
+type Snapshot={
+ wallet:{balance:number;held:number;rates:{gb:number;day:number}|null;sale:Record<string,number>|null;activity:{kind:string;amount:number;created:string}[]};
+ renewals:{id:number;username:string;status:string;requested_at:string}[];next_before:number|null;
+};
+type Quote={charge:number;quote:number|null;balance:number};
+const managerPath='/api/v1/ava-service/manager';
+const rootPath='/api/v1/settings/ava-service/wallets';
+const fmt=new Intl.NumberFormat('fa-IR');
+const toman=(n:number)=>fmt.format(n)+' تومان';
+const el=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
+const post=<T>(api:Api,path:string,data:object)=>api<T>(path,{method:'POST',body:JSON.stringify(data)});
+const msg=(e:unknown)=>e instanceof Error?e.message:'درخواست انجام نشد.';
+const ts=(iso:string)=>{const d=new Date(iso.replace(' ','T')+(iso.includes('T')?'':'Z'));return Number.isNaN(+d)?'':d.toLocaleString('fa-IR');};
+const states:Record<string,string>={pending:'در انتظار',applying:'در حال اعمال',review:'نیازمند بررسی مدیر کل',approved:'تأیید شد',rejected:'رد شد'};
+const saleKeys=['retail_gb','retail_day','reseller_gb','reseller_day'] as const;
+function button(label:string,fn:()=>void){const e=document.createElement('button');e.type='button';e.textContent=label;e.onclick=fn;return e;}
+function label(text:string){const span=document.createElement('span');span.textContent=text;return span;}
+function formNumber(f:HTMLFormElement,k:string){return (f.elements.namedItem(k) as HTMLInputElement).valueAsNumber;}
+
+export function createAvaManager(api:Api, logout:()=>void) {
+ const login=el<HTMLFormElement>('loginForm'), keyForm=el<HTMLFormElement>('avaManagerLoginForm');
+ const view=el('avaManagerView'),key=el<HTMLInputElement>('avaManagerKey');
+ const sale=el<HTMLFormElement>('avaManagerSale'), rows=el('avaManagerRenewals'),notice=el('avaManagerNotice');
+ const prev=el<HTMLButtonElement>('avaManagerPrev'), next=el<HTMLButtonElement>('avaManagerNext');
+ let back:(number|null)[]=[],cursor:number|null=null,following:number|null=null;
+ let busy=false,version=0,epoch=0,active=false;
+ function resetLogin(){
+  key.value='';keyForm.hidden=true;login.hidden=false;el('avaManagerLoginError').textContent='';
+ }
+ function close(){
+  active=false;++version;++epoch;view.hidden=true;rows.replaceChildren();resetLogin();sale.reset();
+  for(const id of ['avaManagerName','avaManagerBalance','avaManagerHeld','avaManagerRates','avaManagerActivity','avaManagerNotice'])el(id).replaceChildren();
+ }
+ el('avaSwitchLogin').onclick=()=>{const p=login.querySelector<HTMLInputElement>('input[type=password]');if(p)p.value='';login.hidden=true;keyForm.hidden=false;key.focus();};
+ el('avaBackToLogin').onclick=resetLogin;
+ el('avaManagerLogout').onclick=logout;
+ keyForm.onsubmit=async ev=>{
+  ev.preventDefault();
+  const out=el('avaManagerLoginError');out.textContent='';
+  const submit=keyForm.querySelector('button')!;submit.disabled=true;
+  const value=key.value.trim();key.value='';
+  try{
+   const data=await post<{username:string}>(api,'/api/v1/auth/pasarguard',{key:value});
+   open(data.username);
+  }catch(error){out.textContent=msg(error);}
+  finally{submit.disabled=false;}
+ };
+ function open(name:string){
+  el('loginView').hidden=true;el('app').hidden=true;keyForm.hidden=true;key.value='';
+  view.hidden=false;active=true;++epoch;back=[];cursor=null;el('avaManagerName').textContent='ادمین پاسارگارد: '+name;
+  void load();
+ }
+ async function load(){
+  if(!active)return;
+  const token=++version;
+  notice.textContent='در حال خواندن…';
+  try{
+   const data=await api<Snapshot>(managerPath+(cursor?'?before='+cursor:''));
+   if(!active||token!==version)return;
+   render(data);notice.textContent='';
+  }catch(error){
+   if(active&&token===version){rows.replaceChildren();notice.textContent=msg(error);}
+  }
+ }
+ function render(data:Snapshot){
+  el('avaManagerBalance').textContent=toman(data.wallet.balance);
+  el('avaManagerHeld').textContent=toman(data.wallet.held);
+  const c=data.wallet.rates;
+  el('avaManagerRates').textContent=c?'گیگ: '+toman(c.gb)+' | روز: '+toman(c.day):'هنوز تنظیم نشده';
+  for(const name of saleKeys){
+   const f=sale.elements.namedItem(name) as HTMLInputElement;
+   if(document.activeElement!==f)f.value=data.wallet.sale?String(data.wallet.sale[name]):'';
+  }
+  const activity=el('avaManagerActivity');activity.replaceChildren();
+  for(const event of data.wallet.activity){
+   const li=document.createElement('li');
+   const kind:Record<string,string>={credit:'شارژ',reserve:'رزرو تمدید',refund:'برگشت وجه'};
+   li.textContent=(kind[event.kind]||event.kind)+' · '+toman(event.amount)+' · '+ts(event.created);activity.append(li);
+  }
+  rows.replaceChildren();
+  if(!data.renewals.length)rows.append(label('درخواستی برای کاربران تو در این صفحه نیست.'));
+  for(const item of data.renewals){
+   const row=document.createElement('div');row.className='ava-sub-row';
+   row.append(label(item.username+' · '+(states[item.status]||'نامشخص')+' · '+ts(item.requested_at)));
+   if(item.status==='pending'){
+    const days=document.createElement('input'),gb=document.createElement('input'),market=document.createElement('select');
+    for(const [input,text,max] of [[days,'روز',366],[gb,'گیگ',10000]] as const){
+     input.type='number';input.min='0';input.max=String(max);input.step='1';input.placeholder=text;input.setAttribute('aria-label',text);
+    }
+    for(const [code,text] of [['retail','کاربر عادی'],['reseller','نماینده']]){
+     const o=document.createElement('option');o.value=code;o.textContent=text;market.append(o);
+    }
+    market.setAttribute('aria-label','نوع قیمت فروش');
+    const reject=button('رد',()=>void action(row,async()=>{if(!window.confirm('این درخواست رد شود؟'))return false;await post(api,managerPath,{action:'reject',id:item.id});return true;}));
+    const approve=button('بررسی مبلغ و تأیید',()=>void action(row,async()=>{
+     const authEpoch=epoch;
+     const draft={days:days.value===''?0:days.valueAsNumber,gb:gb.value===''?0:gb.valueAsNumber,market:market.value};
+     if(!days.checkValidity()||!gb.checkValidity()||!draft.days&&!draft.gb)throw Error('تعداد روز یا حجم را وارد کن.');
+     const q=await post<Quote>(api,managerPath,{action:'quote',...draft});
+     if(q.balance<q.charge)throw Error('موجودی کافی نیست. هزینه: '+toman(q.charge));
+     if(!active||epoch!==authEpoch||!window.confirm(item.username+'\nکسر از کیف پول: '+toman(q.charge)+(q.quote!==null?'\nقیمت فروش: '+toman(q.quote):'')))return false;
+     await post(api,managerPath,{action:'approve',id:item.id,expected:q.charge,...draft});return true;
+    }));
+    row.append(days,gb,market,approve,reject);
+   }
+   rows.append(row);
+  }
+  following=data.next_before;prev.hidden=!back.length;next.hidden=following===null;
+ }
+ async function action(row:HTMLElement,fn:()=>Promise<boolean>){
+  if(!active||busy)return;
+  busy=true;const authEpoch=epoch;
+  const list=Array.from(row.querySelectorAll<HTMLButtonElement>('button'));list.forEach(b=>b.disabled=true);
+  try{if(await fn()&&active&&epoch===authEpoch)await load();}catch(e){if(active&&epoch===authEpoch){const message=msg(e);await load();if(active&&epoch===authEpoch)notice.textContent=message;}}
+  finally{busy=false;list.forEach(b=>b.disabled=false);}
+ }
+ sale.onsubmit=ev=>{
+  ev.preventDefault();
+  void action(sale,async()=>{
+   await post(api,managerPath,{action:'sales',...Object.fromEntries(saleKeys.map(k=>[k,formNumber(sale,k)]))});
+   return true;
+  });
+ };
+ prev.onclick=()=>{if(!busy&&back.length){cursor=back.pop()??null;void load();}};
+ next.onclick=()=>{if(!busy&&following!==null){back.push(cursor);cursor=following;void load();}};
+ el('avaManagerReload').onclick=()=>{if(!busy){back=[];cursor=null;void load();}};
+ return {open,close};
+}
+
+export function createAvaWalletAdmin(api:Api,canView:()=>boolean){
+ const card=el<HTMLDetailsElement>('avaWalletAdmin'),notice=el('avaWalletAdminNotice'),
+       rates=el<HTMLFormElement>('avaWalletRates'),credit=el<HTMLFormElement>('avaWalletCredit'),holds=el('avaWalletHolds');
+ let busy=false;
+ async function load(){
+  if(!canView()||!card.open)return;
+  try{
+   const r=await api<{rates:{gb:number;day:number}|null;holds:{renewal:number;admin:number;charge:number;status:string;username:string}[]}>(rootPath);
+   if(!canView())return;
+   for(const k of ['gb','day'] as const)(rates.elements.namedItem(k) as HTMLInputElement).value=r.rates?String(r.rates[k]):'';
+   holds.replaceChildren();
+   if(!r.holds.length)holds.append(label('وجه مسدودی وجود ندارد.'));
+   for(const row of r.holds){
+    const div=document.createElement('div');div.className='ava-sub-row';
+    div.append(label(row.username+' · '+toman(row.charge)+' · '+(states[row.status]||row.status)));
+    for(const [action,text] of [['capture','ثبت تمدید انجام‌شده'],['refund','برگرداندن وجه']] as const){
+     div.append(button(text,()=>void run(div,async()=>{
+      if(!window.confirm(text+' برای '+row.username+'؟ فقط در صورت تطبیق با پاسارگارد اعمال می‌شود.'))return '';
+      await post(api,rootPath,{action,id:row.renewal});return 'نتیجه ثبت شد.';
+     })));
+    }
+    holds.append(div);
+   }
+  }catch(e){if(canView())notice.textContent=msg(e);}
+ }
+ async function run(node:HTMLElement, fn:()=>Promise<string>){
+  if(!canView()||busy)return;
+  busy=true;const buttons=Array.from(node.querySelectorAll<HTMLButtonElement>('button'));buttons.forEach(b=>b.disabled=true);
+  try{const result=await fn();if(result&&canView()){await load();notice.textContent=result;}}
+  catch(e){if(canView())notice.textContent=msg(e);}
+  finally{busy=false;buttons.forEach(b=>b.disabled=false);}
+ }
+ card.ontoggle=()=>void load();
+ rates.onsubmit=ev=>{ev.preventDefault();void run(rates,async()=>{
+  await post(api,rootPath,{action:'rates',gb:formNumber(rates,'gb'),day:formNumber(rates,'day')});
+  return 'نرخ پایه ذخیره شد.';
+ });};
+ credit.onsubmit=ev=>{ev.preventDefault();void run(credit,async()=>{
+  const username=String(new FormData(credit).get('username')||'').trim(),amount=formNumber(credit,'amount');
+  if(!window.confirm('ثبت '+toman(amount)+' برای ادمین '+username+'؟'))return '';
+  const reference=String(new FormData(credit).get('reference')||'').trim();
+  const result=await post<{balance:number}>(api,rootPath,{action:'credit',username,amount,reference});
+  credit.reset();return 'شارژ ثبت شد. موجودی: '+toman(result.balance);
+ });};
+ return {close(){card.open=false;rates.reset();credit.reset();holds.replaceChildren();notice.textContent='';}};
+}

@@ -1,7 +1,7 @@
 import {avaSubscriptionUrl,paintAvaSubscriptionQr} from './ava-subscription-qr';
 
 type Api=<T>(path:string, options?:RequestInit)=>Promise<T>;
-type Snapshot = {renewals:{id:number;username:string;status:string}[]};
+type Snapshot = {paid_mode?:boolean;renewals:{id:number;username:string;status:string}[]};
 const path='/api/v1/settings/ava-service/subscriptions';
 const statusLabels:Record<string,string>={pending:'در انتظار تأیید',applying:'در حال اعمال',review:'نیازمند بررسی',approved:'تمدید شد',rejected:'رد شد'};
 
@@ -96,7 +96,9 @@ export function createAvaSubscriptions(api:Api, canView:()=>boolean) {
             catch{if(canView())notice.textContent='ثبت نتیجهٔ تمدید انجام نشد.';}
             finally{handlingRenewal=false;}
           };
-          row.append(days,button('تأیید تمدید',()=>void apply('approve')),button('رد درخواست',()=>void apply('reject')));
+          if(data.paid_mode)row.append(text('span','تأیید از حساب ادمین مسئول و کیف پول او انجام می‌شود.'));
+          else row.append(days,button('تأیید تمدید',()=>void apply('approve')));
+          row.append(button('رد درخواست',()=>void apply('reject')));
         }
         queue.append(row);
       }
