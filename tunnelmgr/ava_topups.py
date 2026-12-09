@@ -47,6 +47,8 @@ class Topups:
             raise fail(409,'اتصال پاسارگارد تغییر کرده است.')
         with self.app.db() as c:
             if scope is not None:
+                from ava_external import require_wallet
+                require_wallet(c,provider,scope.admin_id)
                 card=c.execute('SELECT secret FROM ava_billing_cards WHERE provider=? AND owner=?',
                                (provider,owner['id'])).fetchone()
                 rows=c.execute("""SELECT id,amount,status,reason,created,image IS NOT NULL has_receipt
@@ -85,6 +87,8 @@ class Topups:
             with self.app.credential.guard_sync_connection(connection) as current:
                 if not current:
                     raise fail(409,'اتصال پاسارگارد تغییر کرده است.')
+                from ava_external import require_wallet
+                require_wallet(c,provider,scope.admin_id)
                 previous=c.execute('SELECT * FROM ava_wallet_topups WHERE fingerprint=?',(fingerprint,)).fetchone()
                 if previous is not None:
                     if ((previous['provider'],previous['admin'],previous['username'],previous['amount'])==

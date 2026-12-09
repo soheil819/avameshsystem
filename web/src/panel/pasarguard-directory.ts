@@ -135,11 +135,11 @@ export function createPasarGuardDirectory(
             row.className='ava-admin-wallet-row';
             const amount=document.createElement('span');amount.className='help';
             const toman=(n:number)=>new Intl.NumberFormat('fa-IR').format(n)+' تومان';
-            amount.textContent='موجودی: '+toman(metadata.balance)+' · '+(metadata.rates
+            amount.textContent=metadata.mode==='external'?'کنترل مالی بیرونی · نیازمند تأیید مدیر کل':'کیف پول‌دار · موجودی: '+toman(metadata.balance)+' · '+(metadata.rates
               ? (metadata.custom?'تعرفهٔ اختصاصی':'تعرفهٔ پیش‌فرض')+': گیگ '+toman(metadata.rates.gb)+' / روز '+toman(metadata.rates.day)
               : 'تعرفه تعیین نشده');
             const edit=document.createElement('button');edit.type='button';edit.className='ghost';
-            edit.textContent='ویرایش کیف پول';edit.setAttribute('aria-label','ویرایش کیف پول '+item.username);
+            edit.textContent='تنظیم نوع و کیف پول';edit.setAttribute('aria-label','تنظیم نوع و کیف پول '+item.username);
             edit.onclick=()=>{if(canView(kind))editWallet({id,username:item.username,wallet:metadata});};
             row.append(amount,edit);
           }

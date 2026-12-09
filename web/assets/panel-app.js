@@ -637,7 +637,7 @@ function createManagerUsers(api2, canView, onWalletChange) {
   const direction = form.elements.namedItem("direction");
   const gb = form.elements.namedItem("gb"), days = form.elements.namedItem("days");
   let offset = 0, after = null, trail = [];
-  let generation = 0, busy = false, user = null, nonce = null;
+  let generation = 0, busy = false, user = null, nonce = null, external = false;
   async function load(target = offset, history = trail) {
     if (!canView()) return;
     const token = ++generation;
@@ -649,6 +649,8 @@ function createManagerUsers(api2, canView, onWalletChange) {
       offset = target;
       after = data.next_offset;
       trail = history;
+      external = data.mode === "external";
+      el("avaRepUsersHelp").textContent = external ? "\u0641\u0642\u0637 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0641\u0632\u0627\u06CC\u0634 \u062B\u0628\u062A \u0645\u06CC\u200C\u0634\u0648\u062F. \u062A\u063A\u06CC\u06CC\u0631 \u0628\u0639\u062F \u0627\u0632 \u062A\u0623\u06CC\u06CC\u062F \u0645\u062F\u06CC\u0631 \u06A9\u0644 \u0627\u0639\u0645\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F." : "\u0627\u0641\u0632\u0627\u06CC\u0634 \u0627\u0632 \u06A9\u06CC\u0641 \u067E\u0648\u0644 \u06A9\u0633\u0631 \u0645\u06CC\u200C\u0634\u0648\u062F. \u06A9\u0627\u0647\u0634 \u0641\u0642\u0637 \u0627\u0632 \u062D\u062C\u0645 \u06CC\u0627 \u0632\u0645\u0627\u0646 \u0628\u0627\u0642\u06CC\u200C\u0645\u0627\u0646\u062F\u0647 \u062E\u0631\u06CC\u062F\u0647\u0627\u06CC \u0622\u0648\u0627\u0645\u0634 \u0627\u0633\u062A \u0648 \u0628\u0627 \u0647\u0645\u0627\u0646 \u0642\u06CC\u0645\u062A \u062E\u0631\u06CC\u062F \u0628\u0647 \u06A9\u06CC\u0641 \u067E\u0648\u0644 \u0628\u0631\u0645\u06CC\u200C\u06AF\u0631\u062F\u062F.";
       rows.replaceChildren();
       for (const u of data.items) {
         const row = document.createElement("div");
@@ -661,8 +663,8 @@ function createManagerUsers(api2, canView, onWalletChange) {
         const b = document.createElement("button");
         b.type = "button";
         b.className = "ghost";
-        b.textContent = "\u062A\u063A\u06CC\u06CC\u0631 \u062D\u062C\u0645 \u0648 \u0632\u0645\u0627\u0646";
-        b.setAttribute("aria-label", "\u062A\u063A\u06CC\u06CC\u0631 \u062D\u062C\u0645 \u0648 \u0632\u0645\u0627\u0646 " + u.username);
+        b.textContent = external ? "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0641\u0632\u0627\u06CC\u0634" : "\u062A\u063A\u06CC\u06CC\u0631 \u062D\u062C\u0645 \u0648 \u0632\u0645\u0627\u0646";
+        b.setAttribute("aria-label", b.textContent + " " + u.username);
         b.disabled = !["active", "expired", "limited"].includes(u.status);
         b.onclick = () => open(u);
         row.append(name, desc, b);
@@ -688,9 +690,11 @@ function createManagerUsers(api2, canView, onWalletChange) {
     nonce = null;
     form.reset();
     direction.value = "add";
-    direction.options[1].disabled = !item.can_reduce;
+    direction.options[1].disabled = external || !item.can_reduce;
+    el("avaUserAdjustmentDirection").hidden = external;
+    submit.textContent = external ? "\u0627\u0631\u0633\u0627\u0644 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0628\u0647 \u0645\u062F\u06CC\u0631 \u06A9\u0644" : "\u0645\u062D\u0627\u0633\u0628\u0647\u0654 \u0645\u0628\u0644\u063A \u0648 \u062A\u0623\u06CC\u06CC\u062F \u062A\u063A\u06CC\u06CC\u0631";
     el("avaUserAdjustmentTitle").textContent = "\u062D\u062C\u0645 \u0648 \u0632\u0645\u0627\u0646 " + item.username;
-    el("avaUserAdjustmentInfo").textContent = info(item) + (item.can_reduce ? "" : " \xB7 \u06A9\u0627\u0647\u0634 \u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u06A9\u0627\u0631\u0628\u0631 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A.");
+    el("avaUserAdjustmentInfo").textContent = info(item) + (external ? " \xB7 \u067E\u0633 \u0627\u0632 \u062A\u0623\u06CC\u06CC\u062F \u0645\u062F\u06CC\u0631 \u06A9\u0644 \u0627\u0639\u0645\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F." : item.can_reduce ? "" : " \xB7 \u06A9\u0627\u0647\u0634 \u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u06A9\u0627\u0631\u0628\u0631 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A.");
     note.textContent = "";
     dialog.showModal();
   }
@@ -732,6 +736,15 @@ function createManagerUsers(api2, canView, onWalletChange) {
     busy = true;
     [direction, gb, days, submit, closeButton].forEach((e) => e.disabled = true);
     try {
+      if (external) {
+        nonce = nonce ?? crypto.randomUUID();
+        note.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062B\u0628\u062A \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u2026";
+        await post(api2, { action: "request_increase", id: params.id, gb: params.gb, days: params.days, nonce });
+        if (!canView() || user !== subject) return;
+        close();
+        message2.textContent = "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062B\u0628\u062A \u0634\u062F. \u062A\u0627 \u062A\u0623\u06CC\u06CC\u062F \u0645\u062F\u06CC\u0631 \u06A9\u0644 \u062A\u063A\u06CC\u06CC\u0631\u06CC \u0627\u0639\u0645\u0627\u0644 \u0646\u0645\u06CC\u200C\u0634\u0648\u062F.";
+        return;
+      }
       note.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0645\u062D\u0627\u0633\u0628\u0647\u2026";
       const q = await post(api2, { action: "quote_adjust", ...params });
       if (!canView() || user !== subject) return;
@@ -1260,11 +1273,91 @@ function createAvaTopups(host, api2, path4, canView, owner, onChanged) {
   return { close, load };
 }
 
+// web/src/panel/ava-external.ts
+var states2 = { pending: "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u062A\u0623\u06CC\u06CC\u062F \u0645\u062F\u06CC\u0631", applying: "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u0645\u0627\u0644", review: "\u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u062A\u0637\u0628\u06CC\u0642 \u0628\u0627 \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F", approved: "\u062A\u0623\u06CC\u06CC\u062F \u0634\u062F", rejected: "\u0631\u062F \u0634\u062F" };
+var fmt3 = new Intl.NumberFormat("fa-IR");
+function createExternalQueue(root, api2, path4, canView, admin = false) {
+  let generation = 0, busy = false;
+  const out = document.createElement("p");
+  out.className = "help";
+  out.setAttribute("role", "status");
+  const rows = document.createElement("div");
+  const refresh = document.createElement("button");
+  refresh.type = "button";
+  refresh.className = "ghost";
+  refresh.textContent = "\u062A\u0627\u0632\u0647\u200C\u0633\u0627\u0632\u06CC \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627";
+  const close = () => {
+    ++generation;
+    rows.replaceChildren();
+    out.textContent = "";
+  };
+  async function load() {
+    if (!canView()) return;
+    const token = ++generation;
+    out.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646\u2026";
+    try {
+      const data = await api2(path4 + "?external=1");
+      if (token !== generation || !canView()) return;
+      rows.replaceChildren();
+      for (const item of data.requests) {
+        const row = document.createElement("div");
+        row.className = "ava-sub-row";
+        const name = document.createElement("bdi");
+        name.textContent = item.username;
+        const desc = document.createElement("span");
+        desc.className = "help";
+        const units = [item.gb ? fmt3.format(item.gb) + " \u06AF\u06CC\u06AF" : "", item.days ? fmt3.format(item.days) + " \u0631\u0648\u0632" : ""].filter(Boolean).join(" + ");
+        desc.textContent = [item.representative ? "\u0646\u0645\u0627\u06CC\u0646\u062F\u0647: " + item.representative : "", units, new Date(item.created * 1e3).toLocaleString("fa-IR")].filter(Boolean).join(" \xB7 ");
+        const badge = document.createElement("span");
+        badge.className = "pill" + (item.state === "approved" ? " up" : item.state === "rejected" ? " down" : "");
+        badge.textContent = states2[item.state] || "\u0646\u0627\u0645\u0634\u062E\u0635";
+        row.append(name, desc, badge);
+        if (admin) {
+          const choices = item.state === "pending" ? [["external_approve", "\u062A\u0623\u06CC\u06CC\u062F \u0648 \u0627\u0639\u0645\u0627\u0644"], ["external_reject", "\u0631\u062F \u062F\u0631\u062E\u0648\u0627\u0633\u062A"]] : ["review", "applying"].includes(item.state) ? [["external_verify", "\u062B\u0628\u062A \u062A\u063A\u06CC\u06CC\u0631 \u0627\u0646\u062C\u0627\u0645\u200C\u0634\u062F\u0647"], ["external_not_applied", "\u062A\u0623\u06CC\u06CC\u062F \u0627\u0639\u0645\u0627\u0644\u200C\u0646\u0634\u062F\u0646"]] : [];
+          for (const [action2, label3] of choices) {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.textContent = label3;
+            b.onclick = async () => {
+              if (!canView() || busy || !window.confirm(label3 + " \u0628\u0631\u0627\u06CC " + item.username + " (" + units + ")\u061F")) return;
+              busy = true;
+              b.disabled = true;
+              try {
+                await api2(path4, { method: "POST", body: JSON.stringify({ action: action2, id: item.id }) });
+                if (canView()) await load();
+              } catch (e) {
+                if (canView()) {
+                  await load();
+                  if (canView()) out.textContent = e instanceof Error ? e.message : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F.";
+                }
+              } finally {
+                busy = false;
+                b.disabled = false;
+              }
+            };
+            row.append(b);
+          }
+        }
+        rows.append(row);
+      }
+      out.textContent = data.requests.length ? "" : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.";
+    } catch (e) {
+      if (token === generation && canView()) {
+        rows.replaceChildren();
+        out.textContent = e instanceof Error ? e.message : "\u062E\u0648\u0627\u0646\u062F\u0646 \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627 \u0645\u0645\u06A9\u0646 \u0646\u0634\u062F.";
+      }
+    }
+  }
+  refresh.onclick = () => void load();
+  (root.querySelector("[data-external-body]") || root).append(refresh, out, rows);
+  return { load, close };
+}
+
 // web/src/panel/ava-manager.ts
 var managerPath = "/api/v1/ava-service/manager";
 var rootPath = "/api/v1/settings/ava-service/wallets";
-var fmt3 = new Intl.NumberFormat("fa-IR");
-var toman3 = (n) => fmt3.format(n) + " \u062A\u0648\u0645\u0627\u0646";
+var fmt4 = new Intl.NumberFormat("fa-IR");
+var toman3 = (n) => fmt4.format(n) + " \u062A\u0648\u0645\u0627\u0646";
 var el2 = (id) => document.getElementById(id);
 var post2 = (api2, path4, data) => api2(path4, { method: "POST", body: JSON.stringify(data) });
 var msg = (e) => e instanceof Error ? e.message : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F.";
@@ -1272,7 +1365,7 @@ var ts = (iso) => {
   const d = /* @__PURE__ */ new Date(iso.replace(" ", "T") + (iso.includes("T") ? "" : "Z"));
   return Number.isNaN(+d) ? "" : d.toLocaleString("fa-IR");
 };
-var states2 = { pending: "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631", applying: "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u0645\u0627\u0644", review: "\u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0628\u0631\u0631\u0633\u06CC \u0645\u062F\u06CC\u0631 \u06A9\u0644", approved: "\u062A\u0623\u06CC\u06CC\u062F \u0634\u062F", rejected: "\u0631\u062F \u0634\u062F" };
+var states3 = { pending: "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631", applying: "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u0645\u0627\u0644", review: "\u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0628\u0631\u0631\u0633\u06CC \u0645\u062F\u06CC\u0631 \u06A9\u0644", approved: "\u062A\u0623\u06CC\u06CC\u062F \u0634\u062F", rejected: "\u0631\u062F \u0634\u062F" };
 var saleKeys = ["retail_gb", "retail_day"];
 function button3(label3, fn) {
   const e = document.createElement("button");
@@ -1297,7 +1390,7 @@ function createAvaManager(api2, logout, reloadOnLogin) {
   let back = [], cursor = null, following = null;
   let busy = false, version = 0, epoch = 0, active = false;
   const pages = ["overview", "users", "renewals", "wallet", "pricing", "settings"];
-  let page2 = "overview";
+  let page2 = "overview", mode = null;
   const tabs = Array.from(view.querySelectorAll("[data-rep-nav]"));
   const content = Array.from(view.querySelectorAll("[data-rep-view]"));
   const title = el2("avaRepTitle");
@@ -1305,8 +1398,27 @@ function createAvaManager(api2, logout, reloadOnLogin) {
   const billing = createAvaBilling(el2("avaManagerBilling"), api2, managerPath, () => active && page2 === "renewals", () => void load(), true);
   const topups = createAvaTopups(el2("avaManagerTopups"), api2, managerPath, () => active, false, () => void load());
   const users = createManagerUsers(api2, () => active && page2 === "users", () => void load());
+  const externalRoot = el2("avaManagerExternal");
+  const external = createExternalQueue(externalRoot, api2, managerPath, () => active && mode === "external" && page2 === "renewals");
+  function layout() {
+    const ext = mode === "external";
+    for (const tab of tabs) {
+      if (["wallet", "pricing"].includes(tab.dataset.repNav || "")) tab.hidden = mode !== "wallet";
+      if (tab.dataset.repNav === "renewals") tab.textContent = ext ? "\u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627\u06CC \u0627\u0641\u0632\u0627\u06CC\u0634" : "\u062A\u0645\u062F\u06CC\u062F\u0647\u0627 \u0648 \u0631\u0633\u06CC\u062F\u0647\u0627";
+    }
+    el2("avaRepWalletMetrics").hidden = mode !== "wallet";
+    el2("avaRepOverviewHelp").textContent = ext ? "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0641\u0632\u0627\u06CC\u0634 \u0631\u0627 \u0627\u0632 \xAB\u06A9\u0627\u0631\u0628\u0631\u0627\u0646 \u0645\u0646\xBB \u062B\u0628\u062A \u06A9\u0646. \u0642\u0628\u0644 \u0627\u0632 \u062A\u0623\u06CC\u06CC\u062F \u0645\u062F\u06CC\u0631 \u06A9\u0644 \u062A\u063A\u06CC\u06CC\u0631\u06CC \u0627\u0639\u0645\u0627\u0644 \u0646\u0645\u06CC\u200C\u0634\u0648\u062F." : "\u06A9\u0627\u0631\u0628\u0631\u0647\u0627\u06CC \u062E\u0648\u062F\u062A\u060C \u0631\u0633\u06CC\u062F\u0647\u0627\u06CC \u062A\u0645\u062F\u06CC\u062F \u0648 \u0648\u0636\u0639\u06CC\u062A \u06A9\u06CC\u0641 \u067E\u0648\u0644 \u0627\u0632 \u0645\u0646\u0648\u06CC \u067E\u0646\u0644 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633\u200C\u0627\u0646\u062F.";
+    el2("avaManagerLegacy").hidden = ext;
+    externalRoot.hidden = !ext;
+    if (ext) {
+      billing.close();
+      topups.close();
+    }
+    if (ext && (page2 === "wallet" || page2 === "pricing")) go("overview", false, false);
+    if (page2 === "renewals") title.textContent = ext ? "\u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627\u06CC \u0627\u0641\u0632\u0627\u06CC\u0634" : "\u062A\u0645\u062F\u06CC\u062F\u0647\u0627 \u0648 \u0631\u0633\u06CC\u062F\u0647\u0627";
+  }
   function go(next2, focus = false, refresh = true) {
-    if (!active) return;
+    if (!active || mode !== "wallet" && (next2 === "wallet" || next2 === "pricing")) return;
     page2 = next2;
     for (const tab of tabs) {
       const current = tab.dataset.repNav === next2;
@@ -1318,7 +1430,10 @@ function createAvaManager(api2, logout, reloadOnLogin) {
     }
     for (const panel of content) panel.hidden = panel.dataset.repView !== next2;
     appearance.show(next2 === "settings");
-    if (next2 !== "renewals") billing.close();
+    if (next2 !== "renewals") {
+      billing.close();
+      external.close();
+    }
     if (refresh && next2 === "renewals") void load();
     if (next2 === "users") users.reload();
     if (focus) title.focus({ preventScroll: true });
@@ -1337,6 +1452,9 @@ function createAvaManager(api2, logout, reloadOnLogin) {
     active = false;
     ++version;
     ++epoch;
+    mode = null;
+    layout();
+    external.close();
     users.close();
     appearance.close();
     billing.close();
@@ -1384,6 +1502,8 @@ function createAvaManager(api2, logout, reloadOnLogin) {
     ++epoch;
     back = [];
     cursor = null;
+    mode = null;
+    layout();
     el2("avaManagerName").textContent = "\u0627\u062F\u0645\u06CC\u0646 \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F: " + name;
     appearance.open(name);
     go("overview", false, false);
@@ -1407,7 +1527,15 @@ function createAvaManager(api2, logout, reloadOnLogin) {
     }
   }
   function render2(data) {
+    mode = data.mode ?? "wallet";
+    layout();
+    if (mode === "external") {
+      rows.replaceChildren();
+      if (page2 === "renewals") void external.load();
+      return;
+    }
     if (page2 === "renewals") billing.render(data.billing);
+    if (!data.wallet) return;
     for (const id of ["avaManagerBalance", "avaManagerWalletBalance"]) el2(id).textContent = toman3(data.wallet.balance);
     for (const id of ["avaManagerHeld", "avaManagerWalletHeld"]) el2(id).textContent = toman3(data.wallet.held);
     const c = data.wallet.rates;
@@ -1432,7 +1560,7 @@ function createAvaManager(api2, logout, reloadOnLogin) {
     for (const item of data.renewals) {
       const row = document.createElement("div");
       row.className = "ava-sub-row";
-      row.append(label2(item.username + " \xB7 " + (states2[item.status] || "\u0646\u0627\u0645\u0634\u062E\u0635") + " \xB7 " + ts(item.requested_at)));
+      row.append(label2(item.username + " \xB7 " + (states3[item.status] || "\u0646\u0627\u0645\u0634\u062E\u0635") + " \xB7 " + ts(item.requested_at)));
       if (item.status === "pending") {
         const days = document.createElement("input"), gb = document.createElement("input");
         for (const [input, text, max] of [[days, "\u0631\u0648\u0632", 366], [gb, "\u06AF\u06CC\u06AF", 1e4]]) {
@@ -1522,6 +1650,12 @@ function createAvaWalletAdmin(api2, canView, refreshAdmins) {
     void load();
     refreshAdmins();
   });
+  const requests = el2("avaExternalAdmin");
+  const external = createExternalQueue(requests, api2, rootPath, () => canView() && requests.open, true);
+  requests.ontoggle = () => {
+    if (requests.open) void external.load();
+    else external.close();
+  };
   let busy = false;
   async function load() {
     if (!canView() || !card.open) return;
@@ -1534,7 +1668,7 @@ function createAvaWalletAdmin(api2, canView, refreshAdmins) {
       for (const row of r.holds) {
         const div = document.createElement("div");
         div.className = "ava-sub-row";
-        div.append(label2(row.username + " \xB7 " + toman3(row.charge) + " \xB7 " + (states2[row.status] || row.status)));
+        div.append(label2(row.username + " \xB7 " + toman3(row.charge) + " \xB7 " + (states3[row.status] || row.status)));
         for (const [action2, text] of [["capture", "\u062B\u0628\u062A \u062A\u0645\u062F\u06CC\u062F \u0627\u0646\u062C\u0627\u0645\u200C\u0634\u062F\u0647"], ["refund", "\u0628\u0631\u06AF\u0631\u062F\u0627\u0646\u062F\u0646 \u0648\u062C\u0647"]]) {
           div.append(button3(text, () => void run(div, async () => {
             if (!window.confirm(text + " \u0628\u0631\u0627\u06CC " + row.username + "\u061F \u0641\u0642\u0637 \u062F\u0631 \u0635\u0648\u0631\u062A \u062A\u0637\u0628\u06CC\u0642 \u0628\u0627 \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u0627\u0639\u0645\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F.")) return "";
@@ -1600,6 +1734,8 @@ function createAvaWalletAdmin(api2, canView, refreshAdmins) {
   };
   return { close() {
     card.open = false;
+    requests.open = false;
+    external.close();
     topups.close();
     rates.reset();
     credit.reset();
@@ -1611,9 +1747,19 @@ function createAdminWalletEditor(api2, canView, refresh) {
   const dialog = el2("avaAdminWalletEditor"), form = el2("avaAdminWalletForm");
   const submit = el2("avaAdminWalletSave"), notice = el2("avaAdminWalletStatus");
   const field3 = (k) => form.elements.namedItem(k);
+  const modeInput = form.elements.namedItem("mode");
+  const fieldsBox = el2("avaAdminWalletFields");
   let selected = null, busy = false, reference = null;
   function applyFields() {
+    const current = selected?.wallet.mode ?? "wallet";
+    const editWallet = current === "wallet" && modeInput.value === "wallet";
+    fieldsBox.hidden = !editWallet;
+    fieldsBox.disabled = !editWallet || busy;
     field3("gb").disabled = field3("day").disabled = !field3("custom").checked || busy;
+    modeInput.disabled = busy;
+    submit.textContent = modeInput.value !== current ? "\u062B\u0628\u062A \u0646\u0648\u0639 \u0646\u0645\u0627\u06CC\u0646\u062F\u0647" : "\u062B\u0628\u062A \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A";
+    submit.hidden = !editWallet && modeInput.value === current;
+    if (selected) el2("avaAdminWalletInfo").textContent = modeInput.value !== current ? "\u0641\u0642\u0637 \u0646\u0648\u0639 \u062D\u0633\u0627\u0628 \u062A\u063A\u06CC\u06CC\u0631 \u0645\u06CC\u200C\u06A9\u0646\u062F\u061B \u0645\u0648\u062C\u0648\u062F\u06CC \u0648 \u062A\u0639\u0631\u0641\u0647\u200C\u0647\u0627\u06CC \u0642\u0628\u0644\u06CC \u062F\u0633\u062A\u200C\u0646\u062E\u0648\u0631\u062F\u0647 \u0645\u06CC\u200C\u0645\u0627\u0646\u0646\u062F." : editWallet ? "\u0645\u0648\u062C\u0648\u062F\u06CC: " + toman3(selected.wallet.balance) + " \xB7 \u0645\u0633\u062F\u0648\u062F: " + toman3(selected.wallet.held) : "\u0627\u06CC\u0646 \u0646\u0645\u0627\u06CC\u0646\u062F\u0647 \u0641\u0642\u0637 \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u062F \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0641\u0632\u0627\u06CC\u0634 \u062D\u062C\u0645 \u06CC\u0627 \u0632\u0645\u0627\u0646 \u062B\u0628\u062A \u06A9\u0646\u062F.";
   }
   function close() {
     if (dialog.open) dialog.close();
@@ -1637,6 +1783,7 @@ function createAdminWalletEditor(api2, canView, refresh) {
     if (!busy) close();
   };
   field3("custom").onchange = applyFields;
+  modeInput.onchange = applyFields;
   form.oninput = () => {
     if (!busy) reference = null;
   };
@@ -1645,8 +1792,8 @@ function createAdminWalletEditor(api2, canView, refresh) {
     selected = admin;
     reference = null;
     notice.textContent = "";
-    el2("avaAdminWalletTitle").textContent = "\u06A9\u06CC\u0641 \u067E\u0648\u0644 " + admin.username;
-    el2("avaAdminWalletInfo").textContent = "\u0645\u0648\u062C\u0648\u062F\u06CC: " + toman3(admin.wallet.balance) + " \xB7 \u0645\u0633\u062F\u0648\u062F: " + toman3(admin.wallet.held);
+    el2("avaAdminWalletTitle").textContent = "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0646\u0645\u0627\u06CC\u0646\u062F\u0647: " + admin.username;
+    modeInput.value = admin.wallet.mode ?? "wallet";
     field3("target").value = String(admin.wallet.balance);
     field3("custom").checked = admin.wallet.custom !== null;
     field3("gb").value = admin.wallet.rates === null ? "" : String(admin.wallet.rates.gb);
@@ -1658,6 +1805,29 @@ function createAdminWalletEditor(api2, canView, refresh) {
     ev.preventDefault();
     const admin = selected;
     if (!admin || !canView() || busy) return;
+    const previous = admin.wallet.mode ?? "wallet", selectedMode = modeInput.value;
+    if (selectedMode !== previous) {
+      if (!window.confirm("\u0646\u0648\u0639 \u062D\u0633\u0627\u0628 " + admin.username + " \u062A\u063A\u06CC\u06CC\u0631 \u06A9\u0646\u062F\u061F")) return;
+      busy = true;
+      submit.disabled = true;
+      applyFields();
+      notice.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062B\u0628\u062A\u2026";
+      try {
+        await post2(api2, rootPath, { action: "configure_mode", id: admin.id, username: admin.username, mode: selectedMode, expected_mode: previous });
+        if (canView() && selected === admin) {
+          close();
+          refresh();
+        }
+      } catch (e) {
+        if (selected === admin && canView()) notice.textContent = msg(e);
+      } finally {
+        busy = false;
+        submit.disabled = false;
+        applyFields();
+      }
+      return;
+    }
+    if (previous !== "wallet") return;
     const target = field3("target").valueAsNumber;
     const rates = field3("custom").checked ? { gb: field3("gb").valueAsNumber, day: field3("day").valueAsNumber } : null;
     if (!Number.isSafeInteger(target) || target < 0 || rates && Object.values(rates).some((x) => !Number.isSafeInteger(x) || x < 0)) {
@@ -5195,12 +5365,12 @@ function createPasarGuardDirectory(api2, canView, openLink, editWallet) {
             const amount2 = document.createElement("span");
             amount2.className = "help";
             const toman5 = (n) => new Intl.NumberFormat("fa-IR").format(n) + " \u062A\u0648\u0645\u0627\u0646";
-            amount2.textContent = "\u0645\u0648\u062C\u0648\u062F\u06CC: " + toman5(metadata.balance) + " \xB7 " + (metadata.rates ? (metadata.custom ? "\u062A\u0639\u0631\u0641\u0647\u0654 \u0627\u062E\u062A\u0635\u0627\u0635\u06CC" : "\u062A\u0639\u0631\u0641\u0647\u0654 \u067E\u06CC\u0634\u200C\u0641\u0631\u0636") + ": \u06AF\u06CC\u06AF " + toman5(metadata.rates.gb) + " / \u0631\u0648\u0632 " + toman5(metadata.rates.day) : "\u062A\u0639\u0631\u0641\u0647 \u062A\u0639\u06CC\u06CC\u0646 \u0646\u0634\u062F\u0647");
+            amount2.textContent = metadata.mode === "external" ? "\u06A9\u0646\u062A\u0631\u0644 \u0645\u0627\u0644\u06CC \u0628\u06CC\u0631\u0648\u0646\u06CC \xB7 \u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u062A\u0623\u06CC\u06CC\u062F \u0645\u062F\u06CC\u0631 \u06A9\u0644" : "\u06A9\u06CC\u0641 \u067E\u0648\u0644\u200C\u062F\u0627\u0631 \xB7 \u0645\u0648\u062C\u0648\u062F\u06CC: " + toman5(metadata.balance) + " \xB7 " + (metadata.rates ? (metadata.custom ? "\u062A\u0639\u0631\u0641\u0647\u0654 \u0627\u062E\u062A\u0635\u0627\u0635\u06CC" : "\u062A\u0639\u0631\u0641\u0647\u0654 \u067E\u06CC\u0634\u200C\u0641\u0631\u0636") + ": \u06AF\u06CC\u06AF " + toman5(metadata.rates.gb) + " / \u0631\u0648\u0632 " + toman5(metadata.rates.day) : "\u062A\u0639\u0631\u0641\u0647 \u062A\u0639\u06CC\u06CC\u0646 \u0646\u0634\u062F\u0647");
             const edit = document.createElement("button");
             edit.type = "button";
             edit.className = "ghost";
-            edit.textContent = "\u0648\u06CC\u0631\u0627\u06CC\u0634 \u06A9\u06CC\u0641 \u067E\u0648\u0644";
-            edit.setAttribute("aria-label", "\u0648\u06CC\u0631\u0627\u06CC\u0634 \u06A9\u06CC\u0641 \u067E\u0648\u0644 " + item.username);
+            edit.textContent = "\u062A\u0646\u0638\u06CC\u0645 \u0646\u0648\u0639 \u0648 \u06A9\u06CC\u0641 \u067E\u0648\u0644";
+            edit.setAttribute("aria-label", "\u062A\u0646\u0638\u06CC\u0645 \u0646\u0648\u0639 \u0648 \u06A9\u06CC\u0641 \u067E\u0648\u0644 " + item.username);
             edit.onclick = () => {
               if (canView(kind)) editWallet({ id, username: item.username, wallet: metadata });
             };
@@ -7900,7 +8070,7 @@ function meshTunnelOperation(id) {
   return `<select aria-label="\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644 ${escapeHtml(id)}" data-tunnel="${escapeHtml(id)}"><option value="">\u0639\u0645\u0644\u06CC\u0627\u062A</option><option value="edit">\u0648\u06CC\u0631\u0627\u06CC\u0634</option><option value="logs">\u06AF\u0632\u0627\u0631\u0634 \u0633\u0631\u0648\u06CC\u0633</option><option value="start">\u0634\u0631\u0648\u0639</option><option value="restart">\u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F</option><option value="stop">\u062A\u0648\u0642\u0641</option><option value="delete">\u062D\u0630\u0641</option></select>`;
 }
 function renderMeshTunnelDetail(id, peerName, pairKey) {
-  const endpoints = state.tunnels.filter((tunnel) => tunnel.id === id), states3 = endpoints.map((tunnel) => tunnel.health?.state || "unknown"), upCount = states3.filter((value) => value === "up").length, downCount = states3.filter((value) => value === "down" || value === "error").length, status2 = upCount === states3.length && states3.length ? "up" : upCount && downCount ? "partial" : upCount ? "warn" : downCount === states3.length && states3.length ? "down" : "unknown", statusText = status2 === "up" ? "\u0628\u0631\u0642\u0631\u0627\u0631" : status2 === "partial" ? "\u0646\u0627\u0642\u0635" : status2 === "warn" ? "\u06CC\u06A9\u200C\u0637\u0631\u0641\u0647" : status2 === "down" ? "\u0642\u0637\u0639" : "\u0646\u0627\u0645\u0634\u062E\u0635", pings = endpoints.map((tunnel) => Number(tunnel.health?.rtt_ms)).filter(Number.isFinite), local = endpoints.find((tunnel) => String(tunnel.server_id || "local") === "local") || endpoints[0], remote = endpoints.find((tunnel) => String(tunnel.server_id || "local") !== "local") || endpoints[1], localIp = tunnelEndpointIp(local) || local?.health?.interface_local_ip || "\u2014", remoteIp = String(local?.metadata?.tun_remote || "").split("/")[0] || tunnelEndpointIp(remote) || local?.health?.interface_peer_ip || local?.health?.tun_peer_ip || "\u2014", type = [...new Set(endpoints.map(tunnelType))].join(" + "), peerAction = pairKey ? `<button type="button" class="mesh-detail-peer" data-mesh-select-pair="${escapeHtml(pairKey)}">${escapeHtml(peerName || id)}</button>` : `<strong>${escapeHtml(peerName || id)}</strong>`;
+  const endpoints = state.tunnels.filter((tunnel) => tunnel.id === id), states4 = endpoints.map((tunnel) => tunnel.health?.state || "unknown"), upCount = states4.filter((value) => value === "up").length, downCount = states4.filter((value) => value === "down" || value === "error").length, status2 = upCount === states4.length && states4.length ? "up" : upCount && downCount ? "partial" : upCount ? "warn" : downCount === states4.length && states4.length ? "down" : "unknown", statusText = status2 === "up" ? "\u0628\u0631\u0642\u0631\u0627\u0631" : status2 === "partial" ? "\u0646\u0627\u0642\u0635" : status2 === "warn" ? "\u06CC\u06A9\u200C\u0637\u0631\u0641\u0647" : status2 === "down" ? "\u0642\u0637\u0639" : "\u0646\u0627\u0645\u0634\u062E\u0635", pings = endpoints.map((tunnel) => Number(tunnel.health?.rtt_ms)).filter(Number.isFinite), local = endpoints.find((tunnel) => String(tunnel.server_id || "local") === "local") || endpoints[0], remote = endpoints.find((tunnel) => String(tunnel.server_id || "local") !== "local") || endpoints[1], localIp = tunnelEndpointIp(local) || local?.health?.interface_local_ip || "\u2014", remoteIp = String(local?.metadata?.tun_remote || "").split("/")[0] || tunnelEndpointIp(remote) || local?.health?.interface_peer_ip || local?.health?.tun_peer_ip || "\u2014", type = [...new Set(endpoints.map(tunnelType))].join(" + "), peerAction = pairKey ? `<button type="button" class="mesh-detail-peer" data-mesh-select-pair="${escapeHtml(pairKey)}">${escapeHtml(peerName || id)}</button>` : `<strong>${escapeHtml(peerName || id)}</strong>`;
   return `<article class="mesh-detail-tunnel"><div>${peerAction}<small>${escapeHtml(type)} \xB7 \u067E\u06CC\u0646\u06AF ${pings.length ? Math.max(...pings).toFixed(1) + " ms" : "\u2014"}</small></div><span class="pill ${status2 === "up" ? "up" : status2 === "down" ? "down" : status2 === "partial" ? "warn" : ""} mesh-detail-status">${statusText}</span><code>${escapeHtml(localIp)} \u21C4 ${escapeHtml(remoteIp)}</code>${meshTunnelOperation(id)}</article>`;
 }
 function renderMeshInspector() {

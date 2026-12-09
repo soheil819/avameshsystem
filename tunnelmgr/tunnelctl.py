@@ -163,7 +163,7 @@ ROUTED_MESH_STATUS_LOCK_WAIT_SECONDS=240
 MESH_EVENT_COORDINATOR=None
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
 
-DB_SCHEMA_VERSION=10
+DB_SCHEMA_VERSION=11
 
 class LatestEventFrame:
     def __init__(self,event):
@@ -5300,6 +5300,7 @@ def server(host,port):
                     if large:
                         try:
                             ava_subscriptions.verify_manager(scope)
+                            ava_subscriptions.require_manager_wallet(scope)
                         except AvaFailure as error:
                             self.close_connection=True
                             raise error
@@ -5343,6 +5344,9 @@ def server(host,port):
                 role=self.role()
                 if scope is None or role!=MANAGER_ROLE:
                     return self.send(403 if role else 401,{'error':'ورود ادمین پاسارگارد لازم است.'})
+                if request.query=='external=1':
+                    if not server_rows():return self.send(404,{'error':'فقط پنل مرکزی'})
+                    return self.manager_json(lambda:ava_subscriptions.external.portal(scope))
                 if request.query=='topups=1':
                     if not server_rows():return self.send(404,{'error':'فقط پنل مرکزی'})
                     return self.manager_json(lambda:ava_subscriptions.topups.portal(scope))
@@ -5366,6 +5370,8 @@ def server(host,port):
             if route==MANAGER_WALLETS:
                 if not self.ava_service_admin(self.role()):return self.send(403,{'error':'مدیر کل با HTTPS لازم است.'})
                 if not server_rows():return self.send(404,{'error':'فقط پنل مرکزی'})
+                if request.query=='external=1':
+                    return self.manager_json(ava_subscriptions.external.portal)
                 if request.query=='topups=1':
                     return self.manager_json(ava_subscriptions.topups.portal)
                 if request.query:return self.send(404,{'error':'فقط پنل مرکزی'})

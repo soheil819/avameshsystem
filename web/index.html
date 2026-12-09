@@ -455,8 +455,8 @@ html[data-layout-theme="atlas"] .ava-user-list{--user-bg:#f5f4ed;--user-line:#c9
 <button type="button" class="active" aria-current="page" data-rep-nav="overview" aria-controls="avaRepOverview">نمای کلی</button>
 <button type="button" data-rep-nav="users" aria-controls="avaRepUsers">کاربران من</button>
 <button type="button" data-rep-nav="renewals" aria-controls="avaRepRenewals">تمدیدها و رسیدها</button>
-<button type="button" data-rep-nav="wallet" aria-controls="avaRepWallet">کیف پول</button>
-<button type="button" data-rep-nav="pricing" aria-controls="avaRepPricing">تعرفه فروش</button>
+<button type="button" data-rep-nav="wallet" hidden aria-controls="avaRepWallet">کیف پول</button>
+<button type="button" data-rep-nav="pricing" hidden aria-controls="avaRepPricing">تعرفه فروش</button>
 <button type="button" data-rep-nav="settings" aria-controls="avaRepSettings">تنظیمات</button>
 </nav>
 </aside>
@@ -464,24 +464,25 @@ html[data-layout-theme="atlas"] .ava-user-list{--user-bg:#f5f4ed;--user-line:#c9
 <header class="ava-rep-header row"><div><h1 id="avaRepTitle" tabindex="-1">نمای کلی</h1><p id="avaManagerName" class="help"></p></div><div class="actions"><button id="avaManagerThemeToggle" type="button" class="ghost" aria-expanded="false" aria-controls="avaManagerAppearance">تم و رنگ پنل</button><button id="avaManagerReload" type="button" class="ghost">تازه‌سازی</button><button id="avaManagerLogout" type="button" class="ghost">خروج</button></div></header>
 <p role="status" id="avaManagerNotice" class="help ava-rep-status"></p>
 <section id="avaRepOverview" data-rep-view="overview" aria-labelledby="avaRepTitle">
-<div class="ava-rep-metrics">
+<div class="ava-rep-metrics" id="avaRepWalletMetrics" hidden>
 <div class="card"><span class="help">موجودی قابل استفاده</span><strong id="avaManagerBalance">—</strong></div>
 <div class="card"><span class="help">وجه مسدود در انتظار بررسی</span><strong id="avaManagerHeld">—</strong></div>
 <div class="card"><span class="help">تعرفهٔ خرید از مدیر کل</span><strong id="avaManagerRates">—</strong></div>
 </div>
-<div class="card ava-rep-overview-note"><h2>مدیریت سرویس</h2><p class="help">کاربرهای خودت، رسیدهای تمدید و وضعیت کیف پول از منوی پنل در دسترس‌اند.</p></div>
+<div class="card ava-rep-overview-note"><h2>مدیریت سرویس</h2><p id="avaRepOverviewHelp" class="help">کاربرهای خودت از منوی پنل در دسترس‌اند.</p></div>
 </section>
 <section id="avaRepUsers" data-rep-view="users" aria-labelledby="avaRepTitle" hidden>
 <div class="card">
-<p class="help">افزایش از کیف پول کسر می‌شود. کاهش فقط از حجم یا زمان باقی‌ماندهٔ خریدهای ثبت‌شده در آوامش است و با همان قیمت خرید به کیف پول برمی‌گردد.</p>
+<p id="avaRepUsersHelp" class="help">افزایش از کیف پول کسر می‌شود. کاهش فقط از حجم یا زمان باقی‌ماندهٔ خریدهای ثبت‌شده در آوامش است و با همان قیمت خرید به کیف پول برمی‌گردد.</p>
 <p id="avaManagerUserStatus" role="status" class="help"></p>
 <div id="avaManagerUsers"></div>
 <div class="actions"><button type="button" class="ghost" id="avaManagerUsersPrev" hidden>قبلی</button><button type="button" class="ghost" id="avaManagerUsersNext" hidden>بعدی</button></div>
 </div>
 </section>
 <section id="avaRepRenewals" data-rep-view="renewals" aria-labelledby="avaRepTitle" hidden>
+<div id="avaManagerExternal" class="card" hidden><h3>درخواست‌های افزایش حجم و زمان</h3></div>
 <div id="avaManagerBilling" hidden></div>
-<details class="card ava-renewals"><summary>درخواست‌های تمدید بدون فاکتور</summary>
+<details id="avaManagerLegacy" class="card ava-renewals"><summary>درخواست‌های تمدید بدون فاکتور</summary>
 <div id="avaManagerRenewals"></div>
 <div class="actions"><button type="button" id="avaManagerPrev" class="ghost" hidden>قبلی</button><button type="button" id="avaManagerNext" class="ghost" hidden>بعدی</button></div>
 </details>
@@ -516,7 +517,7 @@ html[data-layout-theme="atlas"] .ava-user-list{--user-bg:#f5f4ed;--user-line:#c9
 <form class="form" id="avaUserAdjustmentForm">
 <div class="wide row"><h2 id="avaUserAdjustmentTitle">تنظیم حجم و زمان</h2><button class="ghost" id="avaUserAdjustmentClose" type="button">بستن</button></div>
 <p class="wide help" id="avaUserAdjustmentInfo"></p>
-<label class="wide field"><span>نوع تغییر</span><select name="direction"><option value="add">افزایش و کسر هزینه از کیف پول</option><option value="remove">کاهش و برگشت وجه به کیف پول</option></select></label>
+<label class="wide field" id="avaUserAdjustmentDirection"><span>نوع تغییر</span><select name="direction"><option value="add">افزایش و کسر هزینه از کیف پول</option><option value="remove">کاهش و برگشت وجه به کیف پول</option></select></label>
 <label class="field"><span>مقدار تغییر حجم (گیگ)</span><input name="gb" type="number" step="1" min="0" max="10000" value="0" required></label>
 <label class="field"><span>مقدار تغییر زمان (روز)</span><input name="days" type="number" step="1" min="0" max="366" value="0" required></label>
 <div class="wide actions"><button id="avaUserAdjustmentSubmit">محاسبهٔ مبلغ و تأیید تغییر</button></div>
@@ -555,15 +556,24 @@ html[data-layout-theme="atlas"] .ava-user-list{--user-bg:#f5f4ed;--user-line:#c9
 <div class="wide actions"><button>افزودن اعتبار به کیف پول</button></div></form>
 <h3>تمدیدهای نیازمند بررسی</h3><div id="avaWalletHolds"></div></details>
 <div id="avaAdminTopups"></div>
+<details class="card" id="avaExternalAdmin"><summary>درخواست‌های افزایش نمایندگان</summary>
+<p class="help">این درخواست‌ها بعد از بررسی مالی بیرون از آوامش و تأیید مدیر کل اعمال می‌شوند. کیف پول درگیر نمی‌شود.</p>
+<div data-external-body></div></details>
 </section><dialog id="avaAdminWalletEditor" class="card" aria-labelledby="avaAdminWalletTitle">
 <form class="form" id="avaAdminWalletForm">
 <div class="wide row"><h2 id="avaAdminWalletTitle">کیف پول ادمین</h2><button type="button" class="ghost" id="avaAdminWalletClose">بستن</button></div>
+<label class="wide field"><span>نوع نماینده</span><select name="mode">
+<option value="wallet">نماینده کیف پول‌دار</option>
+<option value="external">نماینده با کنترل مالی بیرونی</option>
+</select></label>
 <p class="wide help" id="avaAdminWalletInfo"></p>
+<fieldset id="avaAdminWalletFields" class="wide form" style="border:0;margin:0;padding:0;min-inline-size:0">
 <label class="wide field"><span>موجودی قابل استفاده (تومان)</span><input name="target" type="number" step="1" min="0" max="1000000000000" required></label>
 <label class="wide"><input name="custom" type="checkbox"> تعرفهٔ اختصاصی برای این ادمین</label>
 <label class="field"><span>قیمت هر گیگ (تومان)</span><input name="gb" type="number" step="1" min="0" max="1000000000000" required></label>
 <label class="field"><span>قیمت هر روز (تومان)</span><input name="day" type="number" step="1" min="0" max="1000000000000" required></label>
 <p class="wide help">تعرفهٔ خرید صفر یعنی آن واحد از کیف پول کسر نمی‌شود. بدون تعرفهٔ اختصاصی، نرخ پیش‌فرض پنل اعمال می‌شود. تغییر موجودی در گردش کیف پول ثبت می‌شود و به مبلغ مسدود دست نمی‌زند.</p>
+</fieldset>
 <div class="wide actions"><button type="submit" id="avaAdminWalletSave">ثبت تغییرات</button></div>
 <p class="wide help" role="status" id="avaAdminWalletStatus"></p>
 </form>

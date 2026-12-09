@@ -45,3 +45,14 @@
 - A representative enters the amount in Toman and uploads a JPEG payment receipt (up to 2 MiB). The panel shows the current global PasarGuard owner's registered card when available; the representative's renewal payment card is never used for wallet deposits. The service does not initiate a payment or validate receipt authenticity with a bank.
 - Submission creates a pending request and does not change wallet balance. Only an authenticated central web administrator with an active global PasarGuard owner connection can open a proof and review it. Verify the amount, timestamp and bank transfer against the destination account before approval. Approval records an exactly-once wallet credit and result in the same transaction. Rejection changes no balance and requires an explanation.
 - Each representative only sees the status and amount of their own requests; cannot open proofs via the review API. The normalized JPEG is encrypted under the existing billing key; proof bytes are private and purged 90 days after the decision. A durable normalized-image fingerprint prevents reuse of an identical upload across top-ups (it cannot verify an edited image or bank transfer). Identical retries from the same representative and amount return the same request ID.
+
+### نوع حساب نماینده
+
+مدیر کل در «مدیران سرویس»، از «تنظیم نوع و کیف پول» نوع هر نماینده را مشخص می‌کند:
+
+- **نماینده کیف پول‌دار:** مسیر قبلی بدون تغییر می‌ماند. افزایش، کاهش، تعرفه فروش، بررسی تمدید و شارژ از کیف پول آوا انجام می‌شود.
+- **نماینده با کنترل مالی بیرونی:** فقط کاربران فعلی خودش را می‌بیند و برای افزودن گیگ یا روز درخواست می‌فرستد. کلید پاسارگارد با مجوز خواندن کاربران خودش کافی است. کیف پول، تعرفه فروش، کاهش، تغییر مستقیم و ثبت فاکتور کارت‌به‌کارت آوا برای این حالت در دسترس نیستند.
+
+در «مدیران سرویس ← درخواست‌های افزایش نمایندگان»، مدیر کل پس از بررسی خارج از آوا می‌تواند درخواست را تأیید یا رد کند. مقدار ثبت‌شده بعد از تأیید و بررسی دوباره مالکیت، به پاسارگارد ارسال می‌شود. هیچ بدهکار یا بستانکاری در کیف پول آوا ثبت نمی‌شود. نتیجه نامطمئن به‌جای ارسال دوباره در صف تطبیق با پاسارگارد می‌ماند.
+
+برای تغییر نوع حساب، اول درخواست‌های باز، فاکتورهای فعال یا تراکنش‌های معلق را تعیین تکلیف کنید. مانده و تعرفه‌های پیشین با تغییر نوع پاک نمی‌شوند. این حالت خودش به سامانه پرداخت بیرونی وصل نمی‌شود.

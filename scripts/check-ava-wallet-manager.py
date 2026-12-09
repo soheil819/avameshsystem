@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise scoped renewal, Toman ledger, idempotency and uncertain provider writes over HTTPS."""
 import contextlib
-from datetime import timedelta
+from datetime import datetime, timedelta
 import http.client
 import io
 import json
@@ -77,7 +77,7 @@ def upstream(url,method='GET',data=None,key=None,max_bytes=0):
         ident=int(p.path.rsplit('/',1)[1]);u=users[ident]
         if owner and u['admin']['id']!=owner:raise subs.Failure(502,'Provider rejected',upstream_status=403)
         if method=='PUT':
-            assert (owner or u['admin']['id']==root_admin['id']) and data.keys()<={'expire','data_limit'}
+            assert (owner or u['admin']['id']==root_admin['id'] or ident in (91,92)) and data.keys()<={'expire','data_limit'}
             writes.append((owner,ident,dict(data)))
             if failure.get(ident)!='not_applied':u.update(data)
             if ident in failure:raise subs.Failure(502,'Uncertain result')
@@ -524,6 +524,92 @@ def main():
         with panel.db() as c:
             assert c.execute("SELECT COUNT(*) FROM ava_wallet_entries WHERE reference=? AND kind='credit'",
                              ('ava-topup:'+queued['id'],)).fetchone()[0]==1
+        # External mode is live on an existing session, central-only, and never settles a wallet.
+        from copy import deepcopy
+        for number in (91,92):
+            users[number]={**deepcopy(users[1]),'id':number,'username':f'external{number}',
+                           'admin':{'id':300,'username':'admin300'}}
+        admin_endpoint=subs.MANAGER_WALLETS+'?external=1'
+        rep_endpoint=subs.MANAGER_PORTAL+'?external=1'
+        ext_mode={'action':'configure_mode','id':300,'username':'admin300',
+                  'mode':'external','expected_mode':'wallet'}
+        restore={**ext_mode,'mode':'wallet','expected_mode':'external'}
+        assert central({**ext_mode,'id':999,'username':'owner'})[0]==400
+        assert request(subs.MANAGER_WALLETS,ext_mode,session=manager)[0]==403
+        assert request(admin_endpoint,session=manager)[0]==403
+        assert request(subs.MANAGER_WALLETS,ext_mode,session=root_session,csrf='https://invalid.local')[0]==403
+        # A paid customer receipt already in-flight cannot be stranded by a mode change.
+        with panel.db() as c:
+            sub=c.execute('SELECT id FROM ava_subscriptions LIMIT 1').fetchone()[0]
+            c.execute("""INSERT INTO ava_billing_invoices
+               (id,sub_id,provider,owner,direct,days,gb,total,charge,rate_gb,rate_day,state,expires)
+               VALUES('ext-open-fixture',?,?,300,0,1,1,1,1,0,0,'awaiting_receipt',9999999999)""",(sub,PROVIDER))
+        assert central(ext_mode)[0]==409
+        with panel.db() as c:
+            c.execute("DELETE FROM ava_billing_invoices WHERE id='ext-open-fixture'")
+        assert central(ext_mode)[1]=={'mode':'external'}
+        admins[300]['role']['permissions']['users'].pop('update')
+        code,_,extsession=request(subs.MANAGER_LOGIN,{'key':KEYS[300]})
+        assert code==200 and extsession
+        assert app(session=extsession)[1]=={'mode':'external','renewals':[],'next_before':None,'wallet':None}
+        ext_users=request(subs.MANAGER_USERS,session=extsession)[1]
+        assert ext_users['mode']=='external' and {r['id'] for r in ext_users['items']}=={91,92}
+        assert not any(u['can_reduce'] for u in ext_users['items'])
+        for body in (actions(91),{'action':'reject','id':91},sale,
+                     {'action':'quote_adjust','id':91,'days':1,'gb':1,'direction':'remove'},
+                     {'action':'apply_adjust','id':91,'days':1,'gb':1,'direction':'add','nonce':'a'*18,'anchor':1,'check':'f'*64},
+                     {'action':'billing_card','card':'1234567812345678','holder':'fixture'},
+                     {'action':'topup_submit','amount':42000,'image':JPEG},submit):
+            assert app(body,extsession)[0]==403,body['action']
+        assert request(rep_topups,session=extsession)[0]==403
+        assert central({**credit,'username':'admin300','reference':'external-credit-1'})[0]==403
+        with panel.db() as c:
+            ledger=list(c.execute('SELECT * FROM ava_wallet_entries'))
+        base_writes=len(writes)
+        original=dict(users[91])
+        add={'action':'request_increase','id':91,'days':2,'gb':3,'nonce':'external-add-fixture-91'}
+        assert app(add,other)[0]==403
+        assert app({**add,'id':2},extsession)[0]==404
+        assert app({**add,'gb':-1},extsession)[0]==400
+        assert app({**add,'direction':'remove'},extsession)[0]==400
+        queued=app(add,extsession)[1]
+        assert queued['state']=='pending' and users[91]==original and len(writes)==base_writes
+        reqid=queued['id']
+        assert app(add,extsession)[1]['id']==reqid
+        assert app({**add,'nonce':'external-duplicate-91'},extsession)[0]==409
+        assert central(restore)[0]==409
+        assert request(rep_endpoint,session=extsession)[1]['requests'][0]['id']==reqid
+        assert request(rep_endpoint,session=other)[0]==403
+        assert request(admin_endpoint,session=root_session)[1]['requests'][0]['representative']=='admin300'
+        approve={'action':'external_approve','id':reqid}
+        assert request(subs.MANAGER_WALLETS,approve,session=extsession)[0]==403
+        users[91]['admin']={'id':200,'username':'admin200'}
+        assert request(rep_endpoint,session=extsession)[1]['requests']==[]
+        assert central(approve)[0]==409 and len(writes)==base_writes
+        users[91]['admin']=original['admin']
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes=list(pool.map(lambda _:central(approve),range(2)))
+        assert all(result[0]==200 and result[1]['state']=='approved' for result in outcomes)
+        assert len(writes)==base_writes+1 and writes[-1][:2]==(None,91)
+        assert users[91]['data_limit']==original['data_limit']+3*GIB
+        assert users[91]['expire'][:10]==(max(datetime.fromisoformat(original['expire']), NOW)+timedelta(days=2)).date().isoformat()
+        candidate={**add,'id':92,'nonce':'external-uncertain-092'}
+        ident=app(candidate,extsession)[1]['id']
+        failure[92]='applied'
+        assert central({**approve,'id':ident})[0]==502
+        assert central({**approve,'id':ident})[0]==409
+        assert request(admin_endpoint,session=root_session)[1]['requests'][0]['state']=='review'
+        assert central({'action':'external_not_applied','id':ident})[0]==409
+        assert central({'action':'external_verify','id':ident})[1]['state']=='approved'
+        reject_id=app({**candidate,'nonce':'external-reject-0092'},extsession)[1]['id']
+        assert central({'action':'external_reject','id':reject_id})[1]['state']=='rejected'
+        assert len(writes)==base_writes+2
+        with panel.db() as c:
+            assert list(c.execute('SELECT * FROM ava_wallet_entries'))==ledger
+        assert central(restore)[1]=={'mode':'wallet'}
+        assert request(subs.MANAGER_LOGIN,{'key':KEYS[300]})[0]==403  # wallet needs own-write
+        print('External approval mode: role and CSRF isolation, read-only key, live ownership, idempotency, review and zero ledger writes passed')
+
         blocked.add(100)
         assert app()[0]==401
         assert app({'action':'reject','id':6})[0]==401

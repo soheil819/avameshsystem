@@ -275,6 +275,9 @@ class Billing:
             with self.app.db() as c:
                 c.execute('BEGIN IMMEDIATE')
                 self.check_token(c,sub,token)
+                from ava_external import mode, EXTERNAL
+                if not direct and mode(c,sub['provider'],owner_id)==EXTERNAL:
+                    raise fail(409,'برای تمدید با نماینده سرویس تماس بگیر.')
                 current=self.latest(c,sub['id'])
                 if current is not None and current['status'] in OPEN:
                     if current['renewal'] is not None:

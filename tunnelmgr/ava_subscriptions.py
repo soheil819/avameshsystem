@@ -10,7 +10,7 @@ import re
 import secrets
 import sqlite3
 import time
-from threading import BoundedSemaphore, Lock
+from threading import BoundedSemaphore, RLock
 from urllib.parse import urlencode, urlsplit
 
 from ava_service import CredentialStore, _PinnedHttps
@@ -18,6 +18,7 @@ import ava_wallet as wallet
 import ava_billing as billing
 import ava_topups as topups
 import ava_adjustments as changes
+import ava_external as external
 
 PUBLIC = "/ava/sub/"
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
@@ -70,14 +71,14 @@ class Manager:
         return "pasarguard:" + str(self.admin_id)
 
 
-def _own_user_key(admin):
+def _own_user_key(admin, *, require_update=True):
     role=admin.get("role") if isinstance(admin,dict) else None
     permissions=role.get("permissions") if isinstance(role,dict) and role.get("is_owner") is False else None
     users=permissions.get("users") if isinstance(permissions,dict) else None
     if not isinstance(users,dict):
         return False
     scope=lambda action: isinstance(users.get(action),dict) and type(users[action].get("scope")) is int and users[action]["scope"]==1
-    return scope("read") and scope("update")
+    return scope("read") and (not require_update or scope("update"))
 
 
 def migrate(c):
@@ -101,6 +102,7 @@ def migrate(c):
         ON ava_renewals(sub_id) WHERE status IN ('pending','applying','review')""")
     billing.migrate(c)
     topups.migrate(c)
+    external.migrate(c)
 
 
 def _https(url, method="GET", data=None, key=None, max_bytes=768 * 1024):
@@ -148,7 +150,8 @@ class AvaSubscriptions:
         self.credential = credential
         self.link_store = CredentialStore(state_dir, "ava-link-private")
         self.slots = BoundedSemaphore(6)
-        self.approve_lock = Lock()
+        self.approve_lock = RLock()
+        self.external = external.External(self)
         self.billing = billing.Billing(self,state_dir)
         self.topups = topups.Topups(self)
         self.adjust_quote_key=secrets.token_bytes(32)
@@ -256,7 +259,8 @@ class AvaSubscriptions:
             with self.db() as conn:
                 for item in items:
                     if "id" in item:
-                        item["wallet"]=wallet.wallet_view(conn,connection[0],item["id"])
+                        item["wallet"]={**wallet.wallet_view(conn,connection[0],item["id"]),
+                                        "mode":external.mode(conn,connection[0],item["id"])}
         following = offset + len(items)
         return {"state": "connected", "items": items, "total": batch["total"],
                 "next_offset": following if items and following < batch["total"] and following <= 999999 else None}
@@ -271,9 +275,21 @@ class AvaSubscriptions:
         if not (isinstance(admin,dict) and type(admin.get("id")) is int and 0<admin["id"]<2**53
                 and isinstance(admin.get("username"),str) and 1<=len(admin["username"])<=255
                 and admin.get("status") in ("active","limited") and admin.get("is_disabled") is not True
-                and _own_user_key(admin)):
+                and _own_user_key(admin,require_update=False)):
             raise Failure(403,"کلید اختصاصی با مجوز خواندن و ویرایش فقط کاربران خودت لازم است.")
+        with self.db() as c:
+            access=external.mode(c,connection[0],admin["id"])
+        if access==external.WALLET and not _own_user_key(admin):
+            raise Failure(403,"کلید اختصاصی با مجوز ویرایش فقط کاربران خودت لازم است.")
         return admin["id"],admin["username"]
+
+    def manager_mode(self, manager):
+        with self.db() as c:
+            return external.mode(c,manager.provider,manager.admin_id)
+
+    def require_manager_wallet(self, manager):
+        with self.db() as c:
+            external.require_wallet(c,manager.provider,manager.admin_id)
 
     def manager_login(self, key):
         origin, central_key=self.credential.current_connection()
@@ -311,6 +327,8 @@ class AvaSubscriptions:
 
     def manager_portal(self, manager, before=None):
         self.verify_manager(manager)
+        if self.manager_mode(manager)==external.EXTERNAL:
+            return {"mode":external.EXTERNAL,"renewals":[],"next_before":None,"wallet":None}
         page=[]
         scan=before or 2**63-1
         # Paginate by the caller's visible requests only. Check current provider ownership in batches.
@@ -347,7 +365,7 @@ class AvaSubscriptions:
                 break
         with self.db() as c:
             value=wallet.summary(c,manager.provider,manager.admin_id)
-        return {"renewals":page[:25],"next_before":page[24]["id"] if len(page)>25 else None,
+        return {"mode":external.WALLET,"renewals":page[:25],"next_before":page[24]["id"] if len(page)>25 else None,
                 "wallet":value,"billing":self.billing.portal(manager)}
 
     def _user(self, row, connection=None):
@@ -585,6 +603,9 @@ class AvaSubscriptions:
             # Verify again after the upstream read. The page and authentication share one snapshot.
             self.billing.check_token(c,row,token)
             if action == "request":
+                owner=user.get("admin")
+                if isinstance(owner,dict) and type(owner.get("id")) is int and external.mode(c,row["provider"],owner["id"])==external.EXTERNAL:
+                    raise Failure(409,"برای تمدید با نماینده سرویس تماس بگیر.")
                 if info["status"] in ("unknown","disabled","on_hold") or not (info["expires_at"] or info["limit_bytes"]):
                     raise Failure(409,"This subscription requires manager review")
                 c.execute("INSERT OR IGNORE INTO ava_renewals(sub_id,status) VALUES(?,'pending')",(row["id"],))
@@ -668,6 +689,7 @@ class AvaSubscriptions:
             raise Failure(502,"فهرست پاسارگارد معتبر نیست.")
         if self.credential.current_connection()[0]!=manager.provider:
             raise Failure(401,"اتصال پاسارگارد تغییر کرده؛ دوباره وارد شو.")
+        mode=self.manager_mode(manager)
         users=[]
         now=int(time.time())
         for user in batch["users"]:
@@ -676,13 +698,13 @@ class AvaSubscriptions:
                 # Do not expose even a count from a provider response that violates scope.
                 raise Failure(502,"پاسارگارد فهرست مجاز را برنگرداند.")
             users.append({"id":ident,"username":name,**self._metadata(user),
-                          "can_reduce":user.get("status")=="active" and not changes.expired(user,now)})
+                          "can_reduce":mode==external.WALLET and user.get("status")=="active" and not changes.expired(user,now)})
         next_offset=offset+len(users)
-        return {"items":users,"total":batch["total"],
+        return {"mode":mode,"items":users,"total":batch["total"],
                 "next_offset":next_offset if users and next_offset<batch["total"] else None}
 
     def _adjust_pending(self,c,provider,ident):
-        if changes.pending(c,provider,ident) or c.execute("""SELECT 1 FROM ava_renewals r
+        if external.in_flight(c,provider,ident) or changes.pending(c,provider,ident) or c.execute("""SELECT 1 FROM ava_renewals r
             JOIN ava_subscriptions s ON s.id=r.sub_id
             WHERE s.provider=? AND s.user_id=? AND r.status IN ('applying','review') LIMIT 1""",(provider,ident)).fetchone():
             raise Failure(409,"یک تغییر قبلی برای این کاربر هنوز تعیین تکلیف نشده.")
@@ -697,6 +719,7 @@ class AvaSubscriptions:
         now=int(time.time())
         anchor=wallet.number(payload.get("anchor"),0,2**53-1) if apply else now
         with self.approve_lock:
+            self.require_manager_wallet(scope)
             if apply:
                 with self.db() as c:
                     old=c.execute("SELECT * FROM ava_adjustments WHERE provider=? AND admin=? AND nonce=?",
@@ -775,6 +798,10 @@ class AvaSubscriptions:
                 return {"rates":wallet.rates(c,provider),"holds":[dict(r) for r in holds],
                         "adjustments":[dict(r) for r in adjustments]}
         action=payload.get("action")
+        if action=="configure_mode":
+            return self.external.configure(payload)
+        if action in external.REVIEW_ACTIONS:
+            return self.external.manage(payload,actor)
         if action=="rates" and set(payload)=={"action","gb","day"}:
             values=wallet.number(payload["gb"]),wallet.number(payload["day"])
             with self.db() as c:
@@ -802,6 +829,7 @@ class AvaSubscriptions:
                 with self.credential.guard_sync_connection(connection) as current:
                     if not current:
                         raise Failure(409,"پاسارگارد تغییر کرده؛ دوباره فهرست را بخوان.")
+                    external.require_wallet(c,provider,ident)
                     result=wallet.admin_config(c,provider,ident,target=payload["target"],expected=payload["expected"],
                                                custom=payload["rates"],expected_custom=payload["expected_rates"],
                                                reference=reference,actor=actor)
@@ -822,6 +850,7 @@ class AvaSubscriptions:
                 raise Failure(404,"ادمین پاسارگارد پیدا نشد.")
             with self.db() as c:
                 c.execute("BEGIN IMMEDIATE")
+                external.require_wallet(c,provider,matches[0]["id"])
                 result=wallet.credit(c,provider,matches[0]["id"],amount,reference,actor)
             return {"balance":result}
         if action in ("adjust_capture","adjust_reverse") and set(payload)=={"action","id"}:
@@ -868,6 +897,13 @@ class AvaSubscriptions:
         raise Failure(400,"عملیات کیف پول نامعتبر است.")
 
     def manager_action(self, manager, payload):
+        with self.approve_lock:
+            if payload.get("action")=="request_increase":
+                return self.external.submit(manager,payload)
+            self.require_manager_wallet(manager)
+            return self._wallet_manager_action(manager,payload)
+
+    def _wallet_manager_action(self, manager, payload):
         if payload.get("action") in billing.ACTIONS:
             return self.billing.manage(manager,manager.actor,payload)
         action=payload.get("action")
@@ -936,6 +972,7 @@ class AvaSubscriptions:
         with self.approve_lock:
             if scope is not None:
                 self.verify_manager(scope)
+                self.require_manager_wallet(scope)
             with self.db() as c:
                 row=c.execute("""SELECT s.*,r.status FROM ava_renewals r JOIN ava_subscriptions s
                     ON s.id=r.sub_id WHERE r.id=?""",(request_id,)).fetchone()

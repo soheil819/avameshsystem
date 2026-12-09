@@ -2,9 +2,12 @@ import {createManagerUsers} from './ava-manager-users';
 import {createManagerAppearance} from './ava-manager-appearance';
 import {createAvaBilling, type BillingSnapshot} from './ava-billing';
 import {createAvaTopups} from './ava-topups';
+import {createExternalQueue} from './ava-external';
+type Mode='wallet'|'external';
 type Api=<T>(path:string,opts?:RequestInit)=>Promise<T>;
 type Snapshot={
- wallet:{balance:number;held:number;rates:{gb:number;day:number}|null;sale:Record<string,number>|null;activity:{kind:string;amount:number;created:string}[]};
+ mode?:Mode;
+ wallet:({balance:number;held:number;rates:{gb:number;day:number}|null;sale:Record<string,number>|null;activity:{kind:string;amount:number;created:string}[]})|null;
  renewals:{id:number;username:string;status:string;requested_at:string}[];next_before:number|null;billing?:BillingSnapshot;
 };
 type Quote={charge:number;quote:number|null;balance:number};
@@ -31,7 +34,7 @@ export function createAvaManager(api:Api, logout:()=>void, reloadOnLogin?:()=>vo
  let busy=false,version=0,epoch=0,active=false;
  const pages=['overview','users','renewals','wallet','pricing','settings'] as const;
  type Page=typeof pages[number];
- let page:Page='overview';
+ let page:Page='overview', mode:Mode|null=null;
  const tabs=Array.from(view.querySelectorAll<HTMLButtonElement>('[data-rep-nav]'));
  const content=Array.from(view.querySelectorAll<HTMLElement>('[data-rep-view]'));
  const title=el('avaRepTitle');
@@ -39,8 +42,25 @@ export function createAvaManager(api:Api, logout:()=>void, reloadOnLogin?:()=>vo
  const billing=createAvaBilling(el('avaManagerBilling'),api,managerPath,()=>active&&page==='renewals',()=>void load(),true);
  const topups=createAvaTopups(el('avaManagerTopups'),api,managerPath,()=>active,false,()=>void load());
  const users=createManagerUsers(api,()=>active&&page==='users',()=>void load());
+ const externalRoot=el('avaManagerExternal');
+ const external=createExternalQueue(externalRoot,api,managerPath,()=>active&&mode==='external'&&page==='renewals');
+ function layout(){
+  const ext=mode==='external';
+  for(const tab of tabs){
+   if(['wallet','pricing'].includes(tab.dataset.repNav||''))tab.hidden=mode!=='wallet';
+   if(tab.dataset.repNav==='renewals')tab.textContent=ext?'درخواست‌های افزایش':'تمدیدها و رسیدها';
+  }
+  el('avaRepWalletMetrics').hidden=mode!=='wallet';
+  el('avaRepOverviewHelp').textContent=ext?'درخواست افزایش را از «کاربران من» ثبت کن. قبل از تأیید مدیر کل تغییری اعمال نمی‌شود.':
+   'کاربرهای خودت، رسیدهای تمدید و وضعیت کیف پول از منوی پنل در دسترس‌اند.';
+  el('avaManagerLegacy').hidden=ext;
+  externalRoot.hidden=!ext;
+  if(ext){billing.close();topups.close();}
+  if(ext&&(page==='wallet'||page==='pricing'))go('overview',false,false);
+  if(page==='renewals')title.textContent=ext?'درخواست‌های افزایش':'تمدیدها و رسیدها';
+ }
  function go(next:Page,focus=false,refresh=true){
-  if(!active)return;
+  if(!active||(mode!=='wallet'&&(next==='wallet'||next==='pricing')))return;
   page=next;
   for(const tab of tabs){
    const current=tab.dataset.repNav===next;
@@ -50,7 +70,7 @@ export function createAvaManager(api:Api, logout:()=>void, reloadOnLogin?:()=>vo
   }
   for(const panel of content)panel.hidden=panel.dataset.repView!==next;
   appearance.show(next==='settings');
-  if(next!=='renewals')billing.close();
+  if(next!=='renewals'){billing.close();external.close();}
   if(refresh&&next==='renewals')void load();
   if(next==='users')users.reload();
   if(focus)title.focus({preventScroll:true});
@@ -63,7 +83,7 @@ export function createAvaManager(api:Api, logout:()=>void, reloadOnLogin?:()=>vo
   key.value='';keyForm.hidden=true;login.hidden=false;el('avaManagerLoginError').textContent='';
  }
  function close(){
-  active=false;++version;++epoch;users.close();appearance.close();billing.close();topups.close();view.hidden=true;rows.replaceChildren();resetLogin();sale.reset();
+  active=false;++version;++epoch;mode=null;layout();external.close();users.close();appearance.close();billing.close();topups.close();view.hidden=true;rows.replaceChildren();resetLogin();sale.reset();
   for(const id of ['avaManagerName','avaManagerBalance','avaManagerHeld','avaManagerWalletBalance','avaManagerWalletHeld','avaManagerRates','avaManagerActivity','avaManagerNotice'])el(id).replaceChildren();
  }
  el('avaSwitchLogin').onclick=()=>{const p=login.querySelector<HTMLInputElement>('input[type=password]');if(p)p.value='';login.hidden=true;keyForm.hidden=false;key.focus();};
@@ -82,7 +102,7 @@ export function createAvaManager(api:Api, logout:()=>void, reloadOnLogin?:()=>vo
  };
  function open(name:string){
   el('loginView').hidden=true;el('app').hidden=true;keyForm.hidden=true;key.value='';
-  view.hidden=false;active=true;++epoch;back=[];cursor=null;el('avaManagerName').textContent='ادمین پاسارگارد: '+name;
+  view.hidden=false;active=true;++epoch;back=[];cursor=null;mode=null;layout();el('avaManagerName').textContent='ادمین پاسارگارد: '+name;
   appearance.open(name);go('overview',false,false);void load();
  }
  async function load(){
@@ -98,7 +118,14 @@ export function createAvaManager(api:Api, logout:()=>void, reloadOnLogin?:()=>vo
   }
  }
  function render(data:Snapshot){
+  mode=data.mode??'wallet';layout();
+  if(mode==='external'){
+   rows.replaceChildren();
+   if(page==='renewals')void external.load();
+   return;
+  }
   if(page==='renewals')billing.render(data.billing);
+  if(!data.wallet)return;
   for(const id of ['avaManagerBalance','avaManagerWalletBalance'])el(id).textContent=toman(data.wallet.balance);
   for(const id of ['avaManagerHeld','avaManagerWalletHeld'])el(id).textContent=toman(data.wallet.held);
   const c=data.wallet.rates;
@@ -165,6 +192,9 @@ export function createAvaWalletAdmin(api:Api,canView:()=>boolean,refreshAdmins:(
  const card=el<HTMLDetailsElement>('avaWalletAdmin'),notice=el('avaWalletAdminNotice'),
        rates=el<HTMLFormElement>('avaWalletRates'),credit=el<HTMLFormElement>('avaWalletCredit'),holds=el('avaWalletHolds');
  const topups=createAvaTopups(el('avaAdminTopups'),api,rootPath,canView,true,()=>{void load();refreshAdmins();});
+ const requests=el<HTMLDetailsElement>('avaExternalAdmin');
+ const external=createExternalQueue(requests,api,rootPath,()=>canView()&&requests.open,true);
+ requests.ontoggle=()=>{if(requests.open)void external.load();else external.close();};
  let busy=false;
  async function load(){
   if(!canView()||!card.open)return;
@@ -217,10 +247,11 @@ export function createAvaWalletAdmin(api:Api,canView:()=>boolean,refreshAdmins:(
   const result=await post<{balance:number}>(api,rootPath,{action:'credit',username,amount,reference});
   credit.reset();return 'شارژ ثبت شد. موجودی: '+toman(result.balance);
  });};
- return {close(){card.open=false;topups.close();rates.reset();credit.reset();holds.replaceChildren();notice.textContent='';}};
+ return {close(){card.open=false;requests.open=false;external.close();topups.close();rates.reset();credit.reset();holds.replaceChildren();notice.textContent='';}};
 }
 
 export type AdminWalletView={
+ mode?:Mode;
  balance:number;held:number;
  rates:{gb:number;day:number}|null;
  custom:{gb:number;day:number}|null;
@@ -231,9 +262,21 @@ export function createAdminWalletEditor(api:Api,canView:()=>boolean,refresh:()=>
  const dialog=el<HTMLDialogElement>('avaAdminWalletEditor'),form=el<HTMLFormElement>('avaAdminWalletForm');
  const submit=el<HTMLButtonElement>('avaAdminWalletSave'),notice=el('avaAdminWalletStatus');
  const field=(k:string)=>form.elements.namedItem(k) as HTMLInputElement;
+ const modeInput=form.elements.namedItem('mode') as HTMLSelectElement;
+ const fieldsBox=el<HTMLFieldSetElement>('avaAdminWalletFields');
  let selected:EditableAdmin|null=null,busy=false,reference:string|null=null;
  function applyFields(){
+  const current=selected?.wallet.mode??'wallet';
+  const editWallet=current==='wallet'&&modeInput.value==='wallet';
+  fieldsBox.hidden=!editWallet;fieldsBox.disabled=!editWallet||busy;
   field('gb').disabled=field('day').disabled=!field('custom').checked||busy;
+  modeInput.disabled=busy;
+  submit.textContent=modeInput.value!==current?'ثبت نوع نماینده':'ثبت تغییرات';
+  submit.hidden=!editWallet&&modeInput.value===current;
+  if(selected)el('avaAdminWalletInfo').textContent=modeInput.value!==current?
+    'فقط نوع حساب تغییر می‌کند؛ موجودی و تعرفه‌های قبلی دست‌نخورده می‌مانند.':
+    editWallet?'موجودی: '+toman(selected.wallet.balance)+' · مسدود: '+toman(selected.wallet.held):
+    'این نماینده فقط می‌تواند درخواست افزایش حجم یا زمان ثبت کند.';
  }
  function close(){
   if(dialog.open)dialog.close();
@@ -242,13 +285,13 @@ export function createAdminWalletEditor(api:Api,canView:()=>boolean,refresh:()=>
  dialog.addEventListener('close',()=>{if(!dialog.open){selected=null;reference=null;form.reset();notice.textContent='';}});
  dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
  el('avaAdminWalletClose').onclick=()=>{if(!busy)close();};
- field('custom').onchange=applyFields;
+ field('custom').onchange=applyFields;modeInput.onchange=applyFields;
  form.oninput=()=>{if(!busy)reference=null;};
  const open=(admin:EditableAdmin)=>{
   if(!canView()||busy)return;
   selected=admin;reference=null;notice.textContent='';
-  el('avaAdminWalletTitle').textContent='کیف پول '+admin.username;
-  el('avaAdminWalletInfo').textContent='موجودی: '+toman(admin.wallet.balance)+' · مسدود: '+toman(admin.wallet.held);
+  el('avaAdminWalletTitle').textContent='تنظیمات نماینده: '+admin.username;
+  modeInput.value=admin.wallet.mode??'wallet';
   field('target').value=String(admin.wallet.balance);
   field('custom').checked=admin.wallet.custom!==null;
   field('gb').value=admin.wallet.rates===null?'':String(admin.wallet.rates.gb);
@@ -259,6 +302,18 @@ export function createAdminWalletEditor(api:Api,canView:()=>boolean,refresh:()=>
   ev.preventDefault();
   const admin=selected;
   if(!admin||!canView()||busy)return;
+  const previous=admin.wallet.mode??'wallet', selectedMode=modeInput.value;
+  if(selectedMode!==previous){
+   if(!window.confirm('نوع حساب '+admin.username+' تغییر کند؟'))return;
+   busy=true;submit.disabled=true;applyFields();notice.textContent='در حال ثبت…';
+   try{
+    await post(api,rootPath,{action:'configure_mode',id:admin.id,username:admin.username,mode:selectedMode,expected_mode:previous});
+    if(canView()&&selected===admin){close();refresh();}
+   }catch(e){if(selected===admin&&canView())notice.textContent=msg(e);}
+   finally{busy=false;submit.disabled=false;applyFields();}
+   return;
+  }
+  if(previous!=='wallet')return;
   const target=field('target').valueAsNumber;
   const rates=field('custom').checked?{gb:field('gb').valueAsNumber,day:field('day').valueAsNumber}:null;
   if(!Number.isSafeInteger(target)||target<0||(rates&&Object.values(rates).some(x=>!Number.isSafeInteger(x)||x<0))){
