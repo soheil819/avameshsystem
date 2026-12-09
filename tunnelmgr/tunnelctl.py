@@ -5234,18 +5234,36 @@ def server(host,port):
             except AvaFailure as error:return self.ava_error(error)
             except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
             finally:ava_subscriptions.slots.release()
+        def reject_ava_customer_post(self,status,error):
+            # Drain only a small already-sent request, so closing the TLS socket
+            # does not reset a valid short error response. Never drain an upload.
+            self.close_connection=True
+            size=self.headers.get('Content-Length','')
+            if not self.headers.get('Transfer-Encoding') and re.fullmatch(r'[0-9]{1,4}',size):
+                length=int(size)
+                if 0<length<=4096:
+                    timeout=self.connection.gettimeout()
+                    try:
+                        self.connection.settimeout(0.5)
+                        self.rfile.read1(length)
+                    except OSError:
+                        pass
+                    finally:
+                        self.connection.settimeout(timeout)
+            return self.send(status,{'error':error})
         def ava_customer_post(self):
             if not self.is_secure():
-                self.close_connection=True
-                return self.send(403,{'error':'HTTPS required'})
+                return self.reject_ava_customer_post(403,'HTTPS required')
             credential=self.headers.get('Authorization','')
             token=credential[7:] if credential.startswith('Bearer ') else ''
             if not ava_subscriptions.slots.acquire(blocking=False):
-                self.close_connection=True
-                return self.send(503,{'error':'Service busy'})
+                return self.reject_ava_customer_post(503,'Service busy')
             try:
                 # Reject unauthenticated callers before reading an image upload.
-                ava_subscriptions._lookup(token)
+                try:
+                    ava_subscriptions._lookup(token)
+                except AvaFailure as error:
+                    return self.reject_ava_customer_post(error.status,str(error))
                 data=self.ava_body(BILLING_MAX_BODY)
                 if data=={'action':'request'}:
                     return self.send(200,ava_subscriptions.customer(token,'request'))
