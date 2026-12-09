@@ -5016,6 +5016,7 @@ def server(host,port):
     try:ipaddress.ip_address(host)
     except ValueError as e:raise ValueError("bind host must be an IP address") from e
     from ava_service import CredentialStorageError, PasarGuardCredential
+    from ava_mmd import MmdError, MmdInventory, ROUTE as MMD_ROUTE
     from ava_subscriptions import ADMIN as AVA_ADMIN, CUSTOMER as AVA_CUSTOMER, DIRECTORY as AVA_DIRECTORY, PUBLIC as AVA_PUBLIC, AvaSubscriptions, Failure as AvaFailure
     from ava_subscriptions import MANAGER_LOGIN, MANAGER_PORTAL, MANAGER_ROLE, MANAGER_USERS, MANAGER_WALLETS
     from ava_billing import ACTIONS as BILLING_ACTIONS, MAX_BODY as BILLING_MAX_BODY
@@ -5039,6 +5040,7 @@ def server(host,port):
             return True
     pasarguard_credential=PasarGuardCredential(BASE)
     ava_subscriptions=AvaSubscriptions(db,pasarguard_credential,BASE)
+    ava_mmd=MmdInventory(BASE)
     resource_event=LatestEventFrame('resources')
     tunnel_event=LatestEventFrame('tunnels')
     class H(BaseHTTPRequestHandler):
@@ -5534,6 +5536,11 @@ def server(host,port):
             if route=="/api/v1/github/overview":
                 try:return self.send(200,github_dashboard_status())
                 except Exception as e:return self.send(502,{'error':str(e)[:200]})
+            if route==MMD_ROUTE:
+                if not self.ava_service_admin(role):return self.send(403,{'error':'Web admin over HTTPS required'})
+                if request.query or not server_rows():return self.send(404,{'error':'Ava Service is available on the central panel only'})
+                try:return self.send(200,ava_mmd.status())
+                except MmdError as error:return self.send(error.status,{'error':str(error)})
             if route=="/api/v1/settings/ava-service/pasarguard":
                 if not self.ava_service_admin(role):return self.send(403,{'error':'Web admin over HTTPS required'})
                 if not server_rows():return self.send(404,{'error':'Ava Service is available on the central panel only'})
@@ -5884,6 +5891,15 @@ def server(host,port):
                     if old and old.get('device_hash'):
                         with db() as c:c.execute('DELETE FROM mobile_admin_devices WHERE token_hash=?',(old['device_hash'],))
                 self.send_response(200);self.send_header("Content-Type","application/json");self.send_header("Set-Cookie","tunnelmgr_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"+('; Secure' if isinstance(self.connection,ssl.SSLSocket) else ''));self.send_header("Cache-Control","no-store");self.send_header("Content-Length","11");self.end_headers();self.wfile.write(b'{"ok":true}');return
+            if self.path==MMD_ROUTE:
+                role=self.role()
+                if not self.ava_service_admin(role) or not self.same_origin_ava():
+                    return self.reject_ava_customer_post(403,'Web admin over same-origin HTTPS required')
+                if not server_rows():
+                    return self.reject_ava_customer_post(404,'Ava Service is available on the central panel only')
+                try:return self.send(200,ava_mmd.update(self.ava_body()))
+                except AvaFailure as error:return self.ava_error(error)
+                except MmdError as error:return self.send(error.status,{'error':str(error)})
             if self.path=="/api/v1/settings/ava-service/pasarguard":
                 # Consume the bounded POST body before sending a TLS rejection, but
                 # only parse it after the browser administrator checks pass.

@@ -91,6 +91,8 @@ export function createPageNavigator(state: NavigationState, actions: NavigationA
 
     const avaServiceCard = document.querySelector<HTMLElement>('#avaServiceCard');
     if (avaServiceCard && !isAdmin) avaServiceCard.hidden = true;
+    const avaMmdCard = document.querySelector<HTMLElement>('#avaMmdCard');
+    if (avaMmdCard && !isAdmin) avaMmdCard.hidden = true;
     if (isAdmin) {
       actions.loadAvaService();
       actions.loadPanelTls();

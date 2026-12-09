@@ -1,3 +1,5 @@
+import { createAvaMmd } from './ava-mmd';
+
 type Api = <T>(path: string, options?: RequestInit) => Promise<T>;
 type Connection = 'not_configured' | 'checking' | 'connected' | 'denied' | 'tls_error' | 'limited' | 'unavailable' | 'unchecked' | 'storage_error';
 type CredentialStatus = {configured: boolean; panel_url: string | null; connection: Connection; checked_at: string | null; save_error?: Connection};
@@ -15,6 +17,7 @@ const labels: Record<Connection, string> = {
 };
 
 export function createAvaService(api: Api) {
+  const mmd = createAvaMmd(api);
   const path = '/api/v1/settings/ava-service/pasarguard';
   const card = document.querySelector<HTMLElement>('#avaServiceCard')!;
   const form = document.querySelector<HTMLFormElement>('#avaServiceForm')!;
@@ -55,6 +58,7 @@ export function createAvaService(api: Api) {
   }
 
   async function loadAvaService() {
+    void mmd.load();
     input.value = '';
     card.hidden = true;
     if (location.protocol !== 'https:') return;

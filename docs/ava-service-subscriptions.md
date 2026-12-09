@@ -56,3 +56,11 @@
 در «مدیران سرویس ← درخواست‌های افزایش نمایندگان»، مدیر کل پس از بررسی خارج از آوا می‌تواند درخواست را تأیید یا رد کند. مقدار ثبت‌شده بعد از تأیید و بررسی دوباره مالکیت، به پاسارگارد ارسال می‌شود. هیچ بدهکار یا بستانکاری در کیف پول آوا ثبت نمی‌شود. نتیجه نامطمئن به‌جای ارسال دوباره در صف تطبیق با پاسارگارد می‌ماند.
 
 برای تغییر نوع حساب، اول درخواست‌های باز، فاکتورهای فعال یا تراکنش‌های معلق را تعیین تکلیف کنید. مانده و تعرفه‌های پیشین با تغییر نوع پاک نمی‌شوند. این حالت خودش به سامانه پرداخت بیرونی وصل نمی‌شود.
+
+### MMD mixed subscription inventory
+
+In **Settings → MMD mixed subscription**, save the public HTTPS subscription origin, paste the subscriber's canonical MMD link, and choose **Inspect** or **Import inventory**. Inspect previews without saving; import stores only protocol names/types, source and capability labels. This central web-admin tool does not copy subscriber URLs, credentials, config contents, billing users, or profile remarks into AvaMeshSystem.
+
+The importer checks the official Sir-MmD/vpn-ui HTML template against the same origin and subscription path, and uses its authorized WireGuard, AmneziaWG, and OpenVPN download metadata. OpenVPN TCP and UDP are distinct. Credential-bearing MMD display wrappers are recognized by format and are not loaded as Trojan; genuine Trojan remains its own protocol. L2TP/IPsec and the MMD SSH gateway are recognized, but the current AvaClient does not support these MMD connection modes. Listing a protocol does not mean that a live connection has been verified.
+
+Only the saved public HTTPS origin is used; DNS answers are validated and pinned, certificate verification is required, redirects are rejected, and unknown or cross-account download paths are ignored. No configuration downloads are fetched by the panel. This path does not change PasarGuard synchronization, billing, or renewal behavior.
