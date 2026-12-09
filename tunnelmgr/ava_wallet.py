@@ -84,7 +84,15 @@ def pricing_enabled(conn,provider):
 
 def held_amount(conn,provider,admin):
     return conn.execute("""SELECT COALESCE(SUM(charge),0) FROM ava_wallet_holds
-        WHERE provider=? AND admin=? AND state='held'""",(provider,admin)).fetchone()[0]
+        WHERE provider=? AND admin=? AND state='held'""",(provider,admin)).fetchone()[0]+conn.execute(
+        """SELECT COALESCE(SUM(amount),0) FROM ava_adjustments
+             WHERE provider=? AND admin=? AND amount>0 AND state IN ('applying','review')""",
+        (provider,admin)).fetchone()[0]
+
+
+def pending_refunds(conn,provider,admin):
+    return conn.execute("""SELECT COALESCE(SUM(-amount),0) FROM ava_adjustments
+        WHERE provider=? AND admin=? AND amount<0 AND state IN ('applying','review')""",(provider,admin)).fetchone()[0]
 
 
 def _admin_rate_pair(value):
@@ -110,7 +118,7 @@ def admin_config(conn,provider,admin,*,target,expected,custom,expected_custom,re
         return wallet_view(conn,provider,admin)
     if balance(conn,provider,admin)!=expected or admin_rates(conn,provider,admin)!=expected_custom:
         raise WalletError("Wallet configuration changed; refresh")
-    number(target+held_amount(conn,provider,admin))
+    number(target+held_amount(conn,provider,admin)+pending_refunds(conn,provider,admin))
     conn.execute("INSERT INTO ava_wallet_admin_edits(provider,reference,admin,operation,actor) VALUES(?,?,?,?,?)",
                  (provider,reference,admin,operation,actor))
     if target!=expected:
@@ -169,9 +177,7 @@ def credit(conn, provider, admin, amount, reference, actor):
         if existing[0]!=amount or existing[1]!=admin:
             raise WalletError("Credit reference already used")
         return balance(conn,provider,admin)
-    held=conn.execute("SELECT COALESCE(SUM(charge),0) FROM ava_wallet_holds WHERE provider=? AND admin=? AND state='held'",
-                      (provider,admin)).fetchone()[0]
-    number(balance(conn,provider,admin)+held+amount)
+    number(balance(conn,provider,admin)+held_amount(conn,provider,admin)+pending_refunds(conn,provider,admin)+amount)
     entry(conn,provider,admin,amount,'credit',reference,actor)
     return balance(conn,provider,admin)
 

@@ -163,7 +163,7 @@ ROUTED_MESH_STATUS_LOCK_WAIT_SECONDS=240
 MESH_EVENT_COORDINATOR=None
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
 
-DB_SCHEMA_VERSION=5
+DB_SCHEMA_VERSION=6
 
 class LatestEventFrame:
     def __init__(self,event):
@@ -5017,7 +5017,7 @@ def server(host,port):
     except ValueError as e:raise ValueError("bind host must be an IP address") from e
     from ava_service import CredentialStorageError, PasarGuardCredential
     from ava_subscriptions import ADMIN as AVA_ADMIN, CUSTOMER as AVA_CUSTOMER, DIRECTORY as AVA_DIRECTORY, PUBLIC as AVA_PUBLIC, AvaSubscriptions, Failure as AvaFailure
-    from ava_subscriptions import MANAGER_LOGIN, MANAGER_PORTAL, MANAGER_ROLE, MANAGER_WALLETS
+    from ava_subscriptions import MANAGER_LOGIN, MANAGER_PORTAL, MANAGER_ROLE, MANAGER_USERS, MANAGER_WALLETS
     from ava_wallet import WalletError
     manager_attempts={}
     manager_attempts_lock=threading.Lock()
@@ -5189,6 +5189,15 @@ def server(host,port):
             except WalletError as error:
                 translations={'Invalid amount':'مبلغ یا تعداد نامعتبر است.',
                   'Choose days or data':'روز یا حجم را مشخص کن.',
+                  'Choose direction and days or data':'افزایش یا کاهش و تعداد روز یا گیگ را مشخص کن.',
+                  'User cannot be changed':'وضعیت کاربر اجازهٔ تغییر حجم یا زمان را نمی‌دهد.',
+                  'Exhausted quota or time cannot be reduced':'حجم یا زمان کاربر تمام شده و قابل کاهش نیست.',
+                  'Unlimited or unknown unit cannot be changed':'مقدار نامحدود یا نامشخص قابل تغییر نیست.',
+                  'Cannot reduce beyond the remaining amount':'بیش از مقدار باقی‌مانده نمی‌شود کم کرد.',
+                  'No matching refundable purchase':'برای این مقدار، خرید استفاده‌نشدهٔ قابل برگشت از آوامش ثبت نشده.',
+                  'Used data cannot be refunded':'مصرف‌نشده بودن این حجم قابل تأیید نیست.',
+                  'Operation already finalized':'این تغییر قبلاً تعیین تکلیف شده.',
+                  'Refund unavailable':'برگشت وجه خودکار ممکن نیست؛ مدیر کل باید بررسی کند.',
                   'Invalid sales category':'نوع قیمت فروش نامعتبر است.',
                   'Base rates not configured':'مدیر کل هنوز تعرفهٔ خرید این ادمین را تعیین نکرده.',
                   'Sale rate below purchase rate':'قیمت فروش هر گیگ یا روز نمی‌تواند از تعرفهٔ خرید همان مورد کمتر باشد. قیمت فروش را اصلاح کن.',
@@ -5249,6 +5258,17 @@ def server(host,port):
                     return self.send(400,{'error':'صفحه نامعتبر است.'})
                 if not server_rows():return self.send(404,{'error':'فقط پنل مرکزی'})
                 return self.manager_json(lambda:ava_subscriptions.manager_portal(scope,int(val[0]) if val else None))
+            if route==MANAGER_USERS:
+                scope=(self.session() or {}).get('ava_manager')
+                role=self.role()
+                if scope is None or role!=MANAGER_ROLE:
+                    return self.send(403 if role else 401,{'error':'ورود ادمین پاسارگارد لازم است.'})
+                query=parse_qs(request.query,keep_blank_values=True)
+                values=query.get('offset',['0'])
+                if set(query)-{'offset'} or len(values)!=1 or not re.fullmatch(r'[0-9]{1,6}',values[0]):
+                    return self.send(400,{'error':'صفحه نامعتبر است.'})
+                if not server_rows():return self.send(404,{'error':'فقط پنل مرکزی'})
+                return self.manager_json(lambda:ava_subscriptions.manager_users(scope,int(values[0])))
             if route==MANAGER_WALLETS:
                 if not self.ava_service_admin(self.role()):return self.send(403,{'error':'مدیر کل با HTTPS لازم است.'})
                 if request.query or not server_rows():return self.send(404,{'error':'فقط پنل مرکزی'})

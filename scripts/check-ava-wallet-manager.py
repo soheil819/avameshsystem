@@ -29,7 +29,7 @@ admins={n:{'id':n,'username':f'admin{n}','status':'active','role':{
     'is_owner':False,'permissions':{'users':{'read':{'scope':1},'update':{'scope':1 if n!=300 else 2}}}}} for n in KEYS}
 users={n:{'id':n,'username':f'user{n}','created_at':NOW.isoformat(),'status':'active',
           'expire':(NOW+timedelta(days=10)).isoformat(),'data_limit':5*GIB,
-          'used_traffic':123,'admin':{'id':100 if n!=2 else 200,'username':'owner'}}
+          'used_traffic':123,'lifetime_used_traffic':123,'admin':{'id':100 if n!=2 else 200,'username':'owner'}}
        for n in range(1,7)}
 writes=[]
 failure={}
@@ -189,6 +189,60 @@ def main():
         assert central({**config,'target':19000,'expected':19000,'rates':None,'expected_rates':config['rates'],
                          'reference':'fixture-wallet-edit-3'})[0]==200
         assert central(config)[1]['rates']=={'gb':9000,'day':2000} # replay cannot restore obsolete override
+        # Direct manager controls: only own users, exact quotes and no duplicate debit.
+        listing=request(subs.MANAGER_USERS,session=manager)[1]
+        assert {u['id'] for u in listing['items']}=={1,3,4,6}
+        assert request(subs.MANAGER_USERS,session=root_session)[0]==403
+        assert request(subs.MANAGER_USERS+'?admin=200',session=manager)[0]==400
+        assert app({'action':'quote_adjust','id':2,'days':1,'gb':1,'direction':'add'})[0]==404
+        def direct(id,direction,days=1,gb=1,tag='fixture-direct-nonce-01'):
+            draft={'id':id,'direction':direction,'days':days,'gb':gb}
+            status, quote, _=app({'action':'quote_adjust',**draft})
+            if status!=200:
+                return status,quote,None
+            approved={'action':'apply_adjust',**draft,'nonce':tag,'anchor':quote['anchor'],'check':quote['check']}
+            return status,quote,approved
+        assert direct(6,'remove')[0]==409  # legacy entitlements cannot create wallet credit
+        _,quote,confirm=direct(6,'add')
+        assert quote['amount']==11000 and quote['balance']==19000
+        assert app({**confirm,'check':'f'*64})[0]==409 and len(writes)==4
+        assert app(confirm)[1]=={'status':'applied','amount':11000}
+        assert app(confirm)[1]=={'status':'applied','amount':11000}
+        assert len(writes)==5 and app()[1]['wallet']['balance']==8000
+        assert users[6]['data_limit']==6*GIB and users[6]['used_traffic']==123
+        # A rate change does not inflate the value of previously bought entitlements.
+        assert central({'action':'rates','gb':10000,'day':3000})[0]==200
+        users[6]['status']='expired'
+        assert direct(6,'remove')[0]==409
+        users[6]['status']='active'
+        users[6]['used_traffic']=users[6]['data_limit']
+        assert direct(6,'remove',gb=0)[0]==409
+        users[6]['used_traffic']=123
+        old_expire=users[6]['expire']
+        users[6]['expire']=(NOW-timedelta(days=1)).isoformat()
+        assert direct(6,'remove',days=0)[0]==409
+        users[6]['expire']=old_expire
+        # Consumed quota may have reset to zero, but lifetime counters prevent refunding it.
+        users[6]['lifetime_used_traffic']=5*GIB+124
+        assert direct(6,'remove',days=0)[0]==409
+        users[6]['lifetime_used_traffic']=123
+        _,quote,confirm=direct(6,'remove',tag='fixture-direct-nonce-02')
+        assert quote['amount']==-11000
+        assert app(confirm)[1]=={'status':'applied','amount':-11000}
+        assert app(confirm)[1]=={'status':'applied','amount':-11000}
+        assert app()[1]['wallet']['balance']==19000 and users[6]['data_limit']==5*GIB
+        assert direct(6,'remove')[0]==409
+        # An unknown result blocks other writes; reconcile against a fresh provider read.
+        failure[6]='not_applied'
+        _,quote,confirm=direct(6,'add',tag='fixture-direct-nonce-03')
+        assert quote['amount']==13000 and app(confirm)[0]==502
+        assert app()[1]['wallet']['balance']==6000 and app()[1]['wallet']['held']==13000
+        assert direct(6,'add')[0]==409
+        pending=central(None)[1]['adjustments']
+        assert len(pending)==1 and pending[0]['amount']==13000
+        assert central({'action':'adjust_capture','id':pending[0]['id']})[0]==409
+        assert central({'action':'adjust_reverse','id':pending[0]['id']})[0]==200
+        assert app()[1]['wallet']['balance']==19000
         blocked.add(100)
         assert app()[0]==401
         assert app({'action':'reject','id':6})[0]==401
@@ -197,6 +251,6 @@ def main():
     for secret in KEYS.values():
         assert secret not in logs.getvalue()
         assert all(secret.encode() not in f.read_bytes() for f in base.glob('test.sqlite3*'))
- print('Ava wallet and manager: secure login, own-only reads/writes, Toman overrides and zero-price floors, atomic edits, and uncertain settlement passed')
+ print('Ava wallet and manager: secure login, own-only reads/writes, Toman overrides and zero-price floors, entitlement changes and safe refunds, and uncertain settlement passed')
 
 if __name__=='__main__':main()

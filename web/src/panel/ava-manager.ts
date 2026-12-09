@@ -1,3 +1,4 @@
+import {createManagerUsers} from './ava-manager-users';
 type Api=<T>(path:string,opts?:RequestInit)=>Promise<T>;
 type Snapshot={
  wallet:{balance:number;held:number;rates:{gb:number;day:number}|null;sale:Record<string,number>|null;activity:{kind:string;amount:number;created:string}[]};
@@ -25,11 +26,12 @@ export function createAvaManager(api:Api, logout:()=>void, reloadOnLogin?:()=>vo
  const prev=el<HTMLButtonElement>('avaManagerPrev'), next=el<HTMLButtonElement>('avaManagerNext');
  let back:(number|null)[]=[],cursor:number|null=null,following:number|null=null;
  let busy=false,version=0,epoch=0,active=false;
+ const users=createManagerUsers(api,()=>active,()=>void load());
  function resetLogin(){
   key.value='';keyForm.hidden=true;login.hidden=false;el('avaManagerLoginError').textContent='';
  }
  function close(){
-  active=false;++version;++epoch;view.hidden=true;rows.replaceChildren();resetLogin();sale.reset();
+  active=false;++version;++epoch;users.close();view.hidden=true;rows.replaceChildren();resetLogin();sale.reset();
   for(const id of ['avaManagerName','avaManagerBalance','avaManagerHeld','avaManagerRates','avaManagerActivity','avaManagerNotice'])el(id).replaceChildren();
  }
  el('avaSwitchLogin').onclick=()=>{const p=login.querySelector<HTMLInputElement>('input[type=password]');if(p)p.value='';login.hidden=true;keyForm.hidden=false;key.focus();};
@@ -49,7 +51,7 @@ export function createAvaManager(api:Api, logout:()=>void, reloadOnLogin?:()=>vo
  function open(name:string){
   el('loginView').hidden=true;el('app').hidden=true;keyForm.hidden=true;key.value='';
   view.hidden=false;active=true;++epoch;back=[];cursor=null;el('avaManagerName').textContent='ادمین پاسارگارد: '+name;
-  void load();
+  void load();users.reload();
  }
  async function load(){
   if(!active)return;
@@ -77,7 +79,7 @@ export function createAvaManager(api:Api, logout:()=>void, reloadOnLogin?:()=>vo
   const activity=el('avaManagerActivity');activity.replaceChildren();
   for(const event of data.wallet.activity){
    const li=document.createElement('li');
-   const kind:Record<string,string>={credit:'شارژ',reserve:'رزرو تمدید',refund:'برگشت وجه',adjustment:'اصلاح موجودی'};
+   const kind:Record<string,string>={credit:'شارژ',reserve:'رزرو تمدید',refund:'برگشت وجه',adjustment:'اصلاح موجودی',entitlement_debit:'هزینهٔ افزایش حجم یا زمان',entitlement_refund:'بازپرداخت کاهش',entitlement_reversal:'برگشت هزینهٔ تغییر ناموفق'};
    li.textContent=(kind[event.kind]||event.kind)+' · '+toman(event.amount)+' · '+ts(event.created);activity.append(li);
   }
   rows.replaceChildren();
@@ -122,7 +124,7 @@ export function createAvaManager(api:Api, logout:()=>void, reloadOnLogin?:()=>vo
  };
  prev.onclick=()=>{if(!busy&&back.length){cursor=back.pop()??null;void load();}};
  next.onclick=()=>{if(!busy&&following!==null){back.push(cursor);cursor=following;void load();}};
- el('avaManagerReload').onclick=()=>{if(!busy){back=[];cursor=null;void load();}};
+ el('avaManagerReload').onclick=()=>{if(!busy){back=[];cursor=null;void load();users.reload();}};
  return {open,close};
 }
 
@@ -133,11 +135,11 @@ export function createAvaWalletAdmin(api:Api,canView:()=>boolean){
  async function load(){
   if(!canView()||!card.open)return;
   try{
-   const r=await api<{rates:{gb:number;day:number}|null;holds:{renewal:number;admin:number;charge:number;status:string;username:string}[]}>(rootPath);
+   const r=await api<{rates:{gb:number;day:number}|null;holds:{renewal:number;admin:number;charge:number;status:string;username:string}[];adjustments?:{id:number;username:string;amount:number;state:string}[]}>(rootPath);
    if(!canView())return;
    for(const k of ['gb','day'] as const)(rates.elements.namedItem(k) as HTMLInputElement).value=r.rates?String(r.rates[k]):'';
    holds.replaceChildren();
-   if(!r.holds.length)holds.append(label('وجه مسدودی وجود ندارد.'));
+   if(!r.holds.length&&!r.adjustments?.length)holds.append(label('عملیات نیازمند بررسی وجود ندارد.'));
    for(const row of r.holds){
     const div=document.createElement('div');div.className='ava-sub-row';
     div.append(label(row.username+' · '+toman(row.charge)+' · '+(states[row.status]||row.status)));
@@ -145,6 +147,17 @@ export function createAvaWalletAdmin(api:Api,canView:()=>boolean){
      div.append(button(text,()=>void run(div,async()=>{
       if(!window.confirm(text+' برای '+row.username+'؟ فقط در صورت تطبیق با پاسارگارد اعمال می‌شود.'))return '';
       await post(api,rootPath,{action,id:row.renewal});return 'نتیجه ثبت شد.';
+     })));
+    }
+    holds.append(div);
+   }
+   for(const row of r.adjustments||[]){
+    const div=document.createElement('div');div.className='ava-sub-row';
+    div.append(label(row.username+' · تغییر حجم یا زمان · '+toman(Math.abs(row.amount))));
+    for(const [action,text] of [['adjust_capture','تأیید تغییر انجام‌شده'],['adjust_reverse','برگشت تغییر ناموفق']] as const){
+     div.append(button(text,()=>void run(div,async()=>{
+      if(!window.confirm(text+' برای '+row.username+'؟ پاسارگارد قبل از ثبت بررسی می‌شود.'))return '';
+      await post(api,rootPath,{action,id:row.id});return 'نتیجه ثبت شد.';
      })));
     }
     holds.append(div);
