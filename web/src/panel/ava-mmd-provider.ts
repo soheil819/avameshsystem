@@ -1,7 +1,9 @@
 type Api = <T>(path:string, options?:RequestInit)=>Promise<T>;
 type Account = {id:number;name:string;enabled:boolean;revoked:boolean;used_bytes:number|null;quota_bytes:number|null;expiry_ms:number|null};
 type Directory = {configured:boolean;admin_base:string|null;subscription_base:string|null;checked_at:string|null;sync_problem:'reauth'|'unavailable'|null;users:Account[];next_offset:number|null};
+type LinkAction='reveal'|'revoke'|'rotate';
 const endpoint='/api/v1/settings/ava-service/mmd-provider';
+const avapath=/^\/ava\/mmd\/sub\/[A-Za-z0-9_-]{43}$/;
 function bytes(n:number){
  if(n<1024)return n.toLocaleString('fa-IR')+' B';
  const units=['KiB','MiB','GiB','TiB','PiB'];
@@ -9,132 +11,177 @@ function bytes(n:number){
  while(n>=1024&&i<units.length-1){n/=1024;i++;}
  return n.toLocaleString('fa-IR',{maximumFractionDigits:2})+' '+units[i];
 }
-const avapath=/^\/ava\/mmd\/sub\/[A-Za-z0-9_-]{43}$/;
+function syncStatus(data:Directory){
+ const warning=data.sync_problem==='reauth'?'نشست نیاز به ورود دوباره دارد. ':data.sync_problem==='unavailable'
+     ?'MMD موقتاً در دسترس نیست؛ آخرین فهرست همگام‌شده حفظ شده است. ':'';
+ return warning+'آخرین همگام‌سازی: '+(data.checked_at?new Date(data.checked_at).toLocaleString('fa-IR'):'—');
+}
+function element<T extends HTMLElement>(id:string){return document.querySelector<T>('#'+id)!;}
+function action(title:string,fn:()=>void){
+ const button=document.createElement('button');button.type='button';button.className='ghost';
+ button.textContent=title;button.onclick=fn;return button;
+}
 
-export function createMmdProvider(api:Api){
- const card=document.querySelector<HTMLElement>('#avaMmdProvider')!;
- const form=document.querySelector<HTMLFormElement>('#avaMmdProviderForm')!;
- const admin=document.querySelector<HTMLInputElement>('#avaMmdAdminBase')!;
- const subscriber=document.querySelector<HTMLInputElement>('#avaMmdSubBase')!;
- const session=document.querySelector<HTMLInputElement>('#avaMmdSession')!;
- const mode=document.querySelector<HTMLSelectElement>('#avaMmdAuthMode')!;
- const loginFields=document.querySelector<HTMLElement>('#avaMmdLoginFields')!;
- const sessionField=document.querySelector<HTMLElement>('#avaMmdSessionField')!;
- const username=document.querySelector<HTMLInputElement>('#avaMmdUsername')!;
- const password=document.querySelector<HTMLInputElement>('#avaMmdPassword')!;
- const code=document.querySelector<HTMLInputElement>('#avaMmdCode')!;
- const sync=document.querySelector<HTMLButtonElement>('#avaMmdSync')!;
- const clear=document.querySelector<HTMLButtonElement>('#avaMmdProviderClear')!;
- const next=document.querySelector<HTMLButtonElement>('#avaMmdNext')!;
- const prev=document.querySelector<HTMLButtonElement>('#avaMmdPrev')!;
- const output=document.querySelector<HTMLInputElement>('#avaMmdAvaLink')!;
- const status=document.querySelector<HTMLElement>('#avaMmdProviderStatus')!;
- const rows=document.querySelector<HTMLElement>('#avaMmdUsers')!;
- let version=0, busy=false, configured=false, page=0, nextPage:number|null=null;
- let timer:number|undefined;
-
- function buttons(){
-  form.querySelectorAll<HTMLInputElement|HTMLButtonElement|HTMLSelectElement>('input,button,select').forEach(el=>el.disabled=busy);
-  const withPassword=mode.value==='login';
-  loginFields.hidden=!withPassword;sessionField.hidden=withPassword;
-  username.disabled=password.disabled=code.disabled=busy||!withPassword;
-  session.disabled=busy||withPassword;
-  sync.disabled=clear.disabled=busy||!configured;
-  prev.disabled=busy||page===0;next.disabled=busy||nextPage===null;
-  rows.querySelectorAll<HTMLButtonElement>('button').forEach(el=>el.disabled=busy);
- }
- function error(e:unknown){status.textContent=e instanceof Error?e.message:'درخواست MMD انجام نشد.';}
+export function createMmdProvider(api:Api,canViewUsers:()=>boolean,openUsersPage:()=>void){
+ const card=element('avaMmdProvider'),form=element<HTMLFormElement>('avaMmdProviderForm');
+ const admin=element<HTMLInputElement>('avaMmdAdminBase'),subscriber=element<HTMLInputElement>('avaMmdSubBase');
+ const session=element<HTMLInputElement>('avaMmdSession'),mode=element<HTMLSelectElement>('avaMmdAuthMode');
+ const loginFields=element('avaMmdLoginFields'),sessionField=element('avaMmdSessionField');
+ const username=element<HTMLInputElement>('avaMmdUsername'),password=element<HTMLInputElement>('avaMmdPassword'),code=element<HTMLInputElement>('avaMmdCode');
+ const sync=element<HTMLButtonElement>('avaMmdSync'),clear=element<HTMLButtonElement>('avaMmdProviderClear');
+ const goUsers=element<HTMLButtonElement>('avaMmdGoUsers'),settingsStatus=element('avaMmdProviderStatus');
+ const directory=element('avaMmdDirectory'),pasar=element('pasarGuardDirectory-users'),switcher=element('avaUsersSwitch');
+ const mmdTab=element<HTMLButtonElement>('avaUsersMmd'),pasarTab=element<HTMLButtonElement>('avaUsersPasarGuard');
+ const table=element('avaMmdUserTable'),rows=element('avaMmdUsers'),pages=element('avaMmdPages');
+ const status=element('avaMmdUsersStatus'),reload=element<HTMLButtonElement>('avaMmdReload');
+ const next=element<HTMLButtonElement>('avaMmdNext'),prev=element<HTMLButtonElement>('avaMmdPrev');
+ const dialog=element<HTMLDialogElement>('avaMmdLinkDialog'),output=element<HTMLInputElement>('avaMmdAvaLink');
+ const linkStatus=element('avaMmdLinkStatus');
+ let selected:'mmd'|'pasar'='pasar',settingsBusy=false,usersBusy=false,configured=false,page=0,nextPage:number|null=null;
+ let liveTimer:number|undefined,settingsTimer:number|undefined,settingsVersion=0,usersVersion=0,directoryReady=false;
+ const viewing=()=>canViewUsers()&&location.hash==='#service-users'&&selected==='mmd';
+ const get=(offset=0)=>api<Directory>(endpoint+(offset?'?offset='+offset:''));
  const change=<T>(body:Record<string,string|number>)=>api<T>(endpoint,{method:'POST',body:JSON.stringify(body)});
- function action(title:string,fn:()=>void){
-  const button=document.createElement('button');button.type='button';button.className='ghost';
-  button.textContent=title;button.onclick=fn;return button;
+ function err(e:unknown){return e instanceof Error?e.message:'درخواست MMD انجام نشد.';}
+ function formControls(){
+  const withPassword=mode.value==='login';
+  form.querySelectorAll<HTMLInputElement|HTMLButtonElement|HTMLSelectElement>('input,button,select').forEach(el=>el.disabled=settingsBusy);
+  loginFields.hidden=!withPassword;sessionField.hidden=withPassword;
+  username.disabled=password.disabled=code.disabled=settingsBusy||!withPassword;
+  session.disabled=settingsBusy||withPassword;
+  sync.disabled=clear.disabled=settingsBusy||!configured;
+  goUsers.hidden=!configured;
  }
- function render(data:Directory,passive=false){
-  configured=data.configured;
-  nextPage=data.next_offset;
-  if(!passive){
-   admin.value=data.admin_base||'';
-   subscriber.value=data.subscription_base||'';
-  }
-  rows.replaceChildren();
-  for(const entry of data.users){
-   const row=document.createElement('div');row.className='ava-sub-row';
-   const label=document.createElement('span');
-   label.textContent=entry.name+' · '+(entry.revoked?'لینک لغو شده':entry.enabled?'فعال':'غیرفعال');
-   const details=document.createElement('small');details.className='help';
-   const quota=entry.quota_bytes===0?'نامحدود':entry.quota_bytes==null?'—':bytes(entry.quota_bytes);
-   const expires=entry.expiry_ms===0?'بدون انقضا':entry.expiry_ms==null?'—':entry.expiry_ms<0
-       ?'از اولین اتصال':new Date(entry.expiry_ms).toLocaleDateString('fa-IR');
-   details.textContent='مصرف: '+(entry.used_bytes==null?'—':bytes(entry.used_bytes))+' / '+quota+' · انقضا: '+expires;
-   label.append(document.createElement('br'),details);
-   row.append(label);
-   if(entry.enabled&&!entry.revoked)row.append(action('نمایش لینک Ava',()=>void userAction(entry,'reveal')));
-   if(entry.enabled)row.append(action('صدور لینک جدید',()=>void userAction(entry,'rotate')));
-   if(!entry.revoked)row.append(action('لغو لینک',()=>void userAction(entry,'revoke')));
-   rows.append(row);
-  }
-  const warning=data.sync_problem==='reauth'?'نشست نیاز به ورود دوباره دارد. ':data.sync_problem==='unavailable'
-      ?'MMD موقتاً در دسترس نیست؛ فهرست آخرین اتصال نمایش داده می‌شود. ':'';
-  status.textContent=(configured?warning+'آخرین همگام‌سازی: '+(data.checked_at?new Date(data.checked_at).toLocaleString('fa-IR'):'—'):'اتصال تنظیم نشده است.');
-  buttons();
- }
- async function refresh(offset=0,passive=false){
-  const turn=++version;
-  if(!passive){output.hidden=true;output.value='';}
-  const data=await api<Directory>(endpoint+(offset?'?offset='+offset:''));
-  if(version!==turn||location.hash!=='#settings'||passive&&busy)return;
-  if(offset&&!data.users.length){await refresh(0,passive);return;}
-  page=offset;
-  render(data,passive);
-  card.hidden=false;
- }
- function stopPolling(){if(timer!==undefined){clearInterval(timer);timer=undefined;}}
- function startPolling(){
-  stopPolling();
-  timer=window.setInterval(()=>{
-   if(!busy&&!card.hidden&&configured&&location.hash==='#settings')void refresh(page,true).catch(()=>{});
-  },30000);
+ function directoryControls(){
+  reload.disabled=usersBusy;
+  prev.disabled=usersBusy||page===0;next.disabled=usersBusy||nextPage===null;
+  rows.querySelectorAll<HTMLButtonElement>('button').forEach(el=>el.disabled=usersBusy);
  }
  function clearSecrets(){session.value=password.value=code.value='';}
- mode.onchange=()=>{clearSecrets();buttons();};
+ function hideLink(){
+  output.value='';linkStatus.textContent='لینک را فقط به صاحب اشتراک بده.';
+  if(dialog.open)dialog.close();
+ }
+ async function loadSettings(passive=false){
+  if(location.protocol!=='https:'||location.hash!=='#settings')return;
+  const turn=++settingsVersion;
+  try {
+   const data=await get();
+   if(turn!==settingsVersion||location.hash!=='#settings'||passive&&settingsBusy)return;
+   configured=data.configured;
+   if(!passive){admin.value=data.admin_base||'';subscriber.value=data.subscription_base||'';}
+   settingsStatus.textContent=configured?syncStatus(data):'اتصال تنظیم نشده است.';
+   formControls();card.hidden=false;
+  }catch(e){if(!passive&&!card.hidden)settingsStatus.textContent=err(e);}
+ }
  async function load(){
-  card.hidden=true;clearSecrets();output.value='';output.hidden=true;
-  if(location.protocol!=='https:')return;
-  try{await refresh();if(!card.hidden)startPolling();}catch{/* only central HTTPS admins */}
+  card.hidden=true;clearSecrets();
+  await loadSettings();
+  if(!card.hidden&&settingsTimer===undefined)settingsTimer=window.setInterval(()=>{
+   if(!settingsBusy&&configured&&!card.hidden)void loadSettings(true);
+  },30000);
  }
  async function run(body:Record<string,string|number>){
-  if(card.hidden||busy)return;
-  busy=true;buttons();status.textContent='در حال انجام…';
-  // Save only after authenticated provider validation succeeds.
+  if(card.hidden||settingsBusy)return;
+  settingsBusy=true;formControls();settingsStatus.textContent='در حال انجام…';
   try{
-   const request=change<{count?:number}>(body);
+   const pending=change<{count?:number}>(body);
    delete body.password;delete body.code;delete body.session;
-   const result=await request;
-   await refresh();
+   const result=await pending;
+   if(location.hash!=='#settings')return;
+   await loadSettings();
    if(typeof result.count==='number'&&!card.hidden)
-    status.textContent='همگام‌سازی شد: '+result.count.toLocaleString('fa-IR')+' کاربر.';
-  }catch(e){if(!card.hidden)error(e);}
-  finally{busy=false;buttons();}
+    settingsStatus.textContent='همگام‌سازی شد: '+result.count.toLocaleString('fa-IR')+' کاربر.';
+  }catch(e){if(location.hash==='#settings'&&!card.hidden)settingsStatus.textContent=err(e);}
+  finally{settingsBusy=false;formControls();}
  }
- async function userAction(entry:Account,kind:'reveal'|'revoke'|'rotate'){
-  if(card.hidden||busy)return;
+ function cell(row:HTMLTableRowElement,content:string){
+  const td=row.insertCell();td.textContent=content;return td;
+ }
+ function renderUsers(data:Directory){
+  rows.replaceChildren();
+  table.hidden=!data.users.length;nextPage=data.next_offset;
+  pages.hidden=page===0&&nextPage===null;
+  status.textContent=!data.configured?'ابتدا اتصال MMD را در تنظیمات ثبت کن.'
+      : (data.users.length?'فهرست MMD · ':'کاربری برای نمایش نیست. ')+syncStatus(data);
+  for(const entry of data.users){
+   const row=document.createElement('tr');
+   const name=cell(row,'');
+   const identity=document.createElement('bdi');identity.textContent=entry.name;name.append(identity);
+   const badge=document.createElement('span');
+   badge.className='pill '+(entry.enabled&&!entry.revoked?'up':'');
+   badge.textContent=entry.revoked?'لینک لغو شده':entry.enabled?'فعال':'غیرفعال';
+   cell(row,'').append(badge);
+   const quota=entry.quota_bytes===0?'نامحدود':entry.quota_bytes==null?'—':bytes(entry.quota_bytes);
+   cell(row,(entry.used_bytes==null?'—':bytes(entry.used_bytes))+' / '+quota);
+   cell(row,entry.expiry_ms===0?'بدون انقضا':entry.expiry_ms==null?'—':entry.expiry_ms<0
+       ?'از اولین اتصال':new Date(entry.expiry_ms).toLocaleDateString('fa-IR'));
+   const container=document.createElement('div');container.className='ava-mmd-table-action';
+   if(entry.enabled&&!entry.revoked)container.append(action('نمایش لینک',()=>void userAction(entry,'reveal')));
+   if(entry.enabled||!entry.revoked){
+    const menu=document.createElement('details'),label=document.createElement('summary'),controls=document.createElement('div');
+    label.textContent='بیشتر';label.setAttribute('aria-label','عملیات لینک '+entry.name);controls.className='actions';
+    if(entry.enabled)controls.append(action('صدور لینک جدید',()=>void userAction(entry,'rotate')));
+    if(!entry.revoked)controls.append(action('لغو لینک',()=>void userAction(entry,'revoke')));
+    menu.append(label,controls);container.append(menu);
+   }
+   cell(row,'').append(container);rows.append(row);
+  }
+  directoryReady=true;directoryControls();
+ }
+ async function refreshUsers(offset=0,passive=false){
+  if(!viewing())return;
+  if(passive&&(usersBusy||dialog.open||directory.contains(document.activeElement)))return;
+  const turn=++usersVersion;
+  try{
+   let data=await get(offset);
+   if(turn!==usersVersion||!viewing()||passive&&usersBusy)return;
+   if(offset&&!data.users.length){
+    data=await get();offset=0;
+    if(turn!==usersVersion||!viewing()||passive&&usersBusy)return;
+   }
+   page=offset;renderUsers(data);
+  }catch(e){if(turn===usersVersion&&viewing()&&!passive)status.textContent=err(e);}
+ }
+ function closeDirectory(){
+  if(liveTimer!==undefined){clearInterval(liveTimer);liveTimer=undefined;}
+  usersVersion++;directoryReady=false;hideLink();rows.replaceChildren();page=0;nextPage=null;
+  directory.hidden=true;
+ }
+ function onPage(){
+  if(!canViewUsers()||location.hash!=='#service-users'){closeDirectory();return;}
+  switcher.hidden=location.protocol!=='https:';
+  pasarTab.setAttribute('aria-pressed',String(selected==='pasar'));
+  mmdTab.setAttribute('aria-pressed',String(selected==='mmd'));
+  pasar.hidden=selected!=='pasar';
+  if(!viewing()){closeDirectory();return;}
+  directory.hidden=false;
+  if(liveTimer!==undefined)return;
+  table.hidden=pages.hidden=true;status.textContent='در حال خواندن کاربران MMD…';
+  if(!directoryReady)void refreshUsers();
+  liveTimer=window.setInterval(()=>{if(!document.hidden)void refreshUsers(page,true);},30000);
+ }
+ function close(){
+  settingsVersion++;if(settingsTimer!==undefined){clearInterval(settingsTimer);settingsTimer=undefined;}
+  card.hidden=true;clearSecrets();username.value='';configured=false;selected='pasar';
+  closeDirectory();
+ }
+ async function userAction(entry:Account,kind:LinkAction){
+  if(!viewing()||usersBusy)return;
   if(kind==='rotate'&&!confirm('لینک قبلی این کاربر از اعتبار بیفتد و لینک تازه صادر شود؟'))return;
   if(kind==='revoke'&&!confirm('لینک Ava این کاربر لغو شود؟'))return;
-  const turn=version;
-  output.hidden=true;output.value='';
-  busy=true;buttons();
+  const turn=++usersVersion;usersBusy=true;directoryControls();hideLink();
   try{
    const result=await change<{path?:string}>({action:kind,id:entry.id});
-   if(turn!==version||card.hidden)return;
-   if(kind==='revoke'){await refresh(page);return;}
+   if(turn!==usersVersion||!viewing())return;
+   if(kind==='revoke'){await refreshUsers(page);return;}
    if(!result.path||!avapath.test(result.path))throw Error('لینک Ava معتبر نیست.');
-   if(kind==='rotate')await refresh(page);
-   if(card.hidden)return;
+   if(kind==='rotate')await refreshUsers(page);
+   if(!viewing())return;
    output.value=location.origin+result.path;
-   output.hidden=false;output.focus();output.select();
-   status.textContent='این لینک خصوصی است؛ فقط به صاحب سرویس بده.';
-  }catch(e){if(!card.hidden)error(e);}
-  finally{busy=false;buttons();}
+   dialog.showModal();output.focus();output.select();
+  }catch(e){if(viewing())status.textContent=err(e);}
+  finally{usersBusy=false;directoryControls();}
  }
  form.addEventListener('submit',ev=>{
   ev.preventDefault();
@@ -142,13 +189,30 @@ export function createMmdProvider(api:Api){
   const body=mode.value==='login'
     ? {...addresses,action:'login',username:username.value.trim(),password:password.value,code:code.value.trim()}
     : {...addresses,action:'configure',session:session.value.trim()};
-  clearSecrets();
-  void run(body);
+  clearSecrets();void run(body);
  });
+ mode.onchange=()=>{clearSecrets();formControls();};
  sync.onclick=()=>void run({action:'sync'});
  clear.onclick=()=>{if(confirm('اتصال MMD پاک شود؟ لینک‌های Ava برای MMD هم از دسترس خارج می‌شوند.'))void run({action:'clear'});};
- prev.onclick=()=>{if(!busy&&page)void refresh(Math.max(0,page-75)).catch(error);};
- next.onclick=()=>{if(!busy&&nextPage!==null)void refresh(nextPage).catch(error);};
- window.addEventListener('hashchange',()=>{if(location.hash!=='#settings'){stopPolling();card.hidden=true;clearSecrets();username.value='';output.value='';output.hidden=true;++version;}});
- return {load};
+ reload.onclick=()=>{if(!usersBusy)void refreshUsers(page);};
+ prev.onclick=()=>{if(!usersBusy&&page)void refreshUsers(Math.max(0,page-75));};
+ next.onclick=()=>{if(!usersBusy&&nextPage!==null)void refreshUsers(nextPage);};
+ mmdTab.onclick=()=>{selected='mmd';onPage();};
+ pasarTab.onclick=()=>{selected='pasar';onPage();};
+ goUsers.onclick=()=>{selected='mmd';openUsersPage();};
+ element<HTMLButtonElement>('avaMmdCloseLink').onclick=hideLink;
+ element<HTMLButtonElement>('avaMmdCopy').onclick=async()=>{
+  if(!viewing()||!dialog.open||!output.value)return;
+  try{await navigator.clipboard.writeText(output.value);if(dialog.open)linkStatus.textContent='لینک کپی شد.';}
+  catch{if(dialog.open){output.select();linkStatus.textContent='لینک را دستی کپی کن.';}}
+ };
+ dialog.addEventListener('close',()=>{output.value='';});
+ window.addEventListener('hashchange',()=>{
+  if(location.hash!=='#settings'){
+   if(settingsTimer!==undefined){clearInterval(settingsTimer);settingsTimer=undefined;}
+   card.hidden=true;clearSecrets();username.value='';settingsVersion++;
+  }
+  if(location.hash!=='#service-users')closeDirectory();
+ });
+ return {load,onPage,close};
 }

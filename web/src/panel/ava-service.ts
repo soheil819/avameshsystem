@@ -16,8 +16,8 @@ const labels: Record<Connection, string> = {
   unavailable: 'متصل نشد؛ پاسخ معتبر از API نرسید',
 };
 
-export function createAvaService(api: Api) {
-  const mmdProvider = createMmdProvider(api);
+export function createAvaService(api: Api, canViewMmdUsers:()=>boolean,openUsersPage:()=>void) {
+  const mmdProvider = createMmdProvider(api,canViewMmdUsers,openUsersPage);
   const path = '/api/v1/settings/ava-service/pasarguard';
   const card = document.querySelector<HTMLElement>('#avaServiceCard')!;
   const form = document.querySelector<HTMLFormElement>('#avaServiceForm')!;
@@ -97,5 +97,5 @@ export function createAvaService(api: Api) {
   clear.addEventListener('click', () => {void change('clear');});
   check.addEventListener('click', () => {void change('check');});
   window.addEventListener('hashchange', () => {if (location.hash !== '#settings') input.value = '';});
-  return {loadAvaService};
+  return {loadAvaService,syncMmdView:mmdProvider.onPage,closeMmdView:mmdProvider.close};
 }

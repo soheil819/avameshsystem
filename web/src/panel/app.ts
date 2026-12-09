@@ -90,6 +90,7 @@ const page = createPageNavigator(state, {
   if(state.page!=='accounts')adminWalletEditor.close();
   loadPasarGuardDirectory('admins');
   loadPasarGuardDirectory('users');
+  syncMmdView();
   if(canViewAvaUsers()) avaSubscriptions.open(); else avaSubscriptions.close();
   if(canViewAvaBilling()) void avaBillingPage.open(); else avaBillingPage.close();
   if(!canViewAvaAdmins())avaWalletAdmin.close();
@@ -152,7 +153,7 @@ function api<T = Record<string, any>>(path:string, options:RequestInit = {}):Pro
 const { renderGithubUpdate, loadGithubUpdate, loadGithubSidebar, loadGithubSettings, checkPanelGithubUpdate, runPanelUpdate } = createGithubFeatures({state,api,page,panelVersion:()=>panelVersion(),refreshAll:()=>refreshAll(),renderServers:()=>renderServers()});
 const { loadTelegramSettings } = createTelegramSettings(api);
 const { loadPanelTls } = createPanelTlsSettings(api);
-const { loadAvaService } = createAvaService(api);
+const { loadAvaService,syncMmdView,closeMmdView } = createAvaService(api,()=>!$('#app').hidden&&state.role==='admin'&&state.page==='service-users',()=>page('service-users'));
 const { runServerUpdate, showServerUpdateDialog } = createServerUpdates({state,api,panelVersion:()=>panelVersion(),refreshAll:()=>refreshAll()});
 const { loadMfaSecurity } = createMfaSecurity({state,api,page,refreshAll:()=>refreshAll()});
 function showTunnelProgress(message:string):void{$('#tunnelProgressLabel').textContent=message;$('#tunnelProgress').hidden=false}
@@ -169,7 +170,7 @@ const { showLogin, signed, finishAuthentication } = createAuthentication({
  renderGithubUpdate,
  panelVersion,
  onSigned:startLiveEvents,
- onLogout:()=>{clearPasarGuardDirectory();avaSubscriptions.close();avaBillingPage.close();avaWalletAdmin.close();adminWalletEditor.close();avaManager.close();stopLiveEvents()},
+ onLogout:()=>{closeMmdView();clearPasarGuardDirectory();avaSubscriptions.close();avaBillingPage.close();avaWalletAdmin.close();adminWalletEditor.close();avaManager.close();stopLiveEvents()},
 });
 tunnelLiveStatus=createTunnelLiveStatus(applyTunnelLiveSnapshot,showLogin,(connected)=>{
  tunnelEventsConnected=connected;

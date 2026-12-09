@@ -7,11 +7,11 @@ var make = (tag, copy) => {
   if (copy !== void 0) node.textContent = copy;
   return node;
 };
-var button = (copy, action2, style = "ghost") => {
+var button = (copy, action3, style = "ghost") => {
   const node = make("button", copy);
   node.type = "button";
   node.className = style;
-  node.onclick = action2;
+  node.onclick = action3;
   return node;
 };
 var cardDigits = (raw) => raw.replace(/[۰-۹]/g, (c) => String(c.charCodeAt(0) - 1776)).replace(/[٠-٩]/g, (c) => String(c.charCodeAt(0) - 1632)).replace(/[\s-]/g, "");
@@ -500,8 +500,8 @@ function createPageNavigator(state2, actions) {
 
 // web/src/panel/auth.ts
 function setHidden(selector, hidden) {
-  const element16 = document.querySelector(selector);
-  if (element16) element16.hidden = hidden;
+  const element17 = document.querySelector(selector);
+  if (element17) element17.hidden = hidden;
 }
 function messageFrom(error) {
   return error instanceof Error ? error.message : String(error);
@@ -754,9 +754,9 @@ function createManagerUsers(api2, canView, onWalletChange) {
         note.textContent = "\u0645\u0648\u062C\u0648\u062F\u06CC \u06A9\u0627\u0641\u06CC \u0646\u06CC\u0633\u062A. \u0647\u0632\u06CC\u0646\u0647: " + toman2(q.amount);
         return;
       }
-      const action2 = params.direction === "add" ? "\u0627\u0641\u0632\u0627\u06CC\u0634" : "\u06A9\u0627\u0647\u0634";
+      const action3 = params.direction === "add" ? "\u0627\u0641\u0632\u0627\u06CC\u0634" : "\u06A9\u0627\u0647\u0634";
       const price = q.amount > 0 ? "\u06A9\u0633\u0631 \u0627\u0632 \u06A9\u06CC\u0641 \u067E\u0648\u0644: " + toman2(q.amount) : q.amount < 0 ? "\u0628\u0631\u06AF\u0634\u062A \u0628\u0647 \u06A9\u06CC\u0641 \u067E\u0648\u0644: " + toman2(-q.amount) : "\u0628\u062F\u0648\u0646 \u0647\u0632\u06CC\u0646\u0647";
-      if (!window.confirm(action2 + " \u0628\u0631\u0627\u06CC " + subject.username + "\n" + price + "\u061F")) {
+      if (!window.confirm(action3 + " \u0628\u0631\u0627\u06CC " + subject.username + "\n" + price + "\u061F")) {
         note.textContent = price;
         return;
       }
@@ -1316,7 +1316,7 @@ function createExternalQueue(root, api2, path4, canView, admin = false) {
         row.append(name, desc, badge);
         if (admin) {
           const choices = item.state === "pending" ? [["external_approve", "\u062A\u0623\u06CC\u06CC\u062F \u0648 \u0627\u0639\u0645\u0627\u0644"], ["external_reject", "\u0631\u062F \u062F\u0631\u062E\u0648\u0627\u0633\u062A"]] : ["review", "applying"].includes(item.state) ? [["external_verify", "\u062B\u0628\u062A \u062A\u063A\u06CC\u06CC\u0631 \u0627\u0646\u062C\u0627\u0645\u200C\u0634\u062F\u0647"], ["external_not_applied", "\u062A\u0623\u06CC\u06CC\u062F \u0627\u0639\u0645\u0627\u0644\u200C\u0646\u0634\u062F\u0646"]] : [];
-          for (const [action2, label3] of choices) {
+          for (const [action3, label3] of choices) {
             const b = document.createElement("button");
             b.type = "button";
             b.textContent = label3;
@@ -1325,7 +1325,7 @@ function createExternalQueue(root, api2, path4, canView, admin = false) {
               busy = true;
               b.disabled = true;
               try {
-                await api2(path4, { method: "POST", body: JSON.stringify({ action: action2, id: item.id }) });
+                await api2(path4, { method: "POST", body: JSON.stringify({ action: action3, id: item.id }) });
                 if (canView()) await load();
               } catch (e) {
                 if (canView()) {
@@ -1573,12 +1573,12 @@ function createAvaManager(api2, logout, reloadOnLogin) {
           input.placeholder = text;
           input.setAttribute("aria-label", text);
         }
-        const reject = button3("\u0631\u062F", () => void action2(row, async () => {
+        const reject = button3("\u0631\u062F", () => void action3(row, async () => {
           if (!window.confirm("\u0627\u06CC\u0646 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0631\u062F \u0634\u0648\u062F\u061F")) return false;
           await post2(api2, managerPath, { action: "reject", id: item.id });
           return true;
         }));
-        const approve = button3("\u0628\u0631\u0631\u0633\u06CC \u0645\u0628\u0644\u063A \u0648 \u062A\u0623\u06CC\u06CC\u062F", () => void action2(row, async () => {
+        const approve = button3("\u0628\u0631\u0631\u0633\u06CC \u0645\u0628\u0644\u063A \u0648 \u062A\u0623\u06CC\u06CC\u062F", () => void action3(row, async () => {
           const authEpoch = epoch;
           const draft = { days: days.value === "" ? 0 : days.valueAsNumber, gb: gb.value === "" ? 0 : gb.valueAsNumber };
           if (!days.checkValidity() || !gb.checkValidity() || !draft.days && !draft.gb) throw Error("\u062A\u0639\u062F\u0627\u062F \u0631\u0648\u0632 \u06CC\u0627 \u062D\u062C\u0645 \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646.");
@@ -1596,7 +1596,7 @@ function createAvaManager(api2, logout, reloadOnLogin) {
     prev.hidden = !back.length;
     next.hidden = following === null;
   }
-  async function action2(row, fn) {
+  async function action3(row, fn) {
     if (!active || busy) return;
     busy = true;
     const authEpoch = epoch;
@@ -1617,7 +1617,7 @@ function createAvaManager(api2, logout, reloadOnLogin) {
   }
   sale.onsubmit = (ev) => {
     ev.preventDefault();
-    void action2(sale, async () => {
+    void action3(sale, async () => {
       await post2(api2, managerPath, { action: "sales", ...Object.fromEntries(saleKeys.map((k) => [k, formNumber(sale, k)])) });
       return true;
     });
@@ -1671,10 +1671,10 @@ function createAvaWalletAdmin(api2, canView, refreshAdmins) {
         const div = document.createElement("div");
         div.className = "ava-sub-row";
         div.append(label2(row.username + " \xB7 " + toman3(row.charge) + " \xB7 " + (states3[row.status] || row.status)));
-        for (const [action2, text] of [["capture", "\u062B\u0628\u062A \u062A\u0645\u062F\u06CC\u062F \u0627\u0646\u062C\u0627\u0645\u200C\u0634\u062F\u0647"], ["refund", "\u0628\u0631\u06AF\u0631\u062F\u0627\u0646\u062F\u0646 \u0648\u062C\u0647"]]) {
+        for (const [action3, text] of [["capture", "\u062B\u0628\u062A \u062A\u0645\u062F\u06CC\u062F \u0627\u0646\u062C\u0627\u0645\u200C\u0634\u062F\u0647"], ["refund", "\u0628\u0631\u06AF\u0631\u062F\u0627\u0646\u062F\u0646 \u0648\u062C\u0647"]]) {
           div.append(button3(text, () => void run(div, async () => {
             if (!window.confirm(text + " \u0628\u0631\u0627\u06CC " + row.username + "\u061F \u0641\u0642\u0637 \u062F\u0631 \u0635\u0648\u0631\u062A \u062A\u0637\u0628\u06CC\u0642 \u0628\u0627 \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u0627\u0639\u0645\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F.")) return "";
-            await post2(api2, rootPath, { action: action2, id: row.renewal });
+            await post2(api2, rootPath, { action: action3, id: row.renewal });
             return "\u0646\u062A\u06CC\u062C\u0647 \u062B\u0628\u062A \u0634\u062F.";
           })));
         }
@@ -1684,10 +1684,10 @@ function createAvaWalletAdmin(api2, canView, refreshAdmins) {
         const div = document.createElement("div");
         div.className = "ava-sub-row";
         div.append(label2(row.username + " \xB7 \u062A\u063A\u06CC\u06CC\u0631 \u062D\u062C\u0645 \u06CC\u0627 \u0632\u0645\u0627\u0646 \xB7 " + toman3(Math.abs(row.amount))));
-        for (const [action2, text] of [["adjust_capture", "\u062A\u0623\u06CC\u06CC\u062F \u062A\u063A\u06CC\u06CC\u0631 \u0627\u0646\u062C\u0627\u0645\u200C\u0634\u062F\u0647"], ["adjust_reverse", "\u0628\u0631\u06AF\u0634\u062A \u062A\u063A\u06CC\u06CC\u0631 \u0646\u0627\u0645\u0648\u0641\u0642"]]) {
+        for (const [action3, text] of [["adjust_capture", "\u062A\u0623\u06CC\u06CC\u062F \u062A\u063A\u06CC\u06CC\u0631 \u0627\u0646\u062C\u0627\u0645\u200C\u0634\u062F\u0647"], ["adjust_reverse", "\u0628\u0631\u06AF\u0634\u062A \u062A\u063A\u06CC\u06CC\u0631 \u0646\u0627\u0645\u0648\u0641\u0642"]]) {
           div.append(button3(text, () => void run(div, async () => {
             if (!window.confirm(text + " \u0628\u0631\u0627\u06CC " + row.username + "\u061F \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u0642\u0628\u0644 \u0627\u0632 \u062B\u0628\u062A \u0628\u0631\u0631\u0633\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F.")) return "";
-            await post2(api2, rootPath, { action: action2, id: row.id });
+            await post2(api2, rootPath, { action: action3, id: row.id });
             return "\u0646\u062A\u06CC\u062C\u0647 \u062B\u0628\u062A \u0634\u062F.";
           })));
         }
@@ -2514,6 +2514,7 @@ function createPanelTlsSettings(api2) {
 
 // web/src/panel/ava-mmd-provider.ts
 var endpoint = "/api/v1/settings/ava-service/mmd-provider";
+var avapath = /^\/ava\/mmd\/sub\/[A-Za-z0-9_-]{43}$/;
 function bytes(n) {
   if (n < 1024) return n.toLocaleString("fa-IR") + " B";
   const units = ["KiB", "MiB", "GiB", "TiB", "PiB"];
@@ -2525,179 +2526,252 @@ function bytes(n) {
   }
   return n.toLocaleString("fa-IR", { maximumFractionDigits: 2 }) + " " + units[i];
 }
-var avapath = /^\/ava\/mmd\/sub\/[A-Za-z0-9_-]{43}$/;
-function createMmdProvider(api2) {
-  const card = document.querySelector("#avaMmdProvider");
-  const form = document.querySelector("#avaMmdProviderForm");
-  const admin = document.querySelector("#avaMmdAdminBase");
-  const subscriber = document.querySelector("#avaMmdSubBase");
-  const session = document.querySelector("#avaMmdSession");
-  const mode = document.querySelector("#avaMmdAuthMode");
-  const loginFields = document.querySelector("#avaMmdLoginFields");
-  const sessionField = document.querySelector("#avaMmdSessionField");
-  const username = document.querySelector("#avaMmdUsername");
-  const password = document.querySelector("#avaMmdPassword");
-  const code = document.querySelector("#avaMmdCode");
-  const sync = document.querySelector("#avaMmdSync");
-  const clear = document.querySelector("#avaMmdProviderClear");
-  const next = document.querySelector("#avaMmdNext");
-  const prev = document.querySelector("#avaMmdPrev");
-  const output = document.querySelector("#avaMmdAvaLink");
-  const status2 = document.querySelector("#avaMmdProviderStatus");
-  const rows = document.querySelector("#avaMmdUsers");
-  let version = 0, busy = false, configured = false, page2 = 0, nextPage = null;
-  let timer;
-  function buttons() {
-    form.querySelectorAll("input,button,select").forEach((el3) => el3.disabled = busy);
+function syncStatus(data) {
+  const warning = data.sync_problem === "reauth" ? "\u0646\u0634\u0633\u062A \u0646\u06CC\u0627\u0632 \u0628\u0647 \u0648\u0631\u0648\u062F \u062F\u0648\u0628\u0627\u0631\u0647 \u062F\u0627\u0631\u062F. " : data.sync_problem === "unavailable" ? "MMD \u0645\u0648\u0642\u062A\u0627\u064B \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A\u061B \u0622\u062E\u0631\u06CC\u0646 \u0641\u0647\u0631\u0633\u062A \u0647\u0645\u06AF\u0627\u0645\u200C\u0634\u062F\u0647 \u062D\u0641\u0638 \u0634\u062F\u0647 \u0627\u0633\u062A. " : "";
+  return warning + "\u0622\u062E\u0631\u06CC\u0646 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC: " + (data.checked_at ? new Date(data.checked_at).toLocaleString("fa-IR") : "\u2014");
+}
+function element5(id) {
+  return document.querySelector("#" + id);
+}
+function action(title, fn) {
+  const button4 = document.createElement("button");
+  button4.type = "button";
+  button4.className = "ghost";
+  button4.textContent = title;
+  button4.onclick = fn;
+  return button4;
+}
+function createMmdProvider(api2, canViewUsers, openUsersPage) {
+  const card = element5("avaMmdProvider"), form = element5("avaMmdProviderForm");
+  const admin = element5("avaMmdAdminBase"), subscriber = element5("avaMmdSubBase");
+  const session = element5("avaMmdSession"), mode = element5("avaMmdAuthMode");
+  const loginFields = element5("avaMmdLoginFields"), sessionField = element5("avaMmdSessionField");
+  const username = element5("avaMmdUsername"), password = element5("avaMmdPassword"), code = element5("avaMmdCode");
+  const sync = element5("avaMmdSync"), clear = element5("avaMmdProviderClear");
+  const goUsers = element5("avaMmdGoUsers"), settingsStatus = element5("avaMmdProviderStatus");
+  const directory = element5("avaMmdDirectory"), pasar = element5("pasarGuardDirectory-users"), switcher = element5("avaUsersSwitch");
+  const mmdTab = element5("avaUsersMmd"), pasarTab = element5("avaUsersPasarGuard");
+  const table = element5("avaMmdUserTable"), rows = element5("avaMmdUsers"), pages = element5("avaMmdPages");
+  const status2 = element5("avaMmdUsersStatus"), reload = element5("avaMmdReload");
+  const next = element5("avaMmdNext"), prev = element5("avaMmdPrev");
+  const dialog = element5("avaMmdLinkDialog"), output = element5("avaMmdAvaLink");
+  const linkStatus = element5("avaMmdLinkStatus");
+  let selected = "pasar", settingsBusy = false, usersBusy = false, configured = false, page2 = 0, nextPage = null;
+  let liveTimer, settingsTimer, settingsVersion = 0, usersVersion = 0, directoryReady = false;
+  const viewing = () => canViewUsers() && location.hash === "#service-users" && selected === "mmd";
+  const get = (offset = 0) => api2(endpoint + (offset ? "?offset=" + offset : ""));
+  const change = (body) => api2(endpoint, { method: "POST", body: JSON.stringify(body) });
+  function err(e) {
+    return e instanceof Error ? e.message : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A MMD \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F.";
+  }
+  function formControls() {
     const withPassword = mode.value === "login";
+    form.querySelectorAll("input,button,select").forEach((el3) => el3.disabled = settingsBusy);
     loginFields.hidden = !withPassword;
     sessionField.hidden = withPassword;
-    username.disabled = password.disabled = code.disabled = busy || !withPassword;
-    session.disabled = busy || withPassword;
-    sync.disabled = clear.disabled = busy || !configured;
-    prev.disabled = busy || page2 === 0;
-    next.disabled = busy || nextPage === null;
-    rows.querySelectorAll("button").forEach((el3) => el3.disabled = busy);
+    username.disabled = password.disabled = code.disabled = settingsBusy || !withPassword;
+    session.disabled = settingsBusy || withPassword;
+    sync.disabled = clear.disabled = settingsBusy || !configured;
+    goUsers.hidden = !configured;
   }
-  function error(e) {
-    status2.textContent = e instanceof Error ? e.message : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A MMD \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F.";
-  }
-  const change = (body) => api2(endpoint, { method: "POST", body: JSON.stringify(body) });
-  function action2(title, fn) {
-    const button4 = document.createElement("button");
-    button4.type = "button";
-    button4.className = "ghost";
-    button4.textContent = title;
-    button4.onclick = fn;
-    return button4;
-  }
-  function render2(data, passive = false) {
-    configured = data.configured;
-    nextPage = data.next_offset;
-    if (!passive) {
-      admin.value = data.admin_base || "";
-      subscriber.value = data.subscription_base || "";
-    }
-    rows.replaceChildren();
-    for (const entry of data.users) {
-      const row = document.createElement("div");
-      row.className = "ava-sub-row";
-      const label3 = document.createElement("span");
-      label3.textContent = entry.name + " \xB7 " + (entry.revoked ? "\u0644\u06CC\u0646\u06A9 \u0644\u063A\u0648 \u0634\u062F\u0647" : entry.enabled ? "\u0641\u0639\u0627\u0644" : "\u063A\u06CC\u0631\u0641\u0639\u0627\u0644");
-      const details = document.createElement("small");
-      details.className = "help";
-      const quota = entry.quota_bytes === 0 ? "\u0646\u0627\u0645\u062D\u062F\u0648\u062F" : entry.quota_bytes == null ? "\u2014" : bytes(entry.quota_bytes);
-      const expires = entry.expiry_ms === 0 ? "\u0628\u062F\u0648\u0646 \u0627\u0646\u0642\u0636\u0627" : entry.expiry_ms == null ? "\u2014" : entry.expiry_ms < 0 ? "\u0627\u0632 \u0627\u0648\u0644\u06CC\u0646 \u0627\u062A\u0635\u0627\u0644" : new Date(entry.expiry_ms).toLocaleDateString("fa-IR");
-      details.textContent = "\u0645\u0635\u0631\u0641: " + (entry.used_bytes == null ? "\u2014" : bytes(entry.used_bytes)) + " / " + quota + " \xB7 \u0627\u0646\u0642\u0636\u0627: " + expires;
-      label3.append(document.createElement("br"), details);
-      row.append(label3);
-      if (entry.enabled && !entry.revoked) row.append(action2("\u0646\u0645\u0627\u06CC\u0634 \u0644\u06CC\u0646\u06A9 Ava", () => void userAction(entry, "reveal")));
-      if (entry.enabled) row.append(action2("\u0635\u062F\u0648\u0631 \u0644\u06CC\u0646\u06A9 \u062C\u062F\u06CC\u062F", () => void userAction(entry, "rotate")));
-      if (!entry.revoked) row.append(action2("\u0644\u063A\u0648 \u0644\u06CC\u0646\u06A9", () => void userAction(entry, "revoke")));
-      rows.append(row);
-    }
-    const warning = data.sync_problem === "reauth" ? "\u0646\u0634\u0633\u062A \u0646\u06CC\u0627\u0632 \u0628\u0647 \u0648\u0631\u0648\u062F \u062F\u0648\u0628\u0627\u0631\u0647 \u062F\u0627\u0631\u062F. " : data.sync_problem === "unavailable" ? "MMD \u0645\u0648\u0642\u062A\u0627\u064B \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A\u061B \u0641\u0647\u0631\u0633\u062A \u0622\u062E\u0631\u06CC\u0646 \u0627\u062A\u0635\u0627\u0644 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F. " : "";
-    status2.textContent = configured ? warning + "\u0622\u062E\u0631\u06CC\u0646 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC: " + (data.checked_at ? new Date(data.checked_at).toLocaleString("fa-IR") : "\u2014") : "\u0627\u062A\u0635\u0627\u0644 \u062A\u0646\u0638\u06CC\u0645 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.";
-    buttons();
-  }
-  async function refresh(offset = 0, passive = false) {
-    const turn = ++version;
-    if (!passive) {
-      output.hidden = true;
-      output.value = "";
-    }
-    const data = await api2(endpoint + (offset ? "?offset=" + offset : ""));
-    if (version !== turn || location.hash !== "#settings" || passive && busy) return;
-    if (offset && !data.users.length) {
-      await refresh(0, passive);
-      return;
-    }
-    page2 = offset;
-    render2(data, passive);
-    card.hidden = false;
-  }
-  function stopPolling() {
-    if (timer !== void 0) {
-      clearInterval(timer);
-      timer = void 0;
-    }
-  }
-  function startPolling() {
-    stopPolling();
-    timer = window.setInterval(() => {
-      if (!busy && !card.hidden && configured && location.hash === "#settings") void refresh(page2, true).catch(() => {
-      });
-    }, 3e4);
+  function directoryControls() {
+    reload.disabled = usersBusy;
+    prev.disabled = usersBusy || page2 === 0;
+    next.disabled = usersBusy || nextPage === null;
+    rows.querySelectorAll("button").forEach((el3) => el3.disabled = usersBusy);
   }
   function clearSecrets() {
     session.value = password.value = code.value = "";
   }
-  mode.onchange = () => {
-    clearSecrets();
-    buttons();
-  };
+  function hideLink() {
+    output.value = "";
+    linkStatus.textContent = "\u0644\u06CC\u0646\u06A9 \u0631\u0627 \u0641\u0642\u0637 \u0628\u0647 \u0635\u0627\u062D\u0628 \u0627\u0634\u062A\u0631\u0627\u06A9 \u0628\u062F\u0647.";
+    if (dialog.open) dialog.close();
+  }
+  async function loadSettings(passive = false) {
+    if (location.protocol !== "https:" || location.hash !== "#settings") return;
+    const turn = ++settingsVersion;
+    try {
+      const data = await get();
+      if (turn !== settingsVersion || location.hash !== "#settings" || passive && settingsBusy) return;
+      configured = data.configured;
+      if (!passive) {
+        admin.value = data.admin_base || "";
+        subscriber.value = data.subscription_base || "";
+      }
+      settingsStatus.textContent = configured ? syncStatus(data) : "\u0627\u062A\u0635\u0627\u0644 \u062A\u0646\u0638\u06CC\u0645 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.";
+      formControls();
+      card.hidden = false;
+    } catch (e) {
+      if (!passive && !card.hidden) settingsStatus.textContent = err(e);
+    }
+  }
   async function load() {
     card.hidden = true;
     clearSecrets();
-    output.value = "";
-    output.hidden = true;
-    if (location.protocol !== "https:") return;
-    try {
-      await refresh();
-      if (!card.hidden) startPolling();
-    } catch {
-    }
+    await loadSettings();
+    if (!card.hidden && settingsTimer === void 0) settingsTimer = window.setInterval(() => {
+      if (!settingsBusy && configured && !card.hidden) void loadSettings(true);
+    }, 3e4);
   }
   async function run(body) {
-    if (card.hidden || busy) return;
-    busy = true;
-    buttons();
-    status2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0646\u062C\u0627\u0645\u2026";
+    if (card.hidden || settingsBusy) return;
+    settingsBusy = true;
+    formControls();
+    settingsStatus.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0646\u062C\u0627\u0645\u2026";
     try {
-      const request = change(body);
+      const pending = change(body);
       delete body.password;
       delete body.code;
       delete body.session;
-      const result = await request;
-      await refresh();
+      const result = await pending;
+      if (location.hash !== "#settings") return;
+      await loadSettings();
       if (typeof result.count === "number" && !card.hidden)
-        status2.textContent = "\u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0634\u062F: " + result.count.toLocaleString("fa-IR") + " \u06A9\u0627\u0631\u0628\u0631.";
+        settingsStatus.textContent = "\u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0634\u062F: " + result.count.toLocaleString("fa-IR") + " \u06A9\u0627\u0631\u0628\u0631.";
     } catch (e) {
-      if (!card.hidden) error(e);
+      if (location.hash === "#settings" && !card.hidden) settingsStatus.textContent = err(e);
     } finally {
-      busy = false;
-      buttons();
+      settingsBusy = false;
+      formControls();
     }
   }
+  function cell(row, content) {
+    const td = row.insertCell();
+    td.textContent = content;
+    return td;
+  }
+  function renderUsers(data) {
+    rows.replaceChildren();
+    table.hidden = !data.users.length;
+    nextPage = data.next_offset;
+    pages.hidden = page2 === 0 && nextPage === null;
+    status2.textContent = !data.configured ? "\u0627\u0628\u062A\u062F\u0627 \u0627\u062A\u0635\u0627\u0644 MMD \u0631\u0627 \u062F\u0631 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u062B\u0628\u062A \u06A9\u0646." : (data.users.length ? "\u0641\u0647\u0631\u0633\u062A MMD \xB7 " : "\u06A9\u0627\u0631\u0628\u0631\u06CC \u0628\u0631\u0627\u06CC \u0646\u0645\u0627\u06CC\u0634 \u0646\u06CC\u0633\u062A. ") + syncStatus(data);
+    for (const entry of data.users) {
+      const row = document.createElement("tr");
+      const name = cell(row, "");
+      const identity = document.createElement("bdi");
+      identity.textContent = entry.name;
+      name.append(identity);
+      const badge = document.createElement("span");
+      badge.className = "pill " + (entry.enabled && !entry.revoked ? "up" : "");
+      badge.textContent = entry.revoked ? "\u0644\u06CC\u0646\u06A9 \u0644\u063A\u0648 \u0634\u062F\u0647" : entry.enabled ? "\u0641\u0639\u0627\u0644" : "\u063A\u06CC\u0631\u0641\u0639\u0627\u0644";
+      cell(row, "").append(badge);
+      const quota = entry.quota_bytes === 0 ? "\u0646\u0627\u0645\u062D\u062F\u0648\u062F" : entry.quota_bytes == null ? "\u2014" : bytes(entry.quota_bytes);
+      cell(row, (entry.used_bytes == null ? "\u2014" : bytes(entry.used_bytes)) + " / " + quota);
+      cell(row, entry.expiry_ms === 0 ? "\u0628\u062F\u0648\u0646 \u0627\u0646\u0642\u0636\u0627" : entry.expiry_ms == null ? "\u2014" : entry.expiry_ms < 0 ? "\u0627\u0632 \u0627\u0648\u0644\u06CC\u0646 \u0627\u062A\u0635\u0627\u0644" : new Date(entry.expiry_ms).toLocaleDateString("fa-IR"));
+      const container = document.createElement("div");
+      container.className = "ava-mmd-table-action";
+      if (entry.enabled && !entry.revoked) container.append(action("\u0646\u0645\u0627\u06CC\u0634 \u0644\u06CC\u0646\u06A9", () => void userAction(entry, "reveal")));
+      if (entry.enabled || !entry.revoked) {
+        const menu = document.createElement("details"), label3 = document.createElement("summary"), controls = document.createElement("div");
+        label3.textContent = "\u0628\u06CC\u0634\u062A\u0631";
+        label3.setAttribute("aria-label", "\u0639\u0645\u0644\u06CC\u0627\u062A \u0644\u06CC\u0646\u06A9 " + entry.name);
+        controls.className = "actions";
+        if (entry.enabled) controls.append(action("\u0635\u062F\u0648\u0631 \u0644\u06CC\u0646\u06A9 \u062C\u062F\u06CC\u062F", () => void userAction(entry, "rotate")));
+        if (!entry.revoked) controls.append(action("\u0644\u063A\u0648 \u0644\u06CC\u0646\u06A9", () => void userAction(entry, "revoke")));
+        menu.append(label3, controls);
+        container.append(menu);
+      }
+      cell(row, "").append(container);
+      rows.append(row);
+    }
+    directoryReady = true;
+    directoryControls();
+  }
+  async function refreshUsers(offset = 0, passive = false) {
+    if (!viewing()) return;
+    if (passive && (usersBusy || dialog.open || directory.contains(document.activeElement))) return;
+    const turn = ++usersVersion;
+    try {
+      let data = await get(offset);
+      if (turn !== usersVersion || !viewing() || passive && usersBusy) return;
+      if (offset && !data.users.length) {
+        data = await get();
+        offset = 0;
+        if (turn !== usersVersion || !viewing() || passive && usersBusy) return;
+      }
+      page2 = offset;
+      renderUsers(data);
+    } catch (e) {
+      if (turn === usersVersion && viewing() && !passive) status2.textContent = err(e);
+    }
+  }
+  function closeDirectory() {
+    if (liveTimer !== void 0) {
+      clearInterval(liveTimer);
+      liveTimer = void 0;
+    }
+    usersVersion++;
+    directoryReady = false;
+    hideLink();
+    rows.replaceChildren();
+    page2 = 0;
+    nextPage = null;
+    directory.hidden = true;
+  }
+  function onPage() {
+    if (!canViewUsers() || location.hash !== "#service-users") {
+      closeDirectory();
+      return;
+    }
+    switcher.hidden = location.protocol !== "https:";
+    pasarTab.setAttribute("aria-pressed", String(selected === "pasar"));
+    mmdTab.setAttribute("aria-pressed", String(selected === "mmd"));
+    pasar.hidden = selected !== "pasar";
+    if (!viewing()) {
+      closeDirectory();
+      return;
+    }
+    directory.hidden = false;
+    if (liveTimer !== void 0) return;
+    table.hidden = pages.hidden = true;
+    status2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u06A9\u0627\u0631\u0628\u0631\u0627\u0646 MMD\u2026";
+    if (!directoryReady) void refreshUsers();
+    liveTimer = window.setInterval(() => {
+      if (!document.hidden) void refreshUsers(page2, true);
+    }, 3e4);
+  }
+  function close() {
+    settingsVersion++;
+    if (settingsTimer !== void 0) {
+      clearInterval(settingsTimer);
+      settingsTimer = void 0;
+    }
+    card.hidden = true;
+    clearSecrets();
+    username.value = "";
+    configured = false;
+    selected = "pasar";
+    closeDirectory();
+  }
   async function userAction(entry, kind) {
-    if (card.hidden || busy) return;
+    if (!viewing() || usersBusy) return;
     if (kind === "rotate" && !confirm("\u0644\u06CC\u0646\u06A9 \u0642\u0628\u0644\u06CC \u0627\u06CC\u0646 \u06A9\u0627\u0631\u0628\u0631 \u0627\u0632 \u0627\u0639\u062A\u0628\u0627\u0631 \u0628\u06CC\u0641\u062A\u062F \u0648 \u0644\u06CC\u0646\u06A9 \u062A\u0627\u0632\u0647 \u0635\u0627\u062F\u0631 \u0634\u0648\u062F\u061F")) return;
     if (kind === "revoke" && !confirm("\u0644\u06CC\u0646\u06A9 Ava \u0627\u06CC\u0646 \u06A9\u0627\u0631\u0628\u0631 \u0644\u063A\u0648 \u0634\u0648\u062F\u061F")) return;
-    const turn = version;
-    output.hidden = true;
-    output.value = "";
-    busy = true;
-    buttons();
+    const turn = ++usersVersion;
+    usersBusy = true;
+    directoryControls();
+    hideLink();
     try {
       const result = await change({ action: kind, id: entry.id });
-      if (turn !== version || card.hidden) return;
+      if (turn !== usersVersion || !viewing()) return;
       if (kind === "revoke") {
-        await refresh(page2);
+        await refreshUsers(page2);
         return;
       }
       if (!result.path || !avapath.test(result.path)) throw Error("\u0644\u06CC\u0646\u06A9 Ava \u0645\u0639\u062A\u0628\u0631 \u0646\u06CC\u0633\u062A.");
-      if (kind === "rotate") await refresh(page2);
-      if (card.hidden) return;
+      if (kind === "rotate") await refreshUsers(page2);
+      if (!viewing()) return;
       output.value = location.origin + result.path;
-      output.hidden = false;
+      dialog.showModal();
       output.focus();
       output.select();
-      status2.textContent = "\u0627\u06CC\u0646 \u0644\u06CC\u0646\u06A9 \u062E\u0635\u0648\u0635\u06CC \u0627\u0633\u062A\u061B \u0641\u0642\u0637 \u0628\u0647 \u0635\u0627\u062D\u0628 \u0633\u0631\u0648\u06CC\u0633 \u0628\u062F\u0647.";
     } catch (e) {
-      if (!card.hidden) error(e);
+      if (viewing()) status2.textContent = err(e);
     } finally {
-      busy = false;
-      buttons();
+      usersBusy = false;
+      directoryControls();
     }
   }
   form.addEventListener("submit", (ev) => {
@@ -2707,28 +2781,65 @@ function createMmdProvider(api2) {
     clearSecrets();
     void run(body);
   });
+  mode.onchange = () => {
+    clearSecrets();
+    formControls();
+  };
   sync.onclick = () => void run({ action: "sync" });
   clear.onclick = () => {
     if (confirm("\u0627\u062A\u0635\u0627\u0644 MMD \u067E\u0627\u06A9 \u0634\u0648\u062F\u061F \u0644\u06CC\u0646\u06A9\u200C\u0647\u0627\u06CC Ava \u0628\u0631\u0627\u06CC MMD \u0647\u0645 \u0627\u0632 \u062F\u0633\u062A\u0631\u0633 \u062E\u0627\u0631\u062C \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.")) void run({ action: "clear" });
   };
+  reload.onclick = () => {
+    if (!usersBusy) void refreshUsers(page2);
+  };
   prev.onclick = () => {
-    if (!busy && page2) void refresh(Math.max(0, page2 - 75)).catch(error);
+    if (!usersBusy && page2) void refreshUsers(Math.max(0, page2 - 75));
   };
   next.onclick = () => {
-    if (!busy && nextPage !== null) void refresh(nextPage).catch(error);
+    if (!usersBusy && nextPage !== null) void refreshUsers(nextPage);
   };
+  mmdTab.onclick = () => {
+    selected = "mmd";
+    onPage();
+  };
+  pasarTab.onclick = () => {
+    selected = "pasar";
+    onPage();
+  };
+  goUsers.onclick = () => {
+    selected = "mmd";
+    openUsersPage();
+  };
+  element5("avaMmdCloseLink").onclick = hideLink;
+  element5("avaMmdCopy").onclick = async () => {
+    if (!viewing() || !dialog.open || !output.value) return;
+    try {
+      await navigator.clipboard.writeText(output.value);
+      if (dialog.open) linkStatus.textContent = "\u0644\u06CC\u0646\u06A9 \u06A9\u067E\u06CC \u0634\u062F.";
+    } catch {
+      if (dialog.open) {
+        output.select();
+        linkStatus.textContent = "\u0644\u06CC\u0646\u06A9 \u0631\u0627 \u062F\u0633\u062A\u06CC \u06A9\u067E\u06CC \u06A9\u0646.";
+      }
+    }
+  };
+  dialog.addEventListener("close", () => {
+    output.value = "";
+  });
   window.addEventListener("hashchange", () => {
     if (location.hash !== "#settings") {
-      stopPolling();
+      if (settingsTimer !== void 0) {
+        clearInterval(settingsTimer);
+        settingsTimer = void 0;
+      }
       card.hidden = true;
       clearSecrets();
       username.value = "";
-      output.value = "";
-      output.hidden = true;
-      ++version;
+      settingsVersion++;
     }
+    if (location.hash !== "#service-users") closeDirectory();
   });
-  return { load };
+  return { load, onPage, close };
 }
 
 // web/src/panel/ava-service.ts
@@ -2743,8 +2854,8 @@ var labels3 = {
   limited: "\u0645\u062A\u0635\u0644 \u0646\u0634\u062F\u061B \u0645\u062D\u062F\u0648\u062F\u06CC\u062A \u062A\u0639\u062F\u0627\u062F \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627",
   unavailable: "\u0645\u062A\u0635\u0644 \u0646\u0634\u062F\u061B \u067E\u0627\u0633\u062E \u0645\u0639\u062A\u0628\u0631 \u0627\u0632 API \u0646\u0631\u0633\u06CC\u062F"
 };
-function createAvaService(api2) {
-  const mmdProvider = createMmdProvider(api2);
+function createAvaService(api2, canViewMmdUsers, openUsersPage) {
+  const mmdProvider = createMmdProvider(api2, canViewMmdUsers, openUsersPage);
   const path4 = "/api/v1/settings/ava-service/pasarguard";
   const card = document.querySelector("#avaServiceCard");
   const form = document.querySelector("#avaServiceForm");
@@ -2790,22 +2901,22 @@ function createAvaService(api2) {
     } catch {
     }
   }
-  async function change(action2) {
-    if (busy || card.hidden || action2 === "check" && !ready || action2 === "clear" && !ready && !storageError) return;
+  async function change(action3) {
+    if (busy || card.hidden || action3 === "check" && !ready || action3 === "clear" && !ready && !storageError) return;
     const key = input.value.trim();
     const panel_url = address.value.trim();
-    if (action2 === "set" && (!key || !panel_url)) return;
+    if (action3 === "set" && (!key || !panel_url)) return;
     busy = true;
     input.value = "";
     controls();
-    if (action2 !== "clear") setBadge("warn", labels3.checking);
+    if (action3 !== "clear") setBadge("warn", labels3.checking);
     try {
       render2(await api2(path4, {
         method: "POST",
-        body: JSON.stringify(action2 === "set" ? { action: action2, key, panel_url } : { action: action2 })
+        body: JSON.stringify(action3 === "set" ? { action: action3, key, panel_url } : { action: action3 })
       }));
     } catch {
-      setBadge("down", action2 === "set" ? "\u06A9\u0644\u06CC\u062F \u062B\u0628\u062A \u0646\u0634\u062F. \u0622\u062F\u0631\u0633 HTTPS\u060C \u0642\u0627\u0644\u0628 \u06A9\u0644\u06CC\u062F \u0648 \u0627\u0645\u06A9\u0627\u0646 \u0630\u062E\u06CC\u0631\u0647 \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F." : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F");
+      setBadge("down", action3 === "set" ? "\u06A9\u0644\u06CC\u062F \u062B\u0628\u062A \u0646\u0634\u062F. \u0622\u062F\u0631\u0633 HTTPS\u060C \u0642\u0627\u0644\u0628 \u06A9\u0644\u06CC\u062F \u0648 \u0627\u0645\u06A9\u0627\u0646 \u0630\u062E\u06CC\u0631\u0647 \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F." : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F");
     } finally {
       busy = false;
       controls();
@@ -2824,11 +2935,11 @@ function createAvaService(api2) {
   window.addEventListener("hashchange", () => {
     if (location.hash !== "#settings") input.value = "";
   });
-  return { loadAvaService: loadAvaService2 };
+  return { loadAvaService: loadAvaService2, syncMmdView: mmdProvider.onPage, closeMmdView: mmdProvider.close };
 }
 
 // web/src/panel/mfa.ts
-function element5(selector) {
+function element6(selector) {
   return document.querySelector(selector);
 }
 function messageFrom5(error) {
@@ -2836,8 +2947,8 @@ function messageFrom5(error) {
 }
 function createMfaSecurity({ state: state2, api: api2, page: page2, refreshAll: refreshAll2 }) {
   function showRecoveryCodes(codes = []) {
-    const output = element5("#mfaRecoveryCodes");
-    const panel = element5("#mfaRecoveryPanel");
+    const output = element6("#mfaRecoveryCodes");
+    const panel = element6("#mfaRecoveryPanel");
     if (!output || !panel) return;
     output.innerHTML = codes.map((code) => `<code>${escapeHtml(code)}</code>`).join("");
     panel.hidden = false;
@@ -2846,11 +2957,11 @@ function createMfaSecurity({ state: state2, api: api2, page: page2, refreshAll: 
     try {
       const data = await api2("/api/v1/auth/mfa");
       state2.mfaStatus = data;
-      const info2 = element5("#mfaSecurityInfo");
+      const info2 = element6("#mfaSecurityInfo");
       if (info2) info2.textContent = data.required ? "\u0628\u0631\u0627\u06CC \u0645\u062F\u06CC\u0631\u0647\u0627 \u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u0627\u062C\u0628\u0627\u0631\u06CC \u0627\u0633\u062A." : "\u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC \u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u0631\u0627 \u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u062D\u0633\u0627\u0628 \u0641\u0639\u0627\u0644 \u06A9\u0646\u06CC.";
       const secure = location.protocol === "https:";
       const setHidden2 = (selector, hidden) => {
-        const node = element5(selector);
+        const node = element6(selector);
         if (node) node.hidden = hidden;
       };
       setHidden2("#mfaHttpsNotice", secure);
@@ -2862,22 +2973,22 @@ function createMfaSecurity({ state: state2, api: api2, page: page2, refreshAll: 
       setHidden2("#mfaEnabledActions", !data.enabled || state2.role === "mfa_verify");
       setHidden2("#mfaDisableForm", Boolean(data.required) || !data.enabled);
     } catch (error) {
-      const info2 = element5("#mfaSecurityInfo");
+      const info2 = element6("#mfaSecurityInfo");
       if (info2) info2.textContent = messageFrom5(error);
     }
   }
-  element5("#mfaTlsSettingsButton")?.addEventListener("click", () => page2("settings"));
-  element5("#mfaBeginForm")?.addEventListener("submit", async (event) => {
+  element6("#mfaTlsSettingsButton")?.addEventListener("click", () => page2("settings"));
+  element6("#mfaBeginForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const message2 = element5("#mfaActionMessage");
+    const message2 = element6("#mfaActionMessage");
     if (message2) message2.textContent = "";
     try {
-      const password = element5("#mfaCurrentPassword")?.value || "";
+      const password = element6("#mfaCurrentPassword")?.value || "";
       const result = await api2("/api/v1/auth/mfa", { method: "POST", body: JSON.stringify({ action: "begin", current_password: password }) });
-      const qr = element5("#mfaQr");
-      const key = element5("#mfaManualKey");
-      const form = element5("#mfaBeginForm");
-      const enrollment = element5("#mfaEnrollment");
+      const qr = element6("#mfaQr");
+      const key = element6("#mfaManualKey");
+      const form = element6("#mfaBeginForm");
+      const enrollment = element6("#mfaEnrollment");
       if (qr) qr.src = `data:image/svg+xml;base64,${result.qr_svg_base64 || ""}`;
       if (key) key.textContent = result.secret || "";
       if (form) form.hidden = true;
@@ -2886,25 +2997,25 @@ function createMfaSecurity({ state: state2, api: api2, page: page2, refreshAll: 
       if (message2) message2.textContent = messageFrom5(error);
     }
   });
-  element5("#mfaConfirmForm")?.addEventListener("submit", async (event) => {
+  element6("#mfaConfirmForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     try {
       const form = event.currentTarget;
       const result = await api2("/api/v1/auth/mfa", { method: "POST", body: JSON.stringify({ action: "confirm", code: new FormData(form).get("code") }) });
       state2.role = result.role || state2.role;
       showRecoveryCodes(result.recovery_codes);
-      const enrollment = element5("#mfaEnrollment");
-      const enabled = element5("#mfaEnabledActions");
-      const message2 = element5("#mfaActionMessage");
+      const enrollment = element6("#mfaEnrollment");
+      const enabled = element6("#mfaEnabledActions");
+      const message2 = element6("#mfaActionMessage");
       if (enrollment) enrollment.hidden = true;
       if (enabled) enabled.hidden = true;
       if (message2) message2.textContent = "\u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u0641\u0639\u0627\u0644 \u0634\u062F.";
     } catch (error) {
-      const message2 = element5("#mfaEnrollMessage");
+      const message2 = element6("#mfaEnrollMessage");
       if (message2) message2.textContent = messageFrom5(error);
     }
   });
-  element5("#mfaVerifySessionForm")?.addEventListener("submit", async (event) => {
+  element6("#mfaVerifySessionForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     try {
       const form = event.currentTarget;
@@ -2914,11 +3025,11 @@ function createMfaSecurity({ state: state2, api: api2, page: page2, refreshAll: 
       page2("overview");
       await refreshAll2();
     } catch (error) {
-      const message2 = element5("#mfaVerifyMessage");
+      const message2 = element6("#mfaVerifyMessage");
       if (message2) message2.textContent = messageFrom5(error);
     }
   });
-  element5("#mfaRotateForm")?.addEventListener("submit", async (event) => {
+  element6("#mfaRotateForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     try {
@@ -2926,27 +3037,27 @@ function createMfaSecurity({ state: state2, api: api2, page: page2, refreshAll: 
       showRecoveryCodes(result.recovery_codes);
       form.reset();
     } catch (error) {
-      const message2 = element5("#mfaActionMessage");
+      const message2 = element6("#mfaActionMessage");
       if (message2) message2.textContent = messageFrom5(error);
     }
   });
-  element5("#mfaDisableForm")?.addEventListener("submit", async (event) => {
+  element6("#mfaDisableForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (!window.confirm("\u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u0627\u06CC\u0646 \u062D\u0633\u0627\u0628 \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u0634\u0648\u062F\u061F")) return;
     const form = event.currentTarget;
     try {
       const values = Object.fromEntries(new FormData(form));
       await api2("/api/v1/auth/mfa", { method: "POST", body: JSON.stringify({ action: "disable", ...values }) });
-      const message2 = element5("#mfaActionMessage");
+      const message2 = element6("#mfaActionMessage");
       if (message2) message2.textContent = "\u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u0634\u062F.";
       await loadMfaSecurity2();
     } catch (error) {
-      const message2 = element5("#mfaActionMessage");
+      const message2 = element6("#mfaActionMessage");
       if (message2) message2.textContent = messageFrom5(error);
     }
   });
-  element5("#mfaRecoveryDone")?.addEventListener("click", () => {
-    const panel = element5("#mfaRecoveryPanel");
+  element6("#mfaRecoveryDone")?.addEventListener("click", () => {
+    const panel = element6("#mfaRecoveryPanel");
     if (panel) panel.hidden = true;
     if (state2.role === "mfa_setup") state2.role = "admin";
     page2("overview");
@@ -3043,7 +3154,7 @@ function createForwardModel(state2) {
 }
 
 // web/src/panel/forward-feature.ts
-function element6(selector) {
+function element7(selector) {
   return document.querySelector(selector);
 }
 function messageFrom6(error) {
@@ -3059,36 +3170,36 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
   const model = createForwardModel(state2);
   let editingForward = null;
   function renderForwards2() {
-    const serverId = element6("#forwardServer")?.value || "local";
+    const serverId = element7("#forwardServer")?.value || "local";
     const selected = !state2.forwardStatusServer || state2.forwardStatusServer === serverId;
     const status2 = selected ? state2.haproxy : null;
     const readOnly = selected && Boolean(state2.forwardReadOnly);
     const unavailable = selected && (state2.forwardStatusError || status2?.inventory_available === false);
     const serverLabel = serverId === "local" ? "\u0627\u06CC\u0646 \u0633\u0631\u0648\u0631" : serverId;
-    const service = element6("#haproxyServiceState");
+    const service = element7("#haproxyServiceState");
     if (service) {
       service.textContent = !selected ? "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0648\u0636\u0639\u06CC\u062A\u2026" : status2?.active ? `HAProxy \u0641\u0639\u0627\u0644 \u0631\u0648\u06CC ${serverLabel}${status2.stats_available === false ? " \xB7 \u0622\u0645\u0627\u0631 \u0632\u0646\u062F\u0647 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A" : ""}` : ["inactive", "failed", "deactivating"].includes(status2?.status || "") ? `HAProxy \u0645\u062A\u0648\u0642\u0641 \u0631\u0648\u06CC ${serverLabel}` : `\u0648\u0636\u0639\u06CC\u062A HAProxy \u0631\u0648\u06CC ${serverLabel} \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A`;
       service.className = `pill ${status2?.active ? "up" : "warn"}`;
     }
-    const notice = element6("#forwardReadOnlyNotice");
+    const notice = element7("#forwardReadOnlyNotice");
     if (notice) {
       notice.hidden = !readOnly && !unavailable;
       notice.textContent = unavailable ? "\u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u06A9\u0627\u0645\u0644 \u067E\u0648\u0631\u062A\u200C\u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u0645\u0645\u06A9\u0646 \u0646\u0634\u062F." : "\u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627\u06CC\u06CC \u062F\u0627\u0631\u062F \u06A9\u0647 \u0627\u0632 \u067E\u0646\u0644 \u062F\u06CC\u06AF\u0631\u06CC \u0627\u0639\u0645\u0627\u0644 \u0634\u062F\u0647\u200C\u0627\u0646\u062F. \u0628\u0631\u0627\u06CC \u062A\u063A\u06CC\u06CC\u0631 \u0642\u0648\u0627\u0646\u06CC\u0646 \u0627\u0632 \u0647\u0645\u0627\u0646 \u067E\u0646\u0644 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646.";
     }
-    const submit = element6("#forwardSubmit");
+    const submit = element7("#forwardSubmit");
     if (submit) submit.disabled = !selected || readOnly || Boolean(unavailable);
-    const jump = element6("#forwardCreateJump");
+    const jump = element7("#forwardCreateJump");
     if (jump) jump.disabled = !selected || readOnly || Boolean(unavailable) || Boolean(editingForward);
-    const choices = element6("#forwardTunnelChoices");
+    const choices = element7("#forwardTunnelChoices");
     if (choices) {
       const selectedTunnels = new Set(checkedValues("forward_tunnels").map((input) => input.value));
       const selectedMesh = new Set(checkedValues("forward_mesh_nodes").map((input) => input.value));
       const weights = new Map([...document.querySelectorAll("input[data-forward-weight]")].map((input) => [input.dataset.forwardWeight, input.value]));
       const addresses = new Map([...document.querySelectorAll("input[data-forward-address]")].map((input) => [input.dataset.forwardAddress, input.value]));
       const roles = new Map([...document.querySelectorAll("select[data-forward-role]")].map((select) => [select.dataset.forwardRole, select.value]));
-      const algorithm = element6("#forwardForm [name=algorithm]")?.value || "leastconn";
+      const algorithm = element7("#forwardForm [name=algorithm]")?.value || "leastconn";
       const failover = algorithm === "first";
-      const hint = element6("#forwardAlgorithmHint");
+      const hint = element7("#forwardAlgorithmHint");
       if (hint) hint.textContent = algorithm === "first" ? "\u062F\u0631 Failover \u062F\u0642\u06CC\u0642\u0627\u064B \u06CC\u06A9 \u0645\u0633\u06CC\u0631 \u0631\u0627 \xAB\u0627\u0635\u0644\u06CC\xBB \u0648 \u0628\u0642\u06CC\u0647 \u0631\u0627 \xAB\u067E\u0634\u062A\u06CC\u0628\u0627\u0646\xBB \u06A9\u0646. \u067E\u0634\u062A\u06CC\u0628\u0627\u0646 \u0641\u0642\u0637 \u0648\u0642\u062A\u06CC \u0645\u0633\u06CC\u0631 \u0627\u0635\u0644\u06CC \u0646\u0627\u0633\u0627\u0644\u0645 \u0628\u0627\u0634\u062F \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F. \u0627\u062A\u0635\u0627\u0644\u200C\u0647\u0627\u06CC TCP \u0642\u0637\u0639\u200C\u0634\u062F\u0647 \u0628\u0627 \u062A\u063A\u06CC\u06CC\u0631 \u0645\u0633\u06CC\u0631 \u062E\u0648\u062F\u06A9\u0627\u0631 \u0627\u0632 \u0627\u0628\u062A\u062F\u0627 \u0648\u0635\u0644 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F." : algorithm === "consistent" ? "\u0647\u0634 \u067E\u0627\u06CC\u062F\u0627\u0631\u060C \u0627\u062A\u0635\u0627\u0644\u200C\u0647\u0627\u06CC \u0647\u0631 IP \u0645\u0628\u062F\u0623 \u0631\u0627 \u0628\u0647 \u0645\u0642\u0635\u062F \u062B\u0627\u0628\u062A\u06CC \u0645\u06CC\u200C\u0641\u0631\u0633\u062A\u062F \u0648 \u0647\u0646\u06AF\u0627\u0645 \u0627\u0636\u0627\u0641\u0647 \u06CC\u0627 \u062D\u0630\u0641 \u0645\u0633\u06CC\u0631\u0647\u0627 \u062C\u0627\u0628\u0647\u200C\u062C\u0627\u06CC\u06CC \u0645\u0642\u0635\u062F\u0647\u0627 \u0631\u0627 \u0645\u062D\u062F\u0648\u062F \u0645\u06CC\u200C\u06A9\u0646\u062F." : algorithm === "source" ? "Source \u0628\u0631 \u0627\u0633\u0627\u0633 IP \u0645\u0628\u062F\u0623 \u0645\u0642\u0635\u062F \u062B\u0627\u0628\u062A\u06CC \u0627\u0646\u062A\u062E\u0627\u0628 \u0645\u06CC\u200C\u06A9\u0646\u062F\u061B \u0628\u0627 \u062A\u063A\u06CC\u06CC\u0631 \u062A\u0639\u062F\u0627\u062F \u0645\u0642\u0635\u062F\u0647\u0627 \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u062A\u0639\u062F\u0627\u062F \u0632\u06CC\u0627\u062F\u06CC \u0627\u0632 IP\u0647\u0627 \u0628\u0647 \u0645\u0642\u0635\u062F \u062F\u06CC\u06AF\u0631\u06CC \u0628\u0631\u0648\u0646\u062F." : algorithm === "random" ? "HAProxy \u062F\u0648 \u0645\u0642\u0635\u062F \u0631\u0627 \u062A\u0635\u0627\u062F\u0641\u06CC \u0627\u0646\u062A\u062E\u0627\u0628 \u0645\u06CC\u200C\u06A9\u0646\u062F \u0648 \u0627\u062A\u0635\u0627\u0644 \u0631\u0627 \u0628\u0647 \u06A9\u0645\u200C\u0628\u0627\u0631\u062A\u0631\u0634\u0627\u0646 \u0645\u06CC\u200C\u0641\u0631\u0633\u062A\u062F\u061B \u0648\u0632\u0646 \u0645\u0633\u06CC\u0631\u0647\u0627 \u0647\u0645 \u062F\u0631 \u0627\u0646\u062A\u062E\u0627\u0628 \u0627\u062B\u0631 \u062F\u0627\u0631\u062F." : algorithm === "roundrobin" ? "\u0627\u062A\u0635\u0627\u0644\u200C\u0647\u0627\u06CC \u062C\u062F\u06CC\u062F \u0628\u0647\u200C\u062A\u0631\u062A\u06CC\u0628 \u0628\u06CC\u0646 \u0645\u0642\u0635\u062F\u0647\u0627\u06CC \u0633\u0627\u0644\u0645 \u067E\u062E\u0634 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F\u061B \u0648\u0632\u0646 \u0647\u0631 \u0645\u0633\u06CC\u0631 \u0633\u0647\u0645 \u0622\u0646 \u0631\u0627 \u0645\u0634\u062E\u0635 \u0645\u06CC\u200C\u06A9\u0646\u062F." : "\u0647\u0631 \u0627\u062A\u0635\u0627\u0644 \u062C\u062F\u06CC\u062F \u0628\u0647 \u0645\u0633\u06CC\u0631\u06CC \u0628\u0627 \u06A9\u0645\u062A\u0631\u06CC\u0646 \u062A\u0639\u062F\u0627\u062F \u0627\u062A\u0635\u0627\u0644 \u0641\u0639\u0627\u0644 \u0647\u062F\u0627\u06CC\u062A \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0628\u0631\u0627\u06CC \u0627\u062A\u0635\u0627\u0644\u200C\u0647\u0627\u06CC \u0637\u0648\u0644\u0627\u0646\u06CC\u200C\u0645\u062F\u062A \u0645\u0646\u0627\u0633\u0628 \u0627\u0633\u062A.";
       const tunnelHtml = model.tunnelOptions(serverId).map((tunnel) => {
         const id = escapeHtml(tunnel.id);
@@ -3103,7 +3214,7 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
       }).join("");
       choices.innerHTML = tunnelHtml || meshHtml ? tunnelHtml + meshHtml : '<div class="empty">\u062A\u0648\u0646\u0644 \u06CC\u0627 \u06AF\u0631\u0647 Mesh \u062F\u06CC\u06AF\u0631\u06CC \u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F.</div>';
     }
-    const body = element6("#forwardRows");
+    const body = element7("#forwardRows");
     if (!body) return;
     const items = selected ? state2.forwards.filter((rule) => (rule.server_id || "local") === serverId) : [];
     const rows = items.map((rule) => {
@@ -3135,8 +3246,8 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
     }
   }
   function resetForwardForm() {
-    const form = element6("#forwardForm");
-    const server = element6("#forwardServer");
+    const form = element7("#forwardForm");
+    const server = element7("#forwardServer");
     if (!form || !server) return;
     const serverId = server.value;
     editingForward = null;
@@ -3145,9 +3256,9 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
     server.value = serverId;
     form.elements.namedItem("listen_ip").value = "";
     form.elements.namedItem("id").readOnly = false;
-    const submit = element6("#forwardSubmit");
-    const cancel = element6("#forwardCancel");
-    const message2 = element6("#forwardMessage");
+    const submit = element7("#forwardSubmit");
+    const cancel = element7("#forwardCancel");
+    const message2 = element7("#forwardMessage");
     if (submit) submit.textContent = "\u0633\u0627\u062E\u062A \u0648 \u0641\u0639\u0627\u0644\u200C\u0633\u0627\u0632\u06CC";
     if (cancel) cancel.hidden = true;
     if (message2) message2.textContent = "";
@@ -3156,8 +3267,8 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
   }
   function editForward(id) {
     const rule = state2.forwards.find((item) => item.id === id);
-    const form = element6("#forwardForm");
-    const server = element6("#forwardServer");
+    const form = element7("#forwardForm");
+    const server = element7("#forwardServer");
     if (!rule || rule.runtime_only || state2.forwardReadOnly || !form || !server) return;
     editingForward = { id: rule.id, server_id: rule.server_id || "local" };
     server.value = editingForward.server_id;
@@ -3181,9 +3292,9 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
       const backend = rule.backends.find((item) => item.target_type !== "mesh" && item.tunnel_id === input.value);
       input.checked = Boolean(backend);
       const key = input.value;
-      const weight = element6(`[data-forward-weight="${CSS.escape(key)}"]`);
-      const role = element6(`[data-forward-role="${CSS.escape(key)}"]`);
-      const address = element6(`[data-forward-address="${CSS.escape(key)}"]`);
+      const weight = element7(`[data-forward-weight="${CSS.escape(key)}"]`);
+      const role = element7(`[data-forward-role="${CSS.escape(key)}"]`);
+      const address = element7(`[data-forward-address="${CSS.escape(key)}"]`);
       if (weight) weight.value = String(backend?.weight || 1);
       if (role) role.value = backend?.role || "primary";
       if (address) address.value = backend?.address || "";
@@ -3192,20 +3303,20 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
       const backend = rule.backends.find((item) => item.target_type === "mesh" && item.node_id === input.value);
       input.checked = Boolean(backend);
       const key = `mesh_${input.value}`;
-      const weight = element6(`[data-forward-weight="${CSS.escape(key)}"]`);
-      const role = element6(`[data-forward-role="${CSS.escape(key)}"]`);
+      const weight = element7(`[data-forward-weight="${CSS.escape(key)}"]`);
+      const role = element7(`[data-forward-role="${CSS.escape(key)}"]`);
       if (weight) weight.value = String(backend?.weight || 1);
       if (role) role.value = backend?.role || "primary";
     }
-    const submit = element6("#forwardSubmit");
-    const cancel = element6("#forwardCancel");
-    const message2 = element6("#forwardMessage");
+    const submit = element7("#forwardSubmit");
+    const cancel = element7("#forwardCancel");
+    const message2 = element7("#forwardMessage");
     if (submit) submit.textContent = "\u0630\u062E\u06CC\u0631\u0647 \u0648 \u0627\u0639\u0645\u0627\u0644";
     if (cancel) cancel.hidden = false;
     if (message2) message2.textContent = "";
     form.scrollIntoView({ behavior: "smooth", block: "center" });
   }
-  element6("#forwardForm")?.addEventListener("submit", async (event) => {
+  element7("#forwardForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const formData = new FormData(form);
@@ -3213,9 +3324,9 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
       const key = input.value;
       return {
         tunnel_id: key,
-        weight: Number(element6(`[data-forward-weight="${CSS.escape(key)}"]`)?.value) || 1,
-        address: element6(`[data-forward-address="${CSS.escape(key)}"]`)?.value.trim() || void 0,
-        role: element6(`[data-forward-role="${CSS.escape(key)}"]`)?.value || "primary"
+        weight: Number(element7(`[data-forward-weight="${CSS.escape(key)}"]`)?.value) || 1,
+        address: element7(`[data-forward-address="${CSS.escape(key)}"]`)?.value.trim() || void 0,
+        role: element7(`[data-forward-role="${CSS.escape(key)}"]`)?.value || "primary"
       };
     });
     const meshBackends = checkedValues("forward_mesh_nodes").map((input) => {
@@ -3225,20 +3336,20 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
         target_type: "mesh",
         node_id: input.value,
         address: node?.mesh_ip,
-        weight: Number(element6(`[data-forward-weight="${CSS.escape(key)}"]`)?.value) || 1,
-        role: element6(`[data-forward-role="${CSS.escape(key)}"]`)?.value || "primary"
+        weight: Number(element7(`[data-forward-weight="${CSS.escape(key)}"]`)?.value) || 1,
+        role: element7(`[data-forward-role="${CSS.escape(key)}"]`)?.value || "primary"
       };
     });
     const backends = [...tunnelBackends, ...meshBackends];
-    const message2 = element6("#forwardMessage");
-    const button4 = element6("#forwardSubmit");
+    const message2 = element7("#forwardMessage");
+    const button4 = element7("#forwardSubmit");
     if (!message2 || !button4) return;
-    if ((element6("#forwardServer")?.value || "local") === state2.forwardStatusServer && (state2.forwardReadOnly || state2.forwardStatusError)) return;
+    if ((element7("#forwardServer")?.value || "local") === state2.forwardStatusServer && (state2.forwardReadOnly || state2.forwardStatusError)) return;
     if (!backends.length) {
       message2.textContent = "\u062D\u062F\u0627\u0642\u0644 \u06CC\u06A9 \u0645\u0633\u06CC\u0631 \u062A\u0648\u0646\u0644\u06CC \u06CC\u0627 Mesh \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646.";
       return;
     }
-    const server = element6("#forwardServer");
+    const server = element7("#forwardServer");
     const data = {
       action: editingForward ? "update" : "create",
       server_id: editingForward?.server_id || server?.value || "local",
@@ -3269,20 +3380,20 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
       renderForwards2();
     }
   });
-  element6("#forwardForm [name=algorithm]")?.addEventListener("change", renderForwards2);
-  element6("#forwardCancel")?.addEventListener("click", resetForwardForm);
-  element6("#forwardCreateJump")?.addEventListener("click", () => {
-    const field3 = element6("#forwardForm [name=id]");
+  element7("#forwardForm [name=algorithm]")?.addEventListener("change", renderForwards2);
+  element7("#forwardCancel")?.addEventListener("click", resetForwardForm);
+  element7("#forwardCreateJump")?.addEventListener("click", () => {
+    const field3 = element7("#forwardForm [name=id]");
     if (field3 && !field3.readOnly) field3.focus();
   });
-  element6("#forwardRefresh")?.addEventListener("click", () => {
+  element7("#forwardRefresh")?.addEventListener("click", () => {
     void refreshAll2();
   });
-  element6("#forwardServer")?.addEventListener("change", () => {
+  element7("#forwardServer")?.addEventListener("change", () => {
     renderForwards2();
     void refreshAll2();
   });
-  element6("#forwardRows")?.addEventListener("click", async (event) => {
+  element7("#forwardRows")?.addEventListener("click", async (event) => {
     const target = event.target instanceof Element ? event.target : null;
     const edit = target?.closest("[data-forward-edit]");
     const del = target?.closest("[data-forward-delete]");
@@ -3302,7 +3413,7 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
 }
 
 // web/src/panel/accounts.ts
-function element7(selector) {
+function element8(selector) {
   return document.querySelector(selector);
 }
 function messageFrom7(error) {
@@ -3310,7 +3421,7 @@ function messageFrom7(error) {
 }
 function createAccountsFeature(api2, state2) {
   async function loadAccounts2() {
-    const rows = element7("#accountRows");
+    const rows = element8("#accountRows");
     if (!rows) return;
     try {
       const result = await api2("/api/v1/admin/accounts", { method: "POST", body: JSON.stringify({ action: "list" }) });
@@ -3325,11 +3436,11 @@ function createAccountsFeature(api2, state2) {
       rows.textContent = messageFrom7(error);
     }
   }
-  element7("#accountForm")?.addEventListener("submit", async (event) => {
+  element8("#accountForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const data = Object.fromEntries(new FormData(form));
-    const message2 = element7("#accountMessage");
+    const message2 = element8("#accountMessage");
     try {
       await api2("/api/v1/admin/accounts", { method: "POST", body: JSON.stringify({ ...data, action: "create" }) });
       if (message2) message2.textContent = "\u06A9\u0627\u0631\u0628\u0631 \u0633\u0627\u062E\u062A\u0647 \u0634\u062F.";
@@ -3339,7 +3450,7 @@ function createAccountsFeature(api2, state2) {
       if (message2) message2.textContent = messageFrom7(error);
     }
   });
-  element7("#accountRows")?.addEventListener("click", async (event) => {
+  element8("#accountRows")?.addEventListener("click", async (event) => {
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
     const revoke = target.closest("[data-revoke]");
@@ -5140,7 +5251,7 @@ function createAvaSubscriptions(api2, canView) {
       if (canView()) notice.textContent = "\u06A9\u067E\u06CC \u062E\u0648\u062F\u06A9\u0627\u0631 \u0646\u0634\u062F\u061B \u0627\u0632 \u067E\u0646\u062C\u0631\u0647\u0654 \u0644\u06CC\u0646\u06A9\u060C \u0622\u062F\u0631\u0633 \u0631\u0627 \u062F\u0633\u062A\u06CC \u06A9\u067E\u06CC \u06A9\u0646.";
     }
   }
-  async function reveal(userId, action2) {
+  async function reveal(userId, action3) {
     if (!canView() || !Number.isSafeInteger(userId) || userId < 1) return;
     pendingLink?.abort();
     const request = new AbortController();
@@ -5156,7 +5267,7 @@ function createAvaSubscriptions(api2, canView) {
       if (typeof result.path !== "string" || !/^\/ava\/sub\/[A-Za-z0-9_-]{43}$/.test(result.path)) throw new Error();
       const url = avaSubscriptionUrl(location.origin + result.path, location.origin);
       if (!url) throw new Error();
-      if (action2 === "copy") {
+      if (action3 === "copy") {
         await writeClipboard(url);
         return;
       }
@@ -5193,17 +5304,17 @@ function createAvaSubscriptions(api2, canView) {
           days.step = "1";
           days.placeholder = "\u0631\u0648\u0632";
           days.setAttribute("aria-label", "\u062A\u0639\u062F\u0627\u062F \u0631\u0648\u0632 \u062A\u0645\u062F\u06CC\u062F");
-          const apply = async (action2) => {
+          const apply = async (action3) => {
             if (handlingRenewal || !canView()) return;
             const period = Number(days.value);
-            if (action2 === "approve" && (!Number.isInteger(period) || period < 1 || period > 366)) {
+            if (action3 === "approve" && (!Number.isInteger(period) || period < 1 || period > 366)) {
               notice.textContent = "\u062A\u0639\u062F\u0627\u062F \u0631\u0648\u0632 \u0631\u0627 \u0628\u06CC\u0646 \u06F1 \u062A\u0627 \u06F3\u06F6\u06F6 \u0648\u0627\u0631\u062F \u06A9\u0646.";
               return;
             }
-            if (!window.confirm(action2 === "approve" ? "\u062A\u0645\u062F\u06CC\u062F " + item.username + " \u0628\u0647 \u0645\u062F\u062A " + period + " \u0631\u0648\u0632 \u0627\u0639\u0645\u0627\u0644 \u0634\u0648\u062F\u061F" : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u06CC\u0646 \u062D\u0633\u0627\u0628 \u0631\u062F \u0634\u0648\u062F\u061F")) return;
+            if (!window.confirm(action3 === "approve" ? "\u062A\u0645\u062F\u06CC\u062F " + item.username + " \u0628\u0647 \u0645\u062F\u062A " + period + " \u0631\u0648\u0632 \u0627\u0639\u0645\u0627\u0644 \u0634\u0648\u062F\u061F" : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u06CC\u0646 \u062D\u0633\u0627\u0628 \u0631\u062F \u0634\u0648\u062F\u061F")) return;
             handlingRenewal = true;
             try {
-              await post3({ action: action2, id: item.id, ...action2 === "approve" ? { days: period } : {} });
+              await post3({ action: action3, id: item.id, ...action3 === "approve" ? { days: period } : {} });
               await loadRenewals();
             } catch {
               if (canView()) notice.textContent = "\u062B\u0628\u062A \u0646\u062A\u06CC\u062C\u0647\u0654 \u062A\u0645\u062F\u06CC\u062F \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F.";
@@ -5322,7 +5433,7 @@ var paths = {
   active: "M3 9a14 14 0 0 1 18 0 M6 13a9 9 0 0 1 12 0 M9 17a4 4 0 0 1 6 0 M12 20h.01",
   clock: "M22 12a10 10 0 1 0-20 0 10 10 0 0 0 20 0 M12 6v6l4 2"
 };
-function element8(kind, name, value) {
+function element9(kind, name, value) {
   const node = document.createElement(kind);
   if (name) node.className = name;
   if (value !== void 0) node.textContent = value;
@@ -5338,8 +5449,8 @@ function icon(name) {
   svg.append(path4);
   return svg;
 }
-function action(name, label3, handler) {
-  const button4 = element8("button", "ava-user-action");
+function action2(name, label3, handler) {
+  const button4 = element9("button", "ava-user-action");
   button4.type = "button";
   button4.title = label3;
   button4.setAttribute("aria-label", label3);
@@ -5367,26 +5478,26 @@ function createDirectoryUserRow(item, openLink, now = Date.now()) {
   const lang = document.documentElement.lang.startsWith("en") ? "en" : "fa";
   const t = labels4[lang];
   const locale = lang === "en" ? "en" : "fa-IR";
-  const row = element8("li", "ava-user-row");
+  const row = element9("li", "ava-user-row");
   const activity = Date.parse(item.last_activity ?? "");
   const recent = activity <= now && now - activity <= 12e4;
-  const dot = element8("span", "ava-user-dot" + (recent ? " is-recent" : ""));
+  const dot = element9("span", "ava-user-dot" + (recent ? " is-recent" : ""));
   dot.setAttribute("role", "img");
   dot.setAttribute("aria-label", recent ? t.activity : t.noActivity);
   dot.title = recent ? t.activity : t.noActivity;
-  const identity = element8("div", "ava-user-identity");
-  const title = element8("div", "ava-user-title");
-  title.append(element8("bdi", "ava-user-name", item.username));
-  if (num(item.id) && item.id > 0) title.append(element8("bdi", "ava-user-id", "#" + item.id));
+  const identity = element9("div", "ava-user-identity");
+  const title = element9("div", "ava-user-title");
+  title.append(element9("bdi", "ava-user-name", item.username));
+  if (num(item.id) && item.id > 0) title.append(element9("bdi", "ava-user-id", "#" + item.id));
   identity.append(title);
   if (item.operator) {
-    const owner = element8("div", "ava-user-owner");
-    owner.append(t.by + " ", element8("bdi", "", item.operator));
+    const owner = element9("div", "ava-user-owner");
+    owner.append(t.by + " ", element9("bdi", "", item.operator));
     identity.append(owner);
   }
-  const status2 = element8("div", "ava-user-state");
+  const status2 = element9("div", "ava-user-state");
   const state2 = ["active", "disabled", "limited", "expired", "on_hold"].find((v) => v === item.status) ?? "unknown";
-  const badge = element8("span", "ava-user-badge is-" + state2);
+  const badge = element9("span", "ava-user-badge is-" + state2);
   if (state2 === "active" || state2 === "on_hold") badge.append(icon(state2 === "active" ? "active" : "clock"));
   badge.append(t[state2]);
   status2.append(badge);
@@ -5394,50 +5505,50 @@ function createDirectoryUserRow(item, openLink, now = Date.now()) {
   if (Number.isFinite(expiry) && state2 !== "on_hold") {
     const days = Math.ceil((expiry - now) / 864e5);
     const expiryText = days > 0 ? t.expires + " " + new Intl.NumberFormat(locale, { style: "unit", unit: "day", unitDisplay: "long" }).format(days) : t.expired;
-    const time = element8("time", "ava-user-expiry", expiryText);
+    const time = element9("time", "ava-user-expiry", expiryText);
     time.dateTime = new Date(expiry).toISOString();
     time.title = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(expiry);
     if (expiry > now || state2 !== "expired") status2.append(time);
   }
-  const traffic = element8("div", "ava-user-traffic");
-  const progress = element8("progress", "ava-user-meter");
+  const traffic = element9("div", "ava-user-traffic");
+  const progress = element9("progress", "ava-user-meter");
   const percent = directoryUsage(item.used_bytes, item.limit_bytes);
   progress.max = 100;
   progress.value = percent ?? 0;
   progress.setAttribute("aria-label", t.usage + ": " + item.username);
   if (percent === null) progress.setAttribute("aria-hidden", "true");
-  const totals = element8("div", "ava-user-totals");
-  const usage = element8("span", "ava-user-usage");
+  const totals = element9("div", "ava-user-totals");
+  const usage = element9("span", "ava-user-usage");
   usage.dir = "ltr";
   usage.append(
-    element8("bdi", "", bytes2(item.used_bytes, locale)),
+    element9("bdi", "", bytes2(item.used_bytes, locale)),
     " / ",
-    item.limit_bytes === 0 ? t.infinity : element8("bdi", "", bytes2(item.limit_bytes, locale))
+    item.limit_bytes === 0 ? t.infinity : element9("bdi", "", bytes2(item.limit_bytes, locale))
   );
-  const lifetime = element8("span", "ava-user-lifetime");
-  lifetime.append(t.total + ": ", element8("bdi", "", bytes2(item.total_bytes, locale)));
+  const lifetime = element9("span", "ava-user-lifetime");
+  lifetime.append(t.total + ": ", element9("bdi", "", bytes2(item.total_bytes, locale)));
   totals.append(usage, lifetime);
   traffic.append(progress, totals);
-  const tools = element8("div", "ava-user-tools");
+  const tools = element9("div", "ava-user-tools");
   const id = item.id;
   if (num(id) && id > 0) {
     tools.append(
-      action("link", t.link, () => openLink(id, "show")),
-      action("copy", t.copy, () => openLink(id, "copy"))
+      action2("link", t.link, () => openLink(id, "show")),
+      action2("copy", t.copy, () => openLink(id, "copy"))
     );
   }
-  const more = element8("details", "ava-user-more");
-  const summary = element8("summary", "ava-user-action");
+  const more = element9("details", "ava-user-more");
+  const summary = element9("summary", "ava-user-action");
   summary.title = t.details;
   summary.setAttribute("aria-label", t.details);
   summary.append(icon("details"));
-  const info2 = element8("div", "ava-user-popover");
+  const info2 = element9("div", "ava-user-popover");
   info2.append(
-    element8("bdi", "ava-user-name", item.username),
-    element8("span", "", recent ? t.activity : t.noActivity)
+    element9("bdi", "ava-user-name", item.username),
+    element9("span", "", recent ? t.activity : t.noActivity)
   );
   if (Number.isFinite(expiry)) {
-    info2.append(element8("span", "", t.expiry + ": " + new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(expiry)));
+    info2.append(element9("span", "", t.expiry + ": " + new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(expiry)));
   }
   more.append(summary, info2);
   tools.append(more);
@@ -5665,7 +5776,7 @@ function createPasarGuardDirectory(api2, canView, openLink, editWallet) {
 }
 
 // web/src/panel/proxy-features.ts
-function element9(selector) {
+function element10(selector) {
   return document.querySelector(selector);
 }
 function messageFrom8(error) {
@@ -5685,22 +5796,22 @@ function proxyServicePresentation(service, context = {}) {
   return { tone: "", label: "\u0646\u0627\u0645\u0634\u062E\u0635" };
 }
 function createProxyFeatures(api2, refreshAll2) {
-  element9("#proxyLineRefresh")?.addEventListener("click", () => {
+  element10("#proxyLineRefresh")?.addEventListener("click", () => {
     void refreshAll2();
   });
-  element9("#proxyForwardRefresh")?.addEventListener("click", () => {
+  element10("#proxyForwardRefresh")?.addEventListener("click", () => {
     void refreshAll2();
   });
-  element9("#proxyForwardServer")?.addEventListener("change", () => {
+  element10("#proxyForwardServer")?.addEventListener("change", () => {
     void refreshAll2();
   });
-  element9("#proxyLineForm")?.addEventListener("submit", async (event) => {
+  element10("#proxyLineForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const id = String(form.elements.namedItem("id").value).trim();
     const link = String(form.elements.namedItem("link").value).trim();
-    const button4 = element9("#proxyLineSubmit");
-    const message2 = element9("#proxyLineMessage");
+    const button4 = element10("#proxyLineSubmit");
+    const message2 = element10("#proxyLineMessage");
     if (!link || !button4 || !message2 || button4.dataset.readOnly === "true") return;
     button4.dataset.busy = "true";
     button4.disabled = true;
@@ -5719,7 +5830,7 @@ function createProxyFeatures(api2, refreshAll2) {
       button4.disabled = button4.dataset.readOnly === "true";
     }
   });
-  element9("#proxyLineRows")?.addEventListener("click", async (event) => {
+  element10("#proxyLineRows")?.addEventListener("click", async (event) => {
     const target = event.target instanceof Element ? event.target : null;
     const button4 = target?.closest("[data-proxy-line-delete]");
     if (!button4) return;
@@ -5732,13 +5843,13 @@ function createProxyFeatures(api2, refreshAll2) {
       window.alert(messageFrom8(error));
     }
   });
-  element9("#proxyForwardForm")?.addEventListener("submit", async (event) => {
+  element10("#proxyForwardForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const data = Object.fromEntries(new FormData(form));
     const payload = { ...data, action: "create", listen_port: Number(data.listen_port), target_port: Number(data.target_port) };
-    const button4 = element9("#proxyForwardSubmit");
-    const message2 = element9("#proxyForwardMessage");
+    const button4 = element10("#proxyForwardSubmit");
+    const message2 = element10("#proxyForwardMessage");
     if (!button4 || !message2 || button4.dataset.readOnly === "true") return;
     button4.dataset.busy = "true";
     button4.disabled = true;
@@ -5757,7 +5868,7 @@ function createProxyFeatures(api2, refreshAll2) {
       button4.disabled = button4.dataset.readOnly === "true";
     }
   });
-  for (const form of [element9("#serverForm"), element9("#serverEditForm")]) {
+  for (const form of [element10("#serverForm"), element10("#serverEditForm")]) {
     const proxyServer = form?.elements.namedItem("proxy_server_id");
     const proxyLine = form?.elements.namedItem("proxy_line_id");
     if (!proxyServer || !proxyLine) continue;
@@ -5768,7 +5879,7 @@ function createProxyFeatures(api2, refreshAll2) {
       if (proxyLine.value) proxyServer.value = "";
     });
   }
-  element9("#proxyForwardRows")?.addEventListener("click", async (event) => {
+  element10("#proxyForwardRows")?.addEventListener("click", async (event) => {
     const target = event.target instanceof Element ? event.target : null;
     const button4 = target?.closest("[data-proxy-forward-delete]");
     if (!button4) return;
@@ -5785,7 +5896,7 @@ function createProxyFeatures(api2, refreshAll2) {
 }
 
 // web/src/panel/server-update.ts
-function element10(selector) {
+function element11(selector) {
   return document.querySelector(selector);
 }
 function messageFrom9(error) {
@@ -5797,7 +5908,7 @@ function createServerUpdates({ state: state2, api: api2, panelVersion: panelVers
     const idleLabel = button4.dataset.idleLabel || `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0628\u0647 ${desired}`;
     state2.serverUpdateProgress[id] = { label: "\u062F\u0631 \u062D\u0627\u0644 \u0646\u0635\u0628 \u0648 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0627\u0633\u0644\u06CC\u0648\u2026", idleLabel, phase: "running" };
     const selector = `#serverRows [data-server-action="install"][data-id="${CSS.escape(id)}"]`;
-    const findButton = () => element10(selector);
+    const findButton = () => element11(selector);
     const paintProgress = (text, done = false) => {
       state2.serverUpdateProgress[id] = { label: text, idleLabel, phase: done ? "done" : "running", succeeded: done ? text === "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u06A9\u0627\u0645\u0644 \u0634\u062F" : void 0 };
       const current = findButton() || button4;
@@ -5860,13 +5971,13 @@ function createServerUpdates({ state: state2, api: api2, panelVersion: panelVers
     if (resetLabel) resetLabel.textContent = idleLabel;
   }
   function showServerUpdateDialog2({ title, subtitle, body, details = "", retryId = "" }) {
-    const dialog = element10("#serverUpdateDialog");
-    const titleElement = element10("#serverUpdateTitle");
-    const subtitleElement = element10("#serverUpdateSubtitle");
-    const bodyElement = element10("#serverUpdateBody");
-    const detailsElement = element10("#serverUpdateDetails");
-    const log = element10("#serverUpdateLog");
-    const retry = element10("#serverUpdateRetry");
+    const dialog = element11("#serverUpdateDialog");
+    const titleElement = element11("#serverUpdateTitle");
+    const subtitleElement = element11("#serverUpdateSubtitle");
+    const bodyElement = element11("#serverUpdateBody");
+    const detailsElement = element11("#serverUpdateDetails");
+    const log = element11("#serverUpdateLog");
+    const retry = element11("#serverUpdateRetry");
     if (!dialog || !titleElement || !subtitleElement || !bodyElement || !detailsElement || !log || !retry) return;
     titleElement.textContent = title;
     subtitleElement.textContent = subtitle;
@@ -5877,13 +5988,13 @@ function createServerUpdates({ state: state2, api: api2, panelVersion: panelVers
     retry.onclick = () => {
       const id = retryId;
       dialog.close();
-      const button4 = element10(`#serverRows [data-server-action="install"][data-id="${CSS.escape(id)}"]`);
+      const button4 = element11(`#serverRows [data-server-action="install"][data-id="${CSS.escape(id)}"]`);
       if (button4) void runServerUpdate2(id, button4);
     };
     if (!dialog.open) dialog.showModal();
   }
-  element10("#serverUpdateClose")?.addEventListener("click", () => element10("#serverUpdateDialog")?.close());
-  element10("#serverUpdateDialog")?.addEventListener("click", (event) => {
+  element11("#serverUpdateClose")?.addEventListener("click", () => element11("#serverUpdateDialog")?.close());
+  element11("#serverUpdateDialog")?.addEventListener("click", (event) => {
     if (event.target === event.currentTarget) event.currentTarget.close();
   });
   return { runServerUpdate: runServerUpdate2, showServerUpdateDialog: showServerUpdateDialog2 };
@@ -6025,7 +6136,7 @@ function createTunnelLiveStatus(onSnapshot, onAuthExpired, onConnection) {
 }
 
 // web/src/panel/server-management.ts
-function element11(selector) {
+function element12(selector) {
   return document.querySelector(selector);
 }
 function messageFrom11(error) {
@@ -6046,34 +6157,34 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
       hint.textContent = `GeoIP \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F: ${messageFrom11(error)} \xB7 \u0645\u0648\u0642\u0639\u06CC\u062A \u0631\u0627 \u062F\u0633\u062A\u06CC \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646.`;
     }
   }
-  const serverHost = element11("#serverHost");
-  const serverForm = element11("#serverForm");
-  const serverGeoHint = element11("#serverGeoipHint");
+  const serverHost = element12("#serverHost");
+  const serverForm = element12("#serverForm");
+  const serverGeoHint = element12("#serverGeoipHint");
   serverHost?.addEventListener("change", () => {
     const location2 = serverForm?.elements.namedItem("location");
     if (location2 && serverGeoHint) void detectGeoIp(serverHost.value, location2, serverGeoHint);
   });
-  const editHost = element11("#serverEditHost");
-  const editForm = element11("#serverEditForm");
-  const editGeoHint = element11("#serverEditGeoipHint");
+  const editHost = element12("#serverEditHost");
+  const editForm = element12("#serverEditForm");
+  const editGeoHint = element12("#serverEditGeoipHint");
   editHost?.addEventListener("change", () => {
     const location2 = editForm?.elements.namedItem("location");
     if (location2 && editGeoHint) void detectGeoIp(editHost.value, location2, editGeoHint);
   });
-  const serverAutoGeo = element11("#serverForm [name=auto_geoip]");
+  const serverAutoGeo = element12("#serverForm [name=auto_geoip]");
   serverAutoGeo?.addEventListener("change", () => {
     const location2 = serverForm?.elements.namedItem("location");
     if (serverAutoGeo.checked && serverHost && location2 && serverGeoHint) void detectGeoIp(serverHost.value, location2, serverGeoHint);
   });
-  const editAutoGeo = element11("#serverEditForm [name=auto_geoip]");
+  const editAutoGeo = element12("#serverEditForm [name=auto_geoip]");
   editAutoGeo?.addEventListener("change", () => {
     const location2 = editForm?.elements.namedItem("location");
     if (editAutoGeo.checked && editHost && location2 && editGeoHint) void detectGeoIp(editHost.value, location2, editGeoHint);
   });
   function openServerEdit(id) {
     const server = state2.servers.find((item) => item.id === id);
-    const form = element11("#serverEditForm");
-    const dialog = element11("#serverEditDialog");
+    const form = element12("#serverEditForm");
+    const dialog = element12("#serverEditDialog");
     if (!server || !form || !dialog) return;
     const setValue = (name, value) => {
       const field3 = form.elements.namedItem(name);
@@ -6093,18 +6204,18 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
     const lines = form.elements.namedItem("proxy_line_id");
     lines.innerHTML = '<option value="">\u0628\u062F\u0648\u0646 \u062E\u0637 \u067E\u0631\u0648\u06A9\u0633\u06CC</option>' + state2.proxyLines.filter((line) => !line.runtime_only && line.private_ready !== false).map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} \xB7 ${escapeHtml(line.protocol)} \xB7 ${escapeHtml(line.address)}:${escapeHtml(line.port)}</option>`).join("");
     lines.value = server.proxy_line_id || "";
-    const message2 = element11("#serverEditMessage");
+    const message2 = element12("#serverEditMessage");
     if (message2) message2.textContent = "";
     dialog.showModal();
   }
   function closeServerEdit() {
-    const form = element11("#serverEditForm");
-    const dialog = element11("#serverEditDialog");
+    const form = element12("#serverEditForm");
+    const dialog = element12("#serverEditDialog");
     if (form) form.elements.namedItem("ssh_password").value = "";
     dialog?.close();
   }
-  element11("#serverEditClose")?.addEventListener("click", closeServerEdit);
-  element11("#serverEditCancel")?.addEventListener("click", closeServerEdit);
+  element12("#serverEditClose")?.addEventListener("click", closeServerEdit);
+  element12("#serverEditCancel")?.addEventListener("click", closeServerEdit);
   editForm?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -6118,8 +6229,8 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
     const proxyServerId = String(fields.get("proxy_server_id") || "");
     const proxyLineId = String(fields.get("proxy_line_id") || "");
     const password = String(fields.get("ssh_password") || "");
-    const button4 = element11("#serverEditSubmit");
-    const message2 = element11("#serverEditMessage");
+    const button4 = element12("#serverEditSubmit");
+    const message2 = element12("#serverEditMessage");
     if (!button4 || !message2) return;
     const status2 = state2.serverStatus.find((item) => item.id === id);
     const tunnelCount = (/* @__PURE__ */ new Set([
@@ -6143,7 +6254,7 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
       message2.textContent = `\u0627\u062A\u0635\u0627\u0644 \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F. ${result.updated_tunnels || 0} \u062A\u0648\u0646\u0644 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0648 ${result.restarted_endpoints || 0} \u0633\u0645\u062A \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0634\u062F.${geo}`;
       await refreshAll2();
       setTimeout(() => {
-        if (element11("#serverEditDialog")?.open) closeServerEdit();
+        if (element12("#serverEditDialog")?.open) closeServerEdit();
       }, 1200);
     } catch (error) {
       message2.textContent = messageFrom11(error);
@@ -6152,8 +6263,8 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
       button4.disabled = false;
     }
   });
-  const installPanel = element11("#serverForm [name=install]");
-  const registerSubmit = element11("#serverRegisterSubmit");
+  const installPanel = element12("#serverForm [name=install]");
+  const registerSubmit = element12("#serverRegisterSubmit");
   function renderRegisterAction() {
     if (registerSubmit) registerSubmit.textContent = installPanel?.checked ? "\u062B\u0628\u062A \u0633\u0631\u0648\u0631 \u0648 \u0646\u0635\u0628 / \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644" : "\u0641\u0642\u0637 \u062B\u0628\u062A \u0633\u0631\u0648\u0631";
   }
@@ -6175,7 +6286,7 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
     data.install = shouldInstall;
     data.auto_geoip = form.elements.namedItem("auto_geoip").checked;
     const password = form.elements.namedItem("ssh_password");
-    const message2 = element11("#serverMessage");
+    const message2 = element12("#serverMessage");
     if (!message2) return;
     message2.textContent = shouldInstall ? "\u062F\u0631 \u062D\u0627\u0644 \u062B\u0628\u062A \u0633\u0631\u0648\u0631 \u0648 \u0646\u0635\u0628 \u067E\u0646\u0644 \u0627\u0632 \u0637\u0631\u06CC\u0642 SSH\u2026" : "\u062F\u0631 \u062D\u0627\u0644 \u062B\u0628\u062A \u0633\u0631\u0648\u0631\u2026";
     const payload = JSON.stringify(data);
@@ -6193,7 +6304,7 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
       await refreshAll2();
     }
   });
-  element11("#serverRows")?.addEventListener("click", async (event) => {
+  element12("#serverRows")?.addEventListener("click", async (event) => {
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
     if (target.closest('[data-panel-action="update"]')) {
@@ -6208,23 +6319,23 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
     const button4 = target.closest("[data-server-action]");
     if (!button4) return;
     const id = button4.dataset.id || "";
-    const action2 = button4.dataset.serverAction || "";
-    if (action2 === "edit") {
+    const action3 = button4.dataset.serverAction || "";
+    if (action3 === "edit") {
       openServerEdit(id);
       return;
     }
-    if (action2 === "delete" && !window.confirm(`\u0633\u0631\u0648\u0631 ${id} \u0627\u0632 \u0641\u0647\u0631\u0633\u062A \u062D\u0630\u0641 \u0634\u0648\u062F\u061F`)) return;
-    if (action2 === "install") {
+    if (action3 === "delete" && !window.confirm(`\u0633\u0631\u0648\u0631 ${id} \u0627\u0632 \u0641\u0647\u0631\u0633\u062A \u062D\u0630\u0641 \u0634\u0648\u062F\u061F`)) return;
+    if (action3 === "install") {
       await runServerUpdate2(id, button4);
       return;
     }
     button4.disabled = true;
     try {
-      if (action2 === "host-rewrite-retry") {
+      if (action3 === "host-rewrite-retry") {
         const result = await api2(`/api/v1/servers/${encodeURIComponent(id)}/host-rewrite/retry`, { method: "POST", body: "{}" });
         if (result.rewrite_state === "pending") window.alert(`\u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC \u0647\u0646\u0648\u0632 \u0645\u0639\u0648\u0642 \u0627\u0633\u062A \u0648 IP \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u062D\u0641\u0638 \u0634\u062F\u0647 \u0627\u0633\u062A. \u062E\u0637\u0627: ${result.error || "\u0646\u0627\u0645\u0634\u062E\u0635"}`);
       }
-      if (action2 === "delete") {
+      if (action3 === "delete") {
         const result = await api2("/api/v1/servers", { method: "POST", body: JSON.stringify({ action: "delete", id }) });
         if (Array.isArray(result?.detached_proxy_servers) && result.detached_proxy_servers.length) {
           window.alert(`\u0633\u0631\u0648\u0631 \u062D\u0630\u0641 \u0634\u062F. \u0645\u0633\u06CC\u0631 SSH \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631\u0647\u0627 \u0645\u0633\u062A\u0642\u06CC\u0645 \u0634\u062F:
@@ -6234,13 +6345,13 @@ ${result.detached_proxy_servers.join("\n")}`);
           window.alert(`\u0633\u0631\u0648\u0631 \u062D\u0630\u0641 \u0634\u062F\u061B \u067E\u0627\u06A9\u200C\u0633\u0627\u0632\u06CC \u0686\u0646\u062F \u0633\u0631\u0648\u06CC\u0633 \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F:
 ${result.cleanup_warnings.join("\n")}`);
         }
-      } else if (action2 !== "host-rewrite-retry") {
-        await api2(`/api/v1/servers/${encodeURIComponent(id)}/${action2}`, { method: "POST", body: "{}" });
+      } else if (action3 !== "host-rewrite-retry") {
+        await api2(`/api/v1/servers/${encodeURIComponent(id)}/${action3}`, { method: "POST", body: "{}" });
         showServerUpdateDialog2({ title: "\u0627\u062A\u0635\u0627\u0644 SSH \u0628\u0631\u0642\u0631\u0627\u0631 \u0627\u0633\u062A", subtitle: id, body: "\u062F\u0633\u062A\u0631\u0633\u06CC SSH \u0633\u0631\u0648\u0631 \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F." });
       }
       await refreshAll2();
     } catch (error) {
-      if (action2 === "host-rewrite-retry" && error instanceof ApiNetworkError) {
+      if (action3 === "host-rewrite-retry" && error instanceof ApiNetworkError) {
         let refreshed = false;
         try {
           await refreshAll2();
@@ -6255,14 +6366,14 @@ ${result.cleanup_warnings.join("\n")}`);
       button4.disabled = false;
     }
   });
-  element11("#serverRefresh")?.addEventListener("click", () => {
+  element12("#serverRefresh")?.addEventListener("click", () => {
     void refreshAll2();
   });
   return { openServerEdit, closeServerEdit, detectGeoIp };
 }
 
 // web/src/panel/server-rendering.ts
-function element12(selector) {
+function element13(selector) {
   return document.querySelector(selector);
 }
 function updateOptions(select, html) {
@@ -6303,25 +6414,25 @@ function createServerRenderer(state2, panelVersion2) {
     const localServicesActive = local?.services?.every((service) => service === "active");
     const localTunnelCount = state2.tunnels.filter((tunnel) => String(tunnel.server_id || "local") === "local").length;
     const options = state2.servers.map((server) => `<option value="${escapeHtml(server.id)}">${escapeHtml(server.name || server.id)} \xB7 ${escapeHtml(server.host)}</option>`).join("");
-    const proxyServerSelect = element12("#proxyServerSelect");
+    const proxyServerSelect = element13("#proxyServerSelect");
     if (proxyServerSelect) updateOptions(proxyServerSelect, '<option value="">\u0628\u062F\u0648\u0646 \u067E\u0631\u0648\u06A9\u0633\u06CC</option>' + options);
-    const editProxySelect = element12("#serverEditForm [name=proxy_server_id]");
+    const editProxySelect = element13("#serverEditForm [name=proxy_server_id]");
     if (editProxySelect) updateOptions(editProxySelect, '<option value="">\u0628\u062F\u0648\u0646 \u067E\u0631\u0648\u06A9\u0633\u06CC</option>' + options);
     const lineOptions = state2.proxyLines.filter((line) => !line.runtime_only && line.private_ready !== false).map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} \xB7 ${escapeHtml(line.protocol)} \xB7 ${escapeHtml(line.address)}:${escapeHtml(line.port)}</option>`).join("");
     for (const selector of ["#proxyLineSelect", "#serverEditForm [name=proxy_line_id]"]) {
-      const select = element12(selector);
+      const select = element13(selector);
       if (select) updateOptions(select, '<option value="">\u0628\u062F\u0648\u0646 \u062E\u0637 \u067E\u0631\u0648\u06A9\u0633\u06CC</option>' + lineOptions);
     }
-    const addForm = element12("#serverForm");
+    const addForm = element13("#serverForm");
     if (addForm) addForm.hidden = !isAdmin;
-    const newTunnel = element12("#newTunnel");
+    const newTunnel = element13("#newTunnel");
     if (newTunnel) newTunnel.hidden = state2.role === "viewer";
-    const accountsNav = element12('[data-page="accounts"]');
+    const accountsNav = element13('[data-page="accounts"]');
     if (accountsNav) accountsNav.hidden = !isAdmin;
     const shared = state2.sharedMeshView;
-    const registration = element12("#serverRegistrationCard");
+    const registration = element13("#serverRegistrationCard");
     if (registration) registration.hidden = Boolean(shared) || !isAdmin;
-    const notice = element12("#sharedServerNotice");
+    const notice = element13("#sharedServerNotice");
     if (notice) {
       notice.hidden = !shared;
       if (shared) {
@@ -6331,7 +6442,7 @@ function createServerRenderer(state2, panelVersion2) {
       }
     }
     if (shared) {
-      const rows2 = element12("#serverRows");
+      const rows2 = element13("#serverRows");
       if (rows2) rows2.innerHTML = renderSharedServerRows(shared);
       return;
     }
@@ -6361,14 +6472,14 @@ function createServerRenderer(state2, panelVersion2) {
       const sshLabel = status2?.reachable ? '<span class="pill up">SSH \u0645\u062A\u0635\u0644</span>' : '<span class="pill down">\u062F\u0631\u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A</span>';
       return `<tr><td>${escapeHtml(server.id)}</td><td class="code">${escapeHtml(server.user || "root")}@${escapeHtml(server.host)}<br><small class="pill">${location2}</small>${proxyRoute}${proxyLine}${rewrite}</td><td>${sshLabel}</td><td>${serviceLabel}</td><td>${status2?.tunnels?.length ?? "\u2014"}</td><td><span class="pill">${escapeHtml(appVersion)}${updateNotice}</span></td><td>${report}</td><td>${actions}</td></tr>`;
     }).join("");
-    const rows = element12("#serverRows");
+    const rows = element13("#serverRows");
     if (rows) rows.innerHTML = localRow + (remoteRows || '<tr><td colspan="8" class="empty">\u0647\u0646\u0648\u0632 \u0633\u0631\u0648\u0631 \u0645\u062F\u06CC\u0631\u06CC\u062A\u200C\u0634\u062F\u0647\u200C\u0627\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</td></tr>');
   }
   return { renderServers: renderServers2 };
 }
 
 // web/src/panel/resource-report.ts
-function element13(selector) {
+function element14(selector) {
   return document.querySelector(selector);
 }
 function messageFrom12(error) {
@@ -6378,36 +6489,36 @@ function createResourceReport({ getSettings, api: api2, refreshAll: refreshAll2 
   function openResourceReportDialog2(id) {
     const settings = getSettings(id);
     const selected = new Set(settings?.telegram_resource_metrics || ["cpu", "memory", "swap", "disk", "network"]);
-    const dialog = element13("#resourceReportDialog");
-    const form = element13("#resourceReportForm");
+    const dialog = element14("#resourceReportDialog");
+    const form = element14("#resourceReportForm");
     if (!dialog || !form) return;
     const serverId = form.elements.namedItem("server_id");
     const enabled = form.elements.namedItem("enabled");
     if (serverId) serverId.value = id;
-    const subtitle = element13("#resourceReportSubtitle");
+    const subtitle = element14("#resourceReportSubtitle");
     if (subtitle) subtitle.textContent = `${id === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC \u067E\u0646\u0644" : id} \xB7 \u0627\u0646\u062A\u062E\u0627\u0628 \u0634\u0627\u062E\u0635\u200C\u0647\u0627\u06CC \u06AF\u0632\u0627\u0631\u0634`;
     if (enabled) enabled.checked = settings?.telegram_resources_enabled !== false;
     form.querySelectorAll('input[name="metric"]').forEach((input) => {
       input.checked = selected.has(input.value);
     });
-    const message2 = element13("#resourceReportMessage");
+    const message2 = element14("#resourceReportMessage");
     if (message2) message2.textContent = "";
     dialog.showModal();
   }
-  element13("#resourceReportCancel")?.addEventListener("click", () => {
-    element13("#resourceReportDialog")?.close();
+  element14("#resourceReportCancel")?.addEventListener("click", () => {
+    element14("#resourceReportDialog")?.close();
   });
-  element13("#resourceReportDialog")?.addEventListener("click", (event) => {
+  element14("#resourceReportDialog")?.addEventListener("click", (event) => {
     if (event.target === event.currentTarget) event.currentTarget.close();
   });
-  element13("#resourceReportForm")?.addEventListener("submit", async (event) => {
+  element14("#resourceReportForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const serverId = form.elements.namedItem("server_id")?.value || "";
     const enabled = form.elements.namedItem("enabled")?.checked ?? true;
     const metrics = [...form.querySelectorAll('input[name="metric"]:checked')].map((input) => input.value);
-    const button4 = element13("#resourceReportSubmit");
-    const message2 = element13("#resourceReportMessage");
+    const button4 = element14("#resourceReportSubmit");
+    const message2 = element14("#resourceReportMessage");
     if (!button4 || !message2) return;
     button4.disabled = true;
     message2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0630\u062E\u06CC\u0631\u0647 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A\u2026";
@@ -6416,7 +6527,7 @@ function createResourceReport({ getSettings, api: api2, refreshAll: refreshAll2 
         method: "POST",
         body: JSON.stringify({ server_id: serverId, telegram_resources_enabled: enabled, telegram_resource_metrics: metrics })
       });
-      element13("#resourceReportDialog")?.close();
+      element14("#resourceReportDialog")?.close();
       await refreshAll2();
     } catch (error) {
       message2.textContent = messageFrom12(error);
@@ -6428,7 +6539,7 @@ function createResourceReport({ getSettings, api: api2, refreshAll: refreshAll2 
 }
 
 // web/src/panel/overview-globe.ts
-function element14(selector) {
+function element15(selector) {
   return document.querySelector(selector);
 }
 function createOverviewGlobe(state2) {
@@ -6440,7 +6551,7 @@ function createOverviewGlobe(state2) {
   let overviewGlobeDrag = null;
   let overviewGlobeObserver = null;
   let overviewGlobeWebGL = null;
-  const $2 = element14;
+  const $2 = element15;
   function globeTextureSource() {
     const version = state2.serverStatus.find((server) => server.id === "local")?.app_version;
     const suffix = version ? `?v=${encodeURIComponent(version)}` : "";
@@ -6800,7 +6911,7 @@ function createOverviewGlobe(state2) {
 }
 
 // web/src/panel/overview-resources.ts
-function element15(selector) {
+function element16(selector) {
   return document.querySelector(selector);
 }
 function overviewServerCounts(servers, statuses2) {
@@ -6824,7 +6935,7 @@ function createOverviewResources({ state: state2, getPositions }) {
     });
   }
   function renderOverviewResources2() {
-    const box = element15("#resourceCards");
+    const box = element16("#resourceCards");
     if (!box) return;
     const samples = state2.serverStatus.filter((server) => server.resources);
     const checked = Math.max(0, ...samples.map((server) => Number(server.resources?.checked_at) || 0));
@@ -6832,10 +6943,10 @@ function createOverviewResources({ state: state2, getPositions }) {
     const isFresh = (server) => server.id === "local" || Boolean(server.resources?.checked_at && now - server.resources.checked_at <= 45);
     const activeTunnels = new Set(state2.tunnels.filter((tunnel) => tunnel.health?.state === "up").map((tunnel) => tunnel.id)).size;
     const central = state2.serverStatus.find((server) => server.id === "local")?.resources;
-    const download = element15("#overviewDownload");
-    const upload = element15("#overviewUpload");
-    const tunnelCount = element15("#overviewHeroTunnels");
-    const updated = element15("#overviewUpdated");
+    const download = element16("#overviewDownload");
+    const upload = element16("#overviewUpload");
+    const tunnelCount = element16("#overviewHeroTunnels");
+    const updated = element16("#overviewUpdated");
     if (download) download.textContent = central ? formatRate(central.download_bytes_per_sec) : "\u2014";
     if (upload) upload.textContent = central ? formatRate(central.upload_bytes_per_sec) : "\u2014";
     if (tunnelCount) tunnelCount.textContent = String(activeTunnels);
@@ -7441,6 +7552,7 @@ var page = createPageNavigator(state, {
     if (state.page !== "accounts") adminWalletEditor.close();
     loadPasarGuardDirectory("admins");
     loadPasarGuardDirectory("users");
+    syncMmdView();
     if (canViewAvaUsers()) avaSubscriptions.open();
     else avaSubscriptions.close();
     if (canViewAvaBilling()) void avaBillingPage.open();
@@ -7555,7 +7667,7 @@ function api(path4, options = {}) {
 var { renderGithubUpdate, loadGithubUpdate, loadGithubSidebar, loadGithubSettings, checkPanelGithubUpdate, runPanelUpdate } = createGithubFeatures({ state, api, page, panelVersion: () => panelVersion(), refreshAll: () => refreshAll(), renderServers: () => renderServers() });
 var { loadTelegramSettings } = createTelegramSettings(api);
 var { loadPanelTls } = createPanelTlsSettings(api);
-var { loadAvaService } = createAvaService(api);
+var { loadAvaService, syncMmdView, closeMmdView } = createAvaService(api, () => !$("#app").hidden && state.role === "admin" && state.page === "service-users", () => page("service-users"));
 var { runServerUpdate, showServerUpdateDialog } = createServerUpdates({ state, api, panelVersion: () => panelVersion(), refreshAll: () => refreshAll() });
 var { loadMfaSecurity } = createMfaSecurity({ state, api, page, refreshAll: () => refreshAll() });
 function showTunnelProgress(message2) {
@@ -7580,6 +7692,7 @@ var { showLogin, signed, finishAuthentication } = createAuthentication({
   panelVersion,
   onSigned: startLiveEvents,
   onLogout: () => {
+    closeMmdView();
     clearPasarGuardDirectory();
     avaSubscriptions.close();
     avaBillingPage.close();
@@ -7646,8 +7759,8 @@ function meshStatusRepairHtml(status2) {
   const name = (id) => id === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : state.servers.find((server) => server.id === id)?.name || id;
   const affected = (status2.links || []).filter((link) => ids.has(link.id)).map((link) => `${name(link.a)} \u2194 ${name(link.b)}`).join("\u060C ");
   const details = [driftCount ? `\u067E\u06CC\u06A9\u0631\u0628\u0646\u062F\u06CC Mesh \u0631\u0648\u06CC ${driftCount} \u0633\u0631\u0648\u0631 \u0628\u0627 \u0637\u0631\u062D \u0641\u0639\u0644\u06CC \u0647\u0645\u06AF\u0627\u0645 \u0646\u06CC\u0633\u062A` : "", affected ? `\u0646\u0634\u0633\u062A IPsec \u0644\u06CC\u0646\u06A9 ${escapeHtml(affected)} \u06A9\u0627\u0645\u0644 \u0646\u06CC\u0633\u062A` : ids.size ? `\u0646\u0634\u0633\u062A IPsec ${ids.size} \u0644\u06CC\u0646\u06A9 \u06A9\u0627\u0645\u0644 \u0646\u06CC\u0633\u062A` : "", staleCount ? `${staleCount} \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 \u0642\u062F\u06CC\u0645\u06CC \u0628\u0631\u0627\u06CC \u067E\u0627\u06A9\u0633\u0627\u0632\u06CC \u0628\u0627\u0642\u06CC \u0645\u0627\u0646\u062F\u0647` : ""].filter(Boolean).join(" \xB7 ");
-  const action2 = state.role === "admin" ? '<button type="button" class="ghost" data-mesh-reapply>\u0627\u0639\u0645\u0627\u0644 \u062F\u0648\u0628\u0627\u0631\u0647\u0654 Mesh \u0631\u0648\u06CC \u0647\u0645\u0647\u0654 \u0633\u0631\u0648\u0631\u0647\u0627</button>' : "<span>\u0628\u0631\u0627\u06CC \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u06CC\u0627 \u062A\u0631\u0645\u06CC\u0645\u060C \u0627\u0632 \u0645\u062F\u06CC\u0631 \u067E\u0646\u0644 \u0628\u062E\u0648\u0627\u0647 Mesh \u0631\u0627 \u062F\u0648\u0628\u0627\u0631\u0647 \u0627\u0639\u0645\u0627\u0644 \u06A9\u0646\u062F.</span>";
-  return `<div class="mesh-routed-issue"><span>${details}\u061B \u0627\u0639\u0645\u0627\u0644 \u062F\u0648\u0628\u0627\u0631\u0647\u0654 Mesh \u062A\u0644\u0627\u0634 \u0645\u06CC\u200C\u06A9\u0646\u062F \u0645\u0648\u0627\u0631\u062F \u0628\u0627\u0644\u0627 \u0631\u0627 \u0628\u0631\u0637\u0631\u0641 \u06A9\u0646\u062F.</span>${action2}</div>`;
+  const action3 = state.role === "admin" ? '<button type="button" class="ghost" data-mesh-reapply>\u0627\u0639\u0645\u0627\u0644 \u062F\u0648\u0628\u0627\u0631\u0647\u0654 Mesh \u0631\u0648\u06CC \u0647\u0645\u0647\u0654 \u0633\u0631\u0648\u0631\u0647\u0627</button>' : "<span>\u0628\u0631\u0627\u06CC \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u06CC\u0627 \u062A\u0631\u0645\u06CC\u0645\u060C \u0627\u0632 \u0645\u062F\u06CC\u0631 \u067E\u0646\u0644 \u0628\u062E\u0648\u0627\u0647 Mesh \u0631\u0627 \u062F\u0648\u0628\u0627\u0631\u0647 \u0627\u0639\u0645\u0627\u0644 \u06A9\u0646\u062F.</span>";
+  return `<div class="mesh-routed-issue"><span>${details}\u061B \u0627\u0639\u0645\u0627\u0644 \u062F\u0648\u0628\u0627\u0631\u0647\u0654 Mesh \u062A\u0644\u0627\u0634 \u0645\u06CC\u200C\u06A9\u0646\u062F \u0645\u0648\u0627\u0631\u062F \u0628\u0627\u0644\u0627 \u0631\u0627 \u0628\u0631\u0637\u0631\u0641 \u06A9\u0646\u062F.</span>${action3}</div>`;
 }
 function renderRoutedMeshStatus(status2, cached = false) {
   const output = $("#meshRoutedPlanResult");
@@ -8572,9 +8685,9 @@ var renderTunnelRows = () => {
   }).join("");
   $("#tunnelRows").innerHTML = html || '<tr><td colspan="11" class="empty">\u0647\u0646\u0648\u0632 \u062A\u0648\u0646\u0644\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</td></tr>';
 };
-function renderGraph(element16, w, h) {
-  if (!element16) return;
-  const svg = element16;
+function renderGraph(element17, w, h) {
+  if (!element17) return;
+  const svg = element17;
   const W = 1100, nodes = /* @__PURE__ */ new Map();
   const add = (id, name, host, registered = true, location2 = "abroad") => {
     if (!nodes.has(id)) nodes.set(id, { id, name, host, registered, location: location2 });
@@ -9354,8 +9467,8 @@ var adminWalletEditor = createAdminWalletEditor(api, () => panelVisible() && sta
 var { loadPasarGuardDirectory, clearPasarGuardDirectory } = createPasarGuardDirectory(
   api,
   (kind) => !$("#app").hidden && state.role === "admin" && state.page === (kind === "admins" ? "accounts" : "service-users"),
-  (id, action2) => {
-    void avaSubscriptions.reveal(id, action2);
+  (id, action3) => {
+    void avaSubscriptions.reveal(id, action3);
   },
   (admin) => adminWalletEditor.open(admin)
 );
