@@ -18,7 +18,7 @@ function button(label:string,fn:()=>void){const e=document.createElement('button
 function label(text:string){const span=document.createElement('span');span.textContent=text;return span;}
 function formNumber(f:HTMLFormElement,k:string){return (f.elements.namedItem(k) as HTMLInputElement).valueAsNumber;}
 
-export function createAvaManager(api:Api, logout:()=>void) {
+export function createAvaManager(api:Api, logout:()=>void, reloadOnLogin?:()=>void) {
  const login=el<HTMLFormElement>('loginForm'), keyForm=el<HTMLFormElement>('avaManagerLoginForm');
  const view=el('avaManagerView'),key=el<HTMLInputElement>('avaManagerKey');
  const sale=el<HTMLFormElement>('avaManagerSale'), rows=el('avaManagerRenewals'),notice=el('avaManagerNotice');
@@ -42,7 +42,7 @@ export function createAvaManager(api:Api, logout:()=>void) {
   const value=key.value.trim();key.value='';
   try{
    const data=await post<{username:string}>(api,'/api/v1/auth/pasarguard',{key:value});
-   open(data.username);
+   if(reloadOnLogin)reloadOnLogin();else open(data.username);
   }catch(error){out.textContent=msg(error);}
   finally{submit.disabled=false;}
  };

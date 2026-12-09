@@ -789,7 +789,8 @@ const { loadAccounts } = createAccountsFeature(api,state);
 const canViewAvaUsers=()=>!$('#app').hidden&&state.role==='admin'&&state.page==='service-users';
 const avaSubscriptions=createAvaSubscriptions(api,canViewAvaUsers);
 const avaWalletAdmin=createAvaWalletAdmin(api,canViewAvaUsers);
-const avaManager=createAvaManager(api,()=>{void api('/api/v1/auth/logout',{method:'POST',body:'{}'}).finally(showLogin);});
+// Use a clean document after switching identities so old admin data cannot linger in the DOM.
+const avaManager=createAvaManager(api,()=>{void api('/api/v1/auth/logout',{method:'POST',body:'{}'}).finally(showLogin);},()=>location.reload());
 const { loadPasarGuardDirectory, clearPasarGuardDirectory } = createPasarGuardDirectory(api, (kind)=>
  !$('#app').hidden && state.role==='admin' && state.page===(kind==='admins'?'accounts':'service-users'),
  (id,action)=>{void avaSubscriptions.reveal(id,action)});

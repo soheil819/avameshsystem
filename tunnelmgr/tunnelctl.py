@@ -5776,7 +5776,17 @@ def server(host,port):
                 return self.send(200,status)
             role=self.role()
             if not role:return self.send(401,{"error":"unauthorized"})
-            if role==MANAGER_ROLE:return self.send(403,{"error":"فقط بخش تمدید کاربران خودت در دسترس است."})
+            if role==MANAGER_ROLE:
+                # A bounded drain avoids a TLS reset while rejecting a forbidden endpoint.
+                try:
+                    length=int(self.headers.get('Content-Length','0'))
+                    if self.headers.get('Transfer-Encoding') or not 0<=length<=4096:
+                        self.close_connection=True
+                    elif length:
+                        self.rfile.read(length)
+                except (ValueError,OSError):
+                    self.close_connection=True
+                return self.send(403,{"error":"فقط بخش تمدید کاربران خودت در دسترس است."})
             if role in ('mfa_setup','mfa_verify') and self.path!='/api/v1/auth/mfa' and not (role=='mfa_setup' and self.path=='/api/v1/settings/panel-tls'):
                 return self.send(403,{'error':'Complete multi-factor authentication before using the panel'})
             retry_match=re.fullmatch(r"/api/v1/tunnels/([a-z0-9][a-z0-9_-]{0,47})/retry-update",self.path)

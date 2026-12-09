@@ -307,7 +307,7 @@ function label2(text) {
 function formNumber(f, k) {
   return f.elements.namedItem(k).valueAsNumber;
 }
-function createAvaManager(api2, logout) {
+function createAvaManager(api2, logout, reloadOnLogin) {
   const login = el("loginForm"), keyForm = el("avaManagerLoginForm");
   const view = el("avaManagerView"), key = el("avaManagerKey");
   const sale = el("avaManagerSale"), rows = el("avaManagerRenewals"), notice = el("avaManagerNotice");
@@ -349,7 +349,8 @@ function createAvaManager(api2, logout) {
     key.value = "";
     try {
       const data = await post(api2, "/api/v1/auth/pasarguard", { key: value });
-      open(data.username);
+      if (reloadOnLogin) reloadOnLogin();
+      else open(data.username);
     } catch (error) {
       out.textContent = msg(error);
     } finally {
@@ -7720,7 +7721,7 @@ var avaSubscriptions = createAvaSubscriptions(api, canViewAvaUsers);
 var avaWalletAdmin = createAvaWalletAdmin(api, canViewAvaUsers);
 var avaManager = createAvaManager(api, () => {
   void api("/api/v1/auth/logout", { method: "POST", body: "{}" }).finally(showLogin);
-});
+}, () => location.reload());
 var { loadPasarGuardDirectory, clearPasarGuardDirectory } = createPasarGuardDirectory(
   api,
   (kind) => !$("#app").hidden && state.role === "admin" && state.page === (kind === "admins" ? "accounts" : "service-users"),
