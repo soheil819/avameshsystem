@@ -139,6 +139,17 @@ class AvaSubscriptions:
             if kind == "users":
                 owner = row.get("admin")
                 item["operator"] = name(owner) if isinstance(owner, dict) and owner.get("username") else None
+                for key, source in (("id", "id"), ("used_bytes", "used_traffic"),
+                                    ("limit_bytes", "data_limit"), ("total_bytes", "lifetime_used_traffic")):
+                    value = row.get(source)
+                    if type(value) is int and (1 if key == "id" else 0) <= value <= 2**53 - 1:
+                        item[key] = value
+                if "data_limit" in row and row["data_limit"] is None:
+                    item["limit_bytes"] = 0  # explicit null is an unlimited account in PasarGuard
+                for key, source in (("expires_at", "expire"), ("last_activity", "online_at")):
+                    stamp = _utc(row.get(source))
+                    if stamp is not None:
+                        item[key] = stamp.isoformat()
             items.append(item)
         following = offset + len(items)
         return {"state": "connected", "items": items, "total": batch["total"],

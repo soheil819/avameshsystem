@@ -1,7 +1,9 @@
+import { createDirectoryUserRow, type DirectoryUser } from './pasarguard-user-row';
+
 type Kind = 'users' | 'admins';
 type Directory = {
   state: 'connected' | 'unconfigured' | 'forbidden';
-  items: { username: string; status: string | null; operator?: string | null }[];
+  items: DirectoryUser[];
   next_offset: number | null;
   total?: number;
 };
@@ -13,6 +15,7 @@ const statuses: Record<string, string> = {
 export function createPasarGuardDirectory(
   api: <T>(path: string, options?: RequestInit) => Promise<T>,
   canView: (kind: Kind) => boolean,
+  openLinks: (username: string) => void,
 ) {
   const loaders = new Map<Kind, () => void>();
   const clearers: (() => void)[] = [];
@@ -21,6 +24,8 @@ export function createPasarGuardDirectory(
     if (!section) continue;
     const message = section.querySelector<HTMLElement>('[role="status"]')!;
     const list = section.querySelector<HTMLUListElement>('ul')!;
+    const feedback = section.querySelector<HTMLElement>('.ava-user-feedback');
+    list.hidden = true;
     const actions = section.querySelector<HTMLElement>('.directory-pagination')!;
     const prev = section.querySelector<HTMLButtonElement>('[data-directory-prev]')!;
     const next = section.querySelector<HTMLButtonElement>('[data-directory-next]')!;
@@ -33,6 +38,8 @@ export function createPasarGuardDirectory(
       pending?.abort();
       pending = null;
       list.replaceChildren();
+      list.hidden = true;
+      if (feedback) feedback.textContent = '';
       actions.hidden = true;
       message.textContent = '';
       retry.disabled = false;
@@ -64,6 +71,10 @@ export function createPasarGuardDirectory(
         }
         if (response.state !== 'connected' || !Array.isArray(response.items)) throw new Error('Invalid directory');
         for (const item of response.items) {
+          if (kind === 'users') {
+            list.append(createDirectoryUserRow(item, openLinks, (text) => { if (feedback) feedback.textContent = text; }));
+            continue;
+          }
           const row = document.createElement('li');
           const username = document.createElement('bdi');
           username.textContent = item.username;
@@ -71,13 +82,9 @@ export function createPasarGuardDirectory(
           if (item.status && Object.prototype.hasOwnProperty.call(statuses, item.status)) {
             row.append(' · ', statuses[item.status]);
           }
-          if (kind === 'users' && item.operator) {
-            const operator = document.createElement('bdi');
-            operator.textContent = item.operator;
-            row.append(' · مدیر: ', operator);
-          }
           list.append(row);
         }
+        list.hidden = response.items.length === 0;
         message.textContent = response.items.length
           ? `${target + 1} تا ${target + response.items.length} از ${response.total}`
           : 'حسابی برای نمایش در این صفحه نیست.';

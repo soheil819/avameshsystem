@@ -78,6 +78,7 @@ const routedMeshCacheKey='avatun.routed-mesh-status.v1';
 function loadCachedRoutedMeshStatus():RoutedMeshStatus|null{try{const value=JSON.parse(localStorage.getItem(routedMeshCacheKey)||'null');return value&&Array.isArray(value.nodes)?value:null}catch{return null}}
 function saveCachedRoutedMeshStatus(status:RoutedMeshStatus):void{try{localStorage.setItem(routedMeshCacheKey,JSON.stringify(status))}catch{}}
 const $=<T extends Element = any>(s:string):T=>document.querySelector(s) as T,$$=<T extends Element = any>(s:string):T[]=>[...document.querySelectorAll<T>(s)],state:RuntimeState={tunnels:[],servers:[],serverStatus:[],serverUpdateProgress:{},sharedMeshView:null,meshLayout:{},localGeo:null,localGeoBusy:false,localGeoCheckedAt:0,forwards:[],proxyLines:[],proxyForwards:[],meshProxyForwards:[],routedMesh:loadCachedRoutedMeshStatus(),routedMeshBusy:false,xrayStatus:null,proxyXrayStatus:null,haproxy:null,panelUpdateStatus:null,role:'viewer',page:'overview',busy:false,mfaChallenge:null,mfaStatus:null,username:null};
+let avaDirectoryUsername: string | undefined;
 const page = createPageNavigator(state, {
  onPageChange:()=>{
   if (!panelVisible()) return;
@@ -92,7 +93,14 @@ const page = createPageNavigator(state, {
  renderOverviewGlobe:()=>renderOverviewGlobe(),
  loadMfaSecurity:()=>{void loadMfaSecurity()},
  loadPanelTls:()=>{void loadPanelTls()},
- loadAvaService:()=>{void loadAvaService()},
+ loadAvaService:()=>{
+  const username=avaDirectoryUsername;
+  avaDirectoryUsername=undefined;
+  void loadAvaService().then(()=>{
+   const input=document.querySelector<HTMLInputElement>('#avaIssueUsername');
+   if(username!==undefined && state.page==='settings' && input && !input.closest('[hidden]')) { input.value=username; input.focus(); }
+  });
+ },
  loadTelegramSettings:()=>{void loadTelegramSettings()},
  loadGithubUpdate:()=>{void loadGithubUpdate()},
  loadGithubSettings:()=>{void loadGithubSettings()},
@@ -784,7 +792,10 @@ $('#tunnelForm').onsubmit=async (e:SubmitEvent)=>{
 };
 const { loadAccounts } = createAccountsFeature(api,state);
 const { loadPasarGuardDirectory, clearPasarGuardDirectory } = createPasarGuardDirectory(api, (kind)=>
- !$('#app').hidden && state.role==='admin' && state.page===(kind==='admins'?'accounts':'service-users'));
+ !$('#app').hidden && state.role==='admin' && state.page===(kind==='admins'?'accounts':'service-users'), (username)=>{
+ avaDirectoryUsername=username;
+ page('settings');
+});
 showLogin();
 void loadPanelVersion();
 const hash=location.hash.slice(1);

@@ -24,7 +24,7 @@ secret='test-only-synthetic-api-key'
 now=datetime.now(timezone.utc).replace(microsecond=0)
 users={i:{"id":i,"username":f"user{i}","created_at":now.isoformat(),
           "status":"active","expire":(now+timedelta(days=10)).isoformat(),
-          "used_traffic":12,"data_limit":100,"subscription_url":f"https://sub.example.com/{i}",
+          "used_traffic":12,"data_limit":100,"lifetime_used_traffic":24,"online_at":now.isoformat(),"subscription_url":f"https://sub.example.com/{i}",
           "admin":{"id":100,"username":"remote-owner","discord_webhook":"synthetic-private-webhook"}} for i in (1,2)}
 applied=[]
 blocked=set()
@@ -99,8 +99,12 @@ def main():
             assert request('/api/v1/settings/ava-service/pasarguard',{'action':'set','panel_url':provider,'key':secret},session=user)[0]==200
             code, listing=request(directory('users'),session=user)
             assert code==200 and listing=={'state':'connected','items':[
-                {'username':'user1','status':'active','operator':'remote-owner'},
-                {'username':'user2','status':'active','operator':'remote-owner'},
+                {'username':'user1','status':'active','operator':'remote-owner','id':1,
+                 'used_bytes':12,'limit_bytes':100,'total_bytes':24,'last_activity':now.isoformat(),
+                 'expires_at':(now+timedelta(days=10)).isoformat()},
+                {'username':'user2','status':'active','operator':'remote-owner','id':2,
+                 'used_bytes':12,'limit_bytes':100,'total_bytes':24,'last_activity':now.isoformat(),
+                 'expires_at':(now+timedelta(days=10)).isoformat()},
             ],'total':2,'next_offset':None}
             code, listing=request(directory('admins'),session=user)
             assert code==200 and len(listing['items'])==25 and listing['next_offset']==25

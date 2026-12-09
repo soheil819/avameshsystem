@@ -162,8 +162,8 @@ function createPageNavigator(state2, actions) {
 
 // web/src/panel/auth.ts
 function setHidden(selector, hidden) {
-  const element14 = document.querySelector(selector);
-  if (element14) element14.hidden = hidden;
+  const element15 = document.querySelector(selector);
+  if (element15) element15.hidden = hidden;
 }
 function messageFrom(error) {
   return error instanceof Error ? error.message : String(error);
@@ -1448,12 +1448,12 @@ var qrcode = function(typeNumber, errorCorrectionLevel) {
   return _this;
 };
 qrcode.stringToBytes = function(s) {
-  const bytes = [];
+  const bytes2 = [];
   for (let i = 0; i < s.length; i += 1) {
     const c = s.charCodeAt(i);
-    bytes.push(c & 255);
+    bytes2.push(c & 255);
   }
-  return bytes;
+  return bytes2;
 };
 qrcode.createStringToBytes = function(unicodeData, numChars) {
   const unicodeMap = (function() {
@@ -1483,26 +1483,26 @@ qrcode.createStringToBytes = function(unicodeData, numChars) {
   })();
   const unknownChar = "?".charCodeAt(0);
   return function(s) {
-    const bytes = [];
+    const bytes2 = [];
     for (let i = 0; i < s.length; i += 1) {
       const c = s.charCodeAt(i);
       if (c < 128) {
-        bytes.push(c);
+        bytes2.push(c);
       } else {
         const b = unicodeMap[s.charAt(i)];
         if (typeof b == "number") {
           if ((b & 255) == b) {
-            bytes.push(b);
+            bytes2.push(b);
           } else {
-            bytes.push(b >>> 8);
-            bytes.push(b & 255);
+            bytes2.push(b >>> 8);
+            bytes2.push(b & 255);
           }
         } else {
-          bytes.push(unknownChar);
+          bytes2.push(unknownChar);
         }
       }
     }
-    return bytes;
+    return bytes2;
   };
 };
 var QRMode = {
@@ -1787,18 +1787,18 @@ var QRMath = (function() {
   };
   return _this;
 })();
-var qrPolynomial = function(num, shift) {
-  if (typeof num.length == "undefined") {
-    throw num.length + "/" + shift;
+var qrPolynomial = function(num2, shift) {
+  if (typeof num2.length == "undefined") {
+    throw num2.length + "/" + shift;
   }
   const _num = (function() {
     let offset = 0;
-    while (offset < num.length && num[offset] == 0) {
+    while (offset < num2.length && num2[offset] == 0) {
       offset += 1;
     }
-    const _num2 = new Array(num.length - offset + shift);
-    for (let i = 0; i < num.length - offset; i += 1) {
-      _num2[i] = num[i + offset];
+    const _num2 = new Array(num2.length - offset + shift);
+    for (let i = 0; i < num2.length - offset; i += 1) {
+      _num2[i] = num2[i + offset];
     }
     return _num2;
   })();
@@ -1810,27 +1810,27 @@ var qrPolynomial = function(num, shift) {
     return _num.length;
   };
   _this.multiply = function(e) {
-    const num2 = new Array(_this.getLength() + e.getLength() - 1);
+    const num3 = new Array(_this.getLength() + e.getLength() - 1);
     for (let i = 0; i < _this.getLength(); i += 1) {
       for (let j = 0; j < e.getLength(); j += 1) {
-        num2[i + j] ^= QRMath.gexp(QRMath.glog(_this.getAt(i)) + QRMath.glog(e.getAt(j)));
+        num3[i + j] ^= QRMath.gexp(QRMath.glog(_this.getAt(i)) + QRMath.glog(e.getAt(j)));
       }
     }
-    return qrPolynomial(num2, 0);
+    return qrPolynomial(num3, 0);
   };
   _this.mod = function(e) {
     if (_this.getLength() - e.getLength() < 0) {
       return _this;
     }
     const ratio2 = QRMath.glog(_this.getAt(0)) - QRMath.glog(e.getAt(0));
-    const num2 = new Array(_this.getLength());
+    const num3 = new Array(_this.getLength());
     for (let i = 0; i < _this.getLength(); i += 1) {
-      num2[i] = _this.getAt(i);
+      num3[i] = _this.getAt(i);
     }
     for (let i = 0; i < e.getLength(); i += 1) {
-      num2[i] ^= QRMath.gexp(QRMath.glog(e.getAt(i)) + ratio2);
+      num3[i] ^= QRMath.gexp(QRMath.glog(e.getAt(i)) + ratio2);
     }
-    return qrPolynomial(num2, 0).mod(e);
+    return qrPolynomial(num3, 0).mod(e);
   };
   return _this;
 };
@@ -2092,9 +2092,9 @@ var qrBitBuffer = function() {
     const bufIndex = Math.floor(index / 8);
     return (_buffer[bufIndex] >>> 7 - index % 8 & 1) == 1;
   };
-  _this.put = function(num, length) {
+  _this.put = function(num2, length) {
     for (let i = 0; i < length; i += 1) {
-      _this.putBit((num >>> length - i - 1 & 1) == 1);
+      _this.putBit((num2 >>> length - i - 1 & 1) == 1);
     }
   };
   _this.getLengthInBits = function() {
@@ -2138,11 +2138,11 @@ var qrNumber = function(data) {
     }
   };
   const strToNum = function(s) {
-    let num = 0;
+    let num2 = 0;
     for (let i = 0; i < s.length; i += 1) {
-      num = num * 10 + chatToNum(s.charAt(i));
+      num2 = num2 * 10 + chatToNum(s.charAt(i));
     }
-    return num;
+    return num2;
   };
   const chatToNum = function(c) {
     if ("0" <= c && c <= "9") {
@@ -2542,9 +2542,9 @@ var createDataURL = function(width, height, getPixel) {
   const b = byteArrayOutputStream();
   gif.write(b);
   const base64 = base64EncodeOutputStream();
-  const bytes = b.toByteArray();
-  for (let i = 0; i < bytes.length; i += 1) {
-    base64.writeByte(bytes[i]);
+  const bytes2 = b.toByteArray();
+  for (let i = 0; i < bytes2.length; i += 1) {
+    base64.writeByte(bytes2[i]);
   }
   base64.flush();
   return "data:image/gif;base64," + base64;
@@ -2636,10 +2636,10 @@ function createAvaSubscriptions(card, api2) {
     if (value !== void 0) node.textContent = value;
     return node;
   };
-  function button(label2, action) {
+  function button(label2, action2) {
     const b = el("button", label2);
     b.type = "button";
-    b.addEventListener("click", action);
+    b.addEventListener("click", action2);
     return b;
   }
   function showLink(link) {
@@ -2725,13 +2725,13 @@ function createAvaSubscriptions(card, api2) {
       queue.append(row);
     }
   }
-  async function run(action) {
+  async function run(action2) {
     if (busy) return;
     busy = true;
     issue.disabled = issueSingle.disabled = true;
     notice.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0646\u062C\u0627\u0645\u2026";
     try {
-      await action();
+      await action2();
       notice.textContent = "";
     } catch {
       notice.textContent = "\u0639\u0645\u0644\u06CC\u0627\u062A \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F. \u0648\u0636\u0639\u06CC\u062A \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646.";
@@ -2838,23 +2838,23 @@ function createAvaService(api2) {
     } catch {
     }
   }
-  async function change(action) {
-    if (busy || card.hidden || action !== "set" && !ready) return;
+  async function change(action2) {
+    if (busy || card.hidden || action2 !== "set" && !ready) return;
     const key = input.value.trim();
     const panel_url = address.value.trim();
-    if (action === "set" && (!key || !panel_url)) return;
+    if (action2 === "set" && (!key || !panel_url)) return;
     busy = true;
     input.value = "";
     controls();
-    if (action !== "clear") setBadge("warn", labels2.checking);
+    if (action2 !== "clear") setBadge("warn", labels2.checking);
     try {
       render2(await api2(path3, {
         method: "POST",
-        body: JSON.stringify(action === "set" ? { action, key, panel_url } : { action })
+        body: JSON.stringify(action2 === "set" ? { action: action2, key, panel_url } : { action: action2 })
       }));
       subscriptions?.refresh(ready);
     } catch {
-      setBadge("down", action === "set" ? "\u06A9\u0644\u06CC\u062F \u062B\u0628\u062A \u0646\u0634\u062F\u061B \u0622\u062F\u0631\u0633 HTTPS \u0648 \u0642\u0627\u0644\u0628 \u06A9\u0644\u06CC\u062F \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F." : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F");
+      setBadge("down", action2 === "set" ? "\u06A9\u0644\u06CC\u062F \u062B\u0628\u062A \u0646\u0634\u062F\u061B \u0622\u062F\u0631\u0633 HTTPS \u0648 \u0642\u0627\u0644\u0628 \u06A9\u0644\u06CC\u062F \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F." : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F");
     } finally {
       busy = false;
       controls();
@@ -3045,10 +3045,10 @@ function transferTrafficCell(traffic, receivedLabel = "\u2193 \u062F\u0631\u06CC
   const sampledAt = traffic.checked_at ? new Date(traffic.checked_at * 1e3).toLocaleTimeString("fa-IR") : "\u2014";
   return `<span class="traffic-counter" title="\u0634\u0645\u0627\u0631\u0646\u062F\u0647\u0654 ${server} \xB7 \u0622\u062E\u0631\u06CC\u0646 \u0646\u0645\u0648\u0646\u0647 ${sampledAt}"><span>${receivedLabel} ${escapeHtml(received)}</span><span>${sentLabel} ${escapeHtml(sent)}</span><small>\u062C\u0645\u0639 ${escapeHtml(total)}</small></span>`;
 }
-function resourceMeter(icon, label2, percentage, detail) {
+function resourceMeter(icon2, label2, percentage, detail) {
   const value = Math.max(0, Math.min(100, Number(percentage) || 0));
   const tone = value >= 90 ? "high" : value >= 75 ? "mid" : "";
-  return '<div class="resource-meter"><div class="resource-meter-top"><span class="resource-meter-label"><span class="resource-meter-icon">' + icon + "</span>" + label2 + "</span><b>" + value.toFixed(1) + '\u066A</b></div><div class="resource-track"><div class="resource-fill ' + tone + '" style="width:' + value + '%"></div></div><div class="resource-meter-foot">' + detail + "</div></div>";
+  return '<div class="resource-meter"><div class="resource-meter-top"><span class="resource-meter-label"><span class="resource-meter-icon">' + icon2 + "</span>" + label2 + "</span><b>" + value.toFixed(1) + '\u066A</b></div><div class="resource-track"><div class="resource-fill ' + tone + '" style="width:' + value + '%"></div></div><div class="resource-meter-foot">' + detail + "</div></div>";
 }
 
 // web/src/panel/forward-model.ts
@@ -3161,7 +3161,7 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
     const rows = items.map((rule) => {
       const ruleServerId = rule.server_id || "local";
       const tunnelById = new Map(model.tunnelList(ruleServerId).map((tunnel) => [tunnel.id, tunnel]));
-      const paths = (rule.backends || []).map((backend) => {
+      const paths2 = (rule.backends || []).map((backend) => {
         const tunnel = tunnelById.get(backend.tunnel_id || "") || { id: backend.tunnel_id || "" };
         const mesh2 = backend.target_type === "mesh";
         const role = rule.algorithm === "first" ? backend.role === "backup" ? "\u067E\u0634\u062A\u06CC\u0628\u0627\u0646" : "\u0627\u0635\u0644\u06CC" : "";
@@ -3173,7 +3173,7 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
       const listener = rule.enabled === false ? "\u063A\u06CC\u0631\u0641\u0639\u0627\u0644" : status?.active === false && ["inactive", "failed", "deactivating"].includes(status.status || "") ? "\u0633\u0631\u0648\u06CC\u0633 \u0645\u062A\u0648\u0642\u0641" : status?.active && rule.listener_status === "OPEN" ? "\u0634\u0646\u0648\u062F \u0641\u0639\u0627\u0644" : status?.active && rule.listener_status ? rule.listener_status : status?.active && status.stats_available ? "\u0634\u0646\u0648\u062F \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F" : "\u0648\u0636\u0639\u06CC\u062A \u0634\u0646\u0648\u062F \u0646\u0627\u0645\u0634\u062E\u0635";
       const listenerClass = listener === "\u0634\u0646\u0648\u062F \u0641\u0639\u0627\u0644" ? "up" : "warn";
       const actions = rule.runtime_only || readOnly || unavailable ? "<small>\u0641\u0642\u0637 \u0646\u0645\u0627\u06CC\u0634</small>" : `<button class="ghost" data-forward-edit="${escapeHtml(rule.id)}">\u0648\u06CC\u0631\u0627\u06CC\u0634</button><button class="danger" data-forward-delete="${escapeHtml(rule.id)}" data-forward-server="${escapeHtml(ruleServerId)}">\u062D\u0630\u0641</button>`;
-      return `<tr class="forward-rule-row"><td class="code"><strong>${escapeHtml(rule.id)}</strong><br><small>${escapeHtml(serverLabel)}</small><br><span class="pill ${listenerClass}">${escapeHtml(listener)}</span></td><td class="code">${escapeHtml(endpoint(rule.listen_ip, rule.listen_port))}</td><td class="forward-paths-cell"><div class="forward-backend-grid">${paths}</div></td><td><span class="pill algorithm-pill">${escapeHtml(algorithm)}</span></td><td><div class="forward-actions">${actions}</div></td></tr>`;
+      return `<tr class="forward-rule-row"><td class="code"><strong>${escapeHtml(rule.id)}</strong><br><small>${escapeHtml(serverLabel)}</small><br><span class="pill ${listenerClass}">${escapeHtml(listener)}</span></td><td class="code">${escapeHtml(endpoint(rule.listen_ip, rule.listen_port))}</td><td class="forward-paths-cell"><div class="forward-backend-grid">${paths2}</div></td><td><span class="pill algorithm-pill">${escapeHtml(algorithm)}</span></td><td><div class="forward-actions">${actions}</div></td></tr>`;
     }).join("");
     const empty = !selected ? "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0642\u0648\u0627\u0646\u06CC\u0646\u2026" : unavailable ? "\u0641\u0647\u0631\u0633\u062A \u0642\u0648\u0627\u0646\u06CC\u0646 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A." : "\u0631\u0648\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u067E\u0648\u0631\u062A\u200C\u0641\u0648\u0631\u0648\u0627\u0631\u062F\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.";
     body.innerHTML = rows || `<tr><td colspan="6" class="empty">${empty}</td></tr>`;
@@ -3421,6 +3421,182 @@ function createAccountsFeature(api2, state2) {
   return { loadAccounts: loadAccounts2 };
 }
 
+// web/src/panel/pasarguard-user-row.ts
+var labels3 = {
+  en: {
+    active: "Active",
+    disabled: "Disabled",
+    limited: "Limited",
+    expired: "Expired",
+    on_hold: "On Hold",
+    unknown: "Unknown",
+    by: "Created by",
+    total: "Total",
+    infinity: "Unlimited",
+    expires: "Expires in",
+    activity: "Recent traffic",
+    noActivity: "No recent traffic reported",
+    usage: "Traffic usage",
+    copy: "Copy username",
+    copied: "Username copied",
+    copyFailed: "Could not copy username",
+    link: "Manage Ava subscription",
+    details: "More actions",
+    expiry: "Expiration"
+  },
+  fa: {
+    active: "\u0641\u0639\u0627\u0644",
+    disabled: "\u063A\u06CC\u0631\u0641\u0639\u0627\u0644",
+    limited: "\u0633\u0642\u0641 \u0645\u0635\u0631\u0641",
+    expired: "\u0645\u0646\u0642\u0636\u06CC",
+    on_hold: "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631",
+    unknown: "\u0646\u0627\u0645\u0634\u062E\u0635",
+    by: "\u0633\u0627\u062E\u062A\u0647\u200C\u0634\u062F\u0647 \u062A\u0648\u0633\u0637",
+    total: "\u0645\u0635\u0631\u0641 \u06A9\u0644",
+    infinity: "\u0646\u0627\u0645\u062D\u062F\u0648\u062F",
+    expires: "\u062A\u0627 \u0627\u0646\u0642\u0636\u0627:",
+    activity: "\u062A\u0631\u0627\u0641\u06CC\u06A9 \u0627\u062E\u06CC\u0631",
+    noActivity: "\u062A\u0631\u0627\u0641\u06CC\u06A9 \u0627\u062E\u06CC\u0631\u06CC \u06AF\u0632\u0627\u0631\u0634 \u0646\u0634\u062F\u0647",
+    usage: "\u0645\u0635\u0631\u0641 \u062A\u0631\u0627\u0641\u06CC\u06A9",
+    copy: "\u06A9\u067E\u06CC \u0646\u0627\u0645 \u06A9\u0627\u0631\u0628\u0631\u06CC",
+    copied: "\u0646\u0627\u0645 \u06A9\u0627\u0631\u0628\u0631\u06CC \u06A9\u067E\u06CC \u0634\u062F",
+    copyFailed: "\u06A9\u067E\u06CC \u0646\u0627\u0645 \u06A9\u0627\u0631\u0628\u0631\u06CC \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F",
+    link: "\u0645\u062F\u06CC\u0631\u06CC\u062A \u0633\u0627\u0628 Ava",
+    details: "\u06AF\u0632\u06CC\u0646\u0647\u200C\u0647\u0627\u06CC \u0628\u06CC\u0634\u062A\u0631",
+    expiry: "\u062A\u0627\u0631\u06CC\u062E \u0627\u0646\u0642\u0636\u0627"
+  }
+};
+var paths = {
+  link: "M10 13a5 5 0 0 0 7.5 0l3-3a5 5 0 0 0-7-7l-1.7 1.7 M14 11a5 5 0 0 0-7.5 0l-3 3a5 5 0 0 0 7 7l1.7-1.7",
+  copy: "M9 9h12v12H9z M15 5V3H3v12h2",
+  details: "M12 5h.01 M12 12h.01 M12 19h.01",
+  active: "M3 9a14 14 0 0 1 18 0 M6 13a9 9 0 0 1 12 0 M9 17a4 4 0 0 1 6 0 M12 20h.01",
+  clock: "M22 12a10 10 0 1 0-20 0 10 10 0 0 0 20 0 M12 6v6l4 2"
+};
+function element7(kind, name, value) {
+  const node = document.createElement(kind);
+  if (name) node.className = name;
+  if (value !== void 0) node.textContent = value;
+  return node;
+}
+function icon(name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const path3 = document.createElementNS(ns, "path");
+  path3.setAttribute("d", paths[name]);
+  svg.append(path3);
+  return svg;
+}
+function action(name, label2, handler) {
+  const button = element7("button", "ava-user-action");
+  button.type = "button";
+  button.title = label2;
+  button.setAttribute("aria-label", label2);
+  button.append(icon(name));
+  button.addEventListener("click", handler);
+  return button;
+}
+function num(value) {
+  return Number.isSafeInteger(value) && value >= 0;
+}
+function directoryUsage(used, limit) {
+  return num(used) && num(limit) && limit > 0 ? Math.min(100, used / limit * 100) : null;
+}
+function bytes(value, locale) {
+  if (!num(value)) return "\u2014";
+  const units = ["B", "KB", "MB", "GB", "TB", "PB"];
+  let amount2 = value, unit = 0;
+  while (amount2 >= 1024 && unit < units.length - 1) {
+    amount2 /= 1024;
+    unit++;
+  }
+  return new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(amount2) + " " + units[unit];
+}
+function createDirectoryUserRow(item, openLinks, notice, now = Date.now()) {
+  const lang = document.documentElement.lang.startsWith("en") ? "en" : "fa";
+  const t = labels3[lang];
+  const locale = lang === "en" ? "en" : "fa-IR";
+  const row = element7("li", "ava-user-row");
+  const activity = Date.parse(item.last_activity ?? "");
+  const recent = activity <= now && now - activity <= 12e4;
+  const dot = element7("span", "ava-user-dot" + (recent ? " is-recent" : ""));
+  dot.setAttribute("role", "img");
+  dot.setAttribute("aria-label", recent ? t.activity : t.noActivity);
+  dot.title = recent ? t.activity : t.noActivity;
+  const identity = element7("div", "ava-user-identity");
+  const title = element7("div", "ava-user-title");
+  title.append(element7("bdi", "ava-user-name", item.username));
+  if (num(item.id) && item.id > 0) title.append(element7("bdi", "ava-user-id", "#" + item.id));
+  identity.append(title);
+  if (item.operator) {
+    const owner = element7("div", "ava-user-owner");
+    owner.append(t.by + " ", element7("bdi", "", item.operator));
+    identity.append(owner);
+  }
+  const status = element7("div", "ava-user-state");
+  const state2 = ["active", "disabled", "limited", "expired", "on_hold"].find((v) => v === item.status) ?? "unknown";
+  const badge = element7("span", "ava-user-badge is-" + state2);
+  if (state2 === "active" || state2 === "on_hold") badge.append(icon(state2 === "active" ? "active" : "clock"));
+  badge.append(t[state2]);
+  status.append(badge);
+  const expiry = Date.parse(item.expires_at ?? "");
+  if (Number.isFinite(expiry) && state2 !== "on_hold") {
+    const days = Math.ceil((expiry - now) / 864e5);
+    const expiryText = days > 0 ? t.expires + " " + new Intl.NumberFormat(locale, { style: "unit", unit: "day", unitDisplay: "long" }).format(days) : t.expired;
+    const time = element7("time", "ava-user-expiry", expiryText);
+    time.dateTime = new Date(expiry).toISOString();
+    time.title = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(expiry);
+    if (expiry > now || state2 !== "expired") status.append(time);
+  }
+  const traffic = element7("div", "ava-user-traffic");
+  const progress = element7("progress", "ava-user-meter");
+  const percent = directoryUsage(item.used_bytes, item.limit_bytes);
+  progress.max = 100;
+  progress.value = percent ?? 0;
+  progress.setAttribute("aria-label", t.usage + ": " + item.username);
+  if (percent === null) progress.setAttribute("aria-hidden", "true");
+  const totals = element7("div", "ava-user-totals");
+  const usage = element7("span", "ava-user-usage");
+  usage.dir = "ltr";
+  usage.append(
+    element7("bdi", "", bytes(item.used_bytes, locale)),
+    " / ",
+    item.limit_bytes === 0 ? t.infinity : element7("bdi", "", bytes(item.limit_bytes, locale))
+  );
+  const lifetime = element7("span", "ava-user-lifetime");
+  lifetime.append(t.total + ": ", element7("bdi", "", bytes(item.total_bytes, locale)));
+  totals.append(usage, lifetime);
+  traffic.append(progress, totals);
+  const tools = element7("div", "ava-user-tools");
+  tools.append(action("link", t.link, () => openLinks(item.username)), action("copy", t.copy, () => {
+    const clipboard = navigator.clipboard;
+    if (!clipboard) {
+      notice(t.copyFailed);
+      return;
+    }
+    void clipboard.writeText(item.username).then(() => notice(t.copied), () => notice(t.copyFailed));
+  }));
+  const more = element7("details", "ava-user-more");
+  const summary = element7("summary", "ava-user-action");
+  summary.title = t.details;
+  summary.setAttribute("aria-label", t.details);
+  summary.append(icon("details"));
+  const info = element7("div", "ava-user-popover");
+  info.append(
+    element7("bdi", "ava-user-name", item.username),
+    element7("span", "", recent ? t.activity : t.noActivity)
+  );
+  if (Number.isFinite(expiry)) {
+    info.append(element7("span", "", t.expiry + ": " + new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(expiry)));
+  }
+  more.append(summary, info);
+  tools.append(more);
+  row.append(dot, identity, status, traffic, tools);
+  return row;
+}
+
 // web/src/panel/pasarguard-directory.ts
 var statuses2 = {
   active: "\u0641\u0639\u0627\u0644",
@@ -3429,7 +3605,7 @@ var statuses2 = {
   expired: "\u0645\u0646\u0642\u0636\u06CC",
   on_hold: "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631"
 };
-function createPasarGuardDirectory(api2, canView) {
+function createPasarGuardDirectory(api2, canView, openLinks) {
   const loaders = /* @__PURE__ */ new Map();
   const clearers = [];
   for (const kind of ["users", "admins"]) {
@@ -3437,6 +3613,8 @@ function createPasarGuardDirectory(api2, canView) {
     if (!section) continue;
     const message = section.querySelector('[role="status"]');
     const list = section.querySelector("ul");
+    const feedback = section.querySelector(".ava-user-feedback");
+    list.hidden = true;
     const actions = section.querySelector(".directory-pagination");
     const prev = section.querySelector("[data-directory-prev]");
     const next = section.querySelector("[data-directory-next]");
@@ -3449,6 +3627,8 @@ function createPasarGuardDirectory(api2, canView) {
       pending?.abort();
       pending = null;
       list.replaceChildren();
+      list.hidden = true;
+      if (feedback) feedback.textContent = "";
       actions.hidden = true;
       message.textContent = "";
       retry.disabled = false;
@@ -3480,6 +3660,12 @@ function createPasarGuardDirectory(api2, canView) {
         }
         if (response.state !== "connected" || !Array.isArray(response.items)) throw new Error("Invalid directory");
         for (const item of response.items) {
+          if (kind === "users") {
+            list.append(createDirectoryUserRow(item, openLinks, (text) => {
+              if (feedback) feedback.textContent = text;
+            }));
+            continue;
+          }
           const row = document.createElement("li");
           const username = document.createElement("bdi");
           username.textContent = item.username;
@@ -3487,13 +3673,9 @@ function createPasarGuardDirectory(api2, canView) {
           if (item.status && Object.prototype.hasOwnProperty.call(statuses2, item.status)) {
             row.append(" \xB7 ", statuses2[item.status]);
           }
-          if (kind === "users" && item.operator) {
-            const operator = document.createElement("bdi");
-            operator.textContent = item.operator;
-            row.append(" \xB7 \u0645\u062F\u06CC\u0631: ", operator);
-          }
           list.append(row);
         }
+        list.hidden = response.items.length === 0;
         message.textContent = response.items.length ? `${target + 1} \u062A\u0627 ${target + response.items.length} \u0627\u0632 ${response.total}` : "\u062D\u0633\u0627\u0628\u06CC \u0628\u0631\u0627\u06CC \u0646\u0645\u0627\u06CC\u0634 \u062F\u0631 \u0627\u06CC\u0646 \u0635\u0641\u062D\u0647 \u0646\u06CC\u0633\u062A.";
         prev.disabled = history.length === 0;
         next.disabled = nextOffset === null;
@@ -3529,7 +3711,7 @@ function createPasarGuardDirectory(api2, canView) {
 }
 
 // web/src/panel/proxy-features.ts
-function element7(selector) {
+function element8(selector) {
   return document.querySelector(selector);
 }
 function messageFrom8(error) {
@@ -3549,22 +3731,22 @@ function proxyServicePresentation(service, context = {}) {
   return { tone: "", label: "\u0646\u0627\u0645\u0634\u062E\u0635" };
 }
 function createProxyFeatures(api2, refreshAll2) {
-  element7("#proxyLineRefresh")?.addEventListener("click", () => {
+  element8("#proxyLineRefresh")?.addEventListener("click", () => {
     void refreshAll2();
   });
-  element7("#proxyForwardRefresh")?.addEventListener("click", () => {
+  element8("#proxyForwardRefresh")?.addEventListener("click", () => {
     void refreshAll2();
   });
-  element7("#proxyForwardServer")?.addEventListener("change", () => {
+  element8("#proxyForwardServer")?.addEventListener("change", () => {
     void refreshAll2();
   });
-  element7("#proxyLineForm")?.addEventListener("submit", async (event) => {
+  element8("#proxyLineForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const id = String(form.elements.namedItem("id").value).trim();
     const link = String(form.elements.namedItem("link").value).trim();
-    const button = element7("#proxyLineSubmit");
-    const message = element7("#proxyLineMessage");
+    const button = element8("#proxyLineSubmit");
+    const message = element8("#proxyLineMessage");
     if (!link || !button || !message || button.dataset.readOnly === "true") return;
     button.dataset.busy = "true";
     button.disabled = true;
@@ -3583,7 +3765,7 @@ function createProxyFeatures(api2, refreshAll2) {
       button.disabled = button.dataset.readOnly === "true";
     }
   });
-  element7("#proxyLineRows")?.addEventListener("click", async (event) => {
+  element8("#proxyLineRows")?.addEventListener("click", async (event) => {
     const target = event.target instanceof Element ? event.target : null;
     const button = target?.closest("[data-proxy-line-delete]");
     if (!button) return;
@@ -3596,13 +3778,13 @@ function createProxyFeatures(api2, refreshAll2) {
       window.alert(messageFrom8(error));
     }
   });
-  element7("#proxyForwardForm")?.addEventListener("submit", async (event) => {
+  element8("#proxyForwardForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const data = Object.fromEntries(new FormData(form));
     const payload = { ...data, action: "create", listen_port: Number(data.listen_port), target_port: Number(data.target_port) };
-    const button = element7("#proxyForwardSubmit");
-    const message = element7("#proxyForwardMessage");
+    const button = element8("#proxyForwardSubmit");
+    const message = element8("#proxyForwardMessage");
     if (!button || !message || button.dataset.readOnly === "true") return;
     button.dataset.busy = "true";
     button.disabled = true;
@@ -3621,7 +3803,7 @@ function createProxyFeatures(api2, refreshAll2) {
       button.disabled = button.dataset.readOnly === "true";
     }
   });
-  for (const form of [element7("#serverForm"), element7("#serverEditForm")]) {
+  for (const form of [element8("#serverForm"), element8("#serverEditForm")]) {
     const proxyServer = form?.elements.namedItem("proxy_server_id");
     const proxyLine = form?.elements.namedItem("proxy_line_id");
     if (!proxyServer || !proxyLine) continue;
@@ -3632,7 +3814,7 @@ function createProxyFeatures(api2, refreshAll2) {
       if (proxyLine.value) proxyServer.value = "";
     });
   }
-  element7("#proxyForwardRows")?.addEventListener("click", async (event) => {
+  element8("#proxyForwardRows")?.addEventListener("click", async (event) => {
     const target = event.target instanceof Element ? event.target : null;
     const button = target?.closest("[data-proxy-forward-delete]");
     if (!button) return;
@@ -3649,7 +3831,7 @@ function createProxyFeatures(api2, refreshAll2) {
 }
 
 // web/src/panel/server-update.ts
-function element8(selector) {
+function element9(selector) {
   return document.querySelector(selector);
 }
 function messageFrom9(error) {
@@ -3661,7 +3843,7 @@ function createServerUpdates({ state: state2, api: api2, panelVersion: panelVers
     const idleLabel = button.dataset.idleLabel || `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0628\u0647 ${desired}`;
     state2.serverUpdateProgress[id] = { label: "\u062F\u0631 \u062D\u0627\u0644 \u0646\u0635\u0628 \u0648 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0627\u0633\u0644\u06CC\u0648\u2026", idleLabel, phase: "running" };
     const selector = `#serverRows [data-server-action="install"][data-id="${CSS.escape(id)}"]`;
-    const findButton = () => element8(selector);
+    const findButton = () => element9(selector);
     const paintProgress = (text, done = false) => {
       state2.serverUpdateProgress[id] = { label: text, idleLabel, phase: done ? "done" : "running", succeeded: done ? text === "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u06A9\u0627\u0645\u0644 \u0634\u062F" : void 0 };
       const current = findButton() || button;
@@ -3724,13 +3906,13 @@ function createServerUpdates({ state: state2, api: api2, panelVersion: panelVers
     if (resetLabel) resetLabel.textContent = idleLabel;
   }
   function showServerUpdateDialog2({ title, subtitle, body, details = "", retryId = "" }) {
-    const dialog = element8("#serverUpdateDialog");
-    const titleElement = element8("#serverUpdateTitle");
-    const subtitleElement = element8("#serverUpdateSubtitle");
-    const bodyElement = element8("#serverUpdateBody");
-    const detailsElement = element8("#serverUpdateDetails");
-    const log = element8("#serverUpdateLog");
-    const retry = element8("#serverUpdateRetry");
+    const dialog = element9("#serverUpdateDialog");
+    const titleElement = element9("#serverUpdateTitle");
+    const subtitleElement = element9("#serverUpdateSubtitle");
+    const bodyElement = element9("#serverUpdateBody");
+    const detailsElement = element9("#serverUpdateDetails");
+    const log = element9("#serverUpdateLog");
+    const retry = element9("#serverUpdateRetry");
     if (!dialog || !titleElement || !subtitleElement || !bodyElement || !detailsElement || !log || !retry) return;
     titleElement.textContent = title;
     subtitleElement.textContent = subtitle;
@@ -3741,13 +3923,13 @@ function createServerUpdates({ state: state2, api: api2, panelVersion: panelVers
     retry.onclick = () => {
       const id = retryId;
       dialog.close();
-      const button = element8(`#serverRows [data-server-action="install"][data-id="${CSS.escape(id)}"]`);
+      const button = element9(`#serverRows [data-server-action="install"][data-id="${CSS.escape(id)}"]`);
       if (button) void runServerUpdate2(id, button);
     };
     if (!dialog.open) dialog.showModal();
   }
-  element8("#serverUpdateClose")?.addEventListener("click", () => element8("#serverUpdateDialog")?.close());
-  element8("#serverUpdateDialog")?.addEventListener("click", (event) => {
+  element9("#serverUpdateClose")?.addEventListener("click", () => element9("#serverUpdateDialog")?.close());
+  element9("#serverUpdateDialog")?.addEventListener("click", (event) => {
     if (event.target === event.currentTarget) event.currentTarget.close();
   });
   return { runServerUpdate: runServerUpdate2, showServerUpdateDialog: showServerUpdateDialog2 };
@@ -3889,7 +4071,7 @@ function createTunnelLiveStatus(onSnapshot, onAuthExpired, onConnection) {
 }
 
 // web/src/panel/server-management.ts
-function element9(selector) {
+function element10(selector) {
   return document.querySelector(selector);
 }
 function messageFrom11(error) {
@@ -3910,34 +4092,34 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
       hint.textContent = `GeoIP \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F: ${messageFrom11(error)} \xB7 \u0645\u0648\u0642\u0639\u06CC\u062A \u0631\u0627 \u062F\u0633\u062A\u06CC \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646.`;
     }
   }
-  const serverHost = element9("#serverHost");
-  const serverForm = element9("#serverForm");
-  const serverGeoHint = element9("#serverGeoipHint");
+  const serverHost = element10("#serverHost");
+  const serverForm = element10("#serverForm");
+  const serverGeoHint = element10("#serverGeoipHint");
   serverHost?.addEventListener("change", () => {
     const location2 = serverForm?.elements.namedItem("location");
     if (location2 && serverGeoHint) void detectGeoIp(serverHost.value, location2, serverGeoHint);
   });
-  const editHost = element9("#serverEditHost");
-  const editForm = element9("#serverEditForm");
-  const editGeoHint = element9("#serverEditGeoipHint");
+  const editHost = element10("#serverEditHost");
+  const editForm = element10("#serverEditForm");
+  const editGeoHint = element10("#serverEditGeoipHint");
   editHost?.addEventListener("change", () => {
     const location2 = editForm?.elements.namedItem("location");
     if (location2 && editGeoHint) void detectGeoIp(editHost.value, location2, editGeoHint);
   });
-  const serverAutoGeo = element9("#serverForm [name=auto_geoip]");
+  const serverAutoGeo = element10("#serverForm [name=auto_geoip]");
   serverAutoGeo?.addEventListener("change", () => {
     const location2 = serverForm?.elements.namedItem("location");
     if (serverAutoGeo.checked && serverHost && location2 && serverGeoHint) void detectGeoIp(serverHost.value, location2, serverGeoHint);
   });
-  const editAutoGeo = element9("#serverEditForm [name=auto_geoip]");
+  const editAutoGeo = element10("#serverEditForm [name=auto_geoip]");
   editAutoGeo?.addEventListener("change", () => {
     const location2 = editForm?.elements.namedItem("location");
     if (editAutoGeo.checked && editHost && location2 && editGeoHint) void detectGeoIp(editHost.value, location2, editGeoHint);
   });
   function openServerEdit(id) {
     const server = state2.servers.find((item) => item.id === id);
-    const form = element9("#serverEditForm");
-    const dialog = element9("#serverEditDialog");
+    const form = element10("#serverEditForm");
+    const dialog = element10("#serverEditDialog");
     if (!server || !form || !dialog) return;
     const setValue = (name, value) => {
       const field = form.elements.namedItem(name);
@@ -3957,18 +4139,18 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
     const lines = form.elements.namedItem("proxy_line_id");
     lines.innerHTML = '<option value="">\u0628\u062F\u0648\u0646 \u062E\u0637 \u067E\u0631\u0648\u06A9\u0633\u06CC</option>' + state2.proxyLines.filter((line) => !line.runtime_only && line.private_ready !== false).map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} \xB7 ${escapeHtml(line.protocol)} \xB7 ${escapeHtml(line.address)}:${escapeHtml(line.port)}</option>`).join("");
     lines.value = server.proxy_line_id || "";
-    const message = element9("#serverEditMessage");
+    const message = element10("#serverEditMessage");
     if (message) message.textContent = "";
     dialog.showModal();
   }
   function closeServerEdit() {
-    const form = element9("#serverEditForm");
-    const dialog = element9("#serverEditDialog");
+    const form = element10("#serverEditForm");
+    const dialog = element10("#serverEditDialog");
     if (form) form.elements.namedItem("ssh_password").value = "";
     dialog?.close();
   }
-  element9("#serverEditClose")?.addEventListener("click", closeServerEdit);
-  element9("#serverEditCancel")?.addEventListener("click", closeServerEdit);
+  element10("#serverEditClose")?.addEventListener("click", closeServerEdit);
+  element10("#serverEditCancel")?.addEventListener("click", closeServerEdit);
   editForm?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -3982,8 +4164,8 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
     const proxyServerId = String(fields.get("proxy_server_id") || "");
     const proxyLineId = String(fields.get("proxy_line_id") || "");
     const password = String(fields.get("ssh_password") || "");
-    const button = element9("#serverEditSubmit");
-    const message = element9("#serverEditMessage");
+    const button = element10("#serverEditSubmit");
+    const message = element10("#serverEditMessage");
     if (!button || !message) return;
     const status = state2.serverStatus.find((item) => item.id === id);
     const tunnelCount = (/* @__PURE__ */ new Set([
@@ -4007,7 +4189,7 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
       message.textContent = `\u0627\u062A\u0635\u0627\u0644 \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F. ${result.updated_tunnels || 0} \u062A\u0648\u0646\u0644 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0648 ${result.restarted_endpoints || 0} \u0633\u0645\u062A \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0634\u062F.${geo}`;
       await refreshAll2();
       setTimeout(() => {
-        if (element9("#serverEditDialog")?.open) closeServerEdit();
+        if (element10("#serverEditDialog")?.open) closeServerEdit();
       }, 1200);
     } catch (error) {
       message.textContent = messageFrom11(error);
@@ -4016,8 +4198,8 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
       button.disabled = false;
     }
   });
-  const installPanel = element9("#serverForm [name=install]");
-  const registerSubmit = element9("#serverRegisterSubmit");
+  const installPanel = element10("#serverForm [name=install]");
+  const registerSubmit = element10("#serverRegisterSubmit");
   function renderRegisterAction() {
     if (registerSubmit) registerSubmit.textContent = installPanel?.checked ? "\u062B\u0628\u062A \u0633\u0631\u0648\u0631 \u0648 \u0646\u0635\u0628 / \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644" : "\u0641\u0642\u0637 \u062B\u0628\u062A \u0633\u0631\u0648\u0631";
   }
@@ -4039,7 +4221,7 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
     data.install = shouldInstall;
     data.auto_geoip = form.elements.namedItem("auto_geoip").checked;
     const password = form.elements.namedItem("ssh_password");
-    const message = element9("#serverMessage");
+    const message = element10("#serverMessage");
     if (!message) return;
     message.textContent = shouldInstall ? "\u062F\u0631 \u062D\u0627\u0644 \u062B\u0628\u062A \u0633\u0631\u0648\u0631 \u0648 \u0646\u0635\u0628 \u067E\u0646\u0644 \u0627\u0632 \u0637\u0631\u06CC\u0642 SSH\u2026" : "\u062F\u0631 \u062D\u0627\u0644 \u062B\u0628\u062A \u0633\u0631\u0648\u0631\u2026";
     const payload = JSON.stringify(data);
@@ -4057,7 +4239,7 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
       await refreshAll2();
     }
   });
-  element9("#serverRows")?.addEventListener("click", async (event) => {
+  element10("#serverRows")?.addEventListener("click", async (event) => {
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
     if (target.closest('[data-panel-action="update"]')) {
@@ -4072,23 +4254,23 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
     const button = target.closest("[data-server-action]");
     if (!button) return;
     const id = button.dataset.id || "";
-    const action = button.dataset.serverAction || "";
-    if (action === "edit") {
+    const action2 = button.dataset.serverAction || "";
+    if (action2 === "edit") {
       openServerEdit(id);
       return;
     }
-    if (action === "delete" && !window.confirm(`\u0633\u0631\u0648\u0631 ${id} \u0627\u0632 \u0641\u0647\u0631\u0633\u062A \u062D\u0630\u0641 \u0634\u0648\u062F\u061F`)) return;
-    if (action === "install") {
+    if (action2 === "delete" && !window.confirm(`\u0633\u0631\u0648\u0631 ${id} \u0627\u0632 \u0641\u0647\u0631\u0633\u062A \u062D\u0630\u0641 \u0634\u0648\u062F\u061F`)) return;
+    if (action2 === "install") {
       await runServerUpdate2(id, button);
       return;
     }
     button.disabled = true;
     try {
-      if (action === "host-rewrite-retry") {
+      if (action2 === "host-rewrite-retry") {
         const result = await api2(`/api/v1/servers/${encodeURIComponent(id)}/host-rewrite/retry`, { method: "POST", body: "{}" });
         if (result.rewrite_state === "pending") window.alert(`\u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC \u0647\u0646\u0648\u0632 \u0645\u0639\u0648\u0642 \u0627\u0633\u062A \u0648 IP \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u062D\u0641\u0638 \u0634\u062F\u0647 \u0627\u0633\u062A. \u062E\u0637\u0627: ${result.error || "\u0646\u0627\u0645\u0634\u062E\u0635"}`);
       }
-      if (action === "delete") {
+      if (action2 === "delete") {
         const result = await api2("/api/v1/servers", { method: "POST", body: JSON.stringify({ action: "delete", id }) });
         if (Array.isArray(result?.detached_proxy_servers) && result.detached_proxy_servers.length) {
           window.alert(`\u0633\u0631\u0648\u0631 \u062D\u0630\u0641 \u0634\u062F. \u0645\u0633\u06CC\u0631 SSH \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631\u0647\u0627 \u0645\u0633\u062A\u0642\u06CC\u0645 \u0634\u062F:
@@ -4098,13 +4280,13 @@ ${result.detached_proxy_servers.join("\n")}`);
           window.alert(`\u0633\u0631\u0648\u0631 \u062D\u0630\u0641 \u0634\u062F\u061B \u067E\u0627\u06A9\u200C\u0633\u0627\u0632\u06CC \u0686\u0646\u062F \u0633\u0631\u0648\u06CC\u0633 \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F:
 ${result.cleanup_warnings.join("\n")}`);
         }
-      } else if (action !== "host-rewrite-retry") {
-        await api2(`/api/v1/servers/${encodeURIComponent(id)}/${action}`, { method: "POST", body: "{}" });
+      } else if (action2 !== "host-rewrite-retry") {
+        await api2(`/api/v1/servers/${encodeURIComponent(id)}/${action2}`, { method: "POST", body: "{}" });
         showServerUpdateDialog2({ title: "\u0627\u062A\u0635\u0627\u0644 SSH \u0628\u0631\u0642\u0631\u0627\u0631 \u0627\u0633\u062A", subtitle: id, body: "\u062F\u0633\u062A\u0631\u0633\u06CC SSH \u0633\u0631\u0648\u0631 \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F." });
       }
       await refreshAll2();
     } catch (error) {
-      if (action === "host-rewrite-retry" && error instanceof ApiNetworkError) {
+      if (action2 === "host-rewrite-retry" && error instanceof ApiNetworkError) {
         let refreshed = false;
         try {
           await refreshAll2();
@@ -4119,14 +4301,14 @@ ${result.cleanup_warnings.join("\n")}`);
       button.disabled = false;
     }
   });
-  element9("#serverRefresh")?.addEventListener("click", () => {
+  element10("#serverRefresh")?.addEventListener("click", () => {
     void refreshAll2();
   });
   return { openServerEdit, closeServerEdit, detectGeoIp };
 }
 
 // web/src/panel/server-rendering.ts
-function element10(selector) {
+function element11(selector) {
   return document.querySelector(selector);
 }
 function updateOptions(select, html) {
@@ -4135,12 +4317,12 @@ function updateOptions(select, html) {
   select.value = selected;
 }
 function rewritePhaseLabel(phase) {
-  const labels3 = {
+  const labels4 = {
     discovering: "\u0634\u0646\u0627\u0633\u0627\u06CC\u06CC \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \u0648 \u0645\u0642\u0635\u062F\u0647\u0627\u06CC \u0645\u0631\u062A\u0628\u0637",
     rewriting_forwards: "\u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC \u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627",
     mesh_reconcile: "\u0647\u0645\u0627\u0647\u0646\u06AF\u200C\u0633\u0627\u0632\u06CC Mesh (\u0634\u0627\u0645\u0644 Pango)"
   };
-  return phase ? labels3[phase] || `\u0645\u0631\u062D\u0644\u0647\u0654 \u06AF\u0632\u0627\u0631\u0634\u200C\u0634\u062F\u0647: ${phase}` : "\u0645\u0631\u062D\u0644\u0647 \u0627\u0632 \u0633\u0631\u0648\u0631 \u06AF\u0632\u0627\u0631\u0634 \u0646\u0634\u062F\u0647";
+  return phase ? labels4[phase] || `\u0645\u0631\u062D\u0644\u0647\u0654 \u06AF\u0632\u0627\u0631\u0634\u200C\u0634\u062F\u0647: ${phase}` : "\u0645\u0631\u062D\u0644\u0647 \u0627\u0632 \u0633\u0631\u0648\u0631 \u06AF\u0632\u0627\u0631\u0634 \u0646\u0634\u062F\u0647";
 }
 function renderSharedServerRows(view) {
   const listed = new Map((view.nodes || []).map((node) => [node.id, node]));
@@ -4167,25 +4349,25 @@ function createServerRenderer(state2, panelVersion2) {
     const localServicesActive = local?.services?.every((service) => service === "active");
     const localTunnelCount = state2.tunnels.filter((tunnel) => String(tunnel.server_id || "local") === "local").length;
     const options = state2.servers.map((server) => `<option value="${escapeHtml(server.id)}">${escapeHtml(server.name || server.id)} \xB7 ${escapeHtml(server.host)}</option>`).join("");
-    const proxyServerSelect = element10("#proxyServerSelect");
+    const proxyServerSelect = element11("#proxyServerSelect");
     if (proxyServerSelect) updateOptions(proxyServerSelect, '<option value="">\u0628\u062F\u0648\u0646 \u067E\u0631\u0648\u06A9\u0633\u06CC</option>' + options);
-    const editProxySelect = element10("#serverEditForm [name=proxy_server_id]");
+    const editProxySelect = element11("#serverEditForm [name=proxy_server_id]");
     if (editProxySelect) updateOptions(editProxySelect, '<option value="">\u0628\u062F\u0648\u0646 \u067E\u0631\u0648\u06A9\u0633\u06CC</option>' + options);
     const lineOptions = state2.proxyLines.filter((line) => !line.runtime_only && line.private_ready !== false).map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} \xB7 ${escapeHtml(line.protocol)} \xB7 ${escapeHtml(line.address)}:${escapeHtml(line.port)}</option>`).join("");
     for (const selector of ["#proxyLineSelect", "#serverEditForm [name=proxy_line_id]"]) {
-      const select = element10(selector);
+      const select = element11(selector);
       if (select) updateOptions(select, '<option value="">\u0628\u062F\u0648\u0646 \u062E\u0637 \u067E\u0631\u0648\u06A9\u0633\u06CC</option>' + lineOptions);
     }
-    const addForm = element10("#serverForm");
+    const addForm = element11("#serverForm");
     if (addForm) addForm.hidden = !isAdmin;
-    const newTunnel = element10("#newTunnel");
+    const newTunnel = element11("#newTunnel");
     if (newTunnel) newTunnel.hidden = state2.role === "viewer";
-    const accountsNav = element10('[data-page="accounts"]');
+    const accountsNav = element11('[data-page="accounts"]');
     if (accountsNav) accountsNav.hidden = !isAdmin;
     const shared = state2.sharedMeshView;
-    const registration = element10("#serverRegistrationCard");
+    const registration = element11("#serverRegistrationCard");
     if (registration) registration.hidden = Boolean(shared) || !isAdmin;
-    const notice = element10("#sharedServerNotice");
+    const notice = element11("#sharedServerNotice");
     if (notice) {
       notice.hidden = !shared;
       if (shared) {
@@ -4195,7 +4377,7 @@ function createServerRenderer(state2, panelVersion2) {
       }
     }
     if (shared) {
-      const rows2 = element10("#serverRows");
+      const rows2 = element11("#serverRows");
       if (rows2) rows2.innerHTML = renderSharedServerRows(shared);
       return;
     }
@@ -4225,14 +4407,14 @@ function createServerRenderer(state2, panelVersion2) {
       const sshLabel = status?.reachable ? '<span class="pill up">SSH \u0645\u062A\u0635\u0644</span>' : '<span class="pill down">\u062F\u0631\u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A</span>';
       return `<tr><td>${escapeHtml(server.id)}</td><td class="code">${escapeHtml(server.user || "root")}@${escapeHtml(server.host)}<br><small class="pill">${location2}</small>${proxyRoute}${proxyLine}${rewrite}</td><td>${sshLabel}</td><td>${serviceLabel}</td><td>${status?.tunnels?.length ?? "\u2014"}</td><td><span class="pill">${escapeHtml(appVersion)}${updateNotice}</span></td><td>${report}</td><td>${actions}</td></tr>`;
     }).join("");
-    const rows = element10("#serverRows");
+    const rows = element11("#serverRows");
     if (rows) rows.innerHTML = localRow + (remoteRows || '<tr><td colspan="8" class="empty">\u0647\u0646\u0648\u0632 \u0633\u0631\u0648\u0631 \u0645\u062F\u06CC\u0631\u06CC\u062A\u200C\u0634\u062F\u0647\u200C\u0627\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</td></tr>');
   }
   return { renderServers: renderServers2 };
 }
 
 // web/src/panel/resource-report.ts
-function element11(selector) {
+function element12(selector) {
   return document.querySelector(selector);
 }
 function messageFrom12(error) {
@@ -4242,36 +4424,36 @@ function createResourceReport({ getSettings, api: api2, refreshAll: refreshAll2 
   function openResourceReportDialog2(id) {
     const settings = getSettings(id);
     const selected = new Set(settings?.telegram_resource_metrics || ["cpu", "memory", "swap", "disk", "network"]);
-    const dialog = element11("#resourceReportDialog");
-    const form = element11("#resourceReportForm");
+    const dialog = element12("#resourceReportDialog");
+    const form = element12("#resourceReportForm");
     if (!dialog || !form) return;
     const serverId = form.elements.namedItem("server_id");
     const enabled = form.elements.namedItem("enabled");
     if (serverId) serverId.value = id;
-    const subtitle = element11("#resourceReportSubtitle");
+    const subtitle = element12("#resourceReportSubtitle");
     if (subtitle) subtitle.textContent = `${id === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC \u067E\u0646\u0644" : id} \xB7 \u0627\u0646\u062A\u062E\u0627\u0628 \u0634\u0627\u062E\u0635\u200C\u0647\u0627\u06CC \u06AF\u0632\u0627\u0631\u0634`;
     if (enabled) enabled.checked = settings?.telegram_resources_enabled !== false;
     form.querySelectorAll('input[name="metric"]').forEach((input) => {
       input.checked = selected.has(input.value);
     });
-    const message = element11("#resourceReportMessage");
+    const message = element12("#resourceReportMessage");
     if (message) message.textContent = "";
     dialog.showModal();
   }
-  element11("#resourceReportCancel")?.addEventListener("click", () => {
-    element11("#resourceReportDialog")?.close();
+  element12("#resourceReportCancel")?.addEventListener("click", () => {
+    element12("#resourceReportDialog")?.close();
   });
-  element11("#resourceReportDialog")?.addEventListener("click", (event) => {
+  element12("#resourceReportDialog")?.addEventListener("click", (event) => {
     if (event.target === event.currentTarget) event.currentTarget.close();
   });
-  element11("#resourceReportForm")?.addEventListener("submit", async (event) => {
+  element12("#resourceReportForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const serverId = form.elements.namedItem("server_id")?.value || "";
     const enabled = form.elements.namedItem("enabled")?.checked ?? true;
     const metrics = [...form.querySelectorAll('input[name="metric"]:checked')].map((input) => input.value);
-    const button = element11("#resourceReportSubmit");
-    const message = element11("#resourceReportMessage");
+    const button = element12("#resourceReportSubmit");
+    const message = element12("#resourceReportMessage");
     if (!button || !message) return;
     button.disabled = true;
     message.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0630\u062E\u06CC\u0631\u0647 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A\u2026";
@@ -4280,7 +4462,7 @@ function createResourceReport({ getSettings, api: api2, refreshAll: refreshAll2 
         method: "POST",
         body: JSON.stringify({ server_id: serverId, telegram_resources_enabled: enabled, telegram_resource_metrics: metrics })
       });
-      element11("#resourceReportDialog")?.close();
+      element12("#resourceReportDialog")?.close();
       await refreshAll2();
     } catch (error) {
       message.textContent = messageFrom12(error);
@@ -4292,7 +4474,7 @@ function createResourceReport({ getSettings, api: api2, refreshAll: refreshAll2 
 }
 
 // web/src/panel/overview-globe.ts
-function element12(selector) {
+function element13(selector) {
   return document.querySelector(selector);
 }
 function createOverviewGlobe(state2) {
@@ -4304,7 +4486,7 @@ function createOverviewGlobe(state2) {
   let overviewGlobeDrag = null;
   let overviewGlobeObserver = null;
   let overviewGlobeWebGL = null;
-  const $2 = element12;
+  const $2 = element13;
   function globeTextureSource() {
     const version = state2.serverStatus.find((server) => server.id === "local")?.app_version;
     const suffix = version ? `?v=${encodeURIComponent(version)}` : "";
@@ -4664,7 +4846,7 @@ function createOverviewGlobe(state2) {
 }
 
 // web/src/panel/overview-resources.ts
-function element13(selector) {
+function element14(selector) {
   return document.querySelector(selector);
 }
 function overviewServerCounts(servers, statuses3) {
@@ -4688,7 +4870,7 @@ function createOverviewResources({ state: state2, getPositions }) {
     });
   }
   function renderOverviewResources2() {
-    const box = element13("#resourceCards");
+    const box = element14("#resourceCards");
     if (!box) return;
     const samples = state2.serverStatus.filter((server) => server.resources);
     const checked = Math.max(0, ...samples.map((server) => Number(server.resources?.checked_at) || 0));
@@ -4696,10 +4878,10 @@ function createOverviewResources({ state: state2, getPositions }) {
     const isFresh = (server) => server.id === "local" || Boolean(server.resources?.checked_at && now - server.resources.checked_at <= 45);
     const activeTunnels = new Set(state2.tunnels.filter((tunnel) => tunnel.health?.state === "up").map((tunnel) => tunnel.id)).size;
     const central = state2.serverStatus.find((server) => server.id === "local")?.resources;
-    const download = element13("#overviewDownload");
-    const upload = element13("#overviewUpload");
-    const tunnelCount = element13("#overviewHeroTunnels");
-    const updated = element13("#overviewUpdated");
+    const download = element14("#overviewDownload");
+    const upload = element14("#overviewUpload");
+    const tunnelCount = element14("#overviewHeroTunnels");
+    const updated = element14("#overviewUpdated");
     if (download) download.textContent = central ? formatRate(central.download_bytes_per_sec) : "\u2014";
     if (upload) upload.textContent = central ? formatRate(central.upload_bytes_per_sec) : "\u2014";
     if (tunnelCount) tunnelCount.textContent = String(activeTunnels);
@@ -5296,6 +5478,7 @@ function saveCachedRoutedMeshStatus(status) {
 var $ = (s) => document.querySelector(s);
 var $$ = (s) => [...document.querySelectorAll(s)];
 var state = { tunnels: [], servers: [], serverStatus: [], serverUpdateProgress: {}, sharedMeshView: null, meshLayout: {}, localGeo: null, localGeoBusy: false, localGeoCheckedAt: 0, forwards: [], proxyLines: [], proxyForwards: [], meshProxyForwards: [], routedMesh: loadCachedRoutedMeshStatus(), routedMeshBusy: false, xrayStatus: null, proxyXrayStatus: null, haproxy: null, panelUpdateStatus: null, role: "viewer", page: "overview", busy: false, mfaChallenge: null, mfaStatus: null, username: null };
+var avaDirectoryUsername;
 var page = createPageNavigator(state, {
   onPageChange: () => {
     if (!panelVisible()) return;
@@ -5317,7 +5500,15 @@ var page = createPageNavigator(state, {
     void loadPanelTls();
   },
   loadAvaService: () => {
-    void loadAvaService();
+    const username = avaDirectoryUsername;
+    avaDirectoryUsername = void 0;
+    void loadAvaService().then(() => {
+      const input = document.querySelector("#avaIssueUsername");
+      if (username !== void 0 && state.page === "settings" && input && !input.closest("[hidden]")) {
+        input.value = username;
+        input.focus();
+      }
+    });
   },
   loadTelegramSettings: () => {
     void loadTelegramSettings();
@@ -5499,8 +5690,8 @@ function meshStatusRepairHtml(status) {
   const name = (id) => id === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : state.servers.find((server) => server.id === id)?.name || id;
   const affected = (status.links || []).filter((link) => ids.has(link.id)).map((link) => `${name(link.a)} \u2194 ${name(link.b)}`).join("\u060C ");
   const details = [driftCount ? `\u067E\u06CC\u06A9\u0631\u0628\u0646\u062F\u06CC Mesh \u0631\u0648\u06CC ${driftCount} \u0633\u0631\u0648\u0631 \u0628\u0627 \u0637\u0631\u062D \u0641\u0639\u0644\u06CC \u0647\u0645\u06AF\u0627\u0645 \u0646\u06CC\u0633\u062A` : "", affected ? `\u0646\u0634\u0633\u062A IPsec \u0644\u06CC\u0646\u06A9 ${escapeHtml(affected)} \u06A9\u0627\u0645\u0644 \u0646\u06CC\u0633\u062A` : ids.size ? `\u0646\u0634\u0633\u062A IPsec ${ids.size} \u0644\u06CC\u0646\u06A9 \u06A9\u0627\u0645\u0644 \u0646\u06CC\u0633\u062A` : "", staleCount ? `${staleCount} \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 \u0642\u062F\u06CC\u0645\u06CC \u0628\u0631\u0627\u06CC \u067E\u0627\u06A9\u0633\u0627\u0632\u06CC \u0628\u0627\u0642\u06CC \u0645\u0627\u0646\u062F\u0647` : ""].filter(Boolean).join(" \xB7 ");
-  const action = state.role === "admin" ? '<button type="button" class="ghost" data-mesh-reapply>\u0627\u0639\u0645\u0627\u0644 \u062F\u0648\u0628\u0627\u0631\u0647\u0654 Mesh \u0631\u0648\u06CC \u0647\u0645\u0647\u0654 \u0633\u0631\u0648\u0631\u0647\u0627</button>' : "<span>\u0628\u0631\u0627\u06CC \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u06CC\u0627 \u062A\u0631\u0645\u06CC\u0645\u060C \u0627\u0632 \u0645\u062F\u06CC\u0631 \u067E\u0646\u0644 \u0628\u062E\u0648\u0627\u0647 Mesh \u0631\u0627 \u062F\u0648\u0628\u0627\u0631\u0647 \u0627\u0639\u0645\u0627\u0644 \u06A9\u0646\u062F.</span>";
-  return `<div class="mesh-routed-issue"><span>${details}\u061B \u0627\u0639\u0645\u0627\u0644 \u062F\u0648\u0628\u0627\u0631\u0647\u0654 Mesh \u062A\u0644\u0627\u0634 \u0645\u06CC\u200C\u06A9\u0646\u062F \u0645\u0648\u0627\u0631\u062F \u0628\u0627\u0644\u0627 \u0631\u0627 \u0628\u0631\u0637\u0631\u0641 \u06A9\u0646\u062F.</span>${action}</div>`;
+  const action2 = state.role === "admin" ? '<button type="button" class="ghost" data-mesh-reapply>\u0627\u0639\u0645\u0627\u0644 \u062F\u0648\u0628\u0627\u0631\u0647\u0654 Mesh \u0631\u0648\u06CC \u0647\u0645\u0647\u0654 \u0633\u0631\u0648\u0631\u0647\u0627</button>' : "<span>\u0628\u0631\u0627\u06CC \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u06CC\u0627 \u062A\u0631\u0645\u06CC\u0645\u060C \u0627\u0632 \u0645\u062F\u06CC\u0631 \u067E\u0646\u0644 \u0628\u062E\u0648\u0627\u0647 Mesh \u0631\u0627 \u062F\u0648\u0628\u0627\u0631\u0647 \u0627\u0639\u0645\u0627\u0644 \u06A9\u0646\u062F.</span>";
+  return `<div class="mesh-routed-issue"><span>${details}\u061B \u0627\u0639\u0645\u0627\u0644 \u062F\u0648\u0628\u0627\u0631\u0647\u0654 Mesh \u062A\u0644\u0627\u0634 \u0645\u06CC\u200C\u06A9\u0646\u062F \u0645\u0648\u0627\u0631\u062F \u0628\u0627\u0644\u0627 \u0631\u0627 \u0628\u0631\u0637\u0631\u0641 \u06A9\u0646\u062F.</span>${action2}</div>`;
 }
 function renderRoutedMeshStatus(status, cached = false) {
   const output = $("#meshRoutedPlanResult");
@@ -6425,9 +6616,9 @@ var renderTunnelRows = () => {
   }).join("");
   $("#tunnelRows").innerHTML = html || '<tr><td colspan="11" class="empty">\u0647\u0646\u0648\u0632 \u062A\u0648\u0646\u0644\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</td></tr>';
 };
-function renderGraph(element14, w, h) {
-  if (!element14) return;
-  const svg = element14;
+function renderGraph(element15, w, h) {
+  if (!element15) return;
+  const svg = element15;
   const W = 1100, nodes = /* @__PURE__ */ new Map();
   const add = (id, name, host, registered = true, location2 = "abroad") => {
     if (!nodes.has(id)) nodes.set(id, { id, name, host, registered, location: location2 });
@@ -6781,11 +6972,11 @@ async function loadPangoCapabilities() {
   try {
     const caps = await api("/api/v1/tunnels/pango-capabilities");
     pangoModeCapabilities = caps.modes || [];
-    const select = $("#pangoTransport"), labels3 = { tcp: "TCP", udp: "UDP", ipx: "IPX \u062E\u0627\u0645", dns: "DNS mimicry", ssh: "SSH mimicry", "PGprotocol-NUM1": "PGprotocol-NUM1", "PGprotocol-NUM2": "PGprotocol-NUM2", "PGprotocol-NUM3": "PGprotocol-NUM3", tcpfwd: "TCP Forward", tls: "TLS", ws: "WebSocket", wss: "WebSocket TLS", xhttp: "XHTTP", xhttps: "XHTTPS" };
+    const select = $("#pangoTransport"), labels4 = { tcp: "TCP", udp: "UDP", ipx: "IPX \u062E\u0627\u0645", dns: "DNS mimicry", ssh: "SSH mimicry", "PGprotocol-NUM1": "PGprotocol-NUM1", "PGprotocol-NUM2": "PGprotocol-NUM2", "PGprotocol-NUM3": "PGprotocol-NUM3", tcpfwd: "TCP Forward", tls: "TLS", ws: "WebSocket", wss: "WebSocket TLS", xhttp: "XHTTP", xhttps: "XHTTPS" };
     select.replaceChildren(...pangoModeCapabilities.flatMap((mode) => mode.transports.map((value) => {
       const option = document.createElement("option");
       option.value = value;
-      option.textContent = labels3[value] || value;
+      option.textContent = labels4[value] || value;
       return option;
     })));
     const profile = $("#pango_ipx_profile");
@@ -7041,11 +7232,11 @@ $("#tunnelForm").onsubmit = async (e) => {
       a.secret_file = String(f.get("secret_file")).trim();
       a.secret_managed = false;
     } else {
-      const bytes = new Uint8Array(32);
-      window.crypto.getRandomValues(bytes);
+      const bytes2 = new Uint8Array(32);
+      window.crypto.getRandomValues(bytes2);
       a.secret_file = `/etc/backhaul/secrets/${id}.${secretKind}`;
       a.secret_managed = true;
-      sharedSecret = secretKind === "psk" ? btoa(String.fromCharCode(...bytes)) : [...bytes].map((x) => x.toString(16).padStart(2, "0")).join("");
+      sharedSecret = secretKind === "psk" ? btoa(String.fromCharCode(...bytes2)) : [...bytes2].map((x) => x.toString(16).padStart(2, "0")).join("");
     }
     const listen = String(f.get("endpoint") || "0.0.0.0:18443"), port = listen.slice(listen.lastIndexOf(":") + 1);
     if (selectedCarrier !== "tun" && (!/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535)) {
@@ -7194,7 +7385,10 @@ $("#tunnelForm").onsubmit = async (e) => {
   await refreshAll();
 };
 var { loadAccounts } = createAccountsFeature(api, state);
-var { loadPasarGuardDirectory, clearPasarGuardDirectory } = createPasarGuardDirectory(api, (kind) => !$("#app").hidden && state.role === "admin" && state.page === (kind === "admins" ? "accounts" : "service-users"));
+var { loadPasarGuardDirectory, clearPasarGuardDirectory } = createPasarGuardDirectory(api, (kind) => !$("#app").hidden && state.role === "admin" && state.page === (kind === "admins" ? "accounts" : "service-users"), (username) => {
+  avaDirectoryUsername = username;
+  page("settings");
+});
 showLogin();
 void loadPanelVersion();
 var hash = location.hash.slice(1);
