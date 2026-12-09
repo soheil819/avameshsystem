@@ -15,6 +15,8 @@ export function createAvaSubscriptions(card:HTMLElement, api:Api) {
   const generated=box.querySelector<HTMLElement>('#avaNewLinks')!;
   const notice=box.querySelector<HTMLElement>('#avaSubscriptionNotice')!;
   const issue=box.querySelector<HTMLButtonElement>('#avaIssueBatch')!;
+  const issueSingle=box.querySelector<HTMLButtonElement>('#avaIssueSingle')!;
+  const username=box.querySelector<HTMLInputElement>('#avaIssueUsername')!;
   const more=box.querySelector<HTMLButtonElement>('#avaNextLinks')!;
   const reset=box.querySelector<HTMLButtonElement>('#avaFirstLinks')!;
   let providerOffset:number|null=0, shownOffset=0, busy=false, configured=false;
@@ -77,11 +79,19 @@ export function createAvaSubscriptions(card:HTMLElement, api:Api) {
   }
   async function run(action:()=>Promise<void>){
     if(busy)return;
-    busy=true;issue.disabled=true;notice.textContent='در حال انجام…';
+    busy=true;issue.disabled=issueSingle.disabled=true;notice.textContent='در حال انجام…';
     try{await action();notice.textContent='';}
     catch{notice.textContent='عملیات کامل نشد. وضعیت درخواست‌ها را بررسی کن.';try{await load();}catch{}}
-    finally{busy=false;issue.disabled=!configured||providerOffset===null;}
+    finally{busy=false;issue.disabled=!configured||providerOffset===null;issueSingle.disabled=!configured;}
   }
+  issueSingle.addEventListener('click',()=>void run(async()=>{
+    const exact=username.value.trim();
+    if(!exact){notice.textContent='نام کاربری را وارد کن.';return;}
+    const result=await post<{issued:Issued[]}>({action:'issue',username:exact});
+    for(const link of result.issued)showLink(link);
+    if(!result.issued.length){window.alert('این کاربر از قبل لینک دارد. برای ساخت لینک جدید از گزینهٔ جایگزین استفاده کن.');}
+    await load(0);
+  }));
   issue.addEventListener('click',()=>void run(async()=>{
     if(providerOffset===null)return;
     const result=await post<{issued:Issued[];next_offset:number|null}>({action:'issue',offset:providerOffset});
@@ -95,6 +105,7 @@ export function createAvaSubscriptions(card:HTMLElement, api:Api) {
     refresh(active:boolean) {
       configured=active;
       issue.disabled=busy||!configured||providerOffset===null;
+      issueSingle.disabled=busy||!configured;
       void load().catch(()=>{notice.textContent='فهرست در دسترس نیست.';});
     },
     hide() {generated.replaceChildren();}

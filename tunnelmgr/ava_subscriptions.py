@@ -6,7 +6,7 @@ import json
 import re
 import secrets
 from threading import BoundedSemaphore, Lock
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from ava_service import _PinnedHttps
 
@@ -108,13 +108,22 @@ class AvaSubscriptions:
             raise Failure(409, "Provider account changed. Manager review required.")
         return user
 
-    def issue_batch(self, offset):
+    def issue_batch(self, offset, username=None):
         if type(offset) is not int or not 0 <= offset <= 1000000:
             raise Failure(400, "Invalid page")
-        origin, batch = self._api(f"/api/users?offset={offset}&limit=25&sort=username")
+        if username is not None and (not isinstance(username,str) or not re.fullmatch(r"[A-Za-z0-9._@+-]{1,128}",username)):
+            raise Failure(400,"Invalid username")
+        query={"offset":offset,"limit":25,"sort":"username"}
+        if username is not None:
+            query={"username":username,"limit":2}
+        origin, batch = self._api("/api/users?"+urlencode(query))
         if not isinstance(batch, dict) or not isinstance(batch.get("users"), list) or len(batch["users"]) > 25:
             raise Failure(502, "Invalid provider list")
         identities = [_identity(user) for user in batch["users"]]
+        if username is not None:
+            identities=[item for item in identities if item[1]==username]
+            if len(identities)!=1:
+                raise Failure(404,"Exact username not found")
         issued = []
         with self.db() as c:
             c.execute("BEGIN IMMEDIATE")
@@ -130,7 +139,7 @@ class AvaSubscriptions:
         total = batch.get("total")
         if type(total) is not int or total < 0:
             total = offset + len(identities)
-        return {"issued":issued,"next_offset":offset+len(identities) if identities and offset+len(identities)<total else None}
+        return {"issued":issued,"next_offset":offset+len(identities) if username is None and identities and offset+len(identities)<total else None}
 
     def _lookup(self, token):
         if not TOKEN.fullmatch(token or ""):

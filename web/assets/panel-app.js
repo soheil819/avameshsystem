@@ -924,6 +924,8 @@ function createAvaSubscriptions(card, api2) {
   const generated = box.querySelector("#avaNewLinks");
   const notice = box.querySelector("#avaSubscriptionNotice");
   const issue = box.querySelector("#avaIssueBatch");
+  const issueSingle = box.querySelector("#avaIssueSingle");
+  const username = box.querySelector("#avaIssueUsername");
   const more = box.querySelector("#avaNextLinks");
   const reset = box.querySelector("#avaFirstLinks");
   let providerOffset = 0, shownOffset = 0, busy = false, configured = false;
@@ -1022,7 +1024,7 @@ function createAvaSubscriptions(card, api2) {
   async function run(action) {
     if (busy) return;
     busy = true;
-    issue.disabled = true;
+    issue.disabled = issueSingle.disabled = true;
     notice.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0646\u062C\u0627\u0645\u2026";
     try {
       await action();
@@ -1036,8 +1038,22 @@ function createAvaSubscriptions(card, api2) {
     } finally {
       busy = false;
       issue.disabled = !configured || providerOffset === null;
+      issueSingle.disabled = !configured;
     }
   }
+  issueSingle.addEventListener("click", () => void run(async () => {
+    const exact = username.value.trim();
+    if (!exact) {
+      notice.textContent = "\u0646\u0627\u0645 \u06A9\u0627\u0631\u0628\u0631\u06CC \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646.";
+      return;
+    }
+    const result = await post({ action: "issue", username: exact });
+    for (const link of result.issued) showLink(link);
+    if (!result.issued.length) {
+      window.alert("\u0627\u06CC\u0646 \u06A9\u0627\u0631\u0628\u0631 \u0627\u0632 \u0642\u0628\u0644 \u0644\u06CC\u0646\u06A9 \u062F\u0627\u0631\u062F. \u0628\u0631\u0627\u06CC \u0633\u0627\u062E\u062A \u0644\u06CC\u0646\u06A9 \u062C\u062F\u06CC\u062F \u0627\u0632 \u06AF\u0632\u06CC\u0646\u0647\u0654 \u062C\u0627\u06CC\u06AF\u0632\u06CC\u0646 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646.");
+    }
+    await load(0);
+  }));
   issue.addEventListener("click", () => void run(async () => {
     if (providerOffset === null) return;
     const result = await post({ action: "issue", offset: providerOffset });
@@ -1051,6 +1067,7 @@ function createAvaSubscriptions(card, api2) {
     refresh(active) {
       configured = active;
       issue.disabled = busy || !configured || providerOffset === null;
+      issueSingle.disabled = busy || !configured;
       void load().catch(() => {
         notice.textContent = "\u0641\u0647\u0631\u0633\u062A \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A.";
       });

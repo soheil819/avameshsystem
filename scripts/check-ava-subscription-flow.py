@@ -75,9 +75,15 @@ def main():
                 finally:c.close()
             assert request('/api/v1/settings/ava-service/pasarguard',{'action':'set','panel_url':provider,'key':secret},session=user)[0]==200
             assert request(subs.ADMIN,{'action':'issue'},session=viewer)[0]==403
+            one_status,one=request(subs.ADMIN,{'action':'issue','username':'user1'},session=user)
+            assert one_status==200 and len(one['issued'])==1 and one['next_offset'] is None
+            first=one['issued'][0]
+            assert first['username']=='user1'
+            assert request(subs.ADMIN,{'action':'issue','username':'unknown'},session=user)[0]==404
             code,issued=request(subs.ADMIN,{'action':'issue'},session=user)
-            assert code==200 and len(issued['issued'])==2
-            first,other=issued['issued']
+            assert code==200 and len(issued['issued'])==1
+            other=issued['issued'][0]
+            assert other['username']=='user2'
             a,b=[row['path'].rsplit('/',1)[1] for row in (first,other)]
             assert a!=b
             assert request(subs.ADMIN,{'action':'issue'},session=user)[1]['issued']==[]

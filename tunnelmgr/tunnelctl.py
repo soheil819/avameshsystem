@@ -5528,7 +5528,7 @@ def server(host,port):
                     if not host or self.headers.get('Origin') not in ('https://'+host,'https://'+host.removesuffix(':443')):
                         raise AvaFailure(403,'Same-origin request required')
                     action=payload.get('action')
-                    if action=='issue':return self.send(200,ava_subscriptions.issue_batch(payload.get('offset',0)))
+                    if action=='issue':return self.send(200,ava_subscriptions.issue_batch(payload.get('offset',0),payload.get('username')))
                     ident=payload.get('id')
                     if type(ident) is not int or not 1<=ident<=9223372036854775807:
                         raise AvaFailure(400,'Invalid identifier')
