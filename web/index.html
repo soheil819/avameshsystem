@@ -611,10 +611,11 @@ html[data-layout-theme="atlas"] .ava-user-list{--user-bg:#f5f4ed;--user-line:#c9
 </div>
 <div class="actions" id="avaMmdPages" hidden><button type="button" class="ghost" id="avaMmdPrev" disabled>قبلی</button><button type="button" class="ghost" id="avaMmdNext" disabled>بعدی</button></div>
 <dialog id="avaMmdLinkDialog" class="ava-qr-dialog ava-mmd-link-dialog" aria-labelledby="avaMmdLinkTitle">
-<h3 id="avaMmdLinkTitle">لینک اختصاصی Ava</h3>
+<h3 id="avaMmdLinkTitle">لینک و QR ساب Ava</h3>
 <label class="field"><span>لینک خصوصی کاربر</span><input id="avaMmdAvaLink" type="text" readonly dir="ltr" autocomplete="off"></label>
-<p class="help" id="avaMmdLinkStatus" role="status">لینک را فقط به صاحب اشتراک بده.</p>
-<div class="actions"><button type="button" id="avaMmdCopy">کپی لینک</button><button type="button" class="ghost" id="avaMmdCloseLink">بستن</button></div>
+<canvas id="avaMmdQrCanvas" width="1" height="1" role="img" aria-label="کد QR لینک ساب"></canvas>
+<p class="help" id="avaMmdLinkStatus" role="status">لینک و QR را فقط به صاحب اشتراک بده.</p>
+<div class="actions"><button type="button" id="avaMmdCopy">کپی لینک</button><button id="avaMmdDownloadQr" type="button">دانلود PNG</button><button type="button" class="ghost" id="avaMmdCloseLink">بستن</button></div>
 </dialog>
 </section>
 <div class="card" id="pasarGuardDirectory-users"><div class="row"><h2>کاربران پاسارگارد</h2><div class="actions"><button class="ghost" type="button" data-directory-retry>خواندن دوباره</button></div></div><p class="help">فهرست از پاسارگارد به‌روز می‌شود. لینک Ava کاربران جدید خودکار ساخته می‌شود؛ لینک‌های قبلی تغییر نمی‌کنند.</p><p class="help" role="status"></p><div class="ava-directory-sort" data-directory-sort-group role="group" aria-label="مرتب‌سازی کاربران پاسارگارد"><button type="button" aria-controls="pasarGuardUsersList" aria-pressed="true" data-directory-sort="username"><span>نام کاربری</span><i aria-hidden="true">↑</i></button><div class="ava-sort-middle"><button type="button" aria-controls="pasarGuardUsersList" aria-pressed="false" data-directory-sort="status"><span>وضعیت</span><i aria-hidden="true">↕</i></button><button type="button" aria-controls="pasarGuardUsersList" aria-pressed="false" data-directory-sort="expire"><span>انقضا</span><i aria-hidden="true">↕</i></button></div><button type="button" aria-controls="pasarGuardUsersList" aria-pressed="false" data-directory-sort="usage"><span>مصرف داده</span><i aria-hidden="true">↕</i></button></div><ul id="pasarGuardUsersList" class="ava-user-list" hidden></ul><div class="actions directory-pagination" hidden><button class="ghost" type="button" data-directory-prev>قبلی</button><button class="ghost" type="button" data-directory-next>بعدی</button></div><p class="help" id="avaImportNotice" role="status"></p>

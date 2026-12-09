@@ -2512,975 +2512,6 @@ function createPanelTlsSettings(api2) {
   return { loadPanelTls: loadPanelTls2 };
 }
 
-// web/src/panel/ava-mmd-provider.ts
-var endpoint = "/api/v1/settings/ava-service/mmd-provider";
-var avapath = /^\/ava\/mmd\/sub\/[A-Za-z0-9_-]{43}$/;
-function bytes(n) {
-  if (n < 1024) return n.toLocaleString("fa-IR") + " B";
-  const units = ["KiB", "MiB", "GiB", "TiB", "PiB"];
-  let i = 0;
-  n /= 1024;
-  while (n >= 1024 && i < units.length - 1) {
-    n /= 1024;
-    i++;
-  }
-  return n.toLocaleString("fa-IR", { maximumFractionDigits: 2 }) + " " + units[i];
-}
-function syncStatus(data) {
-  const warning = data.sync_problem === "reauth" ? "\u0646\u0634\u0633\u062A \u0646\u06CC\u0627\u0632 \u0628\u0647 \u0648\u0631\u0648\u062F \u062F\u0648\u0628\u0627\u0631\u0647 \u062F\u0627\u0631\u062F. " : data.sync_problem === "unavailable" ? "MMD \u0645\u0648\u0642\u062A\u0627\u064B \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A\u061B \u0622\u062E\u0631\u06CC\u0646 \u0641\u0647\u0631\u0633\u062A \u0647\u0645\u06AF\u0627\u0645\u200C\u0634\u062F\u0647 \u062D\u0641\u0638 \u0634\u062F\u0647 \u0627\u0633\u062A. " : "";
-  return warning + "\u0622\u062E\u0631\u06CC\u0646 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC: " + (data.checked_at ? new Date(data.checked_at).toLocaleString("fa-IR") : "\u2014");
-}
-function element5(id) {
-  return document.querySelector("#" + id);
-}
-function action(title, fn) {
-  const button4 = document.createElement("button");
-  button4.type = "button";
-  button4.className = "ghost";
-  button4.textContent = title;
-  button4.onclick = fn;
-  return button4;
-}
-function createMmdProvider(api2, canViewUsers, openUsersPage) {
-  const card = element5("avaMmdProvider"), form = element5("avaMmdProviderForm");
-  const admin = element5("avaMmdAdminBase"), subscriber = element5("avaMmdSubBase");
-  const session = element5("avaMmdSession"), mode = element5("avaMmdAuthMode");
-  const loginFields = element5("avaMmdLoginFields"), sessionField = element5("avaMmdSessionField");
-  const username = element5("avaMmdUsername"), password = element5("avaMmdPassword"), code = element5("avaMmdCode");
-  const sync = element5("avaMmdSync"), clear = element5("avaMmdProviderClear");
-  const goUsers = element5("avaMmdGoUsers"), settingsStatus = element5("avaMmdProviderStatus");
-  const directory = element5("avaMmdDirectory"), pasar = element5("pasarGuardDirectory-users"), switcher = element5("avaUsersSwitch");
-  const mmdTab = element5("avaUsersMmd"), pasarTab = element5("avaUsersPasarGuard");
-  const table = element5("avaMmdUserTable"), rows = element5("avaMmdUsers"), pages = element5("avaMmdPages");
-  const status2 = element5("avaMmdUsersStatus"), reload = element5("avaMmdReload");
-  const next = element5("avaMmdNext"), prev = element5("avaMmdPrev");
-  const dialog = element5("avaMmdLinkDialog"), output = element5("avaMmdAvaLink");
-  const linkStatus = element5("avaMmdLinkStatus");
-  let selected = "pasar", settingsBusy = false, usersBusy = false, configured = false, page2 = 0, nextPage = null;
-  let liveTimer, settingsTimer, settingsVersion = 0, usersVersion = 0, directoryReady = false;
-  const viewing = () => canViewUsers() && location.hash === "#service-users" && selected === "mmd";
-  const get = (offset = 0) => api2(endpoint + (offset ? "?offset=" + offset : ""));
-  const change = (body) => api2(endpoint, { method: "POST", body: JSON.stringify(body) });
-  function err(e) {
-    return e instanceof Error ? e.message : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A MMD \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F.";
-  }
-  function formControls() {
-    const withPassword = mode.value === "login";
-    form.querySelectorAll("input,button,select").forEach((el3) => el3.disabled = settingsBusy);
-    loginFields.hidden = !withPassword;
-    sessionField.hidden = withPassword;
-    username.disabled = password.disabled = code.disabled = settingsBusy || !withPassword;
-    session.disabled = settingsBusy || withPassword;
-    sync.disabled = clear.disabled = settingsBusy || !configured;
-    goUsers.hidden = !configured;
-  }
-  function directoryControls() {
-    reload.disabled = usersBusy;
-    prev.disabled = usersBusy || page2 === 0;
-    next.disabled = usersBusy || nextPage === null;
-    rows.querySelectorAll("button").forEach((el3) => el3.disabled = usersBusy);
-  }
-  function clearSecrets() {
-    session.value = password.value = code.value = "";
-  }
-  function hideLink() {
-    output.value = "";
-    linkStatus.textContent = "\u0644\u06CC\u0646\u06A9 \u0631\u0627 \u0641\u0642\u0637 \u0628\u0647 \u0635\u0627\u062D\u0628 \u0627\u0634\u062A\u0631\u0627\u06A9 \u0628\u062F\u0647.";
-    if (dialog.open) dialog.close();
-  }
-  async function loadSettings(passive = false) {
-    if (location.protocol !== "https:" || location.hash !== "#settings") return;
-    const turn = ++settingsVersion;
-    try {
-      const data = await get();
-      if (turn !== settingsVersion || location.hash !== "#settings" || passive && settingsBusy) return;
-      configured = data.configured;
-      if (!passive) {
-        admin.value = data.admin_base || "";
-        subscriber.value = data.subscription_base || "";
-      }
-      settingsStatus.textContent = configured ? syncStatus(data) : "\u0627\u062A\u0635\u0627\u0644 \u062A\u0646\u0638\u06CC\u0645 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.";
-      formControls();
-      card.hidden = false;
-    } catch (e) {
-      if (!passive && !card.hidden) settingsStatus.textContent = err(e);
-    }
-  }
-  async function load() {
-    card.hidden = true;
-    clearSecrets();
-    await loadSettings();
-    if (!card.hidden && settingsTimer === void 0) settingsTimer = window.setInterval(() => {
-      if (!settingsBusy && configured && !card.hidden) void loadSettings(true);
-    }, 3e4);
-  }
-  async function run(body) {
-    if (card.hidden || settingsBusy) return;
-    settingsBusy = true;
-    formControls();
-    settingsStatus.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0646\u062C\u0627\u0645\u2026";
-    try {
-      const pending = change(body);
-      delete body.password;
-      delete body.code;
-      delete body.session;
-      const result = await pending;
-      if (location.hash !== "#settings") return;
-      await loadSettings();
-      if (typeof result.count === "number" && !card.hidden)
-        settingsStatus.textContent = "\u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0634\u062F: " + result.count.toLocaleString("fa-IR") + " \u06A9\u0627\u0631\u0628\u0631.";
-    } catch (e) {
-      if (location.hash === "#settings" && !card.hidden) settingsStatus.textContent = err(e);
-    } finally {
-      settingsBusy = false;
-      formControls();
-    }
-  }
-  function cell(row, content) {
-    const td = row.insertCell();
-    td.textContent = content;
-    return td;
-  }
-  function renderUsers(data) {
-    rows.replaceChildren();
-    table.hidden = !data.users.length;
-    nextPage = data.next_offset;
-    pages.hidden = page2 === 0 && nextPage === null;
-    status2.textContent = !data.configured ? "\u0627\u0628\u062A\u062F\u0627 \u0627\u062A\u0635\u0627\u0644 MMD \u0631\u0627 \u062F\u0631 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u062B\u0628\u062A \u06A9\u0646." : (data.users.length ? "\u0641\u0647\u0631\u0633\u062A MMD \xB7 " : "\u06A9\u0627\u0631\u0628\u0631\u06CC \u0628\u0631\u0627\u06CC \u0646\u0645\u0627\u06CC\u0634 \u0646\u06CC\u0633\u062A. ") + syncStatus(data);
-    for (const entry of data.users) {
-      const row = document.createElement("tr");
-      const name = cell(row, "");
-      const identity = document.createElement("bdi");
-      identity.textContent = entry.name;
-      name.append(identity);
-      const badge = document.createElement("span");
-      badge.className = "pill " + (entry.enabled && !entry.revoked ? "up" : "");
-      badge.textContent = entry.revoked ? "\u0644\u06CC\u0646\u06A9 \u0644\u063A\u0648 \u0634\u062F\u0647" : entry.enabled ? "\u0641\u0639\u0627\u0644" : "\u063A\u06CC\u0631\u0641\u0639\u0627\u0644";
-      cell(row, "").append(badge);
-      const quota = entry.quota_bytes === 0 ? "\u0646\u0627\u0645\u062D\u062F\u0648\u062F" : entry.quota_bytes == null ? "\u2014" : bytes(entry.quota_bytes);
-      cell(row, (entry.used_bytes == null ? "\u2014" : bytes(entry.used_bytes)) + " / " + quota);
-      cell(row, entry.expiry_ms === 0 ? "\u0628\u062F\u0648\u0646 \u0627\u0646\u0642\u0636\u0627" : entry.expiry_ms == null ? "\u2014" : entry.expiry_ms < 0 ? "\u0627\u0632 \u0627\u0648\u0644\u06CC\u0646 \u0627\u062A\u0635\u0627\u0644" : new Date(entry.expiry_ms).toLocaleDateString("fa-IR"));
-      const container = document.createElement("div");
-      container.className = "ava-mmd-table-action";
-      if (!entry.revoked) container.append(action("\u0646\u0645\u0627\u06CC\u0634 \u0644\u06CC\u0646\u06A9", () => void userAction(entry, "reveal")));
-      if (entry.enabled || !entry.revoked) {
-        const menu = document.createElement("details"), label3 = document.createElement("summary"), controls = document.createElement("div");
-        label3.textContent = "\u0628\u06CC\u0634\u062A\u0631";
-        label3.setAttribute("aria-label", "\u0639\u0645\u0644\u06CC\u0627\u062A \u0644\u06CC\u0646\u06A9 " + entry.name);
-        controls.className = "actions";
-        if (entry.enabled) controls.append(action("\u0635\u062F\u0648\u0631 \u0644\u06CC\u0646\u06A9 \u062C\u062F\u06CC\u062F", () => void userAction(entry, "rotate")));
-        if (!entry.revoked) controls.append(action("\u0644\u063A\u0648 \u0644\u06CC\u0646\u06A9", () => void userAction(entry, "revoke")));
-        menu.append(label3, controls);
-        container.append(menu);
-      }
-      cell(row, "").append(container);
-      rows.append(row);
-    }
-    directoryReady = true;
-    directoryControls();
-  }
-  async function refreshUsers(offset = 0, passive = false) {
-    if (!viewing()) return;
-    if (passive && (usersBusy || dialog.open || directory.contains(document.activeElement))) return;
-    const turn = ++usersVersion;
-    try {
-      let data = await get(offset);
-      if (turn !== usersVersion || !viewing() || passive && usersBusy) return;
-      if (offset && !data.users.length) {
-        data = await get();
-        offset = 0;
-        if (turn !== usersVersion || !viewing() || passive && usersBusy) return;
-      }
-      page2 = offset;
-      renderUsers(data);
-    } catch (e) {
-      if (turn === usersVersion && viewing() && !passive) status2.textContent = err(e);
-    }
-  }
-  function closeDirectory() {
-    if (liveTimer !== void 0) {
-      clearInterval(liveTimer);
-      liveTimer = void 0;
-    }
-    usersVersion++;
-    directoryReady = false;
-    hideLink();
-    rows.replaceChildren();
-    page2 = 0;
-    nextPage = null;
-    directory.hidden = true;
-  }
-  function onPage() {
-    if (!canViewUsers() || location.hash !== "#service-users") {
-      closeDirectory();
-      return;
-    }
-    switcher.hidden = location.protocol !== "https:";
-    pasarTab.setAttribute("aria-pressed", String(selected === "pasar"));
-    mmdTab.setAttribute("aria-pressed", String(selected === "mmd"));
-    pasar.hidden = selected !== "pasar";
-    if (!viewing()) {
-      closeDirectory();
-      return;
-    }
-    directory.hidden = false;
-    if (liveTimer !== void 0) return;
-    table.hidden = pages.hidden = true;
-    status2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u06A9\u0627\u0631\u0628\u0631\u0627\u0646 MMD\u2026";
-    if (!directoryReady) void refreshUsers();
-    liveTimer = window.setInterval(() => {
-      if (!document.hidden) void refreshUsers(page2, true);
-    }, 3e4);
-  }
-  function close() {
-    settingsVersion++;
-    if (settingsTimer !== void 0) {
-      clearInterval(settingsTimer);
-      settingsTimer = void 0;
-    }
-    card.hidden = true;
-    clearSecrets();
-    username.value = "";
-    configured = false;
-    selected = "pasar";
-    closeDirectory();
-  }
-  async function userAction(entry, kind) {
-    if (!viewing() || usersBusy) return;
-    if (kind === "rotate" && !confirm("\u0644\u06CC\u0646\u06A9 \u0642\u0628\u0644\u06CC \u0627\u06CC\u0646 \u06A9\u0627\u0631\u0628\u0631 \u0627\u0632 \u0627\u0639\u062A\u0628\u0627\u0631 \u0628\u06CC\u0641\u062A\u062F \u0648 \u0644\u06CC\u0646\u06A9 \u062A\u0627\u0632\u0647 \u0635\u0627\u062F\u0631 \u0634\u0648\u062F\u061F")) return;
-    if (kind === "revoke" && !confirm("\u0644\u06CC\u0646\u06A9 Ava \u0627\u06CC\u0646 \u06A9\u0627\u0631\u0628\u0631 \u0644\u063A\u0648 \u0634\u0648\u062F\u061F")) return;
-    const turn = ++usersVersion;
-    usersBusy = true;
-    directoryControls();
-    hideLink();
-    try {
-      const result = await change({ action: kind, id: entry.id });
-      if (turn !== usersVersion || !viewing()) return;
-      if (kind === "revoke") {
-        await refreshUsers(page2);
-        return;
-      }
-      if (!result.path || !avapath.test(result.path)) throw Error("\u0644\u06CC\u0646\u06A9 Ava \u0645\u0639\u062A\u0628\u0631 \u0646\u06CC\u0633\u062A.");
-      if (kind === "rotate") await refreshUsers(page2);
-      if (!viewing()) return;
-      output.value = location.origin + result.path;
-      if (!entry.enabled) linkStatus.textContent = "\u0627\u0634\u062A\u0631\u0627\u06A9 \u0641\u0639\u0644\u0627\u064B \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u0627\u0633\u062A\u061B \u0627\u06CC\u0646 \u0644\u06CC\u0646\u06A9 \u067E\u0633 \u0627\u0632 \u0641\u0639\u0627\u0644\u200C\u0634\u062F\u0646 \u062F\u0648\u0628\u0627\u0631\u0647 \u0642\u0627\u0628\u0644 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u0627\u0633\u062A.";
-      dialog.showModal();
-      output.focus();
-      output.select();
-    } catch (e) {
-      if (viewing()) status2.textContent = err(e);
-    } finally {
-      usersBusy = false;
-      directoryControls();
-    }
-  }
-  form.addEventListener("submit", (ev) => {
-    ev.preventDefault();
-    const addresses = { admin_base: admin.value.trim(), subscription_base: subscriber.value.trim() };
-    const body = mode.value === "login" ? { ...addresses, action: "login", username: username.value.trim(), password: password.value, code: code.value.trim() } : { ...addresses, action: "configure", session: session.value.trim() };
-    clearSecrets();
-    void run(body);
-  });
-  mode.onchange = () => {
-    clearSecrets();
-    formControls();
-  };
-  sync.onclick = () => void run({ action: "sync" });
-  clear.onclick = () => {
-    if (confirm("\u0627\u062A\u0635\u0627\u0644 MMD \u067E\u0627\u06A9 \u0634\u0648\u062F\u061F \u0644\u06CC\u0646\u06A9\u200C\u0647\u0627\u06CC Ava \u0628\u0631\u0627\u06CC MMD \u0647\u0645 \u0627\u0632 \u062F\u0633\u062A\u0631\u0633 \u062E\u0627\u0631\u062C \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.")) void run({ action: "clear" });
-  };
-  reload.onclick = () => {
-    if (!usersBusy) void refreshUsers(page2);
-  };
-  prev.onclick = () => {
-    if (!usersBusy && page2) void refreshUsers(Math.max(0, page2 - 75));
-  };
-  next.onclick = () => {
-    if (!usersBusy && nextPage !== null) void refreshUsers(nextPage);
-  };
-  mmdTab.onclick = () => {
-    selected = "mmd";
-    onPage();
-  };
-  pasarTab.onclick = () => {
-    selected = "pasar";
-    onPage();
-  };
-  goUsers.onclick = () => {
-    selected = "mmd";
-    openUsersPage();
-  };
-  element5("avaMmdCloseLink").onclick = hideLink;
-  element5("avaMmdCopy").onclick = async () => {
-    if (!viewing() || !dialog.open || !output.value) return;
-    try {
-      await navigator.clipboard.writeText(output.value);
-      if (dialog.open) linkStatus.textContent = "\u0644\u06CC\u0646\u06A9 \u06A9\u067E\u06CC \u0634\u062F.";
-    } catch {
-      if (dialog.open) {
-        output.select();
-        linkStatus.textContent = "\u0644\u06CC\u0646\u06A9 \u0631\u0627 \u062F\u0633\u062A\u06CC \u06A9\u067E\u06CC \u06A9\u0646.";
-      }
-    }
-  };
-  dialog.addEventListener("close", () => {
-    output.value = "";
-  });
-  window.addEventListener("hashchange", () => {
-    if (location.hash !== "#settings") {
-      if (settingsTimer !== void 0) {
-        clearInterval(settingsTimer);
-        settingsTimer = void 0;
-      }
-      card.hidden = true;
-      clearSecrets();
-      username.value = "";
-      settingsVersion++;
-    }
-    if (location.hash !== "#service-users") closeDirectory();
-  });
-  return { load, onPage, close };
-}
-
-// web/src/panel/ava-service.ts
-var labels3 = {
-  not_configured: "\u062A\u0646\u0638\u06CC\u0645 \u0646\u0634\u062F\u0647",
-  unchecked: "\u06A9\u0644\u06CC\u062F \u0628\u0627\u0632\u06CC\u0627\u0628\u06CC \u0634\u062F \xB7 \u0627\u062A\u0635\u0627\u0644 \u0647\u0646\u0648\u0632 \u0628\u0631\u0631\u0633\u06CC \u0646\u0634\u062F\u0647",
-  storage_error: "\u06A9\u0644\u06CC\u062F \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 \u0642\u0627\u0628\u0644 \u0628\u0627\u0632\u06CC\u0627\u0628\u06CC \u0646\u06CC\u0633\u062A",
-  checking: "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC\u2026",
-  connected: "\u0645\u062A\u0635\u0644 \xB7 \u06A9\u0644\u06CC\u062F API \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F",
-  denied: "\u0645\u062A\u0635\u0644 \u0646\u0634\u062F\u061B \u06A9\u0644\u06CC\u062F \u06CC\u0627 \u0645\u062C\u0648\u0632 \u0622\u0646 \u0631\u062F \u0634\u062F",
-  tls_error: "\u0645\u062A\u0635\u0644 \u0646\u0634\u062F\u061B \u062E\u0637\u0627\u06CC \u06AF\u0648\u0627\u0647\u06CC HTTPS",
-  limited: "\u0645\u062A\u0635\u0644 \u0646\u0634\u062F\u061B \u0645\u062D\u062F\u0648\u062F\u06CC\u062A \u062A\u0639\u062F\u0627\u062F \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627",
-  unavailable: "\u0645\u062A\u0635\u0644 \u0646\u0634\u062F\u061B \u067E\u0627\u0633\u062E \u0645\u0639\u062A\u0628\u0631 \u0627\u0632 API \u0646\u0631\u0633\u06CC\u062F"
-};
-function createAvaService(api2, canViewMmdUsers, openUsersPage) {
-  const mmdProvider = createMmdProvider(api2, canViewMmdUsers, openUsersPage);
-  const path4 = "/api/v1/settings/ava-service/pasarguard";
-  const card = document.querySelector("#avaServiceCard");
-  const form = document.querySelector("#avaServiceForm");
-  const address = document.querySelector("#pasarGuardPanelUrl");
-  const input = document.querySelector("#pasarGuardApiKey");
-  const message2 = document.querySelector("#avaServiceStatus");
-  const checkedAt = document.querySelector("#avaServiceCheckedAt");
-  const clear = document.querySelector("#avaServiceClear");
-  const check = document.querySelector("#avaServiceCheck");
-  const submit = document.querySelector("#avaServiceSet");
-  let ready = false;
-  let storageError = false;
-  let busy = false;
-  function controls() {
-    check.disabled = busy || !ready;
-    clear.disabled = busy || !ready && !storageError;
-    address.disabled = input.disabled = submit.disabled = busy;
-  }
-  function setBadge(tone, label3, checked = null) {
-    message2.className = tone ? "pill " + tone : "pill";
-    message2.textContent = label3;
-    if (checkedAt) checkedAt.textContent = checked ? "\u0622\u062E\u0631\u06CC\u0646 \u0628\u0631\u0631\u0633\u06CC: " + new Date(checked).toLocaleString("fa-IR") : "";
-  }
-  function render2(status2) {
-    ready = status2.configured;
-    storageError = status2.connection === "storage_error";
-    address.value = status2.panel_url || "";
-    const state2 = status2.connection;
-    const tone = state2 === "connected" ? "up" : state2 === "checking" || state2 === "limited" || state2 === "unchecked" ? "warn" : state2 === "not_configured" ? "" : "down";
-    if (status2.save_error) {
-      setBadge("down", "\u06A9\u0644\u06CC\u062F \u062C\u062F\u06CC\u062F \u0630\u062E\u06CC\u0631\u0647 \u0646\u0634\u062F. " + labels3[status2.save_error] + (ready ? " \u06A9\u0644\u06CC\u062F \u0642\u0628\u0644\u06CC \u0628\u062F\u0648\u0646 \u062A\u063A\u06CC\u06CC\u0631 \u0627\u0633\u062A." : ""));
-    } else setBadge(tone, labels3[state2] || labels3.unavailable, status2.checked_at);
-    controls();
-  }
-  async function loadAvaService2() {
-    void mmdProvider.load();
-    input.value = "";
-    card.hidden = true;
-    if (location.protocol !== "https:") return;
-    try {
-      render2(await api2(path4));
-      if (location.hash === "#settings") card.hidden = false;
-    } catch {
-    }
-  }
-  async function change(action3) {
-    if (busy || card.hidden || action3 === "check" && !ready || action3 === "clear" && !ready && !storageError) return;
-    const key = input.value.trim();
-    const panel_url = address.value.trim();
-    if (action3 === "set" && (!key || !panel_url)) return;
-    busy = true;
-    input.value = "";
-    controls();
-    if (action3 !== "clear") setBadge("warn", labels3.checking);
-    try {
-      render2(await api2(path4, {
-        method: "POST",
-        body: JSON.stringify(action3 === "set" ? { action: action3, key, panel_url } : { action: action3 })
-      }));
-    } catch {
-      setBadge("down", action3 === "set" ? "\u06A9\u0644\u06CC\u062F \u062B\u0628\u062A \u0646\u0634\u062F. \u0622\u062F\u0631\u0633 HTTPS\u060C \u0642\u0627\u0644\u0628 \u06A9\u0644\u06CC\u062F \u0648 \u0627\u0645\u06A9\u0627\u0646 \u0630\u062E\u06CC\u0631\u0647 \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F." : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F");
-    } finally {
-      busy = false;
-      controls();
-    }
-  }
-  form.addEventListener("submit", (event) => {
-    event.preventDefault();
-    void change("set");
-  });
-  clear.addEventListener("click", () => {
-    void change("clear");
-  });
-  check.addEventListener("click", () => {
-    void change("check");
-  });
-  window.addEventListener("hashchange", () => {
-    if (location.hash !== "#settings") input.value = "";
-  });
-  return { loadAvaService: loadAvaService2, syncMmdView: mmdProvider.onPage, closeMmdView: mmdProvider.close };
-}
-
-// web/src/panel/mfa.ts
-function element6(selector) {
-  return document.querySelector(selector);
-}
-function messageFrom5(error) {
-  return error instanceof Error ? error.message : String(error);
-}
-function createMfaSecurity({ state: state2, api: api2, page: page2, refreshAll: refreshAll2 }) {
-  function showRecoveryCodes(codes = []) {
-    const output = element6("#mfaRecoveryCodes");
-    const panel = element6("#mfaRecoveryPanel");
-    if (!output || !panel) return;
-    output.innerHTML = codes.map((code) => `<code>${escapeHtml(code)}</code>`).join("");
-    panel.hidden = false;
-  }
-  async function loadMfaSecurity2() {
-    try {
-      const data = await api2("/api/v1/auth/mfa");
-      state2.mfaStatus = data;
-      const info2 = element6("#mfaSecurityInfo");
-      if (info2) info2.textContent = data.required ? "\u0628\u0631\u0627\u06CC \u0645\u062F\u06CC\u0631\u0647\u0627 \u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u0627\u062C\u0628\u0627\u0631\u06CC \u0627\u0633\u062A." : "\u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC \u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u0631\u0627 \u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u062D\u0633\u0627\u0628 \u0641\u0639\u0627\u0644 \u06A9\u0646\u06CC.";
-      const secure = location.protocol === "https:";
-      const setHidden2 = (selector, hidden) => {
-        const node = element6(selector);
-        if (node) node.hidden = hidden;
-      };
-      setHidden2("#mfaHttpsNotice", secure);
-      setHidden2("#mfaTlsAction", secure || state2.role === "mfa_verify");
-      setHidden2("#mfaBeginForm", Boolean(data.enabled) || state2.role === "mfa_verify" || !secure);
-      setHidden2("#mfaCurrentPasswordField", state2.role === "mfa_setup");
-      setHidden2("#mfaEnrollment", true);
-      setHidden2("#mfaVerifySessionForm", state2.role !== "mfa_verify");
-      setHidden2("#mfaEnabledActions", !data.enabled || state2.role === "mfa_verify");
-      setHidden2("#mfaDisableForm", Boolean(data.required) || !data.enabled);
-    } catch (error) {
-      const info2 = element6("#mfaSecurityInfo");
-      if (info2) info2.textContent = messageFrom5(error);
-    }
-  }
-  element6("#mfaTlsSettingsButton")?.addEventListener("click", () => page2("settings"));
-  element6("#mfaBeginForm")?.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const message2 = element6("#mfaActionMessage");
-    if (message2) message2.textContent = "";
-    try {
-      const password = element6("#mfaCurrentPassword")?.value || "";
-      const result = await api2("/api/v1/auth/mfa", { method: "POST", body: JSON.stringify({ action: "begin", current_password: password }) });
-      const qr = element6("#mfaQr");
-      const key = element6("#mfaManualKey");
-      const form = element6("#mfaBeginForm");
-      const enrollment = element6("#mfaEnrollment");
-      if (qr) qr.src = `data:image/svg+xml;base64,${result.qr_svg_base64 || ""}`;
-      if (key) key.textContent = result.secret || "";
-      if (form) form.hidden = true;
-      if (enrollment) enrollment.hidden = false;
-    } catch (error) {
-      if (message2) message2.textContent = messageFrom5(error);
-    }
-  });
-  element6("#mfaConfirmForm")?.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    try {
-      const form = event.currentTarget;
-      const result = await api2("/api/v1/auth/mfa", { method: "POST", body: JSON.stringify({ action: "confirm", code: new FormData(form).get("code") }) });
-      state2.role = result.role || state2.role;
-      showRecoveryCodes(result.recovery_codes);
-      const enrollment = element6("#mfaEnrollment");
-      const enabled = element6("#mfaEnabledActions");
-      const message2 = element6("#mfaActionMessage");
-      if (enrollment) enrollment.hidden = true;
-      if (enabled) enabled.hidden = true;
-      if (message2) message2.textContent = "\u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u0641\u0639\u0627\u0644 \u0634\u062F.";
-    } catch (error) {
-      const message2 = element6("#mfaEnrollMessage");
-      if (message2) message2.textContent = messageFrom5(error);
-    }
-  });
-  element6("#mfaVerifySessionForm")?.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    try {
-      const form = event.currentTarget;
-      const result = await api2("/api/v1/auth/mfa", { method: "POST", body: JSON.stringify({ action: "verify-session", code: new FormData(form).get("code") }) });
-      state2.role = result.role || state2.role;
-      state2.username = result.username || state2.username;
-      page2("overview");
-      await refreshAll2();
-    } catch (error) {
-      const message2 = element6("#mfaVerifyMessage");
-      if (message2) message2.textContent = messageFrom5(error);
-    }
-  });
-  element6("#mfaRotateForm")?.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const form = event.currentTarget;
-    try {
-      const result = await api2("/api/v1/auth/mfa", { method: "POST", body: JSON.stringify({ action: "rotate-recovery", code: new FormData(form).get("code") }) });
-      showRecoveryCodes(result.recovery_codes);
-      form.reset();
-    } catch (error) {
-      const message2 = element6("#mfaActionMessage");
-      if (message2) message2.textContent = messageFrom5(error);
-    }
-  });
-  element6("#mfaDisableForm")?.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    if (!window.confirm("\u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u0627\u06CC\u0646 \u062D\u0633\u0627\u0628 \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u0634\u0648\u062F\u061F")) return;
-    const form = event.currentTarget;
-    try {
-      const values = Object.fromEntries(new FormData(form));
-      await api2("/api/v1/auth/mfa", { method: "POST", body: JSON.stringify({ action: "disable", ...values }) });
-      const message2 = element6("#mfaActionMessage");
-      if (message2) message2.textContent = "\u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u0634\u062F.";
-      await loadMfaSecurity2();
-    } catch (error) {
-      const message2 = element6("#mfaActionMessage");
-      if (message2) message2.textContent = messageFrom5(error);
-    }
-  });
-  element6("#mfaRecoveryDone")?.addEventListener("click", () => {
-    const panel = element6("#mfaRecoveryPanel");
-    if (panel) panel.hidden = true;
-    if (state2.role === "mfa_setup") state2.role = "admin";
-    page2("overview");
-    void refreshAll2();
-  });
-  return { loadMfaSecurity: loadMfaSecurity2 };
-}
-
-// web/src/shared/format.ts
-function formatBytes(value) {
-  let amount2 = Math.max(0, Number(value) || 0);
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let unitIndex = 0;
-  while (amount2 >= 1024 && unitIndex < units.length - 1) {
-    amount2 /= 1024;
-    unitIndex += 1;
-  }
-  return `${amount2.toFixed(unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`;
-}
-function formatRate(value) {
-  let amount2 = Math.max(0, Number(value) || 0);
-  const units = ["B/s", "KB/s", "MB/s", "GB/s"];
-  let unitIndex = 0;
-  while (amount2 >= 1024 && unitIndex < units.length - 1) {
-    amount2 /= 1024;
-    unitIndex += 1;
-  }
-  return `${amount2.toFixed(unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`;
-}
-function formatUptime(value) {
-  let seconds = Math.max(0, Number(value) || 0);
-  const days = Math.floor(seconds / 86400);
-  seconds %= 86400;
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor(seconds % 3600 / 60);
-  return days ? `${days} \u0631\u0648\u0632 \u0648 ${hours} \u0633\u0627\u0639\u062A` : `${hours} \u0633\u0627\u0639\u062A \u0648 ${minutes} \u062F\u0642\u06CC\u0642\u0647`;
-}
-function transferTrafficCell(traffic, receivedLabel = "\u2193 \u062F\u0631\u06CC\u0627\u0641\u062A", sentLabel = "\u2191 \u0627\u0631\u0633\u0627\u0644") {
-  if (!traffic) return '<span class="muted">\u062F\u0631 \u062D\u0627\u0644 \u062C\u0645\u0639\u200C\u0622\u0648\u0631\u06CC \u0622\u0645\u0627\u0631\u2026</span>';
-  const received = formatBytes(traffic.received_bytes);
-  const sent = formatBytes(traffic.sent_bytes);
-  const total = formatBytes(traffic.total_bytes);
-  const server = escapeHtml(traffic.server_id || "\u0633\u0631\u0648\u0631");
-  const sampledAt = traffic.checked_at ? new Date(traffic.checked_at * 1e3).toLocaleTimeString("fa-IR") : "\u2014";
-  return `<span class="traffic-counter" title="\u0634\u0645\u0627\u0631\u0646\u062F\u0647\u0654 ${server} \xB7 \u0622\u062E\u0631\u06CC\u0646 \u0646\u0645\u0648\u0646\u0647 ${sampledAt}"><span>${receivedLabel} ${escapeHtml(received)}</span><span>${sentLabel} ${escapeHtml(sent)}</span><small>\u062C\u0645\u0639 ${escapeHtml(total)}</small></span>`;
-}
-function resourceMeter(icon2, label3, percentage, detail) {
-  const value = Math.max(0, Math.min(100, Number(percentage) || 0));
-  const tone = value >= 90 ? "high" : value >= 75 ? "mid" : "";
-  return '<div class="resource-meter"><div class="resource-meter-top"><span class="resource-meter-label"><span class="resource-meter-icon">' + icon2 + "</span>" + label3 + "</span><b>" + value.toFixed(1) + '\u066A</b></div><div class="resource-track"><div class="resource-fill ' + tone + '" style="width:' + value + '%"></div></div><div class="resource-meter-foot">' + detail + "</div></div>";
-}
-
-// web/src/panel/forward-model.ts
-function isRecord(value) {
-  return typeof value === "object" && value !== null;
-}
-function createForwardModel(state2) {
-  function tunnelList(serverId) {
-    if (serverId === "local") return state2.tunnels.filter((tunnel) => String(tunnel.server_id || "local") === "local");
-    return state2.serverStatus.find((server) => server.id === serverId)?.tunnels || [];
-  }
-  function isIpx(tunnel) {
-    const metadata = tunnel.metadata || {};
-    if (metadata.manager === "Pango") return metadata.pango_type === "tun" && metadata.pango_transport === "ipx";
-    return (tunnel.transport === "backhaul" || tunnel.kind === "backhaul" || metadata.manager === "Backhaul" || metadata.transport === "backhaul") && metadata.carrier === "tun" && metadata.encapsulation === "ipx";
-  }
-  function peerAddress(tunnel, serverId) {
-    const remote = tunnel.metadata?.tun_remote;
-    if (remote) return String(remote).split("/")[0];
-    if (!isIpx(tunnel)) return "";
-    const probed = tunnel.health?.tun_peer_ip;
-    if (probed) return probed;
-    const peer = state2.tunnels.find((item) => item.id === tunnel.id && String(item.server_id || "local") !== serverId);
-    const addresses = peer?.tun_addresses || [];
-    const local = addresses.find((item) => isRecord(item) && item.local);
-    if (isRecord(local)) return String(local.local);
-    const textAddress = addresses.find((item) => typeof item === "string");
-    return textAddress || "";
-  }
-  function tunnelOptions(serverId) {
-    return tunnelList(serverId).filter((tunnel) => String(tunnel.server_id || serverId) === serverId && (tunnel.metadata?.tun_remote || isIpx(tunnel)) && tunnel.metadata?.transport !== "erspan" && !(tunnel.metadata?.manager === "Pango" && tunnel.metadata?.pango_type !== "tun"));
-  }
-  function backendId(backend) {
-    return backend.runtime_id || (backend.target_type === "mesh" ? `mesh_${backend.node_id}` : backend.tunnel_id);
-  }
-  function pathBadge(rule, backend) {
-    if (rule.enabled === false) return '<span class="pill warn">\u0645\u062A\u0648\u0642\u0641</span>';
-    const service = !state2.forwardStatusServer || state2.forwardStatusServer === (rule.server_id || "local") ? state2.haproxy : null;
-    const status2 = service?.active === false ? void 0 : service?.paths?.[rule.id]?.[backendId(backend) || ""];
-    const className = status2 === "UP" ? "up" : ["DOWN", "MAINT", "NOLB"].includes(status2 || "") ? "down" : "";
-    return `<span class="pill ${className}">${escapeHtml(status2 || (service?.active === false && service.status === "inactive" ? "\u0633\u0631\u0648\u06CC\u0633 \u0645\u062A\u0648\u0642\u0641" : "\u0646\u0627\u0645\u0634\u062E\u0635"))}</span>`;
-  }
-  return { tunnelList, isIpx, peerAddress, tunnelOptions, backendId, pathBadge };
-}
-
-// web/src/panel/forward-feature.ts
-function element7(selector) {
-  return document.querySelector(selector);
-}
-function messageFrom6(error) {
-  return error instanceof Error ? error.message : String(error);
-}
-function endpoint2(address, port) {
-  return address?.includes(":") ? `[${address}]:${port ?? ""}` : `${address ?? ""}:${port ?? ""}`;
-}
-function checkedValues(name) {
-  return [...document.querySelectorAll(`input[name="${name}"]:checked`)];
-}
-function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll2, renderProxyLines: renderProxyLines2, tunnelType: tunnelType2 }) {
-  const model = createForwardModel(state2);
-  let editingForward = null;
-  function renderForwards2() {
-    const serverId = element7("#forwardServer")?.value || "local";
-    const selected = !state2.forwardStatusServer || state2.forwardStatusServer === serverId;
-    const status2 = selected ? state2.haproxy : null;
-    const readOnly = selected && Boolean(state2.forwardReadOnly);
-    const unavailable = selected && (state2.forwardStatusError || status2?.inventory_available === false);
-    const serverLabel = serverId === "local" ? "\u0627\u06CC\u0646 \u0633\u0631\u0648\u0631" : serverId;
-    const service = element7("#haproxyServiceState");
-    if (service) {
-      service.textContent = !selected ? "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0648\u0636\u0639\u06CC\u062A\u2026" : status2?.active ? `HAProxy \u0641\u0639\u0627\u0644 \u0631\u0648\u06CC ${serverLabel}${status2.stats_available === false ? " \xB7 \u0622\u0645\u0627\u0631 \u0632\u0646\u062F\u0647 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A" : ""}` : ["inactive", "failed", "deactivating"].includes(status2?.status || "") ? `HAProxy \u0645\u062A\u0648\u0642\u0641 \u0631\u0648\u06CC ${serverLabel}` : `\u0648\u0636\u0639\u06CC\u062A HAProxy \u0631\u0648\u06CC ${serverLabel} \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A`;
-      service.className = `pill ${status2?.active ? "up" : "warn"}`;
-    }
-    const notice = element7("#forwardReadOnlyNotice");
-    if (notice) {
-      notice.hidden = !readOnly && !unavailable;
-      notice.textContent = unavailable ? "\u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u06A9\u0627\u0645\u0644 \u067E\u0648\u0631\u062A\u200C\u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u0645\u0645\u06A9\u0646 \u0646\u0634\u062F." : "\u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627\u06CC\u06CC \u062F\u0627\u0631\u062F \u06A9\u0647 \u0627\u0632 \u067E\u0646\u0644 \u062F\u06CC\u06AF\u0631\u06CC \u0627\u0639\u0645\u0627\u0644 \u0634\u062F\u0647\u200C\u0627\u0646\u062F. \u0628\u0631\u0627\u06CC \u062A\u063A\u06CC\u06CC\u0631 \u0642\u0648\u0627\u0646\u06CC\u0646 \u0627\u0632 \u0647\u0645\u0627\u0646 \u067E\u0646\u0644 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646.";
-    }
-    const submit = element7("#forwardSubmit");
-    if (submit) submit.disabled = !selected || readOnly || Boolean(unavailable);
-    const jump = element7("#forwardCreateJump");
-    if (jump) jump.disabled = !selected || readOnly || Boolean(unavailable) || Boolean(editingForward);
-    const choices = element7("#forwardTunnelChoices");
-    if (choices) {
-      const selectedTunnels = new Set(checkedValues("forward_tunnels").map((input) => input.value));
-      const selectedMesh = new Set(checkedValues("forward_mesh_nodes").map((input) => input.value));
-      const weights = new Map([...document.querySelectorAll("input[data-forward-weight]")].map((input) => [input.dataset.forwardWeight, input.value]));
-      const addresses = new Map([...document.querySelectorAll("input[data-forward-address]")].map((input) => [input.dataset.forwardAddress, input.value]));
-      const roles = new Map([...document.querySelectorAll("select[data-forward-role]")].map((select) => [select.dataset.forwardRole, select.value]));
-      const algorithm = element7("#forwardForm [name=algorithm]")?.value || "leastconn";
-      const failover = algorithm === "first";
-      const hint = element7("#forwardAlgorithmHint");
-      if (hint) hint.textContent = algorithm === "first" ? "\u062F\u0631 Failover \u062F\u0642\u06CC\u0642\u0627\u064B \u06CC\u06A9 \u0645\u0633\u06CC\u0631 \u0631\u0627 \xAB\u0627\u0635\u0644\u06CC\xBB \u0648 \u0628\u0642\u06CC\u0647 \u0631\u0627 \xAB\u067E\u0634\u062A\u06CC\u0628\u0627\u0646\xBB \u06A9\u0646. \u067E\u0634\u062A\u06CC\u0628\u0627\u0646 \u0641\u0642\u0637 \u0648\u0642\u062A\u06CC \u0645\u0633\u06CC\u0631 \u0627\u0635\u0644\u06CC \u0646\u0627\u0633\u0627\u0644\u0645 \u0628\u0627\u0634\u062F \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F. \u0627\u062A\u0635\u0627\u0644\u200C\u0647\u0627\u06CC TCP \u0642\u0637\u0639\u200C\u0634\u062F\u0647 \u0628\u0627 \u062A\u063A\u06CC\u06CC\u0631 \u0645\u0633\u06CC\u0631 \u062E\u0648\u062F\u06A9\u0627\u0631 \u0627\u0632 \u0627\u0628\u062A\u062F\u0627 \u0648\u0635\u0644 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F." : algorithm === "consistent" ? "\u0647\u0634 \u067E\u0627\u06CC\u062F\u0627\u0631\u060C \u0627\u062A\u0635\u0627\u0644\u200C\u0647\u0627\u06CC \u0647\u0631 IP \u0645\u0628\u062F\u0623 \u0631\u0627 \u0628\u0647 \u0645\u0642\u0635\u062F \u062B\u0627\u0628\u062A\u06CC \u0645\u06CC\u200C\u0641\u0631\u0633\u062A\u062F \u0648 \u0647\u0646\u06AF\u0627\u0645 \u0627\u0636\u0627\u0641\u0647 \u06CC\u0627 \u062D\u0630\u0641 \u0645\u0633\u06CC\u0631\u0647\u0627 \u062C\u0627\u0628\u0647\u200C\u062C\u0627\u06CC\u06CC \u0645\u0642\u0635\u062F\u0647\u0627 \u0631\u0627 \u0645\u062D\u062F\u0648\u062F \u0645\u06CC\u200C\u06A9\u0646\u062F." : algorithm === "source" ? "Source \u0628\u0631 \u0627\u0633\u0627\u0633 IP \u0645\u0628\u062F\u0623 \u0645\u0642\u0635\u062F \u062B\u0627\u0628\u062A\u06CC \u0627\u0646\u062A\u062E\u0627\u0628 \u0645\u06CC\u200C\u06A9\u0646\u062F\u061B \u0628\u0627 \u062A\u063A\u06CC\u06CC\u0631 \u062A\u0639\u062F\u0627\u062F \u0645\u0642\u0635\u062F\u0647\u0627 \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u062A\u0639\u062F\u0627\u062F \u0632\u06CC\u0627\u062F\u06CC \u0627\u0632 IP\u0647\u0627 \u0628\u0647 \u0645\u0642\u0635\u062F \u062F\u06CC\u06AF\u0631\u06CC \u0628\u0631\u0648\u0646\u062F." : algorithm === "random" ? "HAProxy \u062F\u0648 \u0645\u0642\u0635\u062F \u0631\u0627 \u062A\u0635\u0627\u062F\u0641\u06CC \u0627\u0646\u062A\u062E\u0627\u0628 \u0645\u06CC\u200C\u06A9\u0646\u062F \u0648 \u0627\u062A\u0635\u0627\u0644 \u0631\u0627 \u0628\u0647 \u06A9\u0645\u200C\u0628\u0627\u0631\u062A\u0631\u0634\u0627\u0646 \u0645\u06CC\u200C\u0641\u0631\u0633\u062A\u062F\u061B \u0648\u0632\u0646 \u0645\u0633\u06CC\u0631\u0647\u0627 \u0647\u0645 \u062F\u0631 \u0627\u0646\u062A\u062E\u0627\u0628 \u0627\u062B\u0631 \u062F\u0627\u0631\u062F." : algorithm === "roundrobin" ? "\u0627\u062A\u0635\u0627\u0644\u200C\u0647\u0627\u06CC \u062C\u062F\u06CC\u062F \u0628\u0647\u200C\u062A\u0631\u062A\u06CC\u0628 \u0628\u06CC\u0646 \u0645\u0642\u0635\u062F\u0647\u0627\u06CC \u0633\u0627\u0644\u0645 \u067E\u062E\u0634 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F\u061B \u0648\u0632\u0646 \u0647\u0631 \u0645\u0633\u06CC\u0631 \u0633\u0647\u0645 \u0622\u0646 \u0631\u0627 \u0645\u0634\u062E\u0635 \u0645\u06CC\u200C\u06A9\u0646\u062F." : "\u0647\u0631 \u0627\u062A\u0635\u0627\u0644 \u062C\u062F\u06CC\u062F \u0628\u0647 \u0645\u0633\u06CC\u0631\u06CC \u0628\u0627 \u06A9\u0645\u062A\u0631\u06CC\u0646 \u062A\u0639\u062F\u0627\u062F \u0627\u062A\u0635\u0627\u0644 \u0641\u0639\u0627\u0644 \u0647\u062F\u0627\u06CC\u062A \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0628\u0631\u0627\u06CC \u0627\u062A\u0635\u0627\u0644\u200C\u0647\u0627\u06CC \u0637\u0648\u0644\u0627\u0646\u06CC\u200C\u0645\u062F\u062A \u0645\u0646\u0627\u0633\u0628 \u0627\u0633\u062A.";
-      const tunnelHtml = model.tunnelOptions(serverId).map((tunnel) => {
-        const id = escapeHtml(tunnel.id);
-        const role = roles.get(tunnel.id);
-        const peer = model.peerAddress(tunnel, serverId);
-        return `<label class="path-option"><input type="checkbox" name="forward_tunnels" value="${id}" ${selectedTunnels.has(tunnel.id) ? "checked" : ""}><b>${id}</b><span class="pill path-type">${escapeHtml(tunnelType2(tunnel))}</span><span class="path-distribution"><span class="path-priority" ${failover ? "" : "hidden"}>\u0646\u0642\u0634 <select data-forward-role="${id}"><option value="primary" ${role !== "backup" ? "selected" : ""}>\u0627\u0635\u0644\u06CC</option><option value="backup" ${role === "backup" ? "selected" : ""}>\u067E\u0634\u062A\u06CC\u0628\u0627\u0646</option></select></span><span class="path-weight-control" ${failover ? "hidden" : ""}>\u0648\u0632\u0646 <input type="number" min="1" max="256" value="${escapeHtml(weights.get(tunnel.id) || "1")}" data-forward-weight="${id}"></span></span><span class="pill path-health ${tunnel.health?.state === "up" ? "up" : tunnel.health?.state === "down" ? "down" : ""}">${escapeHtml(tunnel.health?.state || "\u0646\u0627\u0645\u0634\u062E\u0635")}</span><code>${escapeHtml(peer || "IP \u0645\u0642\u0635\u062F \u0645\u0633\u06CC\u0631 \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646")}</code><input class="path-target" type="text" dir="ltr" placeholder="${model.isIpx(tunnel) ? "IP \u0645\u0642\u0635\u062F \u0627\u0632 \u0645\u0633\u06CC\u0631 \u0631\u0627\u0628\u0637 TUN/IPX" : "IP \u0645\u0642\u0635\u062F \u0645\u0633\u06CC\u0631 (\u0627\u062E\u062A\u06CC\u0627\u0631\u06CC)"}" value="${escapeHtml(addresses.get(tunnel.id) || peer)}" data-forward-address="${id}"></label>`;
-      }).join("");
-      const meshHtml = (state2.routedMesh?.nodes || []).filter((node) => node.id !== serverId).map((node) => {
-        const key = `mesh_${node.id}`;
-        const role = roles.get(key);
-        return `<label class="path-option"><input type="checkbox" name="forward_mesh_nodes" value="${escapeHtml(node.id)}" ${selectedMesh.has(node.id) ? "checked" : ""}><b>${escapeHtml(node.id)}</b><span class="pill path-type">Mesh</span><span class="path-distribution"><span class="path-priority" ${failover ? "" : "hidden"}>\u0646\u0642\u0634 <select data-forward-role="${escapeHtml(key)}"><option value="primary" ${role !== "backup" ? "selected" : ""}>\u0627\u0635\u0644\u06CC</option><option value="backup" ${role === "backup" ? "selected" : ""}>\u067E\u0634\u062A\u06CC\u0628\u0627\u0646</option></select></span><span class="path-weight-control" ${failover ? "hidden" : ""}>\u0648\u0632\u0646 <input type="number" min="1" max="256" value="${escapeHtml(weights.get(key) || "1")}" data-forward-weight="${escapeHtml(key)}"></span></span><span class="pill path-health ${node.active ? "up" : "down"}">${node.active ? "route \u0641\u0639\u0627\u0644" : "route \u063A\u06CC\u0631\u0641\u0639\u0627\u0644"}</span><code>${escapeHtml(node.mesh_ip || "")}</code></label>`;
-      }).join("");
-      choices.innerHTML = tunnelHtml || meshHtml ? tunnelHtml + meshHtml : '<div class="empty">\u062A\u0648\u0646\u0644 \u06CC\u0627 \u06AF\u0631\u0647 Mesh \u062F\u06CC\u06AF\u0631\u06CC \u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F.</div>';
-    }
-    const body = element7("#forwardRows");
-    if (!body) return;
-    const items = selected ? state2.forwards.filter((rule) => (rule.server_id || "local") === serverId) : [];
-    const rows = items.map((rule) => {
-      const ruleServerId = rule.server_id || "local";
-      const tunnelById = new Map(model.tunnelList(ruleServerId).map((tunnel) => [tunnel.id, tunnel]));
-      const paths2 = (rule.backends || []).map((backend) => {
-        const tunnel = tunnelById.get(backend.tunnel_id || "") || { id: backend.tunnel_id || "" };
-        const mesh2 = backend.target_type === "mesh";
-        const role = rule.algorithm === "first" ? backend.role === "backup" ? "\u067E\u0634\u062A\u06CC\u0628\u0627\u0646" : "\u0627\u0635\u0644\u06CC" : "";
-        const label3 = backend.runtime_id || (mesh2 ? backend.node_id || "" : backend.tunnel_id || "");
-        const backendType = backend.runtime_id ? "HAProxy" : mesh2 ? "Mesh" : tunnelType2(tunnel);
-        return `<div class="forward-path-item"><div class="forward-path-head"><strong>${escapeHtml(label3)}</strong><span class="pill">${escapeHtml(backendType)}</span>${role ? `<span class="pill path-role">${role}</span>` : ""}${model.pathBadge(rule, backend)}</div><code class="forward-path-address">${escapeHtml(endpoint2(backend.address, backend.port ?? rule.backend_port))}</code></div>`;
-      }).join("");
-      const algorithm = rule.algorithm === "first" ? "Failover \xB7 \u0627\u0635\u0644\u06CC \u0648 \u067E\u0634\u062A\u06CC\u0628\u0627\u0646" : rule.algorithm === "leastconn" ? "\u06A9\u0645\u062A\u0631\u06CC\u0646 \u0627\u062A\u0635\u0627\u0644" : rule.algorithm === "roundrobin" ? "\u0686\u0631\u062E\u0634\u06CC" : rule.algorithm === "source" ? "\u062B\u0628\u0627\u062A \u0628\u0631 \u0627\u0633\u0627\u0633 IP \u0645\u0628\u062F\u0623" : rule.algorithm === "consistent" ? "\u0647\u0634 \u067E\u0627\u06CC\u062F\u0627\u0631 IP \u0645\u0628\u062F\u0623" : rule.algorithm === "random" ? "\u062A\u0635\u0627\u062F\u0641\u06CC \xB7 \u062F\u0648 \u0627\u0646\u062A\u062E\u0627\u0628" : rule.algorithm || "";
-      const listener = rule.enabled === false ? "\u063A\u06CC\u0631\u0641\u0639\u0627\u0644" : status2?.active === false && ["inactive", "failed", "deactivating"].includes(status2.status || "") ? "\u0633\u0631\u0648\u06CC\u0633 \u0645\u062A\u0648\u0642\u0641" : status2?.active && rule.listener_status === "OPEN" ? "\u0634\u0646\u0648\u062F \u0641\u0639\u0627\u0644" : status2?.active && rule.listener_status ? rule.listener_status : status2?.active && status2.stats_available ? "\u0634\u0646\u0648\u062F \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F" : "\u0648\u0636\u0639\u06CC\u062A \u0634\u0646\u0648\u062F \u0646\u0627\u0645\u0634\u062E\u0635";
-      const listenerClass = listener === "\u0634\u0646\u0648\u062F \u0641\u0639\u0627\u0644" ? "up" : "warn";
-      const actions = rule.runtime_only || readOnly || unavailable ? "<small>\u0641\u0642\u0637 \u0646\u0645\u0627\u06CC\u0634</small>" : `<button class="ghost" data-forward-edit="${escapeHtml(rule.id)}">\u0648\u06CC\u0631\u0627\u06CC\u0634</button><button class="danger" data-forward-delete="${escapeHtml(rule.id)}" data-forward-server="${escapeHtml(ruleServerId)}">\u062D\u0630\u0641</button>`;
-      return `<tr class="forward-rule-row"><td class="code"><strong>${escapeHtml(rule.id)}</strong><br><small>${escapeHtml(serverLabel)}</small><br><span class="pill ${listenerClass}">${escapeHtml(listener)}</span></td><td class="code">${escapeHtml(endpoint2(rule.listen_ip, rule.listen_port))}</td><td class="forward-paths-cell"><div class="forward-backend-grid">${paths2}</div></td><td><span class="pill algorithm-pill">${escapeHtml(algorithm)}</span></td><td><div class="forward-actions">${actions}</div></td></tr>`;
-    }).join("");
-    const empty = !selected ? "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0642\u0648\u0627\u0646\u06CC\u0646\u2026" : unavailable ? "\u0641\u0647\u0631\u0633\u062A \u0642\u0648\u0627\u0646\u06CC\u0646 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A." : "\u0631\u0648\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u067E\u0648\u0631\u062A\u200C\u0641\u0648\u0631\u0648\u0627\u0631\u062F\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.";
-    body.innerHTML = rows || `<tr><td colspan="6" class="empty">${empty}</td></tr>`;
-    for (const row of body.rows) {
-      if (row.cells.length < 3) continue;
-      const id = row.cells[0].querySelector("strong")?.textContent;
-      const rule = items.find((item) => item.id === id);
-      const cell = row.insertCell(4);
-      cell.className = "traffic-cell";
-      cell.innerHTML = transferTrafficCell(rule?.traffic, "\u2193 \u0627\u0632 \u06A9\u0627\u0631\u0628\u0631\u0627\u0646", "\u2191 \u0628\u0647 \u06A9\u0627\u0631\u0628\u0631\u0627\u0646");
-    }
-  }
-  function resetForwardForm() {
-    const form = element7("#forwardForm");
-    const server = element7("#forwardServer");
-    if (!form || !server) return;
-    const serverId = server.value;
-    editingForward = null;
-    form.reset();
-    server.disabled = false;
-    server.value = serverId;
-    form.elements.namedItem("listen_ip").value = "";
-    form.elements.namedItem("id").readOnly = false;
-    const submit = element7("#forwardSubmit");
-    const cancel = element7("#forwardCancel");
-    const message2 = element7("#forwardMessage");
-    if (submit) submit.textContent = "\u0633\u0627\u062E\u062A \u0648 \u0641\u0639\u0627\u0644\u200C\u0633\u0627\u0632\u06CC";
-    if (cancel) cancel.hidden = true;
-    if (message2) message2.textContent = "";
-    renderForwards2();
-    renderProxyLines2();
-  }
-  function editForward(id) {
-    const rule = state2.forwards.find((item) => item.id === id);
-    const form = element7("#forwardForm");
-    const server = element7("#forwardServer");
-    if (!rule || rule.runtime_only || state2.forwardReadOnly || !form || !server) return;
-    editingForward = { id: rule.id, server_id: rule.server_id || "local" };
-    server.value = editingForward.server_id;
-    server.disabled = true;
-    renderForwards2();
-    const setValue = (name, value) => {
-      const field3 = form.elements.namedItem(name);
-      if (field3) field3.value = value;
-    };
-    setValue("id", rule.id);
-    form.elements.namedItem("id").readOnly = true;
-    setValue("listen_ip", rule.listen_ip || "");
-    setValue("listen_port", String(rule.listen_port || ""));
-    setValue("backend_port", String(rule.backend_port || ""));
-    setValue("algorithm", rule.algorithm || "");
-    setValue("proxy_protocol", rule.proxy_protocol || "none");
-    setValue("check_send_proxy", String(Boolean(rule.check_send_proxy)));
-    setValue("shutdown_sessions", String(Boolean(rule.shutdown_sessions)));
-    renderForwards2();
-    for (const input of document.querySelectorAll('input[name="forward_tunnels"]')) {
-      const backend = rule.backends.find((item) => item.target_type !== "mesh" && item.tunnel_id === input.value);
-      input.checked = Boolean(backend);
-      const key = input.value;
-      const weight = element7(`[data-forward-weight="${CSS.escape(key)}"]`);
-      const role = element7(`[data-forward-role="${CSS.escape(key)}"]`);
-      const address = element7(`[data-forward-address="${CSS.escape(key)}"]`);
-      if (weight) weight.value = String(backend?.weight || 1);
-      if (role) role.value = backend?.role || "primary";
-      if (address) address.value = backend?.address || "";
-    }
-    for (const input of document.querySelectorAll('input[name="forward_mesh_nodes"]')) {
-      const backend = rule.backends.find((item) => item.target_type === "mesh" && item.node_id === input.value);
-      input.checked = Boolean(backend);
-      const key = `mesh_${input.value}`;
-      const weight = element7(`[data-forward-weight="${CSS.escape(key)}"]`);
-      const role = element7(`[data-forward-role="${CSS.escape(key)}"]`);
-      if (weight) weight.value = String(backend?.weight || 1);
-      if (role) role.value = backend?.role || "primary";
-    }
-    const submit = element7("#forwardSubmit");
-    const cancel = element7("#forwardCancel");
-    const message2 = element7("#forwardMessage");
-    if (submit) submit.textContent = "\u0630\u062E\u06CC\u0631\u0647 \u0648 \u0627\u0639\u0645\u0627\u0644";
-    if (cancel) cancel.hidden = false;
-    if (message2) message2.textContent = "";
-    form.scrollIntoView({ behavior: "smooth", block: "center" });
-  }
-  element7("#forwardForm")?.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const formData = new FormData(form);
-    const tunnelBackends = checkedValues("forward_tunnels").map((input) => {
-      const key = input.value;
-      return {
-        tunnel_id: key,
-        weight: Number(element7(`[data-forward-weight="${CSS.escape(key)}"]`)?.value) || 1,
-        address: element7(`[data-forward-address="${CSS.escape(key)}"]`)?.value.trim() || void 0,
-        role: element7(`[data-forward-role="${CSS.escape(key)}"]`)?.value || "primary"
-      };
-    });
-    const meshBackends = checkedValues("forward_mesh_nodes").map((input) => {
-      const key = `mesh_${input.value}`;
-      const node = state2.routedMesh?.nodes?.find((item) => item.id === input.value);
-      return {
-        target_type: "mesh",
-        node_id: input.value,
-        address: node?.mesh_ip,
-        weight: Number(element7(`[data-forward-weight="${CSS.escape(key)}"]`)?.value) || 1,
-        role: element7(`[data-forward-role="${CSS.escape(key)}"]`)?.value || "primary"
-      };
-    });
-    const backends = [...tunnelBackends, ...meshBackends];
-    const message2 = element7("#forwardMessage");
-    const button4 = element7("#forwardSubmit");
-    if (!message2 || !button4) return;
-    if ((element7("#forwardServer")?.value || "local") === state2.forwardStatusServer && (state2.forwardReadOnly || state2.forwardStatusError)) return;
-    if (!backends.length) {
-      message2.textContent = "\u062D\u062F\u0627\u0642\u0644 \u06CC\u06A9 \u0645\u0633\u06CC\u0631 \u062A\u0648\u0646\u0644\u06CC \u06CC\u0627 Mesh \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646.";
-      return;
-    }
-    const server = element7("#forwardServer");
-    const data = {
-      action: editingForward ? "update" : "create",
-      server_id: editingForward?.server_id || server?.value || "local",
-      id: String(formData.get("id") || "").trim(),
-      listen_ip: String(formData.get("listen_ip") || "").trim(),
-      listen_port: Number(formData.get("listen_port")),
-      backend_port: Number(formData.get("backend_port")),
-      algorithm: formData.get("algorithm"),
-      proxy_protocol: formData.get("proxy_protocol"),
-      check_send_proxy: formData.get("check_send_proxy") === "true",
-      shutdown_sessions: formData.get("shutdown_sessions") === "true",
-      backends
-    };
-    button4.disabled = true;
-    message2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC \u0648 \u0627\u0639\u0645\u0627\u0644 HAProxy \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647\u2026";
-    try {
-      const saved = await api2("/api/v1/forwards", { method: "POST", body: JSON.stringify(data) });
-      resetForwardForm();
-      await refreshAll2();
-      const skipped = saved.ha_apply?.skipped_ipx_backends || [];
-      if (skipped.length) {
-        const routes = skipped.map((item) => `${item.rule_id}/${item.tunnel_id}`).join("\u060C ");
-        message2.textContent = `\u062A\u063A\u06CC\u06CC\u0631 \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u061B ${skipped.length} \u0645\u0633\u06CC\u0631 IPX \u0628\u062F\u0648\u0646 route \u0627\u0645\u0646 \u062F\u0631 HAProxy \u0641\u0639\u0627\u0644 \u0646\u0634\u062F (${routes}). \u067E\u0633 \u0627\u0632 \u0627\u0635\u0644\u0627\u062D route \u0648 \u0630\u062E\u06CC\u0631\u0647\u0654 \u062F\u0648\u0628\u0627\u0631\u0647 \u0641\u0639\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F.`;
-      }
-    } catch (error) {
-      message2.textContent = messageFrom6(error);
-    } finally {
-      renderForwards2();
-    }
-  });
-  element7("#forwardForm [name=algorithm]")?.addEventListener("change", renderForwards2);
-  element7("#forwardCancel")?.addEventListener("click", resetForwardForm);
-  element7("#forwardCreateJump")?.addEventListener("click", () => {
-    const field3 = element7("#forwardForm [name=id]");
-    if (field3 && !field3.readOnly) field3.focus();
-  });
-  element7("#forwardRefresh")?.addEventListener("click", () => {
-    void refreshAll2();
-  });
-  element7("#forwardServer")?.addEventListener("change", () => {
-    renderForwards2();
-    void refreshAll2();
-  });
-  element7("#forwardRows")?.addEventListener("click", async (event) => {
-    const target = event.target instanceof Element ? event.target : null;
-    const edit = target?.closest("[data-forward-edit]");
-    const del = target?.closest("[data-forward-delete]");
-    if (edit) {
-      editForward(edit.dataset.forwardEdit || "");
-      return;
-    }
-    if (!del || !window.confirm(`\u0642\u0627\u0646\u0648\u0646 ${del.dataset.forwardDelete} \u062D\u0630\u0641 \u0634\u0648\u062F\u061F`)) return;
-    try {
-      await api2("/api/v1/forwards", { method: "POST", body: JSON.stringify({ action: "delete", id: del.dataset.forwardDelete, server_id: del.dataset.forwardServer || "local" }) });
-      await refreshAll2();
-    } catch (error) {
-      window.alert(messageFrom6(error));
-    }
-  });
-  return { renderForwards: renderForwards2, resetForwardForm };
-}
-
-// web/src/panel/accounts.ts
-function element8(selector) {
-  return document.querySelector(selector);
-}
-function messageFrom7(error) {
-  return error instanceof Error ? error.message : String(error);
-}
-function createAccountsFeature(api2, state2) {
-  async function loadAccounts2() {
-    const rows = element8("#accountRows");
-    if (!rows) return;
-    try {
-      const result = await api2("/api/v1/admin/accounts", { method: "POST", body: JSON.stringify({ action: "list" }) });
-      rows.innerHTML = (result.items || []).map((account) => {
-        const name = escapeHtml(account.name);
-        const role = escapeHtml(account.role);
-        const resetMfa = account.name !== state2.username ? `<button class="ghost" data-reset-mfa="${name}">\u0628\u0627\u0632\u0646\u0634\u0627\u0646\u06CC MFA</button> ` : "";
-        const mfa = account.totp_enabled ? '<span class="pill up">MFA \u0641\u0639\u0627\u0644</span>' : '<span class="pill warn">MFA \u062E\u0627\u0645\u0648\u0634</span>';
-        return `<div class="account-list-row"><div class="account-list-identity"><bdi>${name}</bdi><span class="pill"><bdi>${role}</bdi></span>${mfa}</div><div class="account-list-actions">${resetMfa}<button class="ghost" data-password="${name}">\u062A\u063A\u06CC\u06CC\u0631 \u06AF\u0630\u0631\u0648\u0627\u0698\u0647</button></div><div class="account-list-revoke"><button class="danger" data-revoke="${name}">\u0644\u063A\u0648 \u062F\u0633\u062A\u0631\u0633\u06CC</button></div></div>`;
-      }).join("") || '<p class="empty">\u06A9\u0627\u0631\u0628\u0631\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647</p>';
-    } catch (error) {
-      rows.textContent = messageFrom7(error);
-    }
-  }
-  element8("#accountForm")?.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const data = Object.fromEntries(new FormData(form));
-    const message2 = element8("#accountMessage");
-    try {
-      await api2("/api/v1/admin/accounts", { method: "POST", body: JSON.stringify({ ...data, action: "create" }) });
-      if (message2) message2.textContent = "\u06A9\u0627\u0631\u0628\u0631 \u0633\u0627\u062E\u062A\u0647 \u0634\u062F.";
-      form.reset();
-      await loadAccounts2();
-    } catch (error) {
-      if (message2) message2.textContent = messageFrom7(error);
-    }
-  });
-  element8("#accountRows")?.addEventListener("click", async (event) => {
-    const target = event.target instanceof Element ? event.target : null;
-    if (!target) return;
-    const revoke = target.closest("[data-revoke]");
-    const passwordButton = target.closest("[data-password]");
-    const reset = target.closest("[data-reset-mfa]");
-    try {
-      if (reset && window.confirm(`\u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC ${reset.dataset.resetMfa} \u0628\u0627\u0632\u0646\u0634\u0627\u0646\u06CC \u0634\u0648\u062F\u061F \u0646\u0634\u0633\u062A\u200C\u0647\u0627\u06CC \u0627\u0648 \u0644\u063A\u0648 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.`)) {
-        await api2("/api/v1/admin/accounts", { method: "POST", body: JSON.stringify({ action: "mfa-reset", name: reset.dataset.resetMfa }) });
-        await loadAccounts2();
-        return;
-      }
-      if (passwordButton) {
-        const password = window.prompt("\u06AF\u0630\u0631\u0648\u0627\u0698\u0647 \u062C\u062F\u06CC\u062F (\u062D\u062F\u0627\u0642\u0644 \u06F1\u06F2 \u0646\u0648\u06CC\u0633\u0647):");
-        if (!password) return;
-        await api2("/api/v1/admin/accounts", { method: "POST", body: JSON.stringify({ action: "password", name: passwordButton.dataset.password, password }) });
-        await loadAccounts2();
-        return;
-      }
-      if (revoke && window.confirm(`\u062F\u0633\u062A\u0631\u0633\u06CC ${revoke.dataset.revoke} \u0644\u063A\u0648 \u0634\u0648\u062F\u061F`)) {
-        await api2("/api/v1/admin/accounts", { method: "POST", body: JSON.stringify({ action: "revoke", name: revoke.dataset.revoke }) });
-        await loadAccounts2();
-      }
-    } catch (error) {
-      window.alert(messageFrom7(error));
-    }
-  });
-  return { loadAccounts: loadAccounts2 };
-}
-
 // node_modules/qrcode-generator/dist/qrcode.mjs
 var qrcode = function(typeNumber, errorCorrectionLevel) {
   const PAD0 = 236;
@@ -5116,17 +4147,18 @@ var qrcode_default = qrcode;
 var stringToBytes = qrcode.stringToBytes;
 
 // web/src/panel/ava-subscription-qr.ts
-function avaSubscriptionUrl(value, origin) {
+var paths = { pasarguard: /^\/ava\/sub\/[A-Za-z0-9_-]{43}$/, mmd: /^\/ava\/mmd\/sub\/[A-Za-z0-9_-]{43}$/ };
+function avaSubscriptionUrl(value, origin, provider = "pasarguard") {
   try {
     const link = new URL(value.trim());
-    if (link.origin !== origin || link.protocol !== "https:" || link.username || link.password || link.search || link.hash || !/^\/ava\/sub\/[A-Za-z0-9_-]{43}$/.test(link.pathname)) return null;
+    if (link.origin !== origin || link.protocol !== "https:" || link.username || link.password || link.search || link.hash || !paths[provider].test(link.pathname)) return null;
     return link.origin + link.pathname;
   } catch {
     return null;
   }
 }
-function paintAvaSubscriptionQr(value, origin, canvas) {
-  const link = avaSubscriptionUrl(value, origin);
+function paintAvaSubscriptionQr(value, origin, canvas, provider = "pasarguard") {
+  const link = avaSubscriptionUrl(value, origin, provider);
   const ctx = canvas.getContext("2d");
   if (!link || !ctx) return false;
   const code = qrcode_default(0, "M");
@@ -5142,6 +4174,987 @@ function paintAvaSubscriptionQr(value, origin, canvas) {
     if (code.isDark(y, x)) ctx.fillRect((x + quiet) * pixel, (y + quiet) * pixel, pixel, pixel);
   }
   return true;
+}
+
+// web/src/panel/ava-mmd-provider.ts
+var endpoint = "/api/v1/settings/ava-service/mmd-provider";
+var avapath = /^\/ava\/mmd\/sub\/[A-Za-z0-9_-]{43}$/;
+function bytes(n) {
+  if (n < 1024) return n.toLocaleString("fa-IR") + " B";
+  const units = ["KiB", "MiB", "GiB", "TiB", "PiB"];
+  let i = 0;
+  n /= 1024;
+  while (n >= 1024 && i < units.length - 1) {
+    n /= 1024;
+    i++;
+  }
+  return n.toLocaleString("fa-IR", { maximumFractionDigits: 2 }) + " " + units[i];
+}
+function syncStatus(data) {
+  const warning = data.sync_problem === "reauth" ? "\u0646\u0634\u0633\u062A \u0646\u06CC\u0627\u0632 \u0628\u0647 \u0648\u0631\u0648\u062F \u062F\u0648\u0628\u0627\u0631\u0647 \u062F\u0627\u0631\u062F. " : data.sync_problem === "unavailable" ? "MMD \u0645\u0648\u0642\u062A\u0627\u064B \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A\u061B \u0622\u062E\u0631\u06CC\u0646 \u0641\u0647\u0631\u0633\u062A \u0647\u0645\u06AF\u0627\u0645\u200C\u0634\u062F\u0647 \u062D\u0641\u0638 \u0634\u062F\u0647 \u0627\u0633\u062A. " : "";
+  return warning + "\u0622\u062E\u0631\u06CC\u0646 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC: " + (data.checked_at ? new Date(data.checked_at).toLocaleString("fa-IR") : "\u2014");
+}
+function element5(id) {
+  return document.querySelector("#" + id);
+}
+function action(title, fn) {
+  const button4 = document.createElement("button");
+  button4.type = "button";
+  button4.className = "ghost";
+  button4.textContent = title;
+  button4.onclick = fn;
+  return button4;
+}
+function createMmdProvider(api2, canViewUsers, openUsersPage) {
+  const card = element5("avaMmdProvider"), form = element5("avaMmdProviderForm");
+  const admin = element5("avaMmdAdminBase"), subscriber = element5("avaMmdSubBase");
+  const session = element5("avaMmdSession"), mode = element5("avaMmdAuthMode");
+  const loginFields = element5("avaMmdLoginFields"), sessionField = element5("avaMmdSessionField");
+  const username = element5("avaMmdUsername"), password = element5("avaMmdPassword"), code = element5("avaMmdCode");
+  const sync = element5("avaMmdSync"), clear = element5("avaMmdProviderClear");
+  const goUsers = element5("avaMmdGoUsers"), settingsStatus = element5("avaMmdProviderStatus");
+  const directory = element5("avaMmdDirectory"), pasar = element5("pasarGuardDirectory-users"), switcher = element5("avaUsersSwitch");
+  const mmdTab = element5("avaUsersMmd"), pasarTab = element5("avaUsersPasarGuard");
+  const table = element5("avaMmdUserTable"), rows = element5("avaMmdUsers"), pages = element5("avaMmdPages");
+  const status2 = element5("avaMmdUsersStatus"), reload = element5("avaMmdReload");
+  const next = element5("avaMmdNext"), prev = element5("avaMmdPrev");
+  const dialog = element5("avaMmdLinkDialog"), output = element5("avaMmdAvaLink");
+  const linkStatus = element5("avaMmdLinkStatus"), canvas = element5("avaMmdQrCanvas");
+  let selected = "pasar", settingsBusy = false, usersBusy = false, configured = false, page2 = 0, nextPage = null;
+  let liveTimer, settingsTimer, settingsVersion = 0, usersVersion = 0, directoryReady = false;
+  const viewing = () => canViewUsers() && location.hash === "#service-users" && selected === "mmd";
+  const get = (offset = 0) => api2(endpoint + (offset ? "?offset=" + offset : ""));
+  const change = (body) => api2(endpoint, { method: "POST", body: JSON.stringify(body) });
+  function err(e) {
+    return e instanceof Error ? e.message : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A MMD \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F.";
+  }
+  function formControls() {
+    const withPassword = mode.value === "login";
+    form.querySelectorAll("input,button,select").forEach((el3) => el3.disabled = settingsBusy);
+    loginFields.hidden = !withPassword;
+    sessionField.hidden = withPassword;
+    username.disabled = password.disabled = code.disabled = settingsBusy || !withPassword;
+    session.disabled = settingsBusy || withPassword;
+    sync.disabled = clear.disabled = settingsBusy || !configured;
+    goUsers.hidden = !configured;
+  }
+  function directoryControls() {
+    reload.disabled = usersBusy;
+    prev.disabled = usersBusy || page2 === 0;
+    next.disabled = usersBusy || nextPage === null;
+    rows.querySelectorAll("button").forEach((el3) => el3.disabled = usersBusy);
+  }
+  function clearSecrets() {
+    session.value = password.value = code.value = "";
+  }
+  function clearQr() {
+    output.value = "";
+    canvas.width = canvas.height = 1;
+  }
+  function hideLink() {
+    clearQr();
+    linkStatus.textContent = "\u0644\u06CC\u0646\u06A9 \u0631\u0627 \u0641\u0642\u0637 \u0628\u0647 \u0635\u0627\u062D\u0628 \u0627\u0634\u062A\u0631\u0627\u06A9 \u0628\u062F\u0647.";
+    if (dialog.open) dialog.close();
+  }
+  async function loadSettings(passive = false) {
+    if (location.protocol !== "https:" || location.hash !== "#settings") return;
+    const turn = ++settingsVersion;
+    try {
+      const data = await get();
+      if (turn !== settingsVersion || location.hash !== "#settings" || passive && settingsBusy) return;
+      configured = data.configured;
+      if (!passive) {
+        admin.value = data.admin_base || "";
+        subscriber.value = data.subscription_base || "";
+      }
+      settingsStatus.textContent = configured ? syncStatus(data) : "\u0627\u062A\u0635\u0627\u0644 \u062A\u0646\u0638\u06CC\u0645 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.";
+      formControls();
+      card.hidden = false;
+    } catch (e) {
+      if (!passive && !card.hidden) settingsStatus.textContent = err(e);
+    }
+  }
+  async function load() {
+    card.hidden = true;
+    clearSecrets();
+    await loadSettings();
+    if (!card.hidden && settingsTimer === void 0) settingsTimer = window.setInterval(() => {
+      if (!settingsBusy && configured && !card.hidden) void loadSettings(true);
+    }, 3e4);
+  }
+  async function run(body) {
+    if (card.hidden || settingsBusy) return;
+    settingsBusy = true;
+    formControls();
+    settingsStatus.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0646\u062C\u0627\u0645\u2026";
+    try {
+      const pending = change(body);
+      delete body.password;
+      delete body.code;
+      delete body.session;
+      const result = await pending;
+      if (location.hash !== "#settings") return;
+      await loadSettings();
+      if (typeof result.count === "number" && !card.hidden)
+        settingsStatus.textContent = "\u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0634\u062F: " + result.count.toLocaleString("fa-IR") + " \u06A9\u0627\u0631\u0628\u0631.";
+    } catch (e) {
+      if (location.hash === "#settings" && !card.hidden) settingsStatus.textContent = err(e);
+    } finally {
+      settingsBusy = false;
+      formControls();
+    }
+  }
+  function cell(row, content) {
+    const td = row.insertCell();
+    td.textContent = content;
+    return td;
+  }
+  function renderUsers(data) {
+    rows.replaceChildren();
+    table.hidden = !data.users.length;
+    nextPage = data.next_offset;
+    pages.hidden = page2 === 0 && nextPage === null;
+    status2.textContent = !data.configured ? "\u0627\u0628\u062A\u062F\u0627 \u0627\u062A\u0635\u0627\u0644 MMD \u0631\u0627 \u062F\u0631 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u062B\u0628\u062A \u06A9\u0646." : (data.users.length ? "\u0641\u0647\u0631\u0633\u062A MMD \xB7 " : "\u06A9\u0627\u0631\u0628\u0631\u06CC \u0628\u0631\u0627\u06CC \u0646\u0645\u0627\u06CC\u0634 \u0646\u06CC\u0633\u062A. ") + syncStatus(data);
+    for (const entry of data.users) {
+      const row = document.createElement("tr");
+      const name = cell(row, "");
+      const identity = document.createElement("bdi");
+      identity.textContent = entry.name;
+      name.append(identity);
+      const badge = document.createElement("span");
+      badge.className = "pill " + (entry.enabled && !entry.revoked ? "up" : "");
+      badge.textContent = entry.revoked ? "\u0644\u06CC\u0646\u06A9 \u0644\u063A\u0648 \u0634\u062F\u0647" : entry.enabled ? "\u0641\u0639\u0627\u0644" : "\u063A\u06CC\u0631\u0641\u0639\u0627\u0644";
+      cell(row, "").append(badge);
+      const quota = entry.quota_bytes === 0 ? "\u0646\u0627\u0645\u062D\u062F\u0648\u062F" : entry.quota_bytes == null ? "\u2014" : bytes(entry.quota_bytes);
+      cell(row, (entry.used_bytes == null ? "\u2014" : bytes(entry.used_bytes)) + " / " + quota);
+      cell(row, entry.expiry_ms === 0 ? "\u0628\u062F\u0648\u0646 \u0627\u0646\u0642\u0636\u0627" : entry.expiry_ms == null ? "\u2014" : entry.expiry_ms < 0 ? "\u0627\u0632 \u0627\u0648\u0644\u06CC\u0646 \u0627\u062A\u0635\u0627\u0644" : new Date(entry.expiry_ms).toLocaleDateString("fa-IR"));
+      const container = document.createElement("div");
+      container.className = "ava-mmd-table-action";
+      if (!entry.revoked) container.append(action("\u0646\u0645\u0627\u06CC\u0634 \u0644\u06CC\u0646\u06A9", () => void userAction(entry, "reveal")));
+      if (entry.enabled || !entry.revoked) {
+        const menu = document.createElement("details"), label3 = document.createElement("summary"), controls = document.createElement("div");
+        label3.textContent = "\u0628\u06CC\u0634\u062A\u0631";
+        label3.setAttribute("aria-label", "\u0639\u0645\u0644\u06CC\u0627\u062A \u0644\u06CC\u0646\u06A9 " + entry.name);
+        controls.className = "actions";
+        if (entry.enabled) controls.append(action("\u0635\u062F\u0648\u0631 \u0644\u06CC\u0646\u06A9 \u062C\u062F\u06CC\u062F", () => void userAction(entry, "rotate")));
+        if (!entry.revoked) controls.append(action("\u0644\u063A\u0648 \u0644\u06CC\u0646\u06A9", () => void userAction(entry, "revoke")));
+        menu.append(label3, controls);
+        container.append(menu);
+      }
+      cell(row, "").append(container);
+      rows.append(row);
+    }
+    directoryReady = true;
+    directoryControls();
+  }
+  async function refreshUsers(offset = 0, passive = false) {
+    if (!viewing()) return;
+    if (passive && (usersBusy || dialog.open || directory.contains(document.activeElement))) return;
+    const turn = ++usersVersion;
+    try {
+      let data = await get(offset);
+      if (turn !== usersVersion || !viewing() || passive && usersBusy) return;
+      if (offset && !data.users.length) {
+        data = await get();
+        offset = 0;
+        if (turn !== usersVersion || !viewing() || passive && usersBusy) return;
+      }
+      page2 = offset;
+      renderUsers(data);
+    } catch (e) {
+      if (turn === usersVersion && viewing() && !passive) status2.textContent = err(e);
+    }
+  }
+  function closeDirectory() {
+    if (liveTimer !== void 0) {
+      clearInterval(liveTimer);
+      liveTimer = void 0;
+    }
+    usersVersion++;
+    directoryReady = false;
+    hideLink();
+    rows.replaceChildren();
+    page2 = 0;
+    nextPage = null;
+    directory.hidden = true;
+  }
+  function onPage() {
+    if (!canViewUsers() || location.hash !== "#service-users") {
+      closeDirectory();
+      return;
+    }
+    switcher.hidden = location.protocol !== "https:";
+    pasarTab.setAttribute("aria-pressed", String(selected === "pasar"));
+    mmdTab.setAttribute("aria-pressed", String(selected === "mmd"));
+    pasar.hidden = selected !== "pasar";
+    if (!viewing()) {
+      closeDirectory();
+      return;
+    }
+    directory.hidden = false;
+    if (liveTimer !== void 0) return;
+    table.hidden = pages.hidden = true;
+    status2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u06A9\u0627\u0631\u0628\u0631\u0627\u0646 MMD\u2026";
+    if (!directoryReady) void refreshUsers();
+    liveTimer = window.setInterval(() => {
+      if (!document.hidden) void refreshUsers(page2, true);
+    }, 3e4);
+  }
+  function close() {
+    settingsVersion++;
+    if (settingsTimer !== void 0) {
+      clearInterval(settingsTimer);
+      settingsTimer = void 0;
+    }
+    card.hidden = true;
+    clearSecrets();
+    username.value = "";
+    configured = false;
+    selected = "pasar";
+    closeDirectory();
+  }
+  async function userAction(entry, kind) {
+    if (!viewing() || usersBusy) return;
+    if (kind === "rotate" && !confirm("\u0644\u06CC\u0646\u06A9 \u0642\u0628\u0644\u06CC \u0627\u06CC\u0646 \u06A9\u0627\u0631\u0628\u0631 \u0627\u0632 \u0627\u0639\u062A\u0628\u0627\u0631 \u0628\u06CC\u0641\u062A\u062F \u0648 \u0644\u06CC\u0646\u06A9 \u062A\u0627\u0632\u0647 \u0635\u0627\u062F\u0631 \u0634\u0648\u062F\u061F")) return;
+    if (kind === "revoke" && !confirm("\u0644\u06CC\u0646\u06A9 Ava \u0627\u06CC\u0646 \u06A9\u0627\u0631\u0628\u0631 \u0644\u063A\u0648 \u0634\u0648\u062F\u061F")) return;
+    const turn = ++usersVersion;
+    usersBusy = true;
+    directoryControls();
+    hideLink();
+    try {
+      const result = await change({ action: kind, id: entry.id });
+      if (turn !== usersVersion || !viewing()) return;
+      if (kind === "revoke") {
+        await refreshUsers(page2);
+        return;
+      }
+      if (!result.path || !avapath.test(result.path)) throw Error("\u0644\u06CC\u0646\u06A9 Ava \u0645\u0639\u062A\u0628\u0631 \u0646\u06CC\u0633\u062A.");
+      if (kind === "rotate") await refreshUsers(page2);
+      if (!viewing()) return;
+      const link = avaSubscriptionUrl(location.origin + result.path, location.origin, "mmd");
+      if (!link || !paintAvaSubscriptionQr(link, location.origin, canvas, "mmd")) throw Error("\u0633\u0627\u062E\u062A QR \u0645\u0639\u062A\u0628\u0631 \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F.");
+      output.value = link;
+      if (!entry.enabled) linkStatus.textContent = "\u0627\u0634\u062A\u0631\u0627\u06A9 \u0641\u0639\u0644\u0627\u064B \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u0627\u0633\u062A\u061B \u0627\u06CC\u0646 \u0644\u06CC\u0646\u06A9 \u067E\u0633 \u0627\u0632 \u0641\u0639\u0627\u0644\u200C\u0634\u062F\u0646 \u062F\u0648\u0628\u0627\u0631\u0647 \u0642\u0627\u0628\u0644 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u0627\u0633\u062A.";
+      dialog.showModal();
+      output.focus();
+      output.select();
+    } catch (e) {
+      if (viewing()) status2.textContent = err(e);
+    } finally {
+      usersBusy = false;
+      directoryControls();
+    }
+  }
+  form.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const addresses = { admin_base: admin.value.trim(), subscription_base: subscriber.value.trim() };
+    const body = mode.value === "login" ? { ...addresses, action: "login", username: username.value.trim(), password: password.value, code: code.value.trim() } : { ...addresses, action: "configure", session: session.value.trim() };
+    clearSecrets();
+    void run(body);
+  });
+  mode.onchange = () => {
+    clearSecrets();
+    formControls();
+  };
+  sync.onclick = () => void run({ action: "sync" });
+  clear.onclick = () => {
+    if (confirm("\u0627\u062A\u0635\u0627\u0644 MMD \u067E\u0627\u06A9 \u0634\u0648\u062F\u061F \u0644\u06CC\u0646\u06A9\u200C\u0647\u0627\u06CC Ava \u0628\u0631\u0627\u06CC MMD \u0647\u0645 \u0627\u0632 \u062F\u0633\u062A\u0631\u0633 \u062E\u0627\u0631\u062C \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.")) void run({ action: "clear" });
+  };
+  reload.onclick = () => {
+    if (!usersBusy) void refreshUsers(page2);
+  };
+  prev.onclick = () => {
+    if (!usersBusy && page2) void refreshUsers(Math.max(0, page2 - 75));
+  };
+  next.onclick = () => {
+    if (!usersBusy && nextPage !== null) void refreshUsers(nextPage);
+  };
+  mmdTab.onclick = () => {
+    selected = "mmd";
+    onPage();
+  };
+  pasarTab.onclick = () => {
+    selected = "pasar";
+    onPage();
+  };
+  goUsers.onclick = () => {
+    selected = "mmd";
+    openUsersPage();
+  };
+  element5("avaMmdCloseLink").onclick = hideLink;
+  element5("avaMmdCopy").onclick = async () => {
+    if (!viewing() || !dialog.open || !output.value) return;
+    try {
+      await navigator.clipboard.writeText(output.value);
+      if (dialog.open) linkStatus.textContent = "\u0644\u06CC\u0646\u06A9 \u06A9\u067E\u06CC \u0634\u062F.";
+    } catch {
+      if (dialog.open) {
+        output.select();
+        linkStatus.textContent = "\u0644\u06CC\u0646\u06A9 \u0631\u0627 \u062F\u0633\u062A\u06CC \u06A9\u067E\u06CC \u06A9\u0646.";
+      }
+    }
+  };
+  element5("avaMmdDownloadQr").onclick = () => {
+    if (!viewing() || !dialog.open || !output.value || canvas.width <= 1) return;
+    const a = document.createElement("a");
+    a.download = "ava-subscription-qr.png";
+    a.href = canvas.toDataURL("image/png");
+    a.click();
+  };
+  dialog.addEventListener("cancel", clearQr);
+  dialog.addEventListener("close", clearQr);
+  window.addEventListener("hashchange", () => {
+    if (location.hash !== "#settings") {
+      if (settingsTimer !== void 0) {
+        clearInterval(settingsTimer);
+        settingsTimer = void 0;
+      }
+      card.hidden = true;
+      clearSecrets();
+      username.value = "";
+      settingsVersion++;
+    }
+    if (location.hash !== "#service-users") closeDirectory();
+  });
+  return { load, onPage, close };
+}
+
+// web/src/panel/ava-service.ts
+var labels3 = {
+  not_configured: "\u062A\u0646\u0638\u06CC\u0645 \u0646\u0634\u062F\u0647",
+  unchecked: "\u06A9\u0644\u06CC\u062F \u0628\u0627\u0632\u06CC\u0627\u0628\u06CC \u0634\u062F \xB7 \u0627\u062A\u0635\u0627\u0644 \u0647\u0646\u0648\u0632 \u0628\u0631\u0631\u0633\u06CC \u0646\u0634\u062F\u0647",
+  storage_error: "\u06A9\u0644\u06CC\u062F \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 \u0642\u0627\u0628\u0644 \u0628\u0627\u0632\u06CC\u0627\u0628\u06CC \u0646\u06CC\u0633\u062A",
+  checking: "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC\u2026",
+  connected: "\u0645\u062A\u0635\u0644 \xB7 \u06A9\u0644\u06CC\u062F API \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F",
+  denied: "\u0645\u062A\u0635\u0644 \u0646\u0634\u062F\u061B \u06A9\u0644\u06CC\u062F \u06CC\u0627 \u0645\u062C\u0648\u0632 \u0622\u0646 \u0631\u062F \u0634\u062F",
+  tls_error: "\u0645\u062A\u0635\u0644 \u0646\u0634\u062F\u061B \u062E\u0637\u0627\u06CC \u06AF\u0648\u0627\u0647\u06CC HTTPS",
+  limited: "\u0645\u062A\u0635\u0644 \u0646\u0634\u062F\u061B \u0645\u062D\u062F\u0648\u062F\u06CC\u062A \u062A\u0639\u062F\u0627\u062F \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627",
+  unavailable: "\u0645\u062A\u0635\u0644 \u0646\u0634\u062F\u061B \u067E\u0627\u0633\u062E \u0645\u0639\u062A\u0628\u0631 \u0627\u0632 API \u0646\u0631\u0633\u06CC\u062F"
+};
+function createAvaService(api2, canViewMmdUsers, openUsersPage) {
+  const mmdProvider = createMmdProvider(api2, canViewMmdUsers, openUsersPage);
+  const path4 = "/api/v1/settings/ava-service/pasarguard";
+  const card = document.querySelector("#avaServiceCard");
+  const form = document.querySelector("#avaServiceForm");
+  const address = document.querySelector("#pasarGuardPanelUrl");
+  const input = document.querySelector("#pasarGuardApiKey");
+  const message2 = document.querySelector("#avaServiceStatus");
+  const checkedAt = document.querySelector("#avaServiceCheckedAt");
+  const clear = document.querySelector("#avaServiceClear");
+  const check = document.querySelector("#avaServiceCheck");
+  const submit = document.querySelector("#avaServiceSet");
+  let ready = false;
+  let storageError = false;
+  let busy = false;
+  function controls() {
+    check.disabled = busy || !ready;
+    clear.disabled = busy || !ready && !storageError;
+    address.disabled = input.disabled = submit.disabled = busy;
+  }
+  function setBadge(tone, label3, checked = null) {
+    message2.className = tone ? "pill " + tone : "pill";
+    message2.textContent = label3;
+    if (checkedAt) checkedAt.textContent = checked ? "\u0622\u062E\u0631\u06CC\u0646 \u0628\u0631\u0631\u0633\u06CC: " + new Date(checked).toLocaleString("fa-IR") : "";
+  }
+  function render2(status2) {
+    ready = status2.configured;
+    storageError = status2.connection === "storage_error";
+    address.value = status2.panel_url || "";
+    const state2 = status2.connection;
+    const tone = state2 === "connected" ? "up" : state2 === "checking" || state2 === "limited" || state2 === "unchecked" ? "warn" : state2 === "not_configured" ? "" : "down";
+    if (status2.save_error) {
+      setBadge("down", "\u06A9\u0644\u06CC\u062F \u062C\u062F\u06CC\u062F \u0630\u062E\u06CC\u0631\u0647 \u0646\u0634\u062F. " + labels3[status2.save_error] + (ready ? " \u06A9\u0644\u06CC\u062F \u0642\u0628\u0644\u06CC \u0628\u062F\u0648\u0646 \u062A\u063A\u06CC\u06CC\u0631 \u0627\u0633\u062A." : ""));
+    } else setBadge(tone, labels3[state2] || labels3.unavailable, status2.checked_at);
+    controls();
+  }
+  async function loadAvaService2() {
+    void mmdProvider.load();
+    input.value = "";
+    card.hidden = true;
+    if (location.protocol !== "https:") return;
+    try {
+      render2(await api2(path4));
+      if (location.hash === "#settings") card.hidden = false;
+    } catch {
+    }
+  }
+  async function change(action3) {
+    if (busy || card.hidden || action3 === "check" && !ready || action3 === "clear" && !ready && !storageError) return;
+    const key = input.value.trim();
+    const panel_url = address.value.trim();
+    if (action3 === "set" && (!key || !panel_url)) return;
+    busy = true;
+    input.value = "";
+    controls();
+    if (action3 !== "clear") setBadge("warn", labels3.checking);
+    try {
+      render2(await api2(path4, {
+        method: "POST",
+        body: JSON.stringify(action3 === "set" ? { action: action3, key, panel_url } : { action: action3 })
+      }));
+    } catch {
+      setBadge("down", action3 === "set" ? "\u06A9\u0644\u06CC\u062F \u062B\u0628\u062A \u0646\u0634\u062F. \u0622\u062F\u0631\u0633 HTTPS\u060C \u0642\u0627\u0644\u0628 \u06A9\u0644\u06CC\u062F \u0648 \u0627\u0645\u06A9\u0627\u0646 \u0630\u062E\u06CC\u0631\u0647 \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F." : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F");
+    } finally {
+      busy = false;
+      controls();
+    }
+  }
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void change("set");
+  });
+  clear.addEventListener("click", () => {
+    void change("clear");
+  });
+  check.addEventListener("click", () => {
+    void change("check");
+  });
+  window.addEventListener("hashchange", () => {
+    if (location.hash !== "#settings") input.value = "";
+  });
+  return { loadAvaService: loadAvaService2, syncMmdView: mmdProvider.onPage, closeMmdView: mmdProvider.close };
+}
+
+// web/src/panel/mfa.ts
+function element6(selector) {
+  return document.querySelector(selector);
+}
+function messageFrom5(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+function createMfaSecurity({ state: state2, api: api2, page: page2, refreshAll: refreshAll2 }) {
+  function showRecoveryCodes(codes = []) {
+    const output = element6("#mfaRecoveryCodes");
+    const panel = element6("#mfaRecoveryPanel");
+    if (!output || !panel) return;
+    output.innerHTML = codes.map((code) => `<code>${escapeHtml(code)}</code>`).join("");
+    panel.hidden = false;
+  }
+  async function loadMfaSecurity2() {
+    try {
+      const data = await api2("/api/v1/auth/mfa");
+      state2.mfaStatus = data;
+      const info2 = element6("#mfaSecurityInfo");
+      if (info2) info2.textContent = data.required ? "\u0628\u0631\u0627\u06CC \u0645\u062F\u06CC\u0631\u0647\u0627 \u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u0627\u062C\u0628\u0627\u0631\u06CC \u0627\u0633\u062A." : "\u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC \u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u0631\u0627 \u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u062D\u0633\u0627\u0628 \u0641\u0639\u0627\u0644 \u06A9\u0646\u06CC.";
+      const secure = location.protocol === "https:";
+      const setHidden2 = (selector, hidden) => {
+        const node = element6(selector);
+        if (node) node.hidden = hidden;
+      };
+      setHidden2("#mfaHttpsNotice", secure);
+      setHidden2("#mfaTlsAction", secure || state2.role === "mfa_verify");
+      setHidden2("#mfaBeginForm", Boolean(data.enabled) || state2.role === "mfa_verify" || !secure);
+      setHidden2("#mfaCurrentPasswordField", state2.role === "mfa_setup");
+      setHidden2("#mfaEnrollment", true);
+      setHidden2("#mfaVerifySessionForm", state2.role !== "mfa_verify");
+      setHidden2("#mfaEnabledActions", !data.enabled || state2.role === "mfa_verify");
+      setHidden2("#mfaDisableForm", Boolean(data.required) || !data.enabled);
+    } catch (error) {
+      const info2 = element6("#mfaSecurityInfo");
+      if (info2) info2.textContent = messageFrom5(error);
+    }
+  }
+  element6("#mfaTlsSettingsButton")?.addEventListener("click", () => page2("settings"));
+  element6("#mfaBeginForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const message2 = element6("#mfaActionMessage");
+    if (message2) message2.textContent = "";
+    try {
+      const password = element6("#mfaCurrentPassword")?.value || "";
+      const result = await api2("/api/v1/auth/mfa", { method: "POST", body: JSON.stringify({ action: "begin", current_password: password }) });
+      const qr = element6("#mfaQr");
+      const key = element6("#mfaManualKey");
+      const form = element6("#mfaBeginForm");
+      const enrollment = element6("#mfaEnrollment");
+      if (qr) qr.src = `data:image/svg+xml;base64,${result.qr_svg_base64 || ""}`;
+      if (key) key.textContent = result.secret || "";
+      if (form) form.hidden = true;
+      if (enrollment) enrollment.hidden = false;
+    } catch (error) {
+      if (message2) message2.textContent = messageFrom5(error);
+    }
+  });
+  element6("#mfaConfirmForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    try {
+      const form = event.currentTarget;
+      const result = await api2("/api/v1/auth/mfa", { method: "POST", body: JSON.stringify({ action: "confirm", code: new FormData(form).get("code") }) });
+      state2.role = result.role || state2.role;
+      showRecoveryCodes(result.recovery_codes);
+      const enrollment = element6("#mfaEnrollment");
+      const enabled = element6("#mfaEnabledActions");
+      const message2 = element6("#mfaActionMessage");
+      if (enrollment) enrollment.hidden = true;
+      if (enabled) enabled.hidden = true;
+      if (message2) message2.textContent = "\u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u0641\u0639\u0627\u0644 \u0634\u062F.";
+    } catch (error) {
+      const message2 = element6("#mfaEnrollMessage");
+      if (message2) message2.textContent = messageFrom5(error);
+    }
+  });
+  element6("#mfaVerifySessionForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    try {
+      const form = event.currentTarget;
+      const result = await api2("/api/v1/auth/mfa", { method: "POST", body: JSON.stringify({ action: "verify-session", code: new FormData(form).get("code") }) });
+      state2.role = result.role || state2.role;
+      state2.username = result.username || state2.username;
+      page2("overview");
+      await refreshAll2();
+    } catch (error) {
+      const message2 = element6("#mfaVerifyMessage");
+      if (message2) message2.textContent = messageFrom5(error);
+    }
+  });
+  element6("#mfaRotateForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    try {
+      const result = await api2("/api/v1/auth/mfa", { method: "POST", body: JSON.stringify({ action: "rotate-recovery", code: new FormData(form).get("code") }) });
+      showRecoveryCodes(result.recovery_codes);
+      form.reset();
+    } catch (error) {
+      const message2 = element6("#mfaActionMessage");
+      if (message2) message2.textContent = messageFrom5(error);
+    }
+  });
+  element6("#mfaDisableForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!window.confirm("\u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u0627\u06CC\u0646 \u062D\u0633\u0627\u0628 \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u0634\u0648\u062F\u061F")) return;
+    const form = event.currentTarget;
+    try {
+      const values = Object.fromEntries(new FormData(form));
+      await api2("/api/v1/auth/mfa", { method: "POST", body: JSON.stringify({ action: "disable", ...values }) });
+      const message2 = element6("#mfaActionMessage");
+      if (message2) message2.textContent = "\u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u0634\u062F.";
+      await loadMfaSecurity2();
+    } catch (error) {
+      const message2 = element6("#mfaActionMessage");
+      if (message2) message2.textContent = messageFrom5(error);
+    }
+  });
+  element6("#mfaRecoveryDone")?.addEventListener("click", () => {
+    const panel = element6("#mfaRecoveryPanel");
+    if (panel) panel.hidden = true;
+    if (state2.role === "mfa_setup") state2.role = "admin";
+    page2("overview");
+    void refreshAll2();
+  });
+  return { loadMfaSecurity: loadMfaSecurity2 };
+}
+
+// web/src/shared/format.ts
+function formatBytes(value) {
+  let amount2 = Math.max(0, Number(value) || 0);
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let unitIndex = 0;
+  while (amount2 >= 1024 && unitIndex < units.length - 1) {
+    amount2 /= 1024;
+    unitIndex += 1;
+  }
+  return `${amount2.toFixed(unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`;
+}
+function formatRate(value) {
+  let amount2 = Math.max(0, Number(value) || 0);
+  const units = ["B/s", "KB/s", "MB/s", "GB/s"];
+  let unitIndex = 0;
+  while (amount2 >= 1024 && unitIndex < units.length - 1) {
+    amount2 /= 1024;
+    unitIndex += 1;
+  }
+  return `${amount2.toFixed(unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`;
+}
+function formatUptime(value) {
+  let seconds = Math.max(0, Number(value) || 0);
+  const days = Math.floor(seconds / 86400);
+  seconds %= 86400;
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds % 3600 / 60);
+  return days ? `${days} \u0631\u0648\u0632 \u0648 ${hours} \u0633\u0627\u0639\u062A` : `${hours} \u0633\u0627\u0639\u062A \u0648 ${minutes} \u062F\u0642\u06CC\u0642\u0647`;
+}
+function transferTrafficCell(traffic, receivedLabel = "\u2193 \u062F\u0631\u06CC\u0627\u0641\u062A", sentLabel = "\u2191 \u0627\u0631\u0633\u0627\u0644") {
+  if (!traffic) return '<span class="muted">\u062F\u0631 \u062D\u0627\u0644 \u062C\u0645\u0639\u200C\u0622\u0648\u0631\u06CC \u0622\u0645\u0627\u0631\u2026</span>';
+  const received = formatBytes(traffic.received_bytes);
+  const sent = formatBytes(traffic.sent_bytes);
+  const total = formatBytes(traffic.total_bytes);
+  const server = escapeHtml(traffic.server_id || "\u0633\u0631\u0648\u0631");
+  const sampledAt = traffic.checked_at ? new Date(traffic.checked_at * 1e3).toLocaleTimeString("fa-IR") : "\u2014";
+  return `<span class="traffic-counter" title="\u0634\u0645\u0627\u0631\u0646\u062F\u0647\u0654 ${server} \xB7 \u0622\u062E\u0631\u06CC\u0646 \u0646\u0645\u0648\u0646\u0647 ${sampledAt}"><span>${receivedLabel} ${escapeHtml(received)}</span><span>${sentLabel} ${escapeHtml(sent)}</span><small>\u062C\u0645\u0639 ${escapeHtml(total)}</small></span>`;
+}
+function resourceMeter(icon2, label3, percentage, detail) {
+  const value = Math.max(0, Math.min(100, Number(percentage) || 0));
+  const tone = value >= 90 ? "high" : value >= 75 ? "mid" : "";
+  return '<div class="resource-meter"><div class="resource-meter-top"><span class="resource-meter-label"><span class="resource-meter-icon">' + icon2 + "</span>" + label3 + "</span><b>" + value.toFixed(1) + '\u066A</b></div><div class="resource-track"><div class="resource-fill ' + tone + '" style="width:' + value + '%"></div></div><div class="resource-meter-foot">' + detail + "</div></div>";
+}
+
+// web/src/panel/forward-model.ts
+function isRecord(value) {
+  return typeof value === "object" && value !== null;
+}
+function createForwardModel(state2) {
+  function tunnelList(serverId) {
+    if (serverId === "local") return state2.tunnels.filter((tunnel) => String(tunnel.server_id || "local") === "local");
+    return state2.serverStatus.find((server) => server.id === serverId)?.tunnels || [];
+  }
+  function isIpx(tunnel) {
+    const metadata = tunnel.metadata || {};
+    if (metadata.manager === "Pango") return metadata.pango_type === "tun" && metadata.pango_transport === "ipx";
+    return (tunnel.transport === "backhaul" || tunnel.kind === "backhaul" || metadata.manager === "Backhaul" || metadata.transport === "backhaul") && metadata.carrier === "tun" && metadata.encapsulation === "ipx";
+  }
+  function peerAddress(tunnel, serverId) {
+    const remote = tunnel.metadata?.tun_remote;
+    if (remote) return String(remote).split("/")[0];
+    if (!isIpx(tunnel)) return "";
+    const probed = tunnel.health?.tun_peer_ip;
+    if (probed) return probed;
+    const peer = state2.tunnels.find((item) => item.id === tunnel.id && String(item.server_id || "local") !== serverId);
+    const addresses = peer?.tun_addresses || [];
+    const local = addresses.find((item) => isRecord(item) && item.local);
+    if (isRecord(local)) return String(local.local);
+    const textAddress = addresses.find((item) => typeof item === "string");
+    return textAddress || "";
+  }
+  function tunnelOptions(serverId) {
+    return tunnelList(serverId).filter((tunnel) => String(tunnel.server_id || serverId) === serverId && (tunnel.metadata?.tun_remote || isIpx(tunnel)) && tunnel.metadata?.transport !== "erspan" && !(tunnel.metadata?.manager === "Pango" && tunnel.metadata?.pango_type !== "tun"));
+  }
+  function backendId(backend) {
+    return backend.runtime_id || (backend.target_type === "mesh" ? `mesh_${backend.node_id}` : backend.tunnel_id);
+  }
+  function pathBadge(rule, backend) {
+    if (rule.enabled === false) return '<span class="pill warn">\u0645\u062A\u0648\u0642\u0641</span>';
+    const service = !state2.forwardStatusServer || state2.forwardStatusServer === (rule.server_id || "local") ? state2.haproxy : null;
+    const status2 = service?.active === false ? void 0 : service?.paths?.[rule.id]?.[backendId(backend) || ""];
+    const className = status2 === "UP" ? "up" : ["DOWN", "MAINT", "NOLB"].includes(status2 || "") ? "down" : "";
+    return `<span class="pill ${className}">${escapeHtml(status2 || (service?.active === false && service.status === "inactive" ? "\u0633\u0631\u0648\u06CC\u0633 \u0645\u062A\u0648\u0642\u0641" : "\u0646\u0627\u0645\u0634\u062E\u0635"))}</span>`;
+  }
+  return { tunnelList, isIpx, peerAddress, tunnelOptions, backendId, pathBadge };
+}
+
+// web/src/panel/forward-feature.ts
+function element7(selector) {
+  return document.querySelector(selector);
+}
+function messageFrom6(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+function endpoint2(address, port) {
+  return address?.includes(":") ? `[${address}]:${port ?? ""}` : `${address ?? ""}:${port ?? ""}`;
+}
+function checkedValues(name) {
+  return [...document.querySelectorAll(`input[name="${name}"]:checked`)];
+}
+function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll2, renderProxyLines: renderProxyLines2, tunnelType: tunnelType2 }) {
+  const model = createForwardModel(state2);
+  let editingForward = null;
+  function renderForwards2() {
+    const serverId = element7("#forwardServer")?.value || "local";
+    const selected = !state2.forwardStatusServer || state2.forwardStatusServer === serverId;
+    const status2 = selected ? state2.haproxy : null;
+    const readOnly = selected && Boolean(state2.forwardReadOnly);
+    const unavailable = selected && (state2.forwardStatusError || status2?.inventory_available === false);
+    const serverLabel = serverId === "local" ? "\u0627\u06CC\u0646 \u0633\u0631\u0648\u0631" : serverId;
+    const service = element7("#haproxyServiceState");
+    if (service) {
+      service.textContent = !selected ? "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0648\u0636\u0639\u06CC\u062A\u2026" : status2?.active ? `HAProxy \u0641\u0639\u0627\u0644 \u0631\u0648\u06CC ${serverLabel}${status2.stats_available === false ? " \xB7 \u0622\u0645\u0627\u0631 \u0632\u0646\u062F\u0647 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A" : ""}` : ["inactive", "failed", "deactivating"].includes(status2?.status || "") ? `HAProxy \u0645\u062A\u0648\u0642\u0641 \u0631\u0648\u06CC ${serverLabel}` : `\u0648\u0636\u0639\u06CC\u062A HAProxy \u0631\u0648\u06CC ${serverLabel} \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A`;
+      service.className = `pill ${status2?.active ? "up" : "warn"}`;
+    }
+    const notice = element7("#forwardReadOnlyNotice");
+    if (notice) {
+      notice.hidden = !readOnly && !unavailable;
+      notice.textContent = unavailable ? "\u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u06A9\u0627\u0645\u0644 \u067E\u0648\u0631\u062A\u200C\u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u0645\u0645\u06A9\u0646 \u0646\u0634\u062F." : "\u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627\u06CC\u06CC \u062F\u0627\u0631\u062F \u06A9\u0647 \u0627\u0632 \u067E\u0646\u0644 \u062F\u06CC\u06AF\u0631\u06CC \u0627\u0639\u0645\u0627\u0644 \u0634\u062F\u0647\u200C\u0627\u0646\u062F. \u0628\u0631\u0627\u06CC \u062A\u063A\u06CC\u06CC\u0631 \u0642\u0648\u0627\u0646\u06CC\u0646 \u0627\u0632 \u0647\u0645\u0627\u0646 \u067E\u0646\u0644 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646.";
+    }
+    const submit = element7("#forwardSubmit");
+    if (submit) submit.disabled = !selected || readOnly || Boolean(unavailable);
+    const jump = element7("#forwardCreateJump");
+    if (jump) jump.disabled = !selected || readOnly || Boolean(unavailable) || Boolean(editingForward);
+    const choices = element7("#forwardTunnelChoices");
+    if (choices) {
+      const selectedTunnels = new Set(checkedValues("forward_tunnels").map((input) => input.value));
+      const selectedMesh = new Set(checkedValues("forward_mesh_nodes").map((input) => input.value));
+      const weights = new Map([...document.querySelectorAll("input[data-forward-weight]")].map((input) => [input.dataset.forwardWeight, input.value]));
+      const addresses = new Map([...document.querySelectorAll("input[data-forward-address]")].map((input) => [input.dataset.forwardAddress, input.value]));
+      const roles = new Map([...document.querySelectorAll("select[data-forward-role]")].map((select) => [select.dataset.forwardRole, select.value]));
+      const algorithm = element7("#forwardForm [name=algorithm]")?.value || "leastconn";
+      const failover = algorithm === "first";
+      const hint = element7("#forwardAlgorithmHint");
+      if (hint) hint.textContent = algorithm === "first" ? "\u062F\u0631 Failover \u062F\u0642\u06CC\u0642\u0627\u064B \u06CC\u06A9 \u0645\u0633\u06CC\u0631 \u0631\u0627 \xAB\u0627\u0635\u0644\u06CC\xBB \u0648 \u0628\u0642\u06CC\u0647 \u0631\u0627 \xAB\u067E\u0634\u062A\u06CC\u0628\u0627\u0646\xBB \u06A9\u0646. \u067E\u0634\u062A\u06CC\u0628\u0627\u0646 \u0641\u0642\u0637 \u0648\u0642\u062A\u06CC \u0645\u0633\u06CC\u0631 \u0627\u0635\u0644\u06CC \u0646\u0627\u0633\u0627\u0644\u0645 \u0628\u0627\u0634\u062F \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F. \u0627\u062A\u0635\u0627\u0644\u200C\u0647\u0627\u06CC TCP \u0642\u0637\u0639\u200C\u0634\u062F\u0647 \u0628\u0627 \u062A\u063A\u06CC\u06CC\u0631 \u0645\u0633\u06CC\u0631 \u062E\u0648\u062F\u06A9\u0627\u0631 \u0627\u0632 \u0627\u0628\u062A\u062F\u0627 \u0648\u0635\u0644 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F." : algorithm === "consistent" ? "\u0647\u0634 \u067E\u0627\u06CC\u062F\u0627\u0631\u060C \u0627\u062A\u0635\u0627\u0644\u200C\u0647\u0627\u06CC \u0647\u0631 IP \u0645\u0628\u062F\u0623 \u0631\u0627 \u0628\u0647 \u0645\u0642\u0635\u062F \u062B\u0627\u0628\u062A\u06CC \u0645\u06CC\u200C\u0641\u0631\u0633\u062A\u062F \u0648 \u0647\u0646\u06AF\u0627\u0645 \u0627\u0636\u0627\u0641\u0647 \u06CC\u0627 \u062D\u0630\u0641 \u0645\u0633\u06CC\u0631\u0647\u0627 \u062C\u0627\u0628\u0647\u200C\u062C\u0627\u06CC\u06CC \u0645\u0642\u0635\u062F\u0647\u0627 \u0631\u0627 \u0645\u062D\u062F\u0648\u062F \u0645\u06CC\u200C\u06A9\u0646\u062F." : algorithm === "source" ? "Source \u0628\u0631 \u0627\u0633\u0627\u0633 IP \u0645\u0628\u062F\u0623 \u0645\u0642\u0635\u062F \u062B\u0627\u0628\u062A\u06CC \u0627\u0646\u062A\u062E\u0627\u0628 \u0645\u06CC\u200C\u06A9\u0646\u062F\u061B \u0628\u0627 \u062A\u063A\u06CC\u06CC\u0631 \u062A\u0639\u062F\u0627\u062F \u0645\u0642\u0635\u062F\u0647\u0627 \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u062A\u0639\u062F\u0627\u062F \u0632\u06CC\u0627\u062F\u06CC \u0627\u0632 IP\u0647\u0627 \u0628\u0647 \u0645\u0642\u0635\u062F \u062F\u06CC\u06AF\u0631\u06CC \u0628\u0631\u0648\u0646\u062F." : algorithm === "random" ? "HAProxy \u062F\u0648 \u0645\u0642\u0635\u062F \u0631\u0627 \u062A\u0635\u0627\u062F\u0641\u06CC \u0627\u0646\u062A\u062E\u0627\u0628 \u0645\u06CC\u200C\u06A9\u0646\u062F \u0648 \u0627\u062A\u0635\u0627\u0644 \u0631\u0627 \u0628\u0647 \u06A9\u0645\u200C\u0628\u0627\u0631\u062A\u0631\u0634\u0627\u0646 \u0645\u06CC\u200C\u0641\u0631\u0633\u062A\u062F\u061B \u0648\u0632\u0646 \u0645\u0633\u06CC\u0631\u0647\u0627 \u0647\u0645 \u062F\u0631 \u0627\u0646\u062A\u062E\u0627\u0628 \u0627\u062B\u0631 \u062F\u0627\u0631\u062F." : algorithm === "roundrobin" ? "\u0627\u062A\u0635\u0627\u0644\u200C\u0647\u0627\u06CC \u062C\u062F\u06CC\u062F \u0628\u0647\u200C\u062A\u0631\u062A\u06CC\u0628 \u0628\u06CC\u0646 \u0645\u0642\u0635\u062F\u0647\u0627\u06CC \u0633\u0627\u0644\u0645 \u067E\u062E\u0634 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F\u061B \u0648\u0632\u0646 \u0647\u0631 \u0645\u0633\u06CC\u0631 \u0633\u0647\u0645 \u0622\u0646 \u0631\u0627 \u0645\u0634\u062E\u0635 \u0645\u06CC\u200C\u06A9\u0646\u062F." : "\u0647\u0631 \u0627\u062A\u0635\u0627\u0644 \u062C\u062F\u06CC\u062F \u0628\u0647 \u0645\u0633\u06CC\u0631\u06CC \u0628\u0627 \u06A9\u0645\u062A\u0631\u06CC\u0646 \u062A\u0639\u062F\u0627\u062F \u0627\u062A\u0635\u0627\u0644 \u0641\u0639\u0627\u0644 \u0647\u062F\u0627\u06CC\u062A \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0628\u0631\u0627\u06CC \u0627\u062A\u0635\u0627\u0644\u200C\u0647\u0627\u06CC \u0637\u0648\u0644\u0627\u0646\u06CC\u200C\u0645\u062F\u062A \u0645\u0646\u0627\u0633\u0628 \u0627\u0633\u062A.";
+      const tunnelHtml = model.tunnelOptions(serverId).map((tunnel) => {
+        const id = escapeHtml(tunnel.id);
+        const role = roles.get(tunnel.id);
+        const peer = model.peerAddress(tunnel, serverId);
+        return `<label class="path-option"><input type="checkbox" name="forward_tunnels" value="${id}" ${selectedTunnels.has(tunnel.id) ? "checked" : ""}><b>${id}</b><span class="pill path-type">${escapeHtml(tunnelType2(tunnel))}</span><span class="path-distribution"><span class="path-priority" ${failover ? "" : "hidden"}>\u0646\u0642\u0634 <select data-forward-role="${id}"><option value="primary" ${role !== "backup" ? "selected" : ""}>\u0627\u0635\u0644\u06CC</option><option value="backup" ${role === "backup" ? "selected" : ""}>\u067E\u0634\u062A\u06CC\u0628\u0627\u0646</option></select></span><span class="path-weight-control" ${failover ? "hidden" : ""}>\u0648\u0632\u0646 <input type="number" min="1" max="256" value="${escapeHtml(weights.get(tunnel.id) || "1")}" data-forward-weight="${id}"></span></span><span class="pill path-health ${tunnel.health?.state === "up" ? "up" : tunnel.health?.state === "down" ? "down" : ""}">${escapeHtml(tunnel.health?.state || "\u0646\u0627\u0645\u0634\u062E\u0635")}</span><code>${escapeHtml(peer || "IP \u0645\u0642\u0635\u062F \u0645\u0633\u06CC\u0631 \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646")}</code><input class="path-target" type="text" dir="ltr" placeholder="${model.isIpx(tunnel) ? "IP \u0645\u0642\u0635\u062F \u0627\u0632 \u0645\u0633\u06CC\u0631 \u0631\u0627\u0628\u0637 TUN/IPX" : "IP \u0645\u0642\u0635\u062F \u0645\u0633\u06CC\u0631 (\u0627\u062E\u062A\u06CC\u0627\u0631\u06CC)"}" value="${escapeHtml(addresses.get(tunnel.id) || peer)}" data-forward-address="${id}"></label>`;
+      }).join("");
+      const meshHtml = (state2.routedMesh?.nodes || []).filter((node) => node.id !== serverId).map((node) => {
+        const key = `mesh_${node.id}`;
+        const role = roles.get(key);
+        return `<label class="path-option"><input type="checkbox" name="forward_mesh_nodes" value="${escapeHtml(node.id)}" ${selectedMesh.has(node.id) ? "checked" : ""}><b>${escapeHtml(node.id)}</b><span class="pill path-type">Mesh</span><span class="path-distribution"><span class="path-priority" ${failover ? "" : "hidden"}>\u0646\u0642\u0634 <select data-forward-role="${escapeHtml(key)}"><option value="primary" ${role !== "backup" ? "selected" : ""}>\u0627\u0635\u0644\u06CC</option><option value="backup" ${role === "backup" ? "selected" : ""}>\u067E\u0634\u062A\u06CC\u0628\u0627\u0646</option></select></span><span class="path-weight-control" ${failover ? "hidden" : ""}>\u0648\u0632\u0646 <input type="number" min="1" max="256" value="${escapeHtml(weights.get(key) || "1")}" data-forward-weight="${escapeHtml(key)}"></span></span><span class="pill path-health ${node.active ? "up" : "down"}">${node.active ? "route \u0641\u0639\u0627\u0644" : "route \u063A\u06CC\u0631\u0641\u0639\u0627\u0644"}</span><code>${escapeHtml(node.mesh_ip || "")}</code></label>`;
+      }).join("");
+      choices.innerHTML = tunnelHtml || meshHtml ? tunnelHtml + meshHtml : '<div class="empty">\u062A\u0648\u0646\u0644 \u06CC\u0627 \u06AF\u0631\u0647 Mesh \u062F\u06CC\u06AF\u0631\u06CC \u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F.</div>';
+    }
+    const body = element7("#forwardRows");
+    if (!body) return;
+    const items = selected ? state2.forwards.filter((rule) => (rule.server_id || "local") === serverId) : [];
+    const rows = items.map((rule) => {
+      const ruleServerId = rule.server_id || "local";
+      const tunnelById = new Map(model.tunnelList(ruleServerId).map((tunnel) => [tunnel.id, tunnel]));
+      const paths3 = (rule.backends || []).map((backend) => {
+        const tunnel = tunnelById.get(backend.tunnel_id || "") || { id: backend.tunnel_id || "" };
+        const mesh2 = backend.target_type === "mesh";
+        const role = rule.algorithm === "first" ? backend.role === "backup" ? "\u067E\u0634\u062A\u06CC\u0628\u0627\u0646" : "\u0627\u0635\u0644\u06CC" : "";
+        const label3 = backend.runtime_id || (mesh2 ? backend.node_id || "" : backend.tunnel_id || "");
+        const backendType = backend.runtime_id ? "HAProxy" : mesh2 ? "Mesh" : tunnelType2(tunnel);
+        return `<div class="forward-path-item"><div class="forward-path-head"><strong>${escapeHtml(label3)}</strong><span class="pill">${escapeHtml(backendType)}</span>${role ? `<span class="pill path-role">${role}</span>` : ""}${model.pathBadge(rule, backend)}</div><code class="forward-path-address">${escapeHtml(endpoint2(backend.address, backend.port ?? rule.backend_port))}</code></div>`;
+      }).join("");
+      const algorithm = rule.algorithm === "first" ? "Failover \xB7 \u0627\u0635\u0644\u06CC \u0648 \u067E\u0634\u062A\u06CC\u0628\u0627\u0646" : rule.algorithm === "leastconn" ? "\u06A9\u0645\u062A\u0631\u06CC\u0646 \u0627\u062A\u0635\u0627\u0644" : rule.algorithm === "roundrobin" ? "\u0686\u0631\u062E\u0634\u06CC" : rule.algorithm === "source" ? "\u062B\u0628\u0627\u062A \u0628\u0631 \u0627\u0633\u0627\u0633 IP \u0645\u0628\u062F\u0623" : rule.algorithm === "consistent" ? "\u0647\u0634 \u067E\u0627\u06CC\u062F\u0627\u0631 IP \u0645\u0628\u062F\u0623" : rule.algorithm === "random" ? "\u062A\u0635\u0627\u062F\u0641\u06CC \xB7 \u062F\u0648 \u0627\u0646\u062A\u062E\u0627\u0628" : rule.algorithm || "";
+      const listener = rule.enabled === false ? "\u063A\u06CC\u0631\u0641\u0639\u0627\u0644" : status2?.active === false && ["inactive", "failed", "deactivating"].includes(status2.status || "") ? "\u0633\u0631\u0648\u06CC\u0633 \u0645\u062A\u0648\u0642\u0641" : status2?.active && rule.listener_status === "OPEN" ? "\u0634\u0646\u0648\u062F \u0641\u0639\u0627\u0644" : status2?.active && rule.listener_status ? rule.listener_status : status2?.active && status2.stats_available ? "\u0634\u0646\u0648\u062F \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F" : "\u0648\u0636\u0639\u06CC\u062A \u0634\u0646\u0648\u062F \u0646\u0627\u0645\u0634\u062E\u0635";
+      const listenerClass = listener === "\u0634\u0646\u0648\u062F \u0641\u0639\u0627\u0644" ? "up" : "warn";
+      const actions = rule.runtime_only || readOnly || unavailable ? "<small>\u0641\u0642\u0637 \u0646\u0645\u0627\u06CC\u0634</small>" : `<button class="ghost" data-forward-edit="${escapeHtml(rule.id)}">\u0648\u06CC\u0631\u0627\u06CC\u0634</button><button class="danger" data-forward-delete="${escapeHtml(rule.id)}" data-forward-server="${escapeHtml(ruleServerId)}">\u062D\u0630\u0641</button>`;
+      return `<tr class="forward-rule-row"><td class="code"><strong>${escapeHtml(rule.id)}</strong><br><small>${escapeHtml(serverLabel)}</small><br><span class="pill ${listenerClass}">${escapeHtml(listener)}</span></td><td class="code">${escapeHtml(endpoint2(rule.listen_ip, rule.listen_port))}</td><td class="forward-paths-cell"><div class="forward-backend-grid">${paths3}</div></td><td><span class="pill algorithm-pill">${escapeHtml(algorithm)}</span></td><td><div class="forward-actions">${actions}</div></td></tr>`;
+    }).join("");
+    const empty = !selected ? "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0642\u0648\u0627\u0646\u06CC\u0646\u2026" : unavailable ? "\u0641\u0647\u0631\u0633\u062A \u0642\u0648\u0627\u0646\u06CC\u0646 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A." : "\u0631\u0648\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u067E\u0648\u0631\u062A\u200C\u0641\u0648\u0631\u0648\u0627\u0631\u062F\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.";
+    body.innerHTML = rows || `<tr><td colspan="6" class="empty">${empty}</td></tr>`;
+    for (const row of body.rows) {
+      if (row.cells.length < 3) continue;
+      const id = row.cells[0].querySelector("strong")?.textContent;
+      const rule = items.find((item) => item.id === id);
+      const cell = row.insertCell(4);
+      cell.className = "traffic-cell";
+      cell.innerHTML = transferTrafficCell(rule?.traffic, "\u2193 \u0627\u0632 \u06A9\u0627\u0631\u0628\u0631\u0627\u0646", "\u2191 \u0628\u0647 \u06A9\u0627\u0631\u0628\u0631\u0627\u0646");
+    }
+  }
+  function resetForwardForm() {
+    const form = element7("#forwardForm");
+    const server = element7("#forwardServer");
+    if (!form || !server) return;
+    const serverId = server.value;
+    editingForward = null;
+    form.reset();
+    server.disabled = false;
+    server.value = serverId;
+    form.elements.namedItem("listen_ip").value = "";
+    form.elements.namedItem("id").readOnly = false;
+    const submit = element7("#forwardSubmit");
+    const cancel = element7("#forwardCancel");
+    const message2 = element7("#forwardMessage");
+    if (submit) submit.textContent = "\u0633\u0627\u062E\u062A \u0648 \u0641\u0639\u0627\u0644\u200C\u0633\u0627\u0632\u06CC";
+    if (cancel) cancel.hidden = true;
+    if (message2) message2.textContent = "";
+    renderForwards2();
+    renderProxyLines2();
+  }
+  function editForward(id) {
+    const rule = state2.forwards.find((item) => item.id === id);
+    const form = element7("#forwardForm");
+    const server = element7("#forwardServer");
+    if (!rule || rule.runtime_only || state2.forwardReadOnly || !form || !server) return;
+    editingForward = { id: rule.id, server_id: rule.server_id || "local" };
+    server.value = editingForward.server_id;
+    server.disabled = true;
+    renderForwards2();
+    const setValue = (name, value) => {
+      const field3 = form.elements.namedItem(name);
+      if (field3) field3.value = value;
+    };
+    setValue("id", rule.id);
+    form.elements.namedItem("id").readOnly = true;
+    setValue("listen_ip", rule.listen_ip || "");
+    setValue("listen_port", String(rule.listen_port || ""));
+    setValue("backend_port", String(rule.backend_port || ""));
+    setValue("algorithm", rule.algorithm || "");
+    setValue("proxy_protocol", rule.proxy_protocol || "none");
+    setValue("check_send_proxy", String(Boolean(rule.check_send_proxy)));
+    setValue("shutdown_sessions", String(Boolean(rule.shutdown_sessions)));
+    renderForwards2();
+    for (const input of document.querySelectorAll('input[name="forward_tunnels"]')) {
+      const backend = rule.backends.find((item) => item.target_type !== "mesh" && item.tunnel_id === input.value);
+      input.checked = Boolean(backend);
+      const key = input.value;
+      const weight = element7(`[data-forward-weight="${CSS.escape(key)}"]`);
+      const role = element7(`[data-forward-role="${CSS.escape(key)}"]`);
+      const address = element7(`[data-forward-address="${CSS.escape(key)}"]`);
+      if (weight) weight.value = String(backend?.weight || 1);
+      if (role) role.value = backend?.role || "primary";
+      if (address) address.value = backend?.address || "";
+    }
+    for (const input of document.querySelectorAll('input[name="forward_mesh_nodes"]')) {
+      const backend = rule.backends.find((item) => item.target_type === "mesh" && item.node_id === input.value);
+      input.checked = Boolean(backend);
+      const key = `mesh_${input.value}`;
+      const weight = element7(`[data-forward-weight="${CSS.escape(key)}"]`);
+      const role = element7(`[data-forward-role="${CSS.escape(key)}"]`);
+      if (weight) weight.value = String(backend?.weight || 1);
+      if (role) role.value = backend?.role || "primary";
+    }
+    const submit = element7("#forwardSubmit");
+    const cancel = element7("#forwardCancel");
+    const message2 = element7("#forwardMessage");
+    if (submit) submit.textContent = "\u0630\u062E\u06CC\u0631\u0647 \u0648 \u0627\u0639\u0645\u0627\u0644";
+    if (cancel) cancel.hidden = false;
+    if (message2) message2.textContent = "";
+    form.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+  element7("#forwardForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const formData = new FormData(form);
+    const tunnelBackends = checkedValues("forward_tunnels").map((input) => {
+      const key = input.value;
+      return {
+        tunnel_id: key,
+        weight: Number(element7(`[data-forward-weight="${CSS.escape(key)}"]`)?.value) || 1,
+        address: element7(`[data-forward-address="${CSS.escape(key)}"]`)?.value.trim() || void 0,
+        role: element7(`[data-forward-role="${CSS.escape(key)}"]`)?.value || "primary"
+      };
+    });
+    const meshBackends = checkedValues("forward_mesh_nodes").map((input) => {
+      const key = `mesh_${input.value}`;
+      const node = state2.routedMesh?.nodes?.find((item) => item.id === input.value);
+      return {
+        target_type: "mesh",
+        node_id: input.value,
+        address: node?.mesh_ip,
+        weight: Number(element7(`[data-forward-weight="${CSS.escape(key)}"]`)?.value) || 1,
+        role: element7(`[data-forward-role="${CSS.escape(key)}"]`)?.value || "primary"
+      };
+    });
+    const backends = [...tunnelBackends, ...meshBackends];
+    const message2 = element7("#forwardMessage");
+    const button4 = element7("#forwardSubmit");
+    if (!message2 || !button4) return;
+    if ((element7("#forwardServer")?.value || "local") === state2.forwardStatusServer && (state2.forwardReadOnly || state2.forwardStatusError)) return;
+    if (!backends.length) {
+      message2.textContent = "\u062D\u062F\u0627\u0642\u0644 \u06CC\u06A9 \u0645\u0633\u06CC\u0631 \u062A\u0648\u0646\u0644\u06CC \u06CC\u0627 Mesh \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646.";
+      return;
+    }
+    const server = element7("#forwardServer");
+    const data = {
+      action: editingForward ? "update" : "create",
+      server_id: editingForward?.server_id || server?.value || "local",
+      id: String(formData.get("id") || "").trim(),
+      listen_ip: String(formData.get("listen_ip") || "").trim(),
+      listen_port: Number(formData.get("listen_port")),
+      backend_port: Number(formData.get("backend_port")),
+      algorithm: formData.get("algorithm"),
+      proxy_protocol: formData.get("proxy_protocol"),
+      check_send_proxy: formData.get("check_send_proxy") === "true",
+      shutdown_sessions: formData.get("shutdown_sessions") === "true",
+      backends
+    };
+    button4.disabled = true;
+    message2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC \u0648 \u0627\u0639\u0645\u0627\u0644 HAProxy \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647\u2026";
+    try {
+      const saved = await api2("/api/v1/forwards", { method: "POST", body: JSON.stringify(data) });
+      resetForwardForm();
+      await refreshAll2();
+      const skipped = saved.ha_apply?.skipped_ipx_backends || [];
+      if (skipped.length) {
+        const routes = skipped.map((item) => `${item.rule_id}/${item.tunnel_id}`).join("\u060C ");
+        message2.textContent = `\u062A\u063A\u06CC\u06CC\u0631 \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u061B ${skipped.length} \u0645\u0633\u06CC\u0631 IPX \u0628\u062F\u0648\u0646 route \u0627\u0645\u0646 \u062F\u0631 HAProxy \u0641\u0639\u0627\u0644 \u0646\u0634\u062F (${routes}). \u067E\u0633 \u0627\u0632 \u0627\u0635\u0644\u0627\u062D route \u0648 \u0630\u062E\u06CC\u0631\u0647\u0654 \u062F\u0648\u0628\u0627\u0631\u0647 \u0641\u0639\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F.`;
+      }
+    } catch (error) {
+      message2.textContent = messageFrom6(error);
+    } finally {
+      renderForwards2();
+    }
+  });
+  element7("#forwardForm [name=algorithm]")?.addEventListener("change", renderForwards2);
+  element7("#forwardCancel")?.addEventListener("click", resetForwardForm);
+  element7("#forwardCreateJump")?.addEventListener("click", () => {
+    const field3 = element7("#forwardForm [name=id]");
+    if (field3 && !field3.readOnly) field3.focus();
+  });
+  element7("#forwardRefresh")?.addEventListener("click", () => {
+    void refreshAll2();
+  });
+  element7("#forwardServer")?.addEventListener("change", () => {
+    renderForwards2();
+    void refreshAll2();
+  });
+  element7("#forwardRows")?.addEventListener("click", async (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const edit = target?.closest("[data-forward-edit]");
+    const del = target?.closest("[data-forward-delete]");
+    if (edit) {
+      editForward(edit.dataset.forwardEdit || "");
+      return;
+    }
+    if (!del || !window.confirm(`\u0642\u0627\u0646\u0648\u0646 ${del.dataset.forwardDelete} \u062D\u0630\u0641 \u0634\u0648\u062F\u061F`)) return;
+    try {
+      await api2("/api/v1/forwards", { method: "POST", body: JSON.stringify({ action: "delete", id: del.dataset.forwardDelete, server_id: del.dataset.forwardServer || "local" }) });
+      await refreshAll2();
+    } catch (error) {
+      window.alert(messageFrom6(error));
+    }
+  });
+  return { renderForwards: renderForwards2, resetForwardForm };
+}
+
+// web/src/panel/accounts.ts
+function element8(selector) {
+  return document.querySelector(selector);
+}
+function messageFrom7(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+function createAccountsFeature(api2, state2) {
+  async function loadAccounts2() {
+    const rows = element8("#accountRows");
+    if (!rows) return;
+    try {
+      const result = await api2("/api/v1/admin/accounts", { method: "POST", body: JSON.stringify({ action: "list" }) });
+      rows.innerHTML = (result.items || []).map((account) => {
+        const name = escapeHtml(account.name);
+        const role = escapeHtml(account.role);
+        const resetMfa = account.name !== state2.username ? `<button class="ghost" data-reset-mfa="${name}">\u0628\u0627\u0632\u0646\u0634\u0627\u0646\u06CC MFA</button> ` : "";
+        const mfa = account.totp_enabled ? '<span class="pill up">MFA \u0641\u0639\u0627\u0644</span>' : '<span class="pill warn">MFA \u062E\u0627\u0645\u0648\u0634</span>';
+        return `<div class="account-list-row"><div class="account-list-identity"><bdi>${name}</bdi><span class="pill"><bdi>${role}</bdi></span>${mfa}</div><div class="account-list-actions">${resetMfa}<button class="ghost" data-password="${name}">\u062A\u063A\u06CC\u06CC\u0631 \u06AF\u0630\u0631\u0648\u0627\u0698\u0647</button></div><div class="account-list-revoke"><button class="danger" data-revoke="${name}">\u0644\u063A\u0648 \u062F\u0633\u062A\u0631\u0633\u06CC</button></div></div>`;
+      }).join("") || '<p class="empty">\u06A9\u0627\u0631\u0628\u0631\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647</p>';
+    } catch (error) {
+      rows.textContent = messageFrom7(error);
+    }
+  }
+  element8("#accountForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = Object.fromEntries(new FormData(form));
+    const message2 = element8("#accountMessage");
+    try {
+      await api2("/api/v1/admin/accounts", { method: "POST", body: JSON.stringify({ ...data, action: "create" }) });
+      if (message2) message2.textContent = "\u06A9\u0627\u0631\u0628\u0631 \u0633\u0627\u062E\u062A\u0647 \u0634\u062F.";
+      form.reset();
+      await loadAccounts2();
+    } catch (error) {
+      if (message2) message2.textContent = messageFrom7(error);
+    }
+  });
+  element8("#accountRows")?.addEventListener("click", async (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    const revoke = target.closest("[data-revoke]");
+    const passwordButton = target.closest("[data-password]");
+    const reset = target.closest("[data-reset-mfa]");
+    try {
+      if (reset && window.confirm(`\u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC ${reset.dataset.resetMfa} \u0628\u0627\u0632\u0646\u0634\u0627\u0646\u06CC \u0634\u0648\u062F\u061F \u0646\u0634\u0633\u062A\u200C\u0647\u0627\u06CC \u0627\u0648 \u0644\u063A\u0648 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.`)) {
+        await api2("/api/v1/admin/accounts", { method: "POST", body: JSON.stringify({ action: "mfa-reset", name: reset.dataset.resetMfa }) });
+        await loadAccounts2();
+        return;
+      }
+      if (passwordButton) {
+        const password = window.prompt("\u06AF\u0630\u0631\u0648\u0627\u0698\u0647 \u062C\u062F\u06CC\u062F (\u062D\u062F\u0627\u0642\u0644 \u06F1\u06F2 \u0646\u0648\u06CC\u0633\u0647):");
+        if (!password) return;
+        await api2("/api/v1/admin/accounts", { method: "POST", body: JSON.stringify({ action: "password", name: passwordButton.dataset.password, password }) });
+        await loadAccounts2();
+        return;
+      }
+      if (revoke && window.confirm(`\u062F\u0633\u062A\u0631\u0633\u06CC ${revoke.dataset.revoke} \u0644\u063A\u0648 \u0634\u0648\u062F\u061F`)) {
+        await api2("/api/v1/admin/accounts", { method: "POST", body: JSON.stringify({ action: "revoke", name: revoke.dataset.revoke }) });
+        await loadAccounts2();
+      }
+    } catch (error) {
+      window.alert(messageFrom7(error));
+    }
+  });
+  return { loadAccounts: loadAccounts2 };
 }
 
 // web/src/panel/ava-subscriptions.ts
@@ -5427,7 +5440,7 @@ var labels4 = {
     expiry: "\u062A\u0627\u0631\u06CC\u062E \u0627\u0646\u0642\u0636\u0627"
   }
 };
-var paths = {
+var paths2 = {
   link: "M10 13a5 5 0 0 0 7.5 0l3-3a5 5 0 0 0-7-7l-1.7 1.7 M14 11a5 5 0 0 0-7.5 0l-3 3a5 5 0 0 0 7 7l1.7-1.7",
   copy: "M9 9h12v12H9z M15 5V3H3v12h2",
   details: "M12 5h.01 M12 12h.01 M12 19h.01",
@@ -5446,7 +5459,7 @@ function icon(name) {
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("aria-hidden", "true");
   const path4 = document.createElementNS(ns, "path");
-  path4.setAttribute("d", paths[name]);
+  path4.setAttribute("d", paths2[name]);
   svg.append(path4);
   return svg;
 }

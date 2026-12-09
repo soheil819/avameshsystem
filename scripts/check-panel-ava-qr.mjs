@@ -36,3 +36,15 @@ test('QR is drawn locally with a white quiet zone',()=>{
   }
   if(process.env.AVA_QR_FIXTURE)writeFileSync(process.env.AVA_QR_FIXTURE,JSON.stringify({side:canvas.width,calls}));
 });
+
+test('MMD QR uses the same local painter, with its own strict route',()=>{
+  const mixed=origin+'/ava/mmd/sub/'+'B'.repeat(43);
+  const canvas={width:0,height:0,getContext:()=>({fillRect(){}})};
+  assert.equal(avaSubscriptionUrl(mixed,origin),null);
+  assert.equal(avaSubscriptionUrl(link,origin,'mmd'),null);
+  assert.equal(avaSubscriptionUrl(mixed+'/configs/ovpn-2-tcp',origin,'mmd'),null);
+  assert.equal(avaSubscriptionUrl(mixed+'?html=1',origin,'mmd'),null);
+  assert.equal(avaSubscriptionUrl(mixed,origin,'mmd'),mixed);
+  assert.equal(paintAvaSubscriptionQr(mixed,origin,canvas,'mmd'),true);
+  assert.ok(canvas.width>1);
+});

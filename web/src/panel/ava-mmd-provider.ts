@@ -1,3 +1,5 @@
+import {avaSubscriptionUrl,paintAvaSubscriptionQr} from './ava-subscription-qr';
+
 type Api = <T>(path:string, options?:RequestInit)=>Promise<T>;
 type Account = {id:number;name:string;enabled:boolean;revoked:boolean;used_bytes:number|null;quota_bytes:number|null;expiry_ms:number|null};
 type Directory = {configured:boolean;admin_base:string|null;subscription_base:string|null;checked_at:string|null;sync_problem:'reauth'|'unavailable'|null;users:Account[];next_offset:number|null};
@@ -36,7 +38,7 @@ export function createMmdProvider(api:Api,canViewUsers:()=>boolean,openUsersPage
  const status=element('avaMmdUsersStatus'),reload=element<HTMLButtonElement>('avaMmdReload');
  const next=element<HTMLButtonElement>('avaMmdNext'),prev=element<HTMLButtonElement>('avaMmdPrev');
  const dialog=element<HTMLDialogElement>('avaMmdLinkDialog'),output=element<HTMLInputElement>('avaMmdAvaLink');
- const linkStatus=element('avaMmdLinkStatus');
+ const linkStatus=element('avaMmdLinkStatus'),canvas=element<HTMLCanvasElement>('avaMmdQrCanvas');
  let selected:'mmd'|'pasar'='pasar',settingsBusy=false,usersBusy=false,configured=false,page=0,nextPage:number|null=null;
  let liveTimer:number|undefined,settingsTimer:number|undefined,settingsVersion=0,usersVersion=0,directoryReady=false;
  const viewing=()=>canViewUsers()&&location.hash==='#service-users'&&selected==='mmd';
@@ -58,8 +60,9 @@ export function createMmdProvider(api:Api,canViewUsers:()=>boolean,openUsersPage
   rows.querySelectorAll<HTMLButtonElement>('button').forEach(el=>el.disabled=usersBusy);
  }
  function clearSecrets(){session.value=password.value=code.value='';}
+ function clearQr(){output.value='';canvas.width=canvas.height=1;}
  function hideLink(){
-  output.value='';linkStatus.textContent='لینک را فقط به صاحب اشتراک بده.';
+  clearQr();linkStatus.textContent='لینک را فقط به صاحب اشتراک بده.';
   if(dialog.open)dialog.close();
  }
  async function loadSettings(passive=false){
@@ -178,7 +181,9 @@ export function createMmdProvider(api:Api,canViewUsers:()=>boolean,openUsersPage
    if(!result.path||!avapath.test(result.path))throw Error('لینک Ava معتبر نیست.');
    if(kind==='rotate')await refreshUsers(page);
    if(!viewing())return;
-   output.value=location.origin+result.path;
+   const link=avaSubscriptionUrl(location.origin+result.path,location.origin,'mmd');
+   if(!link||!paintAvaSubscriptionQr(link,location.origin,canvas,'mmd'))throw Error('ساخت QR معتبر انجام نشد.');
+   output.value=link;
    if(!entry.enabled)linkStatus.textContent='اشتراک فعلاً غیرفعال است؛ این لینک پس از فعال‌شدن دوباره قابل استفاده است.';
    dialog.showModal();output.focus();output.select();
   }catch(e){if(viewing())status.textContent=err(e);}
@@ -207,7 +212,13 @@ export function createMmdProvider(api:Api,canViewUsers:()=>boolean,openUsersPage
   try{await navigator.clipboard.writeText(output.value);if(dialog.open)linkStatus.textContent='لینک کپی شد.';}
   catch{if(dialog.open){output.select();linkStatus.textContent='لینک را دستی کپی کن.';}}
  };
- dialog.addEventListener('close',()=>{output.value='';});
+ element<HTMLButtonElement>('avaMmdDownloadQr').onclick=()=>{
+  if(!viewing()||!dialog.open||!output.value||canvas.width<=1)return;
+  const a=document.createElement('a');a.download='ava-subscription-qr.png';
+  a.href=canvas.toDataURL('image/png');a.click();
+ };
+ dialog.addEventListener('cancel',clearQr);
+ dialog.addEventListener('close',clearQr);
  window.addEventListener('hashchange',()=>{
   if(location.hash!=='#settings'){
    if(settingsTimer!==undefined){clearInterval(settingsTimer);settingsTimer=undefined;}

@@ -1,17 +1,20 @@
 import qrcode from 'qrcode-generator';
 
+type Provider = 'pasarguard' | 'mmd';
+const paths = {pasarguard:/^\/ava\/sub\/[A-Za-z0-9_-]{43}$/,mmd:/^\/ava\/mmd\/sub\/[A-Za-z0-9_-]{43}$/};
+
 // The bearer stays within this browser. No remote image, request, or storage.
-export function avaSubscriptionUrl(value:string,origin:string):string|null {
+export function avaSubscriptionUrl(value:string,origin:string,provider:Provider='pasarguard'):string|null {
   try {
     const link=new URL(value.trim());
     if(link.origin!==origin||link.protocol!=='https:'||link.username||link.password||link.search||link.hash||
-      !/^\/ava\/sub\/[A-Za-z0-9_-]{43}$/.test(link.pathname))return null;
+      !paths[provider].test(link.pathname))return null;
     return link.origin+link.pathname;
   }catch{return null;}
 }
 
-export function paintAvaSubscriptionQr(value:string, origin:string, canvas:HTMLCanvasElement):boolean {
-  const link=avaSubscriptionUrl(value,origin);
+export function paintAvaSubscriptionQr(value:string, origin:string, canvas:HTMLCanvasElement, provider:Provider='pasarguard'):boolean {
+  const link=avaSubscriptionUrl(value,origin,provider);
   const ctx=canvas.getContext('2d');
   if(!link||!ctx)return false;
   const code=qrcode(0,'M');
