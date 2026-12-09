@@ -1,7 +1,14 @@
 type Api = <T>(path:string, options?:RequestInit)=>Promise<T>;
-type Account = {id:number;name:string;enabled:boolean;revoked:boolean};
-type Directory = {configured:boolean;admin_base:string|null;subscription_base:string|null;checked_at:string|null;users:Account[];next_offset:number|null};
+type Account = {id:number;name:string;enabled:boolean;revoked:boolean;used_bytes:number|null;quota_bytes:number|null;expiry_ms:number|null};
+type Directory = {configured:boolean;admin_base:string|null;subscription_base:string|null;checked_at:string|null;sync_problem:'reauth'|'unavailable'|null;users:Account[];next_offset:number|null};
 const endpoint='/api/v1/settings/ava-service/mmd-provider';
+function bytes(n:number){
+ if(n<1024)return n.toLocaleString('fa-IR')+' B';
+ const units=['KiB','MiB','GiB','TiB','PiB'];
+ let i=0;n/=1024;
+ while(n>=1024&&i<units.length-1){n/=1024;i++;}
+ return n.toLocaleString('fa-IR',{maximumFractionDigits:2})+' '+units[i];
+}
 const avapath=/^\/ava\/mmd\/sub\/[A-Za-z0-9_-]{43}$/;
 
 export function createMmdProvider(api:Api){
@@ -24,6 +31,7 @@ export function createMmdProvider(api:Api){
  const status=document.querySelector<HTMLElement>('#avaMmdProviderStatus')!;
  const rows=document.querySelector<HTMLElement>('#avaMmdUsers')!;
  let version=0, busy=false, configured=false, page=0, nextPage:number|null=null;
+ let timer:number|undefined;
 
  function buttons(){
   form.querySelectorAll<HTMLInputElement|HTMLButtonElement|HTMLSelectElement>('input,button,select').forEach(el=>el.disabled=busy);
@@ -41,45 +49,63 @@ export function createMmdProvider(api:Api){
   const button=document.createElement('button');button.type='button';button.className='ghost';
   button.textContent=title;button.onclick=fn;return button;
  }
- function render(data:Directory){
+ function render(data:Directory,passive=false){
   configured=data.configured;
   nextPage=data.next_offset;
-  admin.value=data.admin_base||'';
-  subscriber.value=data.subscription_base||'';
+  if(!passive){
+   admin.value=data.admin_base||'';
+   subscriber.value=data.subscription_base||'';
+  }
   rows.replaceChildren();
   for(const entry of data.users){
    const row=document.createElement('div');row.className='ava-sub-row';
    const label=document.createElement('span');
    label.textContent=entry.name+' · '+(entry.revoked?'لینک لغو شده':entry.enabled?'فعال':'غیرفعال');
+   const details=document.createElement('small');details.className='help';
+   const quota=entry.quota_bytes===0?'نامحدود':entry.quota_bytes==null?'—':bytes(entry.quota_bytes);
+   const expires=entry.expiry_ms===0?'بدون انقضا':entry.expiry_ms==null?'—':entry.expiry_ms<0
+       ?'از اولین اتصال':new Date(entry.expiry_ms).toLocaleDateString('fa-IR');
+   details.textContent='مصرف: '+(entry.used_bytes==null?'—':bytes(entry.used_bytes))+' / '+quota+' · انقضا: '+expires;
+   label.append(document.createElement('br'),details);
    row.append(label);
    if(entry.enabled&&!entry.revoked)row.append(action('نمایش لینک Ava',()=>void userAction(entry,'reveal')));
    if(entry.enabled)row.append(action('صدور لینک جدید',()=>void userAction(entry,'rotate')));
    if(!entry.revoked)row.append(action('لغو لینک',()=>void userAction(entry,'revoke')));
    rows.append(row);
   }
-  status.textContent=(configured?'زمان آخرین همگام‌سازی: '+(data.checked_at?new Date(data.checked_at).toLocaleString('fa-IR'):'—'):'اتصال تنظیم نشده است.');
+  const warning=data.sync_problem==='reauth'?'نشست نیاز به ورود دوباره دارد. ':data.sync_problem==='unavailable'
+      ?'MMD موقتاً در دسترس نیست؛ فهرست آخرین اتصال نمایش داده می‌شود. ':'';
+  status.textContent=(configured?warning+'آخرین همگام‌سازی: '+(data.checked_at?new Date(data.checked_at).toLocaleString('fa-IR'):'—'):'اتصال تنظیم نشده است.');
   buttons();
  }
- async function refresh(offset=0){
+ async function refresh(offset=0,passive=false){
   const turn=++version;
-  output.hidden=true;output.value='';
+  if(!passive){output.hidden=true;output.value='';}
   const data=await api<Directory>(endpoint+(offset?'?offset='+offset:''));
-  if(version!==turn||location.hash!=='#settings')return;
+  if(version!==turn||location.hash!=='#settings'||passive&&busy)return;
+  if(offset&&!data.users.length){await refresh(0,passive);return;}
   page=offset;
-  render(data);
+  render(data,passive);
   card.hidden=false;
+ }
+ function stopPolling(){if(timer!==undefined){clearInterval(timer);timer=undefined;}}
+ function startPolling(){
+  stopPolling();
+  timer=window.setInterval(()=>{
+   if(!busy&&!card.hidden&&configured&&location.hash==='#settings')void refresh(page,true).catch(()=>{});
+  },30000);
  }
  function clearSecrets(){session.value=password.value=code.value='';}
  mode.onchange=()=>{clearSecrets();buttons();};
  async function load(){
   card.hidden=true;clearSecrets();output.value='';output.hidden=true;
   if(location.protocol!=='https:')return;
-  try{await refresh();}catch{/* only central HTTPS admins */}
+  try{await refresh();if(!card.hidden)startPolling();}catch{/* only central HTTPS admins */}
  }
  async function run(body:Record<string,string|number>){
   if(card.hidden||busy)return;
   busy=true;buttons();status.textContent='در حال انجام…';
-  // Save or import only after authenticated provider validation succeeds.
+  // Save only after authenticated provider validation succeeds.
   try{
    const request=change<{count?:number}>(body);
    delete body.password;delete body.code;delete body.session;
@@ -123,6 +149,6 @@ export function createMmdProvider(api:Api){
  clear.onclick=()=>{if(confirm('اتصال MMD پاک شود؟ لینک‌های Ava برای MMD هم از دسترس خارج می‌شوند.'))void run({action:'clear'});};
  prev.onclick=()=>{if(!busy&&page)void refresh(Math.max(0,page-75)).catch(error);};
  next.onclick=()=>{if(!busy&&nextPage!==null)void refresh(nextPage).catch(error);};
- window.addEventListener('hashchange',()=>{if(location.hash!=='#settings'){card.hidden=true;clearSecrets();username.value='';output.value='';output.hidden=true;++version;}});
+ window.addEventListener('hashchange',()=>{if(location.hash!=='#settings'){stopPolling();card.hidden=true;clearSecrets();username.value='';output.value='';output.hidden=true;++version;}});
  return {load};
 }

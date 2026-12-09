@@ -163,7 +163,7 @@ ROUTED_MESH_STATUS_LOCK_WAIT_SECONDS=240
 MESH_EVENT_COORDINATOR=None
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
 
-DB_SCHEMA_VERSION=12
+DB_SCHEMA_VERSION=13
 
 class LatestEventFrame:
     def __init__(self,event):
@@ -6482,6 +6482,8 @@ def server(host,port):
     http_server=ThreadingHTTPServer((host,port),H)
     threading.Thread(target=ava_subscriptions.sync_loop,args=(server_rows,),
                      name="ava-pasarguard-sync",daemon=True).start()
+    threading.Thread(target=mmd_provider.sync_loop,args=(server_rows,),
+                     name="ava-mmd-sync",daemon=True).start()
     http_server.serve_forever()
 
 def main():

@@ -9,6 +9,7 @@ import json
 import re
 import secrets
 import ssl
+import sqlite3
 from threading import BoundedSemaphore, Lock
 import time
 from urllib.parse import quote, urlencode, urlsplit
@@ -23,6 +24,8 @@ AVA_TOKEN=re.compile(r'[A-Za-z0-9_-]{43}')
 PREFIX=re.compile(r'(?:/[A-Za-z0-9_-]{1,80}){0,6}')
 MAX_API=8*1024*1024
 PAGE=75
+SYNC_INTERVAL=60
+SYNC_MAX_BACKOFF=300
 
 
 def migrate(c):
@@ -32,6 +35,10 @@ def migrate(c):
         source_hash TEXT NOT NULL, source_cipher BLOB NOT NULL,
         token_hash TEXT UNIQUE, token_cipher BLOB, revoked INTEGER NOT NULL DEFAULT 0,
         UNIQUE(scope,upstream_id,name))""")
+    columns={row[1] for row in c.execute('PRAGMA table_info(ava_mmd_accounts)')}
+    for column in ('used_bytes','quota_bytes','expiry_ms'):
+        if column not in columns:
+            c.execute('ALTER TABLE ava_mmd_accounts ADD COLUMN '+column+' INTEGER')
     c.execute('CREATE INDEX IF NOT EXISTS ava_mmd_account_list ON ava_mmd_accounts(scope,seen,name,id)')
 
 
@@ -88,6 +95,8 @@ def _request(origin,path,accept,limit,*,session=None,form=None):
             return data,mime
         finally:
             conn.close()
+    except ssl.SSLCertVerificationError:
+        raise MmdError(502,'گواهی HTTPS پنل MMD معتبر نیست؛ با دامنهٔ درج‌شده روی گواهی وصل شو.') from None
     except (OSError,http.client.HTTPException,ValueError) as error:
         if isinstance(error,MmdError):
             raise
@@ -145,6 +154,15 @@ def _account(item):
     return ident,name,source,enabled
 
 
+def _account_metrics(row):
+    def number(key,minimum=0):
+        value=row.get(key)
+        return value if type(value) is int and minimum<=value<=2**53-1 else None
+    up,down=number('up'),number('down')
+    usage=None if up is None or down is None else min(up+down,2**53-1)
+    return usage,number('total'),number('expiryTime',-(2**53-1))
+
+
 class MmdProvider:
     def __init__(self,db,state):
         self.db=db
@@ -153,6 +171,8 @@ class MmdProvider:
         self.network=Lock()
         self.downloads=BoundedSemaphore(6)
         self.last_downloads={}
+        self.sync_problem=None
+        self.reauth_blocked_scope=None
 
     def _cipher(self,create=False):
         self.store._directory(create=create)
@@ -161,7 +181,7 @@ class MmdProvider:
     def _config(self,required=True):
         try:
             self.store._directory()
-            return json.loads(self._cipher().decrypt(self.store._read(self.store.blob,8192)))
+            return json.loads(self._cipher().decrypt(self.store._read(self.store.blob,12288)))
         except FileNotFoundError:
             if required:
                 raise MmdError(409,'اتصال MMD هنوز تنظیم نشده.') from None
@@ -203,6 +223,7 @@ class MmdProvider:
                 if item is None:
                     continue
                 ident,name,source,enabled=item
+                item=(*item,*_account_metrics(row))
                 if ident in by_id and by_id[ident]!=item or source in secrets_seen and secrets_seen[source]!=ident:
                     raise MmdError(502,'مالکیت اشتراک در پاسخ MMD یکتا نیست.')
                 by_id[ident]=item
@@ -215,26 +236,34 @@ class MmdProvider:
         cipher=self._cipher(create=True)
         with self.db() as c:
             c.execute('BEGIN IMMEDIATE')
-            c.execute('UPDATE ava_mmd_accounts SET seen=0 WHERE scope=?',(config['scope'],))
-            for ident,name,source,enabled in users:
+            existing={(r['upstream_id'],r['name']):r for r in c.execute(
+                """SELECT id,upstream_id,name,source_hash,seen,enabled,used_bytes,quota_bytes,expiry_ms
+                   FROM ava_mmd_accounts WHERE scope=?""",(config['scope'],))}
+            for ident,name,source,enabled,used,quota,expiry in users:
                 encoded=source.encode()
                 source_hash=hmac.new(config['fingerprint_key'].encode(),encoded,sha256).hexdigest()
-                prior=c.execute("""SELECT id,source_hash FROM ava_mmd_accounts
-                    WHERE scope=? AND upstream_id=? AND name=?""",(config['scope'],ident,name)).fetchone()
+                prior=existing.pop((ident,name),None)
                 if prior is not None and prior['source_hash']==source_hash:
-                    c.execute('UPDATE ava_mmd_accounts SET seen=1,enabled=? WHERE id=?',(int(enabled),prior['id']))
+                    values=(1,int(enabled),used,quota,expiry)
+                    if values!=tuple(prior[k] for k in ('seen','enabled','used_bytes','quota_bytes','expiry_ms')):
+                        c.execute("""UPDATE ava_mmd_accounts
+                            SET seen=?,enabled=?,used_bytes=?,quota_bytes=?,expiry_ms=? WHERE id=?""",
+                            (*values,prior['id']))
                     continue
                 fresh=secrets.token_urlsafe(32).encode()
                 token_hash=sha256(fresh).hexdigest()
                 c.execute("""INSERT INTO ava_mmd_accounts(scope,upstream_id,name,enabled,seen,source_hash,
-                         source_cipher,token_hash,token_cipher,revoked)
-                    VALUES(?,?,?,?,1,?,?,?,?,0)
+                         source_cipher,token_hash,token_cipher,revoked,used_bytes,quota_bytes,expiry_ms)
+                    VALUES(?,?,?,?,1,?,?,?,?,0,?,?,?)
                     ON CONFLICT(scope,upstream_id,name) DO UPDATE SET enabled=excluded.enabled,seen=1,
                     source_hash=excluded.source_hash,source_cipher=excluded.source_cipher,
                     token_hash=excluded.token_hash,token_cipher=excluded.token_cipher,
+                    used_bytes=excluded.used_bytes,quota_bytes=excluded.quota_bytes,expiry_ms=excluded.expiry_ms,
                     revoked=ava_mmd_accounts.revoked""",
                     (config['scope'],ident,name,int(enabled),source_hash,cipher.encrypt(encoded),
-                     token_hash,cipher.encrypt(fresh)))
+                     token_hash,cipher.encrypt(fresh),used,quota,expiry))
+            c.executemany('UPDATE ava_mmd_accounts SET seen=0 WHERE id=?',
+                          ((r['id'],) for r in existing.values() if r['seen']))
             self._save(config)  # Storage failure rolls back the user snapshot.
         return len(users)
 
@@ -243,15 +272,17 @@ class MmdProvider:
             cfg=self._config(required=False)
             if cfg is None:
                 return {'configured':False,'admin_base':None,'subscription_base':None,
-                        'checked_at':None,'users':[],'next_offset':None}
+                        'checked_at':None,'sync_problem':None,'users':[],'next_offset':None}
             with self.db() as c:
-                rows=c.execute("""SELECT id,name,enabled,revoked FROM ava_mmd_accounts
+                rows=c.execute("""SELECT id,name,enabled,revoked,used_bytes,quota_bytes,expiry_ms FROM ava_mmd_accounts
                   WHERE scope=? AND seen=1 ORDER BY name,id LIMIT ? OFFSET ?""",
                   (cfg['scope'],PAGE+1,offset)).fetchall()
             return {'configured':True,'admin_base':cfg['admin_origin']+cfg['admin_path'],
                     'subscription_base':cfg['sub_origin']+cfg['sub_path'],'checked_at':cfg.get('checked_at'),
+                    'sync_problem':self.sync_problem,
                     'users':[{'id':r['id'],'name':r['name'],'enabled':bool(r['enabled']),
-                              'revoked':bool(r['revoked'])} for r in rows[:PAGE]],
+                              'revoked':bool(r['revoked']),'used_bytes':r['used_bytes'],
+                              'quota_bytes':r['quota_bytes'],'expiry_ms':r['expiry_ms']} for r in rows[:PAGE]],
                     'next_offset':offset+PAGE if len(rows)>PAGE else None}
 
     def update(self,payload):
@@ -267,6 +298,7 @@ class MmdProvider:
             with self.lock:
                 try:
                     self.store.clear()
+                    self.reauth_blocked_scope=self.sync_problem=None
                 except OSError:
                     raise MmdError(503,'حذف تنظیمات MMD ممکن نشد.') from None
             return {'ok':True}
@@ -298,7 +330,7 @@ class MmdProvider:
                     raise MmdError(503,'لینک این کاربر قابل خواندن نیست.') from None
                 return {'path':PUBLIC+token}
 
-    def _sync(self,payload):
+    def _sync(self,payload,*,background=False):
         action=payload.get('action')
         with self.lock:
             prior=self._config(required=False)
@@ -326,25 +358,54 @@ class MmdProvider:
                 cfg['login']=credentials
         elif action=='sync' and set(payload)=={'action'} and prior:
             cfg=dict(prior)
+        elif background and action=='sync' and not prior:
+            return None
         else:
             raise MmdError(400,'تنظیمات اتصال MMD ناقص است.')
         try:
             users=self._collect(cfg)
         except MmdError as error:
-            # Only an explicit sync may refresh a stale session, at most once.
-            # Public subscription probes never submit saved admin credentials.
+            # Never refresh from a public download. On background failure,
+            # suppress repeated invalid-password attempts until an admin reconnects.
             credentials=cfg.get('login')
             if action!='sync' or error.status!=409 or not credentials or credentials.get('used_2fa'):
                 raise
-            cfg['session']=_login(cfg['admin_origin'],cfg['admin_path'],
-                                  credentials['username'],credentials['password'])
-            users=self._collect(cfg)
+            if background and self.reauth_blocked_scope==cfg['scope']:
+                raise
+            try:
+                cfg['session']=_login(cfg['admin_origin'],cfg['admin_path'],
+                                      credentials['username'],credentials['password'])
+                users=self._collect(cfg)
+            except MmdError as refresh_error:
+                if refresh_error.status==409:
+                    self.reauth_blocked_scope=cfg['scope']
+                raise
         cfg['checked_at']=datetime.now(timezone.utc).isoformat()
         with self.lock:
             if self._config(required=False)!=prior:
                 raise MmdError(409,'تنظیمات MMD همزمان تغییر کرده؛ دوباره تلاش کن.')
             count=self._project(cfg,users)
+            self.reauth_blocked_scope=self.sync_problem=None
         return {'ok':True,'count':count}
+
+    def sync_loop(self,is_central,*,wait=time.sleep):
+        delay=SYNC_INTERVAL
+        while True:
+            wait(delay)
+            if not self.network.acquire(blocking=False):
+                continue
+            try:
+                if is_central():
+                    self._sync({'action':'sync'},background=True)
+                delay=SYNC_INTERVAL
+            except (MmdError,sqlite3.Error) as error:
+                # The last good inventory stays visible. Never persist provider errors or secrets.
+                with self.lock:
+                    self.sync_problem=('reauth' if isinstance(error,MmdError) and error.status==409
+                                       else 'unavailable')
+                delay=min(delay*2,SYNC_MAX_BACKOFF)
+            finally:
+                self.network.release()
 
     def _owned(self,token):
         if not AVA_TOKEN.fullmatch(token):
@@ -385,7 +446,9 @@ class MmdProvider:
 
     def _still_owned(self,cfg,ident,digest):
         with self.lock:
-            if self._config(required=False)!=cfg:
+            live=self._config(required=False)
+            keys=('scope','session','admin_origin','admin_path','sub_origin','sub_path')
+            if not live or any(live.get(k)!=cfg.get(k) for k in keys):
                 raise MmdError(404,'Subscription not found')
             with self.db() as c:
                 if not c.execute("""SELECT 1 FROM ava_mmd_accounts WHERE id=? AND token_hash=? AND seen=1

@@ -162,8 +162,8 @@ function createAvaBilling(host, api2, path4, canView, refresh, standalone = fals
         throw Error("\u0641\u0631\u0645\u062A \u0631\u0633\u06CC\u062F \u0645\u0639\u062A\u0628\u0631 \u0646\u06CC\u0633\u062A.");
       const raw = atob(encoded);
       if (raw.length > 2097152) throw Error("\u062A\u0635\u0648\u06CC\u0631 \u0631\u0633\u06CC\u062F \u0628\u06CC\u0634 \u0627\u0632 \u062D\u062F \u0628\u0632\u0631\u06AF \u0627\u0633\u062A.");
-      const bytes2 = Uint8Array.from(raw, (c) => c.charCodeAt(0));
-      url = URL.createObjectURL(new Blob([bytes2], { type: "image/jpeg" }));
+      const bytes3 = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+      url = URL.createObjectURL(new Blob([bytes3], { type: "image/jpeg" }));
       image.src = url;
       await image.decode();
       if (generation !== epoch || !canView()) return;
@@ -484,8 +484,6 @@ function createPageNavigator(state2, actions) {
     if (panelTlsCard) panelTlsCard.hidden = !(isAdmin || isMfaSetup);
     const avaServiceCard = document.querySelector("#avaServiceCard");
     if (avaServiceCard && !isAdmin) avaServiceCard.hidden = true;
-    const avaMmdCard = document.querySelector("#avaMmdCard");
-    if (avaMmdCard && !isAdmin) avaMmdCard.hidden = true;
     const avaMmdProvider = document.querySelector("#avaMmdProvider");
     if (avaMmdProvider && !isAdmin) avaMmdProvider.hidden = true;
     if (isAdmin) {
@@ -2514,104 +2512,19 @@ function createPanelTlsSettings(api2) {
   return { loadPanelTls: loadPanelTls2 };
 }
 
-// web/src/panel/ava-mmd.ts
-var endpoint = "/api/v1/settings/ava-service/mmd";
-function createAvaMmd(api2) {
-  const card = document.querySelector("#avaMmdCard");
-  const origin = document.querySelector("#avaMmdOrigin");
-  const link = document.querySelector("#avaMmdSubscription");
-  const originForm = document.querySelector("#avaMmdOriginForm");
-  const subForm = document.querySelector("#avaMmdSubscriptionForm");
-  const clear = document.querySelector("#avaMmdClear");
-  const preview = document.querySelector("#avaMmdPreview");
-  const status2 = document.querySelector("#avaMmdStatus");
-  const list = document.querySelector("#avaMmdProfiles");
-  let pending = false, configured = false, version = 0;
-  function controls() {
-    origin.disabled = pending;
-    originForm.querySelector("button").disabled = pending;
-    link.disabled = pending || !configured;
-    subForm.querySelectorAll("button").forEach((button4) => button4.disabled = pending || !configured);
-    clear.disabled = pending || !configured;
-  }
-  function render2(data, saved) {
-    configured = Boolean(data.origin);
-    origin.value = data.origin || "";
-    list.replaceChildren();
-    for (const item of data.profiles) {
-      const li = document.createElement("li");
-      const title = document.createElement("strong");
-      title.textContent = item.name;
-      title.dir = "ltr";
-      const details = document.createElement("span");
-      details.className = "help";
-      details.textContent = " \xB7 " + (item.source === "download" ? "\u0641\u0627\u06CC\u0644 \u0631\u0633\u0645\u06CC MMD" : "\u0631\u06A9\u0648\u0631\u062F \u0627\u0634\u062A\u0631\u0627\u06A9") + (item.state === "unsupported" ? item.protocol === "ssh" ? " \xB7 \u062F\u0631\u06AF\u0627\u0647 SSH \u0627\u06CC\u0646 \u0633\u0631\u0648\u06CC\u0633 \u0628\u0627 \u0646\u0633\u062E\u0647\u0654 \u0641\u0639\u0644\u06CC AvaClient \u0633\u0627\u0632\u06AF\u0627\u0631 \u0646\u06CC\u0633\u062A" : " \xB7 \u062F\u0631 AvaClient \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u06CC \u0646\u0645\u06CC\u200C\u0634\u0648\u062F" : item.state === "needs_file" ? " \xB7 \u0641\u0627\u06CC\u0644 \u06A9\u0627\u0645\u0644 \u06CC\u0627 \u0646\u0648\u0639 \u067E\u0631\u0648\u062A\u06A9\u0644 \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F" : "");
-      li.append(title, details);
-      list.append(li);
-    }
-    status2.textContent = data.profiles.length ? (saved ? "\u0641\u0647\u0631\u0633\u062A \u062B\u0628\u062A\u200C\u0634\u062F\u0647: " : "\u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 (\u0630\u062E\u06CC\u0631\u0647 \u0646\u0634\u062F\u0647): ") + data.profiles.length.toLocaleString("fa-IR") + " \u0645\u0648\u0631\u062F" + (data.checked_at ? " \xB7 " + new Date(data.checked_at).toLocaleString("fa-IR") : "") : configured ? "\u062F\u0627\u0645\u0646\u0647 \u062B\u0628\u062A \u0634\u062F\u061B \u0644\u06CC\u0646\u06A9 \u0627\u0634\u062A\u0631\u0627\u06A9 \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646." : "\u0627\u0628\u062A\u062F\u0627 \u062F\u0627\u0645\u0646\u0647\u0654 MMD \u0631\u0627 \u062B\u0628\u062A \u06A9\u0646.";
-    controls();
-  }
-  async function load() {
-    const turn = ++version;
-    card.hidden = true;
-    link.value = "";
-    if (location.protocol !== "https:") return;
-    try {
-      const result = await api2(endpoint);
-      if (turn !== version || location.hash !== "#settings") return;
-      render2(result, true);
-      card.hidden = false;
-    } catch {
-    }
-  }
-  async function post3(data) {
-    if (card.hidden || pending) return;
-    const turn = ++version;
-    pending = true;
-    controls();
-    status2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0646\u062C\u0627\u0645\u2026";
-    try {
-      const result = await api2(endpoint, { method: "POST", body: JSON.stringify(data) });
-      if (version === turn && !card.hidden) render2(result, data.action !== "inspect");
-    } catch (error) {
-      if (version === turn && !card.hidden) status2.textContent = error instanceof Error ? error.message : "\u0628\u0631\u0631\u0633\u06CC MMD \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F.";
-    } finally {
-      pending = false;
-      controls();
-    }
-  }
-  originForm.addEventListener("submit", (event) => {
-    event.preventDefault();
-    const address = origin.value.trim();
-    if (address) void post3({ action: "set_origin", origin: address });
-  });
-  function inspect(action2) {
-    if (link.disabled || !link.reportValidity()) return;
-    const subscription_url = link.value.trim();
-    if (action2 === "import") link.value = "";
-    if (subscription_url) void post3({ action: action2, subscription_url });
-  }
-  preview.addEventListener("click", () => inspect("inspect"));
-  subForm.addEventListener("submit", (event) => {
-    event.preventDefault();
-    inspect("import");
-  });
-  clear.addEventListener("click", () => {
-    if (confirm("\u062F\u0627\u0645\u0646\u0647 \u0648 \u0641\u0647\u0631\u0633\u062A \u062B\u0628\u062A\u200C\u0634\u062F\u0647\u0654 MMD \u067E\u0627\u06A9 \u0634\u0648\u062F\u061F")) void post3({ action: "clear" });
-  });
-  window.addEventListener("hashchange", () => {
-    if (location.hash !== "#settings") {
-      card.hidden = true;
-      link.value = "";
-      ++version;
-    }
-  });
-  return { load };
-}
-
 // web/src/panel/ava-mmd-provider.ts
-var endpoint2 = "/api/v1/settings/ava-service/mmd-provider";
+var endpoint = "/api/v1/settings/ava-service/mmd-provider";
+function bytes(n) {
+  if (n < 1024) return n.toLocaleString("fa-IR") + " B";
+  const units = ["KiB", "MiB", "GiB", "TiB", "PiB"];
+  let i = 0;
+  n /= 1024;
+  while (n >= 1024 && i < units.length - 1) {
+    n /= 1024;
+    i++;
+  }
+  return n.toLocaleString("fa-IR", { maximumFractionDigits: 2 }) + " " + units[i];
+}
 var avapath = /^\/ava\/mmd\/sub\/[A-Za-z0-9_-]{43}$/;
 function createMmdProvider(api2) {
   const card = document.querySelector("#avaMmdProvider");
@@ -2633,6 +2546,7 @@ function createMmdProvider(api2) {
   const status2 = document.querySelector("#avaMmdProviderStatus");
   const rows = document.querySelector("#avaMmdUsers");
   let version = 0, busy = false, configured = false, page2 = 0, nextPage = null;
+  let timer;
   function buttons() {
     form.querySelectorAll("input,button,select").forEach((el3) => el3.disabled = busy);
     const withPassword = mode.value === "login";
@@ -2648,7 +2562,7 @@ function createMmdProvider(api2) {
   function error(e) {
     status2.textContent = e instanceof Error ? e.message : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A MMD \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F.";
   }
-  const change = (body) => api2(endpoint2, { method: "POST", body: JSON.stringify(body) });
+  const change = (body) => api2(endpoint, { method: "POST", body: JSON.stringify(body) });
   function action2(title, fn) {
     const button4 = document.createElement("button");
     button4.type = "button";
@@ -2657,35 +2571,63 @@ function createMmdProvider(api2) {
     button4.onclick = fn;
     return button4;
   }
-  function render2(data) {
+  function render2(data, passive = false) {
     configured = data.configured;
     nextPage = data.next_offset;
-    admin.value = data.admin_base || "";
-    subscriber.value = data.subscription_base || "";
+    if (!passive) {
+      admin.value = data.admin_base || "";
+      subscriber.value = data.subscription_base || "";
+    }
     rows.replaceChildren();
     for (const entry of data.users) {
       const row = document.createElement("div");
       row.className = "ava-sub-row";
       const label3 = document.createElement("span");
       label3.textContent = entry.name + " \xB7 " + (entry.revoked ? "\u0644\u06CC\u0646\u06A9 \u0644\u063A\u0648 \u0634\u062F\u0647" : entry.enabled ? "\u0641\u0639\u0627\u0644" : "\u063A\u06CC\u0631\u0641\u0639\u0627\u0644");
+      const details = document.createElement("small");
+      details.className = "help";
+      const quota = entry.quota_bytes === 0 ? "\u0646\u0627\u0645\u062D\u062F\u0648\u062F" : entry.quota_bytes == null ? "\u2014" : bytes(entry.quota_bytes);
+      const expires = entry.expiry_ms === 0 ? "\u0628\u062F\u0648\u0646 \u0627\u0646\u0642\u0636\u0627" : entry.expiry_ms == null ? "\u2014" : entry.expiry_ms < 0 ? "\u0627\u0632 \u0627\u0648\u0644\u06CC\u0646 \u0627\u062A\u0635\u0627\u0644" : new Date(entry.expiry_ms).toLocaleDateString("fa-IR");
+      details.textContent = "\u0645\u0635\u0631\u0641: " + (entry.used_bytes == null ? "\u2014" : bytes(entry.used_bytes)) + " / " + quota + " \xB7 \u0627\u0646\u0642\u0636\u0627: " + expires;
+      label3.append(document.createElement("br"), details);
       row.append(label3);
       if (entry.enabled && !entry.revoked) row.append(action2("\u0646\u0645\u0627\u06CC\u0634 \u0644\u06CC\u0646\u06A9 Ava", () => void userAction(entry, "reveal")));
       if (entry.enabled) row.append(action2("\u0635\u062F\u0648\u0631 \u0644\u06CC\u0646\u06A9 \u062C\u062F\u06CC\u062F", () => void userAction(entry, "rotate")));
       if (!entry.revoked) row.append(action2("\u0644\u063A\u0648 \u0644\u06CC\u0646\u06A9", () => void userAction(entry, "revoke")));
       rows.append(row);
     }
-    status2.textContent = configured ? "\u0632\u0645\u0627\u0646 \u0622\u062E\u0631\u06CC\u0646 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC: " + (data.checked_at ? new Date(data.checked_at).toLocaleString("fa-IR") : "\u2014") : "\u0627\u062A\u0635\u0627\u0644 \u062A\u0646\u0638\u06CC\u0645 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.";
+    const warning = data.sync_problem === "reauth" ? "\u0646\u0634\u0633\u062A \u0646\u06CC\u0627\u0632 \u0628\u0647 \u0648\u0631\u0648\u062F \u062F\u0648\u0628\u0627\u0631\u0647 \u062F\u0627\u0631\u062F. " : data.sync_problem === "unavailable" ? "MMD \u0645\u0648\u0642\u062A\u0627\u064B \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A\u061B \u0641\u0647\u0631\u0633\u062A \u0622\u062E\u0631\u06CC\u0646 \u0627\u062A\u0635\u0627\u0644 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F. " : "";
+    status2.textContent = configured ? warning + "\u0622\u062E\u0631\u06CC\u0646 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC: " + (data.checked_at ? new Date(data.checked_at).toLocaleString("fa-IR") : "\u2014") : "\u0627\u062A\u0635\u0627\u0644 \u062A\u0646\u0638\u06CC\u0645 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.";
     buttons();
   }
-  async function refresh(offset = 0) {
+  async function refresh(offset = 0, passive = false) {
     const turn = ++version;
-    output.hidden = true;
-    output.value = "";
-    const data = await api2(endpoint2 + (offset ? "?offset=" + offset : ""));
-    if (version !== turn || location.hash !== "#settings") return;
+    if (!passive) {
+      output.hidden = true;
+      output.value = "";
+    }
+    const data = await api2(endpoint + (offset ? "?offset=" + offset : ""));
+    if (version !== turn || location.hash !== "#settings" || passive && busy) return;
+    if (offset && !data.users.length) {
+      await refresh(0, passive);
+      return;
+    }
     page2 = offset;
-    render2(data);
+    render2(data, passive);
     card.hidden = false;
+  }
+  function stopPolling() {
+    if (timer !== void 0) {
+      clearInterval(timer);
+      timer = void 0;
+    }
+  }
+  function startPolling() {
+    stopPolling();
+    timer = window.setInterval(() => {
+      if (!busy && !card.hidden && configured && location.hash === "#settings") void refresh(page2, true).catch(() => {
+      });
+    }, 3e4);
   }
   function clearSecrets() {
     session.value = password.value = code.value = "";
@@ -2702,6 +2644,7 @@ function createMmdProvider(api2) {
     if (location.protocol !== "https:") return;
     try {
       await refresh();
+      if (!card.hidden) startPolling();
     } catch {
     }
   }
@@ -2776,6 +2719,7 @@ function createMmdProvider(api2) {
   };
   window.addEventListener("hashchange", () => {
     if (location.hash !== "#settings") {
+      stopPolling();
       card.hidden = true;
       clearSecrets();
       username.value = "";
@@ -2800,7 +2744,6 @@ var labels3 = {
   unavailable: "\u0645\u062A\u0635\u0644 \u0646\u0634\u062F\u061B \u067E\u0627\u0633\u062E \u0645\u0639\u062A\u0628\u0631 \u0627\u0632 API \u0646\u0631\u0633\u06CC\u062F"
 };
 function createAvaService(api2) {
-  const mmd = createAvaMmd(api2);
   const mmdProvider = createMmdProvider(api2);
   const path4 = "/api/v1/settings/ava-service/pasarguard";
   const card = document.querySelector("#avaServiceCard");
@@ -2837,7 +2780,6 @@ function createAvaService(api2) {
     controls();
   }
   async function loadAvaService2() {
-    void mmd.load();
     void mmdProvider.load();
     input.value = "";
     card.hidden = true;
@@ -3107,7 +3049,7 @@ function element6(selector) {
 function messageFrom6(error) {
   return error instanceof Error ? error.message : String(error);
 }
-function endpoint3(address, port) {
+function endpoint2(address, port) {
   return address?.includes(":") ? `[${address}]:${port ?? ""}` : `${address ?? ""}:${port ?? ""}`;
 }
 function checkedValues(name) {
@@ -3173,13 +3115,13 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
         const role = rule.algorithm === "first" ? backend.role === "backup" ? "\u067E\u0634\u062A\u06CC\u0628\u0627\u0646" : "\u0627\u0635\u0644\u06CC" : "";
         const label3 = backend.runtime_id || (mesh2 ? backend.node_id || "" : backend.tunnel_id || "");
         const backendType = backend.runtime_id ? "HAProxy" : mesh2 ? "Mesh" : tunnelType2(tunnel);
-        return `<div class="forward-path-item"><div class="forward-path-head"><strong>${escapeHtml(label3)}</strong><span class="pill">${escapeHtml(backendType)}</span>${role ? `<span class="pill path-role">${role}</span>` : ""}${model.pathBadge(rule, backend)}</div><code class="forward-path-address">${escapeHtml(endpoint3(backend.address, backend.port ?? rule.backend_port))}</code></div>`;
+        return `<div class="forward-path-item"><div class="forward-path-head"><strong>${escapeHtml(label3)}</strong><span class="pill">${escapeHtml(backendType)}</span>${role ? `<span class="pill path-role">${role}</span>` : ""}${model.pathBadge(rule, backend)}</div><code class="forward-path-address">${escapeHtml(endpoint2(backend.address, backend.port ?? rule.backend_port))}</code></div>`;
       }).join("");
       const algorithm = rule.algorithm === "first" ? "Failover \xB7 \u0627\u0635\u0644\u06CC \u0648 \u067E\u0634\u062A\u06CC\u0628\u0627\u0646" : rule.algorithm === "leastconn" ? "\u06A9\u0645\u062A\u0631\u06CC\u0646 \u0627\u062A\u0635\u0627\u0644" : rule.algorithm === "roundrobin" ? "\u0686\u0631\u062E\u0634\u06CC" : rule.algorithm === "source" ? "\u062B\u0628\u0627\u062A \u0628\u0631 \u0627\u0633\u0627\u0633 IP \u0645\u0628\u062F\u0623" : rule.algorithm === "consistent" ? "\u0647\u0634 \u067E\u0627\u06CC\u062F\u0627\u0631 IP \u0645\u0628\u062F\u0623" : rule.algorithm === "random" ? "\u062A\u0635\u0627\u062F\u0641\u06CC \xB7 \u062F\u0648 \u0627\u0646\u062A\u062E\u0627\u0628" : rule.algorithm || "";
       const listener = rule.enabled === false ? "\u063A\u06CC\u0631\u0641\u0639\u0627\u0644" : status2?.active === false && ["inactive", "failed", "deactivating"].includes(status2.status || "") ? "\u0633\u0631\u0648\u06CC\u0633 \u0645\u062A\u0648\u0642\u0641" : status2?.active && rule.listener_status === "OPEN" ? "\u0634\u0646\u0648\u062F \u0641\u0639\u0627\u0644" : status2?.active && rule.listener_status ? rule.listener_status : status2?.active && status2.stats_available ? "\u0634\u0646\u0648\u062F \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F" : "\u0648\u0636\u0639\u06CC\u062A \u0634\u0646\u0648\u062F \u0646\u0627\u0645\u0634\u062E\u0635";
       const listenerClass = listener === "\u0634\u0646\u0648\u062F \u0641\u0639\u0627\u0644" ? "up" : "warn";
       const actions = rule.runtime_only || readOnly || unavailable ? "<small>\u0641\u0642\u0637 \u0646\u0645\u0627\u06CC\u0634</small>" : `<button class="ghost" data-forward-edit="${escapeHtml(rule.id)}">\u0648\u06CC\u0631\u0627\u06CC\u0634</button><button class="danger" data-forward-delete="${escapeHtml(rule.id)}" data-forward-server="${escapeHtml(ruleServerId)}">\u062D\u0630\u0641</button>`;
-      return `<tr class="forward-rule-row"><td class="code"><strong>${escapeHtml(rule.id)}</strong><br><small>${escapeHtml(serverLabel)}</small><br><span class="pill ${listenerClass}">${escapeHtml(listener)}</span></td><td class="code">${escapeHtml(endpoint3(rule.listen_ip, rule.listen_port))}</td><td class="forward-paths-cell"><div class="forward-backend-grid">${paths2}</div></td><td><span class="pill algorithm-pill">${escapeHtml(algorithm)}</span></td><td><div class="forward-actions">${actions}</div></td></tr>`;
+      return `<tr class="forward-rule-row"><td class="code"><strong>${escapeHtml(rule.id)}</strong><br><small>${escapeHtml(serverLabel)}</small><br><span class="pill ${listenerClass}">${escapeHtml(listener)}</span></td><td class="code">${escapeHtml(endpoint2(rule.listen_ip, rule.listen_port))}</td><td class="forward-paths-cell"><div class="forward-backend-grid">${paths2}</div></td><td><span class="pill algorithm-pill">${escapeHtml(algorithm)}</span></td><td><div class="forward-actions">${actions}</div></td></tr>`;
     }).join("");
     const empty = !selected ? "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0642\u0648\u0627\u0646\u06CC\u0646\u2026" : unavailable ? "\u0641\u0647\u0631\u0633\u062A \u0642\u0648\u0627\u0646\u06CC\u0646 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A." : "\u0631\u0648\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u067E\u0648\u0631\u062A\u200C\u0641\u0648\u0631\u0648\u0627\u0631\u062F\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.";
     body.innerHTML = rows || `<tr><td colspan="6" class="empty">${empty}</td></tr>`;
@@ -3957,12 +3899,12 @@ var qrcode = function(typeNumber, errorCorrectionLevel) {
   return _this;
 };
 qrcode.stringToBytes = function(s) {
-  const bytes2 = [];
+  const bytes3 = [];
   for (let i = 0; i < s.length; i += 1) {
     const c = s.charCodeAt(i);
-    bytes2.push(c & 255);
+    bytes3.push(c & 255);
   }
-  return bytes2;
+  return bytes3;
 };
 qrcode.createStringToBytes = function(unicodeData, numChars) {
   const unicodeMap = (function() {
@@ -3992,26 +3934,26 @@ qrcode.createStringToBytes = function(unicodeData, numChars) {
   })();
   const unknownChar = "?".charCodeAt(0);
   return function(s) {
-    const bytes2 = [];
+    const bytes3 = [];
     for (let i = 0; i < s.length; i += 1) {
       const c = s.charCodeAt(i);
       if (c < 128) {
-        bytes2.push(c);
+        bytes3.push(c);
       } else {
         const b = unicodeMap[s.charAt(i)];
         if (typeof b == "number") {
           if ((b & 255) == b) {
-            bytes2.push(b);
+            bytes3.push(b);
           } else {
-            bytes2.push(b >>> 8);
-            bytes2.push(b & 255);
+            bytes3.push(b >>> 8);
+            bytes3.push(b & 255);
           }
         } else {
-          bytes2.push(unknownChar);
+          bytes3.push(unknownChar);
         }
       }
     }
-    return bytes2;
+    return bytes3;
   };
 };
 var QRMode = {
@@ -5051,9 +4993,9 @@ var createDataURL = function(width, height, getPixel) {
   const b = byteArrayOutputStream();
   gif.write(b);
   const base64 = base64EncodeOutputStream();
-  const bytes2 = b.toByteArray();
-  for (let i = 0; i < bytes2.length; i += 1) {
-    base64.writeByte(bytes2[i]);
+  const bytes3 = b.toByteArray();
+  for (let i = 0; i < bytes3.length; i += 1) {
+    base64.writeByte(bytes3[i]);
   }
   base64.flush();
   return "data:image/gif;base64," + base64;
@@ -5411,7 +5353,7 @@ function num(value) {
 function directoryUsage(used, limit) {
   return num(used) && num(limit) && limit > 0 ? Math.min(100, used / limit * 100) : null;
 }
-function bytes(value, locale) {
+function bytes2(value, locale) {
   if (!num(value)) return "\u2014";
   const units = ["B", "KB", "MB", "GB", "TB", "PB"];
   let amount2 = value, unit = 0;
@@ -5468,12 +5410,12 @@ function createDirectoryUserRow(item, openLink, now = Date.now()) {
   const usage = element8("span", "ava-user-usage");
   usage.dir = "ltr";
   usage.append(
-    element8("bdi", "", bytes(item.used_bytes, locale)),
+    element8("bdi", "", bytes2(item.used_bytes, locale)),
     " / ",
-    item.limit_bytes === 0 ? t.infinity : element8("bdi", "", bytes(item.limit_bytes, locale))
+    item.limit_bytes === 0 ? t.infinity : element8("bdi", "", bytes2(item.limit_bytes, locale))
   );
   const lifetime = element8("span", "ava-user-lifetime");
-  lifetime.append(t.total + ": ", element8("bdi", "", bytes(item.total_bytes, locale)));
+  lifetime.append(t.total + ": ", element8("bdi", "", bytes2(item.total_bytes, locale)));
   totals.append(usage, lifetime);
   traffic.append(progress, totals);
   const tools = element8("div", "ava-user-tools");
@@ -7998,7 +7940,7 @@ async function refreshLocalGeo() {
 var { renderOverviewResources } = createOverviewResources({ state, getPositions: () => meshPositions });
 var { renderOverviewGlobe } = createOverviewGlobe(state);
 function renderProxyLines() {
-  const endpoint4 = (host, port) => host?.includes(":") ? `[${host}]:${port ?? ""}` : `${host ?? ""}:${port ?? ""}`;
+  const endpoint3 = (host, port) => host?.includes(":") ? `[${host}]:${port ?? ""}` : `${host ?? ""}:${port ?? ""}`;
   const pill = (label3, up = false) => `<span class="pill ${up ? "up" : "warn"}">${escapeHtml(label3)}</span>`;
   const status2 = (item, service, isLine = false) => {
     if (isLine && item.private_ready === false) return pill("\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u062E\u0635\u0648\u0635\u06CC \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A");
@@ -8020,7 +7962,7 @@ function renderProxyLines() {
   notice.hidden = !state.proxyReadOnly && !state.proxyStatusError;
   notice.textContent = state.proxyStatusError ? "\u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u06A9\u0627\u0645\u0644 Xray \u0631\u0648\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u0645\u0645\u06A9\u0646 \u0646\u0634\u062F." : "\u062E\u0637\u200C\u0647\u0627 \u0648 \u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627\u06CC \u0627\u0639\u0645\u0627\u0644\u200C\u0634\u062F\u0647 \u0627\u0632 \u067E\u0646\u0644 \u062F\u06CC\u06AF\u0631 \u0627\u06CC\u0646\u062C\u0627 \u0641\u0642\u0637 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u0628\u0631\u0627\u06CC \u062A\u063A\u06CC\u06CC\u0631 \u0627\u0632 \u0647\u0645\u0627\u0646 \u067E\u0646\u0644 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646.";
   const lineSelect = $("#proxyForwardLine"), selectedLine = lineSelect.value;
-  lineSelect.innerHTML = '<option value="">\u0627\u0646\u062A\u062E\u0627\u0628 \u062E\u0637</option>' + state.proxyLines.filter((line) => !line.runtime_only && line.private_ready !== false).map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} \xB7 ${escapeHtml(line.protocol)} \xB7 ${escapeHtml(endpoint4(line.address, line.port))}</option>`).join("");
+  lineSelect.innerHTML = '<option value="">\u0627\u0646\u062A\u062E\u0627\u0628 \u062E\u0637</option>' + state.proxyLines.filter((line) => !line.runtime_only && line.private_ready !== false).map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} \xB7 ${escapeHtml(line.protocol)} \xB7 ${escapeHtml(endpoint3(line.address, line.port))}</option>`).join("");
   lineSelect.value = selectedLine;
   const serverSelect = $("#proxyForwardServer"), selectedServer = serverSelect.value;
   serverSelect.innerHTML = '<option value="local">\u0627\u06CC\u0646 \u0633\u0631\u0648\u0631</option>' + state.servers.map((server) => `<option value="${escapeHtml(server.id)}">${escapeHtml(server.id)} \xB7 ${escapeHtml(server.host)}</option>`).join("");
@@ -8033,7 +7975,7 @@ function renderProxyLines() {
   };
   setReadOnly("#proxyLineSubmit", localLocked);
   setReadOnly("#proxyForwardSubmit", serverSelect.value === "local" && localLocked);
-  $("#proxyLineRows").innerHTML = state.proxyLines.map((line) => `<tr><td class="code">${escapeHtml(line.id)}<br><small>${escapeHtml(line.label || "")}</small></td><td>${escapeHtml(line.protocol)}</td><td class="code">${escapeHtml(endpoint4(line.address, line.port))}</td><td>${status2(line, state.xrayStatus, true)}</td><td>${line.runtime_only || localLocked || line.private_ready === false ? "<small>\u0641\u0642\u0637 \u0646\u0645\u0627\u06CC\u0634</small>" : `<button class="danger" data-proxy-line-delete="${escapeHtml(line.id)}">\u062D\u0630\u0641</button>`}</td></tr>`).join("") || `<tr><td colspan="5" class="empty">${state.proxyStatusError ? "\u0641\u0647\u0631\u0633\u062A \u062E\u0637\u200C\u0647\u0627 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A." : "\u0631\u0648\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u062E\u0637\u06CC \u062A\u0639\u0631\u06CC\u0641 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A."}</td></tr>`;
+  $("#proxyLineRows").innerHTML = state.proxyLines.map((line) => `<tr><td class="code">${escapeHtml(line.id)}<br><small>${escapeHtml(line.label || "")}</small></td><td>${escapeHtml(line.protocol)}</td><td class="code">${escapeHtml(endpoint3(line.address, line.port))}</td><td>${status2(line, state.xrayStatus, true)}</td><td>${line.runtime_only || localLocked || line.private_ready === false ? "<small>\u0641\u0642\u0637 \u0646\u0645\u0627\u06CC\u0634</small>" : `<button class="danger" data-proxy-line-delete="${escapeHtml(line.id)}">\u062D\u0630\u0641</button>`}</td></tr>`).join("") || `<tr><td colspan="5" class="empty">${state.proxyStatusError ? "\u0641\u0647\u0631\u0633\u062A \u062E\u0637\u200C\u0647\u0627 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A." : "\u0631\u0648\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u062E\u0637\u06CC \u062A\u0639\u0631\u06CC\u0641 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A."}</td></tr>`;
   const selected = state.proxyStatusHost === serverSelect.value, forwardService = selected ? state.proxyXrayStatus : null;
   const forwardBadge = $("#proxyForwardServiceState");
   const forwardInventory = serverSelect.value === "local" && selected ? localInventory : proxyServicePresentation(forwardService, { pending: !selected });
@@ -8043,7 +7985,7 @@ function renderProxyLines() {
   $("#proxyForwardRows").innerHTML = items.map((item) => {
     const serverId = item.server_id || "local";
     const readOnly = Boolean(item.runtime_only || serverId === "local" && localLocked);
-    return `<tr><td class="code">${escapeHtml(item.id)}</td><td>${escapeHtml(serverId === "local" ? "\u0627\u06CC\u0646 \u0633\u0631\u0648\u0631" : serverId)}</td><td class="code">${escapeHtml(endpoint4(item.listen_ip, item.listen_port))} \xB7 ${escapeHtml(String(item.network || "").toUpperCase())}</td><td class="code">${escapeHtml(endpoint4(item.target_host, item.target_port))}</td><td>${escapeHtml(item.line_id)}</td><td>${status2(item, forwardService)}</td><td>${readOnly ? "<small>\u0641\u0642\u0637 \u0646\u0645\u0627\u06CC\u0634</small>" : `<button class="danger" data-proxy-forward-delete="${escapeHtml(item.id)}" data-server="${escapeHtml(serverId)}">\u062D\u0630\u0641</button>`}</td></tr>`;
+    return `<tr><td class="code">${escapeHtml(item.id)}</td><td>${escapeHtml(serverId === "local" ? "\u0627\u06CC\u0646 \u0633\u0631\u0648\u0631" : serverId)}</td><td class="code">${escapeHtml(endpoint3(item.listen_ip, item.listen_port))} \xB7 ${escapeHtml(String(item.network || "").toUpperCase())}</td><td class="code">${escapeHtml(endpoint3(item.target_host, item.target_port))}</td><td>${escapeHtml(item.line_id)}</td><td>${status2(item, forwardService)}</td><td>${readOnly ? "<small>\u0641\u0642\u0637 \u0646\u0645\u0627\u06CC\u0634</small>" : `<button class="danger" data-proxy-forward-delete="${escapeHtml(item.id)}" data-server="${escapeHtml(serverId)}">\u062D\u0630\u0641</button>`}</td></tr>`;
   }).join("") || `<tr><td colspan="7" class="empty">${!selected ? "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0641\u0647\u0631\u0633\u062A\u2026" : (serverSelect.value === "local" ? state.proxyStatusError : !forwardService || forwardService.state === "unreachable") ? "\u0641\u0647\u0631\u0633\u062A \u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A." : "\u0631\u0648\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u0641\u0648\u0631\u0648\u0627\u0631\u062F Xray \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A."}</td></tr>`;
 }
 function pendingFailureNotice(id) {
@@ -9246,11 +9188,11 @@ $("#tunnelForm").onsubmit = async (e) => {
       a.secret_file = String(f.get("secret_file")).trim();
       a.secret_managed = false;
     } else {
-      const bytes2 = new Uint8Array(32);
-      window.crypto.getRandomValues(bytes2);
+      const bytes3 = new Uint8Array(32);
+      window.crypto.getRandomValues(bytes3);
       a.secret_file = `/etc/backhaul/secrets/${id}.${secretKind}`;
       a.secret_managed = true;
-      sharedSecret = secretKind === "psk" ? btoa(String.fromCharCode(...bytes2)) : [...bytes2].map((x) => x.toString(16).padStart(2, "0")).join("");
+      sharedSecret = secretKind === "psk" ? btoa(String.fromCharCode(...bytes3)) : [...bytes3].map((x) => x.toString(16).padStart(2, "0")).join("");
     }
     const listen = String(f.get("endpoint") || "0.0.0.0:18443"), port = listen.slice(listen.lastIndexOf(":") + 1);
     if (selectedCarrier !== "tun" && (!/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535)) {

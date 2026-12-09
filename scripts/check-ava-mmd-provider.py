@@ -57,6 +57,8 @@ def fake_request(origin,path,accept,limit,*,session=None,form=None):
         if 'expired' in blocked:
             raise provider.MmdError(409,'session expired')
         if suffix=='list':
+            if 'unavailable' in blocked:
+                raise provider.MmdError(502,'fixture offline')
             value=[{'id':91,'settings':{'password':ADMIN_VPN_PASS},'clientStats':list(DATA.values())}]
         else:
             assert '/getClientTraffics/' in path
@@ -231,9 +233,50 @@ def main():
             files=(root/'state.sqlite3').read_bytes()+(root/'ava-mmd-provider-private'/'credential.enc').read_bytes()
             for secret in (SESSION,PANEL_PASS,PANEL_OTP,SOURCE1,SOURCE2,ADMIN_VPN_PASS,HIDDEN_PASSWORD,alink,blink,replacement):
                 assert secret.encode() not in files+response_views+logs.getvalue().encode()
+            # Use two background snapshots without any HTTP request from an admin.
+            worker=provider.MmdProvider(panel.db,root)
+            class EndSchedule(Exception):
+                pass
+            def cycles(count,central=True):
+                delays=[]
+                def wait(delay):
+                    delays.append(delay)
+                    if len(delays)>count:
+                        raise EndSchedule()
+                try:
+                    worker.sync_loop(lambda:central,wait=wait)
+                except EndSchedule:
+                    pass
+                return delays
+            calls.clear()
+            assert cycles(1,False)==[60,60] and not calls
+            before=worker.status()
+            bob=DATA.pop('bob')
+            DATA['carol']={'id':13,'email':'carol','enable':True,'subId':'private-upstream-sub-carol'}
+            DATA['alice'].update(up=10,down=20,total=200,expiryTime=1900000000000)
+            blocked.add('unavailable')
+            assert cycles(1)==[60,120]
+            after_failed=worker.status()
+            assert after_failed['users']==before['users'] and after_failed['sync_problem']=='unavailable'
+            blocked.remove('unavailable')
+            assert cycles(1)==[60,60]
+            live=worker.status()
+            users={row['name']:row for row in live['users']}
+            assert set(users)=={'alice','carol'} and live['sync_problem'] is None
+            assert users['alice']['used_bytes']==30 and users['alice']['quota_bytes']==200
+            assert users['alice']['expiry_ms']==1900000000000
+            assert worker.update({'action':'reveal','id':users['alice']['id']})['path']==replacement
+            assert call(blink,auth=None)[0]==404
+            DATA['alice']['total']=0
+            DATA['alice']['expiryTime']=-2592000000
+            assert cycles(1)==[60,60]
+            alice=next(row for row in worker.status()['users'] if row['name']=='alice')
+            assert alice['quota_bytes']==0 and alice['expiry_ms']==-2592000000
+            DATA['bob']=bob
+            DATA.pop('carol')
             assert call(route,{'action':'clear'})[0]==200
             assert call(replacement,auth=None)[0]==404
-    print('MMD provider: authenticated projection, mixed facade, isolated artifacts, live revalidation, private storage, revocation and log redaction passed')
+    print('MMD provider: authenticated projection, mixed facade, isolated artifacts, live revalidation, private storage, revocation, log redaction and continuous sync passed')
 
 
 if __name__=='__main__':
