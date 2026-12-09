@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Exercise customer HTTPS routes, renewal approval, revocation and log redaction."""
+import contextlib
+from datetime import datetime, timedelta, timezone
+import http.client
+import io
+import json
+from pathlib import Path
+import runpy
+import ssl
+import subprocess
+import tempfile
+from unittest.mock import patch
+
+fixture=runpy.run_path(str(Path(__file__).with_name('check-panel-auth-policy.py')))
+panel=fixture['panel']
+import ava_service
+import ava_subscriptions as subs
+
+origin='https://panel.test:8765'
+provider='https://pg.example.com'
+secret='test-only-synthetic-api-key'
+now=datetime.now(timezone.utc).replace(microsecond=0)
+users={i:{"id":i,"username":f"user{i}","created_at":now.isoformat(),
+          "status":"active","expire":(now+timedelta(days=10)).isoformat(),
+          "used_traffic":12,"data_limit":100,"subscription_url":f"https://sub.example.com/{i}"} for i in (1,2)}
+applied=[]
+
+def upstream(url,method='GET',data=None,key=None,max_bytes=0):
+    if url.startswith(provider):
+        assert key==secret
+    if url.startswith(provider+'/api/users?'):
+        return json.dumps({'users':list(users.values()),'total':2}).encode()
+    if url.startswith(provider+'/api/user/by-id/'):
+        user=users[int(url.rsplit('/',1)[1])]
+        if method=='PUT':
+            assert list(data)==['expire']
+            applied.append(user['id'])
+            user.update(data)
+        return json.dumps(user).encode()
+    if url.startswith('https://sub.example.com/'):
+        assert key is None and method=='GET'
+        return f"vless://fixture-for-{url[-1]}@example.com:443#test".encode()
+    raise AssertionError('unexpected upstream destination')
+
+def main():
+    with tempfile.TemporaryDirectory() as root,contextlib.ExitStack() as stack:
+        base=Path(root)
+        for k,v in {'BASE':base,'DB':base/'test.sqlite3','PANEL_TLS_DIR':base,'SESSIONS':{}}.items():
+            stack.enter_context(patch.object(panel,k,v))
+        stack.enter_context(patch.object(panel,'server_rows',return_value=[{'id':'test-node'}]))
+        stack.enter_context(patch.object(ava_service,'_probe',return_value='connected'))
+        stack.enter_context(patch.object(subs,'_https',side_effect=upstream))
+        subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1',
+            '-subj','/CN=panel.test','-keyout',str(base/'privkey.pem'),'-out',str(base/'fullchain.pem')],
+            check=True,capture_output=True)
+        with panel.db() as c:
+            c.execute("INSERT INTO accounts(name,role,digest) VALUES('admin','admin','admin-fixture')")
+            c.execute("INSERT INTO accounts(name,role,digest) VALUES('viewer','viewer','viewer-fixture')")
+        user=panel._new_session('admin','admin')
+        viewer=panel._new_session('viewer','viewer')
+        ctx=ssl.create_default_context(cafile=str(base/'fullchain.pem'));ctx.check_hostname=False
+        logs=io.StringIO()
+        with contextlib.redirect_stderr(logs),fixture['running_panel'](https='0') as port:
+            def request(path,payload=None,*,session=None,token=None,tls=True):
+                c=http.client.HTTPSConnection('127.0.0.1',port,context=ctx,timeout=4) if tls else http.client.HTTPConnection('127.0.0.1',port,timeout=4)
+                headers={'Host':'panel.test:8765','Origin':origin,'Connection':'close','Content-Type':'application/json'}
+                if session:headers['Cookie']='tunnelmgr_session='+session
+                if token:headers['Authorization']='Bearer '+token
+                try:
+                    c.request('POST' if payload is not None else 'GET',path,json.dumps(payload) if payload is not None else None,headers)
+                    resp=c.getresponse();body=resp.read()
+                    assert resp.getheader('Cache-Control')=='no-store'
+                    return resp.status,json.loads(body) if resp.getheader('Content-Type','').startswith('application/json') else body
+                finally:c.close()
+            assert request('/api/v1/settings/ava-service/pasarguard',{'action':'set','panel_url':provider,'key':secret},session=user)[0]==200
+            assert request(subs.ADMIN,{'action':'issue'},session=viewer)[0]==403
+            code,issued=request(subs.ADMIN,{'action':'issue'},session=user)
+            assert code==200 and len(issued['issued'])==2
+            first,other=issued['issued']
+            a,b=[row['path'].rsplit('/',1)[1] for row in (first,other)]
+            assert a!=b
+            assert request(subs.ADMIN,{'action':'issue'},session=user)[1]['issued']==[]
+            assert request(first['path'],tls=False)[0]==403
+            assert request(first['path'])[1]==b'vless://fixture-for-1@example.com:443#test'
+            assert request(subs.CUSTOMER)[0]==404
+            assert request(subs.CUSTOMER,token=a)[1]['used_bytes']==12
+            request(subs.CUSTOMER,{'action':'request'},token=a)
+            request(subs.CUSTOMER,{'action':'request'},token=a)
+            assert request(subs.CUSTOMER,token=b)[1]['renewal'] is None
+            pending=request(subs.ADMIN,session=user)[1]['renewals']
+            assert len(pending)==1 and pending[0]['status']=='pending' and not applied
+            approval={'action':'approve','id':pending[0]['id'],'days':30}
+            assert request(subs.ADMIN,approval,token=a)[0]==403
+            assert request(subs.ADMIN,approval,session=user)[1]['status']=='approved'
+            assert request(subs.ADMIN,approval,session=user)[0]==409
+            assert applied==[1]
+            assert users[1]['data_limit']==100 and users[1]['used_traffic']==12
+            assert users[1]['expire']==(now+timedelta(days=40)).isoformat()
+            assert request(first['path'])[0]==200
+            assert request(subs.ADMIN,{'action':'revoke','id':first['id']},session=user)[0]==200
+            assert request(first['path'])[0]==404
+            assert request(subs.CUSTOMER,token=a)[0]==404
+            assert request(other['path'])[0]==200
+            assert request(subs.ADMIN,{'action':'issue'},session=user)[1]['issued']==[]
+            replacement=request(subs.ADMIN,{'action':'rotate','id':first['id']},session=user)[1]['path']
+            assert replacement!=first['path'] and request(replacement)[0]==200
+        assert '[redacted]' in logs.getvalue()
+        assert a not in logs.getvalue() and b not in logs.getvalue() and secret not in logs.getvalue()
+        for f in base.glob('test.sqlite3*'):
+            assert a.encode() not in f.read_bytes() and b.encode() not in f.read_bytes()
+    print('Ava links: HTTPS, role isolation, issuance, proxy, queue, approval, revoke and log redaction passed')
+
+if __name__=='__main__':
+    main()

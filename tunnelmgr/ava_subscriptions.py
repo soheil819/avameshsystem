@@ -1,0 +1,248 @@
+"""Stable, revocable customer links and manager-approved PasarGuard renewals."""
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+import http.client
+import json
+import re
+import secrets
+from threading import BoundedSemaphore, Lock
+from urllib.parse import urlsplit
+
+from ava_service import _PinnedHttps
+
+PUBLIC = "/ava/sub/"
+TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
+ADMIN = "/api/v1/settings/ava-service/subscriptions"
+CUSTOMER = "/api/v1/ava-service/customer"
+MAX_SUB = 2 * 1024 * 1024
+
+
+class Failure(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+def _utc(value):
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return dt.astimezone(timezone.utc) if dt.tzinfo else None
+    except (ValueError, OverflowError):
+        return None
+
+
+def migrate(c):
+    c.execute("""CREATE TABLE IF NOT EXISTS ava_subscriptions(
+        id INTEGER PRIMARY KEY, provider TEXT NOT NULL, user_id INTEGER NOT NULL,
+        username TEXT NOT NULL, created_at TEXT NOT NULL, token_hash TEXT UNIQUE,
+        UNIQUE(provider,user_id))""")
+    c.execute("""CREATE TABLE IF NOT EXISTS ava_renewals(
+        id INTEGER PRIMARY KEY, sub_id INTEGER NOT NULL, status TEXT NOT NULL,
+        requested_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        manager TEXT, target TEXT, days INTEGER)""")
+    c.execute("""CREATE UNIQUE INDEX IF NOT EXISTS ava_renewal_open
+        ON ava_renewals(sub_id) WHERE status IN ('pending','applying','review')""")
+
+
+def _https(url, method="GET", data=None, key=None, max_bytes=768 * 1024):
+    try:
+        p = urlsplit(url)
+        if p.scheme != "https" or not p.hostname or p.username is not None or p.password is not None or p.fragment:
+            raise ValueError()
+        # The same public-DNS and strict TLS rules apply to both API and download.
+        conn = _PinnedHttps(p.hostname, p.port or 443, timeout=6)
+        try:
+            headers = {"User-Agent": "AvaClient/1.4.2 (Android subscription client)",
+                       "Accept": "application/json" if key else "text/plain"}
+            if key:
+                headers["X-Api-Key"] = key
+            if data is not None:
+                headers["Content-Type"] = "application/json"
+            conn.request(method, (p.path or "/") + ("?" + p.query if p.query else ""),
+                         body=None if data is None else json.dumps(data).encode(), headers=headers)
+            response = conn.getresponse()
+            if response.status != 200:  # no redirect; never leak API key to a second host
+                raise Failure(502, "Provider rejected the request")
+            if response.getheader("Content-Encoding", "identity") != "identity":
+                raise Failure(502, "Unsupported provider response")
+            result = response.read(max_bytes + 1)
+            if len(result) > max_bytes:
+                raise Failure(502, "Provider response too large")
+            return result
+        finally:
+            conn.close()
+    except (OSError, ValueError, http.client.HTTPException):
+        raise Failure(502, "Provider temporarily unavailable") from None
+
+
+def _identity(user):
+    if (not isinstance(user, dict) or type(user.get("id")) is not int or user["id"] < 1
+            or not isinstance(user.get("username"), str) or not 1 <= len(user["username"]) <= 255
+            or _utc(user.get("created_at")) is None):
+        raise Failure(502, "Unrecognized provider account")
+    return user["id"], user["username"], _utc(user["created_at"]).isoformat()
+
+
+class AvaSubscriptions:
+    def __init__(self, db, credential):
+        self.db = db
+        self.credential = credential
+        self.slots = BoundedSemaphore(6)
+        self.approve_lock = Lock()
+
+    def _api(self, path, method="GET", data=None, provider=None):
+        origin, key = self.credential.current_connection()
+        if not origin or not key or provider is not None and provider != origin:
+            raise Failure(503, "Provider connection not configured")
+        try:
+            result = json.loads(_https(origin + path, method, data, key))
+        except (ValueError, UnicodeError):
+            raise Failure(502, "Invalid provider response") from None
+        return origin, result
+
+    def _user(self, row):
+        _, user = self._api("/api/user/by-id/" + str(row["user_id"]), provider=row["provider"])
+        if _identity(user) != (row["user_id"], row["username"], row["created_at"]):
+            raise Failure(409, "Provider account changed. Manager review required.")
+        return user
+
+    def issue_batch(self, offset):
+        if type(offset) is not int or not 0 <= offset <= 1000000:
+            raise Failure(400, "Invalid page")
+        origin, batch = self._api(f"/api/users?offset={offset}&limit=25&sort=username")
+        if not isinstance(batch, dict) or not isinstance(batch.get("users"), list) or len(batch["users"]) > 25:
+            raise Failure(502, "Invalid provider list")
+        identities = [_identity(user) for user in batch["users"]]
+        issued = []
+        with self.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            for user_id, username, created in identities:
+                old = c.execute("SELECT id,username,created_at,token_hash FROM ava_subscriptions WHERE provider=? AND user_id=?",
+                                (origin,user_id)).fetchone()
+                if old:
+                    continue    # bulk never replaces or revives an existing/revoked link
+                token = secrets.token_urlsafe(32)
+                row = c.execute("INSERT INTO ava_subscriptions(provider,user_id,username,created_at,token_hash) VALUES(?,?,?,?,?)",
+                                (origin,user_id,username,created,sha256(token.encode()).hexdigest()))
+                issued.append({"id":row.lastrowid,"username":username,"path":PUBLIC+token})
+        total = batch.get("total")
+        if type(total) is not int or total < 0:
+            total = offset + len(identities)
+        return {"issued":issued,"next_offset":offset+len(identities) if identities and offset+len(identities)<total else None}
+
+    def _lookup(self, token):
+        if not TOKEN.fullmatch(token or ""):
+            raise Failure(404, "Subscription not found")
+        with self.db() as c:
+            row = c.execute("SELECT * FROM ava_subscriptions WHERE token_hash=?",
+                            (sha256(token.encode()).hexdigest(),)).fetchone()
+        if row is None:
+            raise Failure(404, "Subscription not found")
+        return row
+
+    def download(self, token):
+        row = self._lookup(token)
+        user = self._user(row)
+        link = user.get("subscription_url")
+        if not isinstance(link,str) or not link or len(link)>4096:
+            raise Failure(502, "Provider subscription unavailable")
+        # Use the actual provider subscription endpoint so its existing limits still apply.
+        body = _https(link,max_bytes=MAX_SUB)
+        try:
+            decoded = body.decode("utf-8")
+        except UnicodeError:
+            raise Failure(502, "Invalid subscription format") from None
+        if not decoded.strip() or decoded.lstrip().startswith("<"):
+            raise Failure(502, "Invalid subscription format")
+        return body, self._metadata(user)
+
+    @staticmethod
+    def _metadata(user):
+        used, limit = user.get("used_traffic"), user.get("data_limit")
+        exp = _utc(user.get("expire"))
+        return {"status":user.get("status") if user.get("status") in ("active","disabled","expired","limited","on_hold") else "unknown",
+                "used_bytes":used if type(used) is int and used>=0 else None,
+                "limit_bytes":limit if type(limit) is int and limit>=0 else None,
+                "expires_at":exp.isoformat() if exp else None}
+
+    def customer(self, token, action):
+        row = self._lookup(token)
+        info = self._metadata(self._user(row))
+        with self.db() as c:
+            if action == "request":
+                c.execute("BEGIN IMMEDIATE")
+                # Revalidate in the write transaction after the upstream read.
+                if not c.execute("SELECT 1 FROM ava_subscriptions WHERE id=? AND token_hash=?",
+                                 (row["id"],sha256(token.encode()).hexdigest())).fetchone():
+                    raise Failure(404,"Subscription not found")
+                if info["status"] in ("unknown","disabled","on_hold") or not info["expires_at"]:
+                    raise Failure(409,"This subscription requires manager review")
+                c.execute("INSERT OR IGNORE INTO ava_renewals(sub_id,status) VALUES(?,'pending')",(row["id"],))
+            latest = c.execute("SELECT status FROM ava_renewals WHERE sub_id=? ORDER BY id DESC LIMIT 1",(row["id"],)).fetchone()
+        return {**info,"renewal":latest["status"] if latest else None}
+
+    def admin_list(self, offset=0):
+        with self.db() as c:
+            subs=c.execute("SELECT id,username,token_hash IS NOT NULL AS enabled FROM ava_subscriptions ORDER BY id DESC LIMIT 51 OFFSET ?",(offset,)).fetchall()
+            requests=c.execute("""SELECT r.id,r.status,r.requested_at,r.days,s.username
+                FROM ava_renewals r JOIN ava_subscriptions s ON s.id=r.sub_id
+                ORDER BY CASE r.status WHEN 'pending' THEN 0 WHEN 'review' THEN 1 ELSE 2 END,r.id DESC LIMIT 50""").fetchall()
+        return {"subscriptions":[dict(row) for row in subs[:50]],"renewals":[dict(row) for row in requests],
+                "next_offset":offset+50 if len(subs)>50 else None}
+
+    def revoke(self, sub_id):
+        with self.approve_lock,self.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            if not c.execute("UPDATE ava_subscriptions SET token_hash=NULL WHERE id=?",(sub_id,)).rowcount:
+                raise Failure(404,"Subscription not found")
+            c.execute("UPDATE ava_renewals SET status='rejected' WHERE sub_id=? AND status='pending'",(sub_id,))
+        return {"ok":True}
+
+    def rotate(self, sub_id):
+        token=secrets.token_urlsafe(32)
+        with self.approve_lock,self.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            row=c.execute("SELECT * FROM ava_subscriptions WHERE id=?",(sub_id,)).fetchone()
+            if not row:
+                raise Failure(404,"Subscription not found")
+            self._user(row)
+            c.execute("UPDATE ava_subscriptions SET token_hash=? WHERE id=?",(sha256(token.encode()).hexdigest(),sub_id))
+        return {"id":sub_id,"username":row["username"],"path":PUBLIC+token}
+
+    def decide(self, request_id, manager, days=None):
+        with self.approve_lock:
+            with self.db() as c:
+                row=c.execute("""SELECT s.*,r.status FROM ava_renewals r JOIN ava_subscriptions s
+                    ON s.id=r.sub_id WHERE r.id=?""",(request_id,)).fetchone()
+                if row is None or row["status"]!="pending":
+                    raise Failure(409,"Request is not pending")
+                if days is None:
+                    c.execute("UPDATE ava_renewals SET status='rejected',manager=? WHERE id=?",(manager,request_id))
+                    return {"status":"rejected"}
+                if not row["token_hash"]:
+                    raise Failure(409,"Subscription was revoked")
+            if type(days) is not int or not 1<=days<=366:
+                raise Failure(400,"Invalid renewal period")
+            user=self._user(row)
+            exp=_utc(user.get("expire"))
+            if not exp or user.get("status") not in ("active","expired","limited"):
+                raise Failure(409,"This subscription requires manager review")
+            target=(max(exp,datetime.now(timezone.utc))+timedelta(days=days)).replace(microsecond=0)
+            target_text=target.isoformat()
+            with self.db() as c:
+                c.execute("UPDATE ava_renewals SET status='applying',manager=?,days=?,target=? WHERE id=?",
+                          (manager,days,target_text,request_id))
+            try:
+                # Replace with an absolute expiry. Never reset quota or clear usage.
+                _, updated=self._api("/api/user/by-id/"+str(row["user_id"]), "PUT", {"expire":target_text},row["provider"])
+                if _identity(updated)!=_identity(user) or _utc(updated.get("expire"))!=target:
+                    raise Failure(502,"Provider did not confirm renewal")
+            except Exception:
+                with self.db() as c:
+                    c.execute("UPDATE ava_renewals SET status='review' WHERE id=?",(request_id,))
+                raise Failure(502,"Renewal needs manual reconciliation; do not retry automatically") from None
+            with self.db() as c:
+                c.execute("UPDATE ava_renewals SET status='approved' WHERE id=?",(request_id,))
+            return {"status":"approved","expires_at":target_text}

@@ -101,6 +101,10 @@ class PasarGuardCredential:
         with self._lock:
             return self._status()
 
+    def current_connection(self):
+        with self._lock:
+            return self._origin, self._key
+
     def current_key(self):
         """For future server-side API requests. Never serialize or log."""
         with self._lock:

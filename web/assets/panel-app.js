@@ -294,12 +294,12 @@ var ApiNetworkError = class extends Error {
     this.name = "ApiNetworkError";
   }
 };
-async function requestJson(path2, options = {}, onHttpError) {
+async function requestJson(path3, options = {}, onHttpError) {
   const headers = new Headers({ "Content-Type": "application/json" });
   new Headers(options.headers).forEach((value, key) => headers.set(key, value));
   let response;
   try {
-    response = await fetch(path2, {
+    response = await fetch(path3, {
       credentials: "same-origin",
       cache: "no-store",
       ...options,
@@ -315,7 +315,7 @@ async function requestJson(path2, options = {}, onHttpError) {
   }
   if (!response.ok) {
     const payload = typeof data === "object" && data !== null ? data : {};
-    onHttpError?.(path2, response.status, payload);
+    onHttpError?.(path3, response.status, payload);
     throw new Error(payload.error || `\u062E\u0637\u0627\u06CC ${response.status}`);
   }
   return data;
@@ -914,6 +914,153 @@ function createPanelTlsSettings(api2) {
   return { loadPanelTls: loadPanelTls2 };
 }
 
+// web/src/panel/ava-subscriptions.ts
+var path2 = "/api/v1/settings/ava-service/subscriptions";
+var statuses = { pending: "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u062A\u0623\u06CC\u06CC\u062F", applying: "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u0645\u0627\u0644", review: "\u0646\u06CC\u0627\u0632 \u0628\u0647 \u0628\u0631\u0631\u0633\u06CC \u062F\u0633\u062A\u06CC", approved: "\u062A\u0645\u062F\u06CC\u062F \u0634\u062F", rejected: "\u0631\u062F \u0634\u062F" };
+function createAvaSubscriptions(card, api2) {
+  const box = card.querySelector("#avaSubscriptionManager");
+  const list = box.querySelector("#avaIssuedList");
+  const queue = box.querySelector("#avaRenewalList");
+  const generated = box.querySelector("#avaNewLinks");
+  const notice = box.querySelector("#avaSubscriptionNotice");
+  const issue = box.querySelector("#avaIssueBatch");
+  const more = box.querySelector("#avaNextLinks");
+  const reset = box.querySelector("#avaFirstLinks");
+  let providerOffset = 0, shownOffset = 0, busy = false, configured = false;
+  const post = (body) => api2(path2, { method: "POST", body: JSON.stringify(body) });
+  const el = (tag, value) => {
+    const node = document.createElement(tag);
+    if (value !== void 0) node.textContent = value;
+    return node;
+  };
+  function button(label2, action) {
+    const b = el("button", label2);
+    b.type = "button";
+    b.addEventListener("click", action);
+    return b;
+  }
+  function showLink(link) {
+    if (!/^\/ava\/sub\/[A-Za-z0-9_-]{43}$/.test(link.path)) return;
+    const label2 = el("label");
+    label2.className = "field";
+    label2.append(el("span", link.username));
+    const input = el("input");
+    input.type = "text";
+    input.readOnly = true;
+    input.dir = "ltr";
+    input.value = location.origin + link.path;
+    input.autocomplete = "off";
+    input.addEventListener("focus", () => input.select());
+    label2.append(input);
+    generated.append(label2);
+  }
+  async function load(offset = shownOffset) {
+    const snapshot = await api2(path2 + "?offset=" + offset);
+    shownOffset = offset;
+    list.replaceChildren();
+    queue.replaceChildren();
+    more.hidden = snapshot.next_offset === null;
+    more.onclick = () => void run(() => load(snapshot.next_offset));
+    reset.hidden = offset === 0;
+    reset.onclick = () => void run(() => load(0));
+    if (!snapshot.subscriptions.length) list.append(el("p", "\u0647\u0646\u0648\u0632 \u0644\u06CC\u0646\u06A9\u06CC \u0635\u0627\u062F\u0631 \u0646\u0634\u062F\u0647."));
+    for (const sub of snapshot.subscriptions) {
+      const row = el("div");
+      row.className = "ava-sub-row";
+      row.append(el("span", sub.username + " \xB7 " + (sub.enabled ? "\u0641\u0639\u0627\u0644" : "\u0644\u063A\u0648\u0634\u062F\u0647")));
+      row.append(button("\u0635\u062F\u0648\u0631 \u0644\u06CC\u0646\u06A9 \u062C\u0627\u06CC\u06AF\u0632\u06CC\u0646", () => {
+        if (window.confirm("\u0644\u06CC\u0646\u06A9 \u0642\u0628\u0644\u06CC \u0627\u06CC\u0646 \u062D\u0633\u0627\u0628 \u0627\u0632 \u06A9\u0627\u0631 \u0645\u06CC\u200C\u0627\u0641\u062A\u062F. \u0627\u062F\u0627\u0645\u0647 \u0645\u06CC\u200C\u062F\u0647\u06CC\u062F\u061F"))
+          void run(async () => {
+            showLink(await post({ action: "rotate", id: sub.id }));
+            await load();
+          });
+      }));
+      if (sub.enabled) row.append(button("\u0644\u063A\u0648 \u0644\u06CC\u0646\u06A9", () => {
+        if (window.confirm("\u062F\u0633\u062A\u0631\u0633\u06CC \u0627\u0632 \u0637\u0631\u06CC\u0642 \u0627\u06CC\u0646 \u0644\u06CC\u0646\u06A9 \u0642\u0637\u0639 \u0645\u06CC\u200C\u0634\u0648\u062F. \u0627\u062F\u0627\u0645\u0647 \u0645\u06CC\u200C\u062F\u0647\u06CC\u062F\u061F"))
+          void run(async () => {
+            await post({ action: "revoke", id: sub.id });
+            await load();
+          });
+      }));
+      list.append(row);
+    }
+    if (!snapshot.renewals.length) queue.append(el("p", "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062A\u0645\u062F\u06CC\u062F\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647."));
+    for (const item of snapshot.renewals) {
+      const row = el("div");
+      row.className = "ava-sub-row";
+      row.append(el("span", item.username + " \xB7 " + (statuses[item.status] || "\u0646\u0627\u0645\u0634\u062E\u0635")));
+      if (item.status === "pending") {
+        const days = el("input");
+        days.type = "number";
+        days.min = "1";
+        days.max = "366";
+        days.step = "1";
+        days.placeholder = "\u0631\u0648\u0632";
+        days.setAttribute("aria-label", "\u062A\u0639\u062F\u0627\u062F \u0631\u0648\u0632 \u062A\u0645\u062F\u06CC\u062F");
+        row.append(days, button("\u062A\u0623\u06CC\u06CC\u062F \u062A\u0645\u062F\u06CC\u062F", () => {
+          const period = Number(days.value);
+          if (!Number.isInteger(period) || period < 1 || period > 366) {
+            notice.textContent = "\u062A\u0639\u062F\u0627\u062F \u0631\u0648\u0632 \u0631\u0627 \u0628\u06CC\u0646 \u06F1 \u062A\u0627 \u06F3\u06F6\u06F6 \u0648\u0627\u0631\u062F \u06A9\u0646.";
+            return;
+          }
+          if (window.confirm("\u062A\u0645\u062F\u06CC\u062F " + item.username + " \u0628\u0647 \u0645\u062F\u062A " + period + " \u0631\u0648\u0632 \u0627\u0639\u0645\u0627\u0644 \u0634\u0648\u062F\u061F"))
+            void run(async () => {
+              await post({ action: "approve", id: item.id, days: period });
+              await load();
+            });
+        }), button("\u0631\u062F \u062F\u0631\u062E\u0648\u0627\u0633\u062A", () => {
+          if (window.confirm("\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u06CC\u0646 \u062D\u0633\u0627\u0628 \u0631\u062F \u0634\u0648\u062F\u061F"))
+            void run(async () => {
+              await post({ action: "reject", id: item.id });
+              await load();
+            });
+        }));
+      }
+      queue.append(row);
+    }
+  }
+  async function run(action) {
+    if (busy) return;
+    busy = true;
+    issue.disabled = true;
+    notice.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0646\u062C\u0627\u0645\u2026";
+    try {
+      await action();
+      notice.textContent = "";
+    } catch {
+      notice.textContent = "\u0639\u0645\u0644\u06CC\u0627\u062A \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F. \u0648\u0636\u0639\u06CC\u062A \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646.";
+      try {
+        await load();
+      } catch {
+      }
+    } finally {
+      busy = false;
+      issue.disabled = !configured || providerOffset === null;
+    }
+  }
+  issue.addEventListener("click", () => void run(async () => {
+    if (providerOffset === null) return;
+    const result = await post({ action: "issue", offset: providerOffset });
+    for (const link of result.issued) showLink(link);
+    providerOffset = result.next_offset;
+    issue.textContent = providerOffset === null ? "\u0647\u0645\u0647\u0654 \u0635\u0641\u062D\u0647\u200C\u0647\u0627 \u0628\u0631\u0631\u0633\u06CC \u0634\u062F" : "\u0635\u062F\u0648\u0631 \u0644\u06CC\u0646\u06A9 \u0628\u0631\u0627\u06CC \u0635\u0641\u062D\u0647\u0654 \u0628\u0639\u062F";
+    await load(0);
+  }));
+  box.querySelector("#avaRefreshRequests").addEventListener("click", () => void run(() => load()));
+  return {
+    refresh(active) {
+      configured = active;
+      issue.disabled = busy || !configured || providerOffset === null;
+      void load().catch(() => {
+        notice.textContent = "\u0641\u0647\u0631\u0633\u062A \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A.";
+      });
+    },
+    hide() {
+      generated.replaceChildren();
+    }
+  };
+}
+
 // web/src/panel/ava-service.ts
 var labels2 = {
   not_configured: "\u062A\u0646\u0638\u06CC\u0645 \u0646\u0634\u062F\u0647",
@@ -925,9 +1072,10 @@ var labels2 = {
   unavailable: "\u0645\u062A\u0635\u0644 \u0646\u0634\u062F\u061B \u067E\u0627\u0633\u062E \u0645\u0639\u062A\u0628\u0631 \u0627\u0632 API \u0646\u0631\u0633\u06CC\u062F"
 };
 function createAvaService(api2) {
-  const path2 = "/api/v1/settings/ava-service/pasarguard";
+  const path3 = "/api/v1/settings/ava-service/pasarguard";
   const card = document.querySelector("#avaServiceCard");
   const form = document.querySelector("#avaServiceForm");
+  const subscriptions = card.querySelector("#avaSubscriptionManager") ? createAvaSubscriptions(card, api2) : null;
   const address = document.querySelector("#pasarGuardPanelUrl");
   const input = document.querySelector("#pasarGuardApiKey");
   const message = document.querySelector("#avaServiceStatus");
@@ -959,8 +1107,11 @@ function createAvaService(api2) {
     card.hidden = true;
     if (location.protocol !== "https:") return;
     try {
-      render2(await api2(path2));
-      if (location.hash === "#settings") card.hidden = false;
+      render2(await api2(path3));
+      if (location.hash === "#settings") {
+        card.hidden = false;
+        subscriptions?.refresh(ready);
+      }
     } catch {
     }
   }
@@ -974,10 +1125,11 @@ function createAvaService(api2) {
     controls();
     if (action !== "clear") setBadge("warn", labels2.checking);
     try {
-      render2(await api2(path2, {
+      render2(await api2(path3, {
         method: "POST",
         body: JSON.stringify(action === "set" ? { action, key, panel_url } : { action })
       }));
+      subscriptions?.refresh(ready);
     } catch {
       setBadge("down", action === "set" ? "\u06A9\u0644\u06CC\u062F \u062B\u0628\u062A \u0646\u0634\u062F\u061B \u0622\u062F\u0631\u0633 HTTPS \u0648 \u0642\u0627\u0644\u0628 \u06A9\u0644\u06CC\u062F \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F." : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F");
     } finally {
@@ -996,7 +1148,10 @@ function createAvaService(api2) {
     void change("check");
   });
   window.addEventListener("hashchange", () => {
-    if (location.hash !== "#settings") input.value = "";
+    if (location.hash !== "#settings") {
+      input.value = "";
+      subscriptions?.hide();
+    }
   });
   return { loadAvaService: loadAvaService2 };
 }
@@ -1796,8 +1951,8 @@ function createTunnelActions(api2, state2, openTunnelEdit2, refreshAll2) {
     if (operation === "logs") {
       const reports = await Promise.allSettled(endpoints.map(async (tunnel) => {
         const serverId = String(tunnel.server_id || "local");
-        const path2 = serverId === "local" ? `/api/v1/tunnels/${encodeURIComponent(id)}/logs` : `/api/v1/servers/${encodeURIComponent(serverId)}/tunnels/${encodeURIComponent(id)}/logs`;
-        const result = await api2(path2);
+        const path3 = serverId === "local" ? `/api/v1/tunnels/${encodeURIComponent(id)}/logs` : `/api/v1/servers/${encodeURIComponent(serverId)}/tunnels/${encodeURIComponent(id)}/logs`;
+        const result = await api2(path3);
         return `${serverId}
 ${result.logs || "(\u0628\u062F\u0648\u0646 \u06AF\u0632\u0627\u0631\u0634)"}
 `;
@@ -2682,9 +2837,9 @@ function createOverviewGlobe(state2) {
 function element13(selector) {
   return document.querySelector(selector);
 }
-function overviewServerCounts(servers, statuses) {
+function overviewServerCounts(servers, statuses2) {
   const ids = /* @__PURE__ */ new Set(["local", ...servers.map((server) => server.id)]);
-  const known = new Map(statuses.filter((server) => ids.has(server.id) && typeof server.reachable === "boolean").map((server) => [server.id, server.reachable]));
+  const known = new Map(statuses2.filter((server) => ids.has(server.id) && typeof server.reachable === "boolean").map((server) => [server.id, server.reachable]));
   return { total: ids.size, online: known.size ? [...known.values()].filter(Boolean).length : null };
 }
 function createOverviewResources({ state: state2, getPositions }) {
@@ -3417,8 +3572,8 @@ function stopLiveEvents() {
   tunnelLiveStatus?.stop();
   tunnelEventsConnected = false;
 }
-function api(path2, options = {}) {
-  return requestJson(path2, options, (requestPath, status, payload) => {
+function api(path3, options = {}) {
+  return requestJson(path3, options, (requestPath, status, payload) => {
     if (status === 401 && (requestPath !== "/api/v1/auth/mfa/verify" || payload.restart_login)) showLogin();
     if (status === 429 && requestPath === "/api/v1/auth/mfa/verify") showLogin();
   });

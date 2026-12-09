@@ -163,7 +163,7 @@ ROUTED_MESH_STATUS_LOCK_WAIT_SECONDS=240
 MESH_EVENT_COORDINATOR=None
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
 
-DB_SCHEMA_VERSION=1
+DB_SCHEMA_VERSION=2
 
 class LatestEventFrame:
     def __init__(self,event):
@@ -204,6 +204,8 @@ def db():
         raise
 
 def _migrate_db(c):
+    from ava_subscriptions import migrate as migrate_ava_subscriptions
+    migrate_ava_subscriptions(c)
     c.execute("CREATE TABLE IF NOT EXISTS tunnels(id TEXT PRIMARY KEY,kind TEXT NOT NULL,mode TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,metadata TEXT NOT NULL DEFAULT '{}')")
     legacy=c.execute("SELECT id,metadata FROM tunnels WHERE kind LIKE 'backhaul-%'").fetchall()
     for row in legacy:
@@ -5014,7 +5016,9 @@ def server(host,port):
     try:ipaddress.ip_address(host)
     except ValueError as e:raise ValueError("bind host must be an IP address") from e
     from ava_service import PasarGuardCredential
+    from ava_subscriptions import ADMIN as AVA_ADMIN, CUSTOMER as AVA_CUSTOMER, PUBLIC as AVA_PUBLIC, AvaSubscriptions, Failure as AvaFailure
     pasarguard_credential=PasarGuardCredential()
+    ava_subscriptions=AvaSubscriptions(db,pasarguard_credential)
     resource_event=LatestEventFrame('resources')
     tunnel_event=LatestEventFrame('tunnels')
     class H(BaseHTTPRequestHandler):
@@ -5075,6 +5079,10 @@ def server(host,port):
                 self.send_header('Strict-Transport-Security','max-age=15552000' if require_https else 'max-age=0')
         def parse_request(self):
             if not super().parse_request():return False
+            if self.path.startswith(AVA_PUBLIC) and not self.is_secure():
+                self.close_connection=True
+                self.send(403,{'error':'HTTPS required'})
+                return False
             if not require_https or self.is_secure():return True
             try:
                 # Local services and SSH port forwards terminate on loopback.
@@ -5144,10 +5152,48 @@ def server(host,port):
             if not token:return {}
             SESSIONS[session]['device_hash']=_device_hash(token)
             return {'device_key':token}
+        def ava_error(self,error):
+            return self.send(error.status,{'error':str(error)})
+        def ava_body(self):
+            try:
+                size=int(self.headers.get('Content-Length','0'))
+                if self.headers.get('Transfer-Encoding') or not 1<=size<=4096:raise ValueError()
+                raw=self.rfile.read(size)
+                if len(raw)!=size or self.headers.get_content_type()!='application/json':raise ValueError()
+                data=json.loads(raw)
+                if not isinstance(data,dict):raise ValueError()
+                return data
+            except (ValueError,OSError):raise AvaFailure(400,'Invalid request') from None
+        def ava_customer_request(self,action):
+            if not self.is_secure():return self.send(403,{'error':'HTTPS required'})
+            credential=self.headers.get('Authorization','')
+            token=credential[7:] if credential.startswith('Bearer ') else ''
+            if not ava_subscriptions.slots.acquire(blocking=False):return self.send(503,{'error':'Service busy'})
+            try:return self.send(200,ava_subscriptions.customer(token,action))
+            except AvaFailure as error:return self.ava_error(error)
+            except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
+            finally:ava_subscriptions.slots.release()
         def do_GET(self):
             from urllib.parse import urlsplit, parse_qs
             request=urlsplit(self.path)
             route=request.path
+            if route.startswith(AVA_PUBLIC):
+                if request.query or not self.is_secure():return self.send(404,{'error':'Subscription not found'})
+                if not ava_subscriptions.slots.acquire(blocking=False):return self.send(503,{'error':'Service busy'})
+                try:
+                    body,_=ava_subscriptions.download(route[len(AVA_PUBLIC):])
+                    return self.send(200,body,'text/plain; charset=utf-8')
+                except AvaFailure as error:return self.ava_error(error)
+                except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
+                finally:ava_subscriptions.slots.release()
+            if route==AVA_CUSTOMER and not request.query:return self.ava_customer_request('status')
+            if route==AVA_ADMIN:
+                if not self.ava_service_admin(self.role()):return self.send(403,{'error':'Web admin over HTTPS required'})
+                if not server_rows():return self.send(404,{'error':'Central panel required'})
+                offset=parse_qs(request.query).get('offset',['0'])[0]
+                if not re.fullmatch(r'[0-9]{1,6}',offset):return self.send(400,{'error':'Invalid page'})
+                try:return self.send(200,ava_subscriptions.admin_list(int(offset)))
+                except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
             if route=="/telegram-miniapp":
                 f=pathlib.Path(__file__).resolve().parents[1]/"web/telegram-miniapp.html"
                 if not f.is_file():return self.send(404,{"error":"Telegram Mini App is not installed"})
@@ -5470,6 +5516,31 @@ def server(host,port):
                 except Exception as e:return self.send(502,{"error":str(e)})
             return self.send(404,{"error":"not found"})
         def do_POST(self):
+            if self.path in (AVA_CUSTOMER,AVA_ADMIN):
+                try:
+                    payload=self.ava_body()
+                    if self.path==AVA_CUSTOMER:
+                        if payload!={'action':'request'}:raise AvaFailure(400,'Invalid customer action')
+                        return self.ava_customer_request('request')
+                    if not self.ava_service_admin(self.role()):raise AvaFailure(403,'Web admin over HTTPS required')
+                    if not server_rows():raise AvaFailure(404,'Central panel required')
+                    host=self.headers.get('Host','')
+                    if not host or self.headers.get('Origin') not in ('https://'+host,'https://'+host.removesuffix(':443')):
+                        raise AvaFailure(403,'Same-origin request required')
+                    action=payload.get('action')
+                    if action=='issue':return self.send(200,ava_subscriptions.issue_batch(payload.get('offset',0)))
+                    ident=payload.get('id')
+                    if type(ident) is not int or not 1<=ident<=9223372036854775807:
+                        raise AvaFailure(400,'Invalid identifier')
+                    if action=='revoke':return self.send(200,ava_subscriptions.revoke(ident))
+                    if action=='rotate':return self.send(200,ava_subscriptions.rotate(ident))
+                    if action in ('approve','reject'):
+                        days=payload.get('days') if action=='approve' else None
+                        if action=='approve' and type(days) is not int:raise AvaFailure(400,'Specify renewal days')
+                        return self.send(200,ava_subscriptions.decide(ident,self.session()['name'],days))
+                    raise AvaFailure(400,'Invalid manager action')
+                except AvaFailure as error:return self.ava_error(error)
+                except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
             if self.path in ('/api/v1/auth/device/resume','/api/v1/auth/device/revoke'):
                 if not self.is_secure():return self.send(403,{'error':'HTTPS required'})
                 try:
@@ -6069,6 +6140,7 @@ def server(host,port):
             except Exception as e:return self.send(400,{"error":str(e)})
         def log_message(self,fmt,*args):
             message=fmt%args
+            message=re.sub(r'/ava/sub/[A-Za-z0-9_-]+','/ava/sub/[redacted]',message)
             message=re.sub(r"(?i)(password|token|secret)=([^&\s]+)",r"\1=[redacted]",message)
             print("api:",message,file=sys.stderr)
     print(f"API on http://{host}:{port} and https://{host}:{port}; password authentication enabled",flush=True)
