@@ -89,7 +89,8 @@ const page = createPageNavigator(state, {
   if(state.page!=='accounts')adminWalletEditor.close();
   loadPasarGuardDirectory('admins');
   loadPasarGuardDirectory('users');
-  if(canViewAvaUsers()) avaSubscriptions.open(); else {avaSubscriptions.close();avaWalletAdmin.close();}
+  if(canViewAvaUsers()) avaSubscriptions.open(); else avaSubscriptions.close();
+  if(!canViewAvaAdmins())avaWalletAdmin.close();
   if (state.page==='mesh') void loadRoutedMeshSnapshot();
  },
  refreshRoutedMeshStatus:()=>{if(state.page==='mesh')void loadRoutedMeshSnapshot()},
@@ -789,7 +790,8 @@ $('#tunnelForm').onsubmit=async (e:SubmitEvent)=>{
 const { loadAccounts } = createAccountsFeature(api,state);
 const canViewAvaUsers=()=>!$('#app').hidden&&state.role==='admin'&&state.page==='service-users';
 const avaSubscriptions=createAvaSubscriptions(api,canViewAvaUsers);
-const avaWalletAdmin=createAvaWalletAdmin(api,canViewAvaUsers);
+const canViewAvaAdmins=()=>!$('#app').hidden&&state.role==='admin'&&state.page==='accounts';
+const avaWalletAdmin=createAvaWalletAdmin(api,canViewAvaAdmins);
 // Use a clean document after switching identities so old admin data cannot linger in the DOM.
 const avaManager=createAvaManager(api,()=>{void api('/api/v1/auth/logout',{method:'POST',body:'{}'}).finally(showLogin);},()=>location.reload());
 const adminWalletEditor=createAdminWalletEditor(api,()=>panelVisible()&&state.role==='admin'&&state.page==='accounts',()=>loadPasarGuardDirectory('admins'));

@@ -1,8 +1,9 @@
 import {avaSubscriptionUrl,paintAvaSubscriptionQr} from './ava-subscription-qr';
 
 type Api=<T>(path:string, options?:RequestInit)=>Promise<T>;
-type Snapshot = {paid_mode?:boolean;renewals:{id:number;username:string;status:string}[]};
+type Snapshot = {paid_mode?:boolean;renewals:{id:number;username:string;status:string;direct?:boolean}[]};
 const path='/api/v1/settings/ava-service/subscriptions';
+const toman=(n:number)=>new Intl.NumberFormat('fa-IR').format(n)+' تومان';
 const statusLabels:Record<string,string>={pending:'در انتظار تأیید',applying:'در حال اعمال',review:'نیازمند بررسی',approved:'تمدید شد',rejected:'رد شد'};
 
 export function createAvaSubscriptions(api:Api, canView:()=>boolean) {
@@ -18,6 +19,43 @@ export function createAvaSubscriptions(api:Api, canView:()=>boolean) {
   const close=section.querySelector<HTMLButtonElement>('#avaQrClose')!;
   let pendingLink:AbortController|null=null;
   let generation=0, handlingRenewal=false;
+  const pricing=section.querySelector<HTMLDetailsElement>('#avaDirectPricing')!;
+  const priceForm=section.querySelector<HTMLFormElement>('#avaDirectPricingForm')!;
+  const priceStatus=section.querySelector<HTMLElement>('#avaDirectPricingStatus')!;
+  const savePrice=priceForm.querySelector<HTMLButtonElement>('button')!;
+  const priceField=(key:string)=>priceForm.elements.namedItem(key) as HTMLInputElement;
+  let pricingVersion=0, savingPrice=false;
+  async function loadPricing(){
+    if(!canView()||!pricing.open||savingPrice)return;
+    const turn=++pricingVersion;
+    savePrice.disabled=true;priceStatus.textContent='در حال خواندن تعرفه…';
+    try{
+      const data=await api<{rates:{gb:number;day:number}|null;username:string}>(path+'?direct-pricing=1');
+      if(!canView()||turn!==pricingVersion||!pricing.open)return;
+      for(const key of ['gb','day'] as const)priceField(key).value=data.rates?String(data.rates[key]):'';
+      priceStatus.textContent='مالک حساب‌ها در پاسارگارد: '+data.username;
+      savePrice.disabled=false;
+    }catch(error){if(canView()&&turn===pricingVersion&&pricing.open)priceStatus.textContent=error instanceof Error?error.message:'دریافت تعرفه ممکن نشد.';}
+  }
+  pricing.ontoggle=()=>{if(pricing.open)void loadPricing();};
+  priceForm.onsubmit=async ev=>{
+    ev.preventDefault();
+    if(!canView()||savePrice.disabled||savingPrice)return;
+    const gb=priceField('gb').valueAsNumber,day=priceField('day').valueAsNumber;
+    if(![gb,day].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=1e12))return;
+    if(!window.confirm('تعرفهٔ مشتریان مستقیم ذخیره شود؟ هر گیگ '+toman(gb)+'؛ هر روز '+toman(day)))return;
+    const turn=pricingVersion;
+    savingPrice=true;savePrice.disabled=true;
+    try{
+      await post({action:'direct_rates',gb,day});
+      if(canView()&&turn===pricingVersion){priceStatus.textContent='تعرفهٔ مشتریان مستقیم ذخیره شد.';void loadRenewals();}
+    }catch(error){if(canView()&&turn===pricingVersion)priceStatus.textContent=error instanceof Error?error.message:'ذخیره نشد.';}
+    finally{
+      savingPrice=false;
+      if(canView()&&turn===pricingVersion)savePrice.disabled=false;
+      else if(canView()&&pricing.open)void loadPricing();
+    }
+  };
 
   const post=<T>(body:Record<string,unknown>,sig?:AbortSignal)=>api<T>(path,{method:'POST',body:JSON.stringify(body),signal:sig});
   function text(kind:'p'|'span',value:string) { const node=document.createElement(kind);node.textContent=value;return node; }
@@ -96,7 +134,28 @@ export function createAvaSubscriptions(api:Api, canView:()=>boolean) {
             catch{if(canView())notice.textContent='ثبت نتیجهٔ تمدید انجام نشد.';}
             finally{handlingRenewal=false;}
           };
-          if(data.paid_mode)row.append(text('span','تأیید از حساب ادمین مسئول و کیف پول او انجام می‌شود.'));
+          if(item.direct){
+            days.min='0';
+            const gb=document.createElement('input');gb.type='number';gb.min='0';gb.max='10000';gb.step='1';
+            gb.placeholder='گیگ';gb.setAttribute('aria-label','گیگ حجم افزوده');
+            row.append(text('span','مشتری مستقیم'),days,gb,button('محاسبه و تأیید تمدید',()=>void (async()=>{
+              if(handlingRenewal||!canView())return;
+              const period=Number(days.value),volume=Number(gb.value);
+              if(!Number.isInteger(period)||period<0||period>366||!Number.isInteger(volume)||volume<0||volume>10000||!(period||volume)){
+                notice.textContent='تعداد روز یا گیگ معتبر وارد کن.';return;
+              }
+              handlingRenewal=true;
+              const turn=generation, draft={id:item.id,days:period,gb:volume};
+              try{
+                const {quote}=await post<{quote:number}>({action:'direct_quote',...draft});
+                if(!canView()||generation!==turn)return;
+                if(!window.confirm('تمدید '+item.username+': '+period+' روز و '+volume+' گیگ\nقیمت فروش: '+toman(quote)+'\nپرداختی در آوامش انجام نمی‌شود. تمدید اعمال شود؟'))return;
+                await post({action:'direct_approve',...draft,expected:quote});
+                if(canView()&&generation===turn){notice.textContent='تمدید انجام شد. قیمت فروش: '+toman(quote);await loadRenewals();}
+              }catch(error){if(canView()&&generation===turn)notice.textContent=error instanceof Error?error.message:'تمدید انجام نشد.';}
+              finally{handlingRenewal=false;}
+            })()));
+          } else if(data.paid_mode)row.append(text('span','تأیید از حساب ادمین مسئول و کیف پول او انجام می‌شود.'));
           else row.append(days,button('تأیید تمدید',()=>void apply('approve')));
           row.append(button('رد درخواست',()=>void apply('reject')));
         }

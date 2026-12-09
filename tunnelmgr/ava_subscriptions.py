@@ -81,6 +81,9 @@ def _own_user_key(admin):
 def migrate(c):
     wallet.migrate(c)
     changes.migrate(c)
+    c.execute("""CREATE TABLE IF NOT EXISTS ava_direct_customer_rates(
+        provider TEXT NOT NULL, admin INTEGER NOT NULL,
+        gb INTEGER NOT NULL, day INTEGER NOT NULL, PRIMARY KEY(provider,admin))""")
     c.execute("""CREATE TABLE IF NOT EXISTS ava_subscriptions(
         id INTEGER PRIMARY KEY, provider TEXT NOT NULL, user_id INTEGER NOT NULL,
         username TEXT NOT NULL, created_at TEXT NOT NULL, token_hash TEXT UNIQUE,
@@ -515,6 +518,55 @@ class AvaSubscriptions:
                 "limit_bytes":limit if type(limit) is int and limit>=0 else None,
                 "expires_at":exp.isoformat() if exp else None}
 
+    @staticmethod
+    def _direct_rates(c, provider, owner):
+        if not isinstance(owner,dict) or type(owner.get("id")) is not int:
+            return None
+        row=c.execute("SELECT gb,day FROM ava_direct_customer_rates WHERE provider=? AND admin=?",
+                      (provider,owner["id"])).fetchone()
+        return dict(row) if row is not None else None
+
+    def _direct_admin(self):
+        connection=self.credential.current_connection()
+        if not all(connection):
+            raise Failure(503,"اتصال پاسارگارد تنظیم نشده.")
+        if not self.slots.acquire(blocking=False):
+            raise Failure(503,"سرویس مشغول است؛ دوباره امتحان کن.")
+        try:
+            _,admin=self._api("/api/admin",connection=connection)
+        finally:
+            self.slots.release()
+        role=admin.get("role") if isinstance(admin,dict) else None
+        if not (isinstance(role,dict) and role.get("is_owner") is True
+                and type(admin.get("id")) is int and 0<admin["id"]<2**53
+                and isinstance(admin.get("username"),str) and admin["username"]
+                and admin.get("status") in ("active","limited") and admin.get("is_disabled") is not True):
+            raise Failure(409,"کلید پاسارگارد باید متعلق به مدیر کل باشد.")
+        return connection[0],admin
+
+    def direct_pricing(self,payload=None):
+        provider,admin=self._direct_admin()
+        with self.db() as c:
+            if payload is not None:
+                try:
+                    gb,day=wallet.number(payload["gb"]),wallet.number(payload["day"])
+                except wallet.WalletError as exc:
+                    raise Failure(400,"تعرفه باید عدد صحیح صفر یا بیشتر باشد.") from exc
+                c.execute("""INSERT INTO ava_direct_customer_rates(provider,admin,gb,day) VALUES(?,?,?,?)
+                    ON CONFLICT(provider,admin) DO UPDATE SET gb=excluded.gb,day=excluded.day""",
+                    (provider,admin["id"],gb,day))
+            rate=self._direct_rates(c,provider,admin)
+        return {"rates":rate,"username":admin["username"]}
+
+    @staticmethod
+    def _direct_total(rate,days,gb):
+        if rate is None:
+            raise Failure(409,"تعرفهٔ مشتریان مستقیم را اول تنظیم کن.")
+        try:
+            return wallet.number(days*rate["day"]+gb*rate["gb"])
+        except wallet.WalletError as exc:
+            raise Failure(400,"مبلغ نهایی خارج از محدوده است.") from exc
+
     def customer(self, token, action):
         row = self._lookup(token)
         info = self._metadata(self._user(row))
@@ -536,10 +588,31 @@ class AvaSubscriptions:
             subs=c.execute("SELECT id,username,token_hash IS NOT NULL AS enabled FROM ava_subscriptions ORDER BY id DESC LIMIT 51 OFFSET ?",(offset,)).fetchall()
             provider,_=self.credential.current_connection()
             priced=bool(provider and wallet.pricing_enabled(c,provider))
-            requests=c.execute("""SELECT r.id,r.status,r.requested_at,r.days,s.username
+            requests=c.execute("""SELECT r.id,r.status,r.requested_at,r.days,s.username,s.provider,s.user_id,s.created_at
                 FROM ava_renewals r JOIN ava_subscriptions s ON s.id=r.sub_id
                 ORDER BY CASE r.status WHEN 'pending' THEN 0 WHEN 'review' THEN 1 ELSE 2 END,r.id DESC LIMIT 50""").fetchall()
-        return {"subscriptions":[dict(row) for row in subs[:50]],"renewals":[dict(row) for row in requests],
+            has_direct=bool(provider and c.execute(
+                "SELECT 1 FROM ava_direct_customer_rates WHERE provider=? LIMIT 1",(provider,)).fetchone())
+        direct_ids=set()
+        if has_direct and (ids:=sorted({r["user_id"] for r in requests if r["provider"]==provider and r["status"]=="pending"})):
+            try:
+                current,admin=self._direct_admin()
+                with self.db() as c:
+                    configured=current==provider and self._direct_rates(c,provider,admin) is not None
+                if configured and self.slots.acquire(blocking=False):
+                    try:
+                        query=urlencode({"ids":ids,"admin_ids":admin["id"],"limit":len(ids)},doseq=True)
+                        _,batch=self._api("/api/users?"+query,provider=provider)
+                        if isinstance(batch,dict) and isinstance(batch.get("users"),list) and len(batch["users"])<=len(ids):
+                            direct_ids={_identity(u) for u in batch["users"] if isinstance(u,dict) and self._owner(u,admin["id"])}
+                    finally:
+                        self.slots.release()
+            except Failure:
+                pass  # Don't infer ownership when the provider is unavailable.
+        renewal_rows=[{**{k:r[k] for k in ("id","status","requested_at","days","username")},
+                       "direct":r["provider"]==provider and (r["user_id"],r["username"],r["created_at"]) in direct_ids}
+                      for r in requests]
+        return {"subscriptions":[dict(row) for row in subs[:50]],"renewals":renewal_rows,
                 "paid_mode":priced,"next_offset":offset+50 if len(subs)>50 else None}
 
     def revoke(self, sub_id):
@@ -825,7 +898,7 @@ class AvaSubscriptions:
                                expected=wallet.number(payload["expected"]))
         raise Failure(400,"عملیات تمدید نامعتبر است.")
 
-    def decide(self, request_id, manager, days=None, *, scope=None, gb=0, market="retail", expected=None):
+    def decide(self, request_id, manager, days=None, *, scope=None, gb=0, market="retail", expected=None, direct=False, quote_only=False):
         with self.approve_lock:
             if scope is not None:
                 self.verify_manager(scope)
@@ -847,11 +920,18 @@ class AvaSubscriptions:
                 return {"status":"rejected"}
             if not row["token_hash"]:
                 raise Failure(409,"Subscription was revoked")
-            if scope is None and paid_mode:
+            if scope is None and paid_mode and not direct:
                 raise Failure(409,"برای تمدید با تعرفه، از حساب ادمین مسئول وارد شو.")
-            if type(days) is not int or not 0<=days<=366 or not (days or gb):
+            if type(days) is not int or not 0<=days<=366 or type(gb) is not int or not 0<=gb<=10000 or not (days or gb):
                 raise Failure(400,"Invalid renewal period")
+            direct_admin=None
+            if direct:
+                direct_provider,direct_admin=self._direct_admin()
+                if direct_provider!=row["provider"]:
+                    raise Failure(404,"کاربر مستقیم پیدا نشد.")
             user=user or self._user(row)
+            if direct_admin is not None and not self._owner(user,direct_admin["id"]):
+                raise Failure(404,"این درخواست متعلق به مشتری مستقیم مدیر کل نیست.")
             if user.get("status") not in ("active","expired","limited"):
                 raise Failure(409,"This subscription requires manager review")
             change,original={},{}
@@ -871,8 +951,17 @@ class AvaSubscriptions:
                 change["data_limit"]=limit+gb*wallet.GIB
             with self.db() as c:
                 c.execute("BEGIN IMMEDIATE")
-                if scope is None and wallet.pricing_enabled(c,row["provider"]):
-                    raise Failure(409,"برای تمدید با تعرفه، از حساب ادمین مسئول وارد شو.")
+                direct_quote=None
+                if scope is None:
+                    rate=self._direct_rates(c,row["provider"],user.get("admin"))
+                    if direct:
+                        direct_quote=self._direct_total(rate,days,gb)
+                        if quote_only:
+                            return {"quote":direct_quote}
+                        if type(expected) is not int or expected!=direct_quote:
+                            raise Failure(409,"قیمت تغییر کرد؛ دوباره محاسبه کن.")
+                    elif rate is not None or wallet.pricing_enabled(c,row["provider"]):
+                        raise Failure(409,"برای تمدید از تعرفهٔ مشتری مستقیم یا حساب نماینده استفاده کن.")
                 self._adjust_pending(c,row["provider"],row["user_id"])
                 if not c.execute("""UPDATE ava_renewals SET status='applying',manager=?,days=?,target=?
                     WHERE id=? AND status='pending'""",(manager,days,target_text,request_id)).rowcount:
@@ -896,6 +985,7 @@ class AvaSubscriptions:
                 _, updated=self._api("/api/user/by-id/"+str(row["user_id"]), "PUT", change,row["provider"],connection=conn)
                 if (_identity(updated)!=_identity(user)
                     or (scope is not None and not self._owner(updated,scope.admin_id))
+                    or (direct_admin is not None and not self._owner(updated,direct_admin["id"]))
                     or ("expire" in change and _utc(updated.get("expire"))!=_utc(target_text))
                     or ("data_limit" in change and updated.get("data_limit")!=change["data_limit"])):
                     raise Failure(502,"Provider did not confirm renewal")
@@ -909,4 +999,4 @@ class AvaSubscriptions:
                     wallet.settle(c,request_id,"captured",manager)
                     changes.finish_renewal_purchase(c,request_id,True)
                 c.execute("UPDATE ava_renewals SET status='approved' WHERE id=?",(request_id,))
-            return {"status":"approved","expires_at":target_text,**({"charged":charge,"quoted":quote} if scope else {})}
+            return {"status":"approved","expires_at":target_text,**({"charged":charge,"quoted":quote} if scope else {"quoted":direct_quote} if direct else {})}

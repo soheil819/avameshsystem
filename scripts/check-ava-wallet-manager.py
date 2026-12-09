@@ -27,6 +27,7 @@ KEYS={100:'pg_key_00000000-0000-4000-8000-000000000100',
       300:'pg_key_00000000-0000-4000-8000-000000000300'}
 admins={n:{'id':n,'username':f'admin{n}','status':'active','role':{
     'is_owner':False,'permissions':{'users':{'read':{'scope':1},'update':{'scope':1 if n!=300 else 2}}}}} for n in KEYS}
+root_admin={"id":999,"username":"owner","status":"active","role":{"is_owner":True}}
 users={n:{'id':n,'username':f'user{n}','created_at':NOW.isoformat(),'status':'active',
           'expire':(NOW+timedelta(days=10)).isoformat(),'data_limit':5*GIB,
           'used_traffic':123,'lifetime_used_traffic':123,'admin':{'id':100 if n!=2 else 200,'username':'owner'}}
@@ -44,8 +45,7 @@ def upstream(url,method='GET',data=None,key=None,max_bytes=0):
     if owner in blocked:
         raise subs.Failure(502,'Provider rejected',upstream_status=401)
     if p.path=='/api/admin':
-        assert owner
-        return encoded(admins[owner])
+        return encoded(admins[owner] if owner else root_admin)
     query=parse_qs(p.query)
     if p.path=='/api/admins':
         assert key==CENTRAL
@@ -62,7 +62,7 @@ def upstream(url,method='GET',data=None,key=None,max_bytes=0):
         ident=int(p.path.rsplit('/',1)[1]);u=users[ident]
         if owner and u['admin']['id']!=owner:raise subs.Failure(502,'Provider rejected',upstream_status=403)
         if method=='PUT':
-            assert owner and data.keys()<={'expire','data_limit'}
+            assert (owner or u['admin']['id']==root_admin['id']) and data.keys()<={'expire','data_limit'}
             writes.append((owner,ident,dict(data)))
             if failure.get(ident)!='not_applied':u.update(data)
             if ident in failure:raise subs.Failure(502,'Uncertain result')
@@ -243,6 +243,47 @@ def main():
         assert central({'action':'adjust_capture','id':pending[0]['id']})[0]==409
         assert central({'action':'adjust_reverse','id':pending[0]['id']})[0]==200
         assert app()[1]['wallet']['balance']==19000
+        # Direct-owned retail pricing is independent of every reseller wallet and rate.
+        for ident in (7,8):
+            users[ident]={**users[1],'id':ident,'username':f'user{ident}',
+                          'admin':{'id':999,'username':'owner'}}
+        assert request(subs.ADMIN,{'action':'issue'},root_session)[0]==200
+        with panel.db() as c:
+            c.execute("INSERT INTO ava_renewals(id,sub_id,status) SELECT user_id,id,'pending' FROM ava_subscriptions WHERE user_id IN (7,8)")
+        settings=subs.ADMIN+'?direct-pricing=1'
+        def catalog(payload=None,session=root_session):
+            return request(subs.ADMIN,payload,session)
+        assert request(settings,session=manager)[0]==403
+        assert request(settings,session=root_session)[1]=={'rates':None,'username':'owner'}
+        direct_rate={'action':'direct_rates','gb':12000,'day':0}
+        assert catalog(direct_rate,manager)[0]==403
+        assert request(subs.ADMIN,direct_rate,root_session,csrf='https://other.invalid')[0]==403
+        assert catalog({**direct_rate,'gb':-1})[0]==400
+        assert catalog(direct_rate)[1]=={'rates':{'gb':12000,'day':0},'username':'owner'}
+        assert central(None)[1]['rates']=={'gb':10000,'day':3000}
+        assert app()[1]['wallet']['sale']=={'retail_gb':16000,'retail_day':6000}
+        assert {r['id'] for r in request(subs.ADMIN,session=root_session)[1]['renewals'] if r['direct']}=={7,8}
+        quote={'action':'direct_quote','id':7,'gb':2,'days':1}
+        assert catalog(quote)[1]=={'quote':24000}
+        assert catalog({**quote,'id':6})[0]==404
+        assert catalog({**quote,'gb':0})[1]=={'quote':0}
+        assert catalog({'action':'approve','id':7,'days':1})[0]==409
+        approve={**quote,'action':'direct_approve','expected':24000}
+        assert catalog({**approve,'expected':0})[0]==409
+        assert catalog({**direct_rate,'gb':13000})[0]==200
+        assert catalog(approve)[0]==409
+        wallet_before=app()[1]['wallet']
+        users[8]['admin']={'id':200,'username':'admin200'}
+        assert catalog({**approve,'id':8,'expected':26000})[0]==404
+        updated=catalog({**approve,'expected':26000})
+        assert updated[0]==200 and updated[1]['quoted']==26000 and 'charged' not in updated[1]
+        assert catalog({**approve,'expected':26000})[0]==409
+        assert app()[1]['wallet']==wallet_before
+        assert writes[-1][0:2]==(None,7)
+        assert users[7]['data_limit']==users[8]['data_limit']+2*GIB
+        root_admin['role']['is_owner']=False
+        assert catalog(direct_rate)[0]==409
+        root_admin['role']['is_owner']=True
         blocked.add(100)
         assert app()[0]==401
         assert app({'action':'reject','id':6})[0]==401

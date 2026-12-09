@@ -163,7 +163,7 @@ ROUTED_MESH_STATUS_LOCK_WAIT_SECONDS=240
 MESH_EVENT_COORDINATOR=None
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
 
-DB_SCHEMA_VERSION=6
+DB_SCHEMA_VERSION=7
 
 class LatestEventFrame:
     def __init__(self,event):
@@ -5291,6 +5291,8 @@ def server(host,port):
             if route==AVA_ADMIN:
                 if not self.ava_service_admin(self.role()):return self.send(403,{'error':'Web admin over HTTPS required'})
                 if not server_rows():return self.send(404,{'error':'Central panel required'})
+                if request.query=='direct-pricing=1':
+                    return self.manager_json(ava_subscriptions.direct_pricing)
                 offset=parse_qs(request.query).get('offset',['0'])[0]
                 if not re.fullmatch(r'[0-9]{1,6}',offset):return self.send(400,{'error':'Invalid page'})
                 try:return self.send(200,ava_subscriptions.admin_list(int(offset)))
@@ -5662,6 +5664,8 @@ def server(host,port):
                         raise AvaFailure(403,'Same-origin request required')
                     action=payload.get('action')
                     if action=='issue':return self.send(200,ava_subscriptions.issue_batch(payload.get('offset',0),payload.get('username')))
+                    if action=='direct_rates' and set(payload)=={'action','gb','day'}:
+                        return self.manager_json(lambda:ava_subscriptions.direct_pricing(payload))
                     ident=payload.get('id')
                     if type(ident) is not int or not 1<=ident<=9223372036854775807:
                         raise AvaFailure(400,'Invalid identifier')
@@ -5671,6 +5675,12 @@ def server(host,port):
                         finally:ava_subscriptions.slots.release()
                     if action=='revoke':return self.send(200,ava_subscriptions.revoke(ident))
                     if action=='rotate':return self.send(200,ava_subscriptions.rotate(ident))
+                    if action in ('direct_quote','direct_approve'):
+                        keys={'action','id','gb','days'}|({'expected'} if action=='direct_approve' else set())
+                        if set(payload)!=keys:raise AvaFailure(400,'درخواست قیمت نامعتبر است.')
+                        return self.manager_json(lambda:ava_subscriptions.decide(
+                            ident,self.session()['name'],payload['days'],gb=payload['gb'],direct=True,
+                            quote_only=action=='direct_quote',expected=payload.get('expected')))
                     if action in ('approve','reject'):
                         days=payload.get('days') if action=='approve' else None
                         if action=='approve' and type(days) is not int:raise AvaFailure(400,'Specify renewal days')
