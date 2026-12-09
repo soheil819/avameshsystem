@@ -5191,10 +5191,15 @@ def server(host,port):
                 if not self.ava_service_admin(self.role()):return self.send(403,{'error':'Web admin over HTTPS required'})
                 if not server_rows():return self.send(404,{'error':'Central panel required'})
                 query=parse_qs(request.query,keep_blank_values=True)
-                values=query.get('offset',['0'])
-                if set(query)-{'offset'} or len(values)!=1 or not re.fullmatch(r'[0-9]{1,6}',values[0]):
+                kind=route.rsplit('/',1)[1]
+                allowed={'offset','sort','direction'} if kind=='users' else {'offset'}
+                if set(query)-allowed or any(len(values)!=1 for values in query.values()):
+                    return self.send(400,{'error':'Invalid directory query'})
+                offset=query.get('offset',['0'])[0]
+                if not re.fullmatch(r'[0-9]{1,6}',offset):
                     return self.send(400,{'error':'Invalid page'})
-                try:return self.send(200,ava_subscriptions.directory(route.rsplit('/',1)[1],int(values[0])))
+                try:return self.send(200,ava_subscriptions.directory(kind,int(offset),
+                                     query.get('sort',['username'])[0],query.get('direction',['asc'])[0]))
                 except AvaFailure as exc:return self.send(exc.status,{'error':str(exc)})
             if route==AVA_ADMIN:
                 if not self.ava_service_admin(self.role()):return self.send(403,{'error':'Web admin over HTTPS required'})

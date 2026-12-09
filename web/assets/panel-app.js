@@ -3546,6 +3546,27 @@ function createDirectoryUserRow(item, openLink, now = Date.now()) {
 }
 
 // web/src/panel/pasarguard-directory.ts
+var sortKeys = ["username", "status", "expire", "usage"];
+var sortCopy = {
+  en: {
+    username: "Username",
+    status: "Status",
+    expire: "Expiry",
+    usage: "Data usage",
+    asc: "ascending",
+    desc: "descending",
+    group: "Sort PasarGuard users"
+  },
+  fa: {
+    username: "\u0646\u0627\u0645 \u06A9\u0627\u0631\u0628\u0631\u06CC",
+    status: "\u0648\u0636\u0639\u06CC\u062A",
+    expire: "\u0627\u0646\u0642\u0636\u0627",
+    usage: "\u0645\u0635\u0631\u0641 \u062F\u0627\u062F\u0647",
+    asc: "\u0635\u0639\u0648\u062F\u06CC",
+    desc: "\u0646\u0632\u0648\u0644\u06CC",
+    group: "\u0645\u0631\u062A\u0628\u200C\u0633\u0627\u0632\u06CC \u06A9\u0627\u0631\u0628\u0631\u0627\u0646 \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F"
+  }
+};
 var statuses = {
   active: "\u0641\u0639\u0627\u0644",
   disabled: "\u063A\u06CC\u0631\u0641\u0639\u0627\u0644",
@@ -3566,6 +3587,23 @@ function createPasarGuardDirectory(api2, canView, openLink) {
     const prev = section.querySelector("[data-directory-prev]");
     const next = section.querySelector("[data-directory-next]");
     const retry = section.querySelector("[data-directory-retry]");
+    const sortGroup = section.querySelector("[data-directory-sort-group]");
+    const sortButtons = Array.from(sortGroup?.querySelectorAll("[data-directory-sort]") ?? []);
+    let sort = "username";
+    let direction = "asc";
+    const renderSort = () => {
+      const t = document.documentElement.lang.startsWith("en") ? sortCopy.en : sortCopy.fa;
+      sortGroup?.setAttribute("aria-label", t.group);
+      for (const button of sortButtons) {
+        const key = sortKeys.find((value) => value === button.dataset.directorySort);
+        if (!key) continue;
+        const selected = key === sort;
+        button.setAttribute("aria-pressed", String(selected));
+        button.setAttribute("aria-label", selected ? `${t[key]} \xB7 ${t[direction]}` : t[key]);
+        button.querySelector("span").textContent = t[key];
+        button.querySelector("i").textContent = !selected ? "\u2195" : direction === "asc" ? "\u2191" : "\u2193";
+      }
+    };
     let trail = [];
     let nextOffset = null;
     let offset = 0;
@@ -3597,13 +3635,19 @@ function createPasarGuardDirectory(api2, canView, openLink) {
         clear();
         return;
       }
+      renderSort();
       if (!automatic) message.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0641\u0647\u0631\u0633\u062A \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F\u2026";
       const request = new AbortController();
       pending = request;
       retry.disabled = true;
       try {
+        const query = new URLSearchParams({ offset: String(target) });
+        if (kind === "users") {
+          query.set("sort", sort);
+          query.set("direction", direction);
+        }
         const response = await api2(
-          "/api/v1/settings/ava-service/directory/" + kind + "?offset=" + target,
+          "/api/v1/settings/ava-service/directory/" + kind + "?" + query,
           { signal: request.signal }
         );
         if (pending !== request || !canView(kind)) return;
@@ -3670,6 +3714,19 @@ function createPasarGuardDirectory(api2, canView, openLink) {
         }
       }
     };
+    for (const button of sortButtons) {
+      button.addEventListener("click", () => {
+        if (!canView(kind)) return;
+        const key = sortKeys.find((value) => value === button.dataset.directorySort);
+        if (!key) return;
+        direction = key === sort ? direction === "asc" ? "desc" : "asc" : key === "usage" ? "desc" : "asc";
+        sort = key;
+        offset = 0;
+        trail = [];
+        resetRows();
+        void load(0, []);
+      });
+    }
     next.addEventListener("click", () => {
       if (nextOffset !== null) void load(nextOffset, [...trail, offset]);
     });

@@ -52,6 +52,11 @@ def upstream(url,method='GET',data=None,key=None,max_bytes=0):
         query=parse_qs(urlsplit(url).query)
         data=list(users.values())
         if 'username' in query: data=[entry for entry in data if entry['username']==query['username'][0]]
+        if 'status' in query: data=[entry for entry in data if entry['status']==query['status'][0]]
+        order=query.get('sort',['username'])[0]
+        field=order.lstrip('-')
+        assert field in ('username','expire','used_traffic')
+        data.sort(key=lambda entry:(entry[field],entry['id']),reverse=order.startswith('-'))
         offset=int(query.get('offset',[0])[0]); limit=int(query.get('limit',[25])[0])
         return json.dumps({'users':data[offset:offset+limit],'total':len(data)}).encode()
     if url.startswith(provider+'/api/user/by-id/'):
@@ -250,11 +255,43 @@ def main():
             assert request(subs.ADMIN,{**action,'id':4},session=user)[0]==410
             assert request(subs.ADMIN,{**action,'id':1},session=user)==(200,{'path':replacement})
             assert imported_token not in json.dumps(request(directory('users'),session=user)[1])
+            # Global ordering must happen before the page boundary, in either direction.
+            sort_base=list(users.values())
+            assert len(sort_base)>25
+            for index, entry in enumerate(sort_base):
+                # Distinct primary keys make reversal and page-boundary comparisons exact.
+                entry.update(used_traffic=(index*13)%len(sort_base),
+                             expire=(now+timedelta(days=(index*17)%len(sort_base))).isoformat(),
+                             status=subs.DIRECTORY_STATUSES[(index*7)%len(subs.DIRECTORY_STATUSES)])
+            # Nontrivial cross-group boundaries exercise bounded offset translation.
+            keys={'username':'username','expire':'expire','usage':'used_traffic'}
+            for sort in (*keys,'status'):
+                for direction in ('asc','desc'):
+                    desc=direction=='desc'
+                    args=f'?sort={sort}&direction={direction}'
+                    url=directory('users')+args
+                    if sort=='status':
+                        groups=reversed(subs.DIRECTORY_STATUSES) if desc else subs.DIRECTORY_STATUSES
+                        expected=[row['id'] for status in groups for row in sorted(sort_base,key=lambda row:row['username'])
+                                  if row['status']==status]
+                    else:
+                        expected=[row['id'] for row in sorted(sort_base,key=lambda row:row[keys[sort]],reverse=desc)]
+                    code, first_page=request(url,session=user)
+                    assert code==200 and first_page['next_offset']==25 and first_page['total']==len(sort_base)
+                    code, second_page=request(url+'&offset=25',session=user)
+                    assert code==200 and second_page['next_offset'] is None
+                    assert [row['id'] for row in first_page['items']+second_page['items']]==expected
+                    assert request(url+'&offset=28',session=user)[1]['items']==[]
+            for bad_query in ('?sort=other','?sort=used_traffic','?sort=username&sort=status','?direction=sideways',
+                              '?direction=asc&direction=desc','?sort=','?sort=status&limit=1'):
+                assert request(directory('users')+bad_query,session=user)[0]==400
+            assert request(directory('admins')+'?sort=status',session=user)[0]==400
+            assert request(directory('users')+'?sort=status',session=viewer)[0]==403
         assert '[redacted]' in logs.getvalue()
         assert all(item not in logs.getvalue() for item in (a,b,secret,imported_token))
         for f in base.glob('test.sqlite3*'):
             assert all(item.encode() not in f.read_bytes() for item in (a,b,secret,imported_token))
-    print('Ava links and directory: HTTPS, projected lists, permissions, pagination, live account changes, automatic link sync/recovery, role isolation, proxy, approvals, revocation and log redaction passed')
+    print('Ava links and directory: HTTPS, projected lists, permissions, globally sorted pagination, live account changes, automatic link sync/recovery, role isolation, proxy, approvals, revocation and log redaction passed')
 
 if __name__=='__main__':
     main()

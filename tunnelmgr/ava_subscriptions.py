@@ -21,6 +21,9 @@ CUSTOMER = "/api/v1/ava-service/customer"
 MAX_SUB = 2 * 1024 * 1024
 SYNC_INTERVAL = 60
 SYNC_MAX_BACKOFF = 300
+DIRECTORY_PAGE_SIZE = 25
+DIRECTORY_SORTS = {"username": "username", "expire": "expire", "usage": "used_traffic"}
+DIRECTORY_STATUSES = ("active", "on_hold", "limited", "expired", "disabled")
 
 
 class Failure(Exception):
@@ -113,25 +116,65 @@ class AvaSubscriptions:
             raise Failure(502, "Invalid provider response") from None
         return origin, result
 
-    def directory(self, kind, offset):
-        if kind not in ("users", "admins") or type(offset) is not int or not 0 <= offset <= 999999:
-            raise Failure(400, "Invalid directory page")
+    def _directory_batch(self, kind, query, connection):
+        if self.credential.sync_connection() != connection:
+            raise Failure(503, "Provider connection changed")
+        _, batch = self._api("/api/" + kind + "?" + urlencode(query), connection=connection)
+        if self.credential.sync_connection() != connection:
+            raise Failure(503, "Provider connection changed")
+        if (not isinstance(batch, dict) or not isinstance(batch.get(kind), list)
+                or len(batch[kind]) > query["limit"] or type(batch.get("total")) is not int or batch["total"] < 0):
+            raise Failure(502, "Invalid provider list")
+        return batch
+
+    def _directory_by_status(self, offset, direction, connection):
+        # PasarGuard can filter but cannot order by status. Walk its five
+        # known status buckets, asking only for the slice overlapping this page.
+        # This keeps position/count global without downloading the full list.
+        statuses = DIRECTORY_STATUSES if direction == "asc" else reversed(DIRECTORY_STATUSES)
+        rows, seen, total = [], set(), 0
+        for status in statuses:
+            remaining = DIRECTORY_PAGE_SIZE - len(rows)
+            relative = max(0, offset - total) if remaining else 0
+            limit = remaining or 1
+            batch = self._directory_batch("users", {"offset": relative,
+                "limit": limit, "sort": "username", "status": status}, connection)
+            if (any(not isinstance(row, dict) or type(row.get("id")) is not int or row.get("status") != status
+                    for row in batch["users"])
+                    or len(batch["users"]) != min(limit, max(0, batch["total"] - relative))):
+                raise Failure(502, "Invalid provider status page")
+            total += batch["total"]
+            if remaining:
+                for row in batch["users"]:
+                    if row["id"] in seen:
+                        raise Failure(502, "Provider status changed while reading the directory")
+                    seen.add(row["id"])
+                    rows.append(row)
+        return {"users": rows, "total": total}
+
+    def directory(self, kind, offset, sort="username", direction="asc"):
+        if (kind not in ("users", "admins") or type(offset) is not int or not 0 <= offset <= 999999
+                or not isinstance(sort, str) or sort not in (*DIRECTORY_SORTS, "status")
+                or direction not in ("asc", "desc") or kind == "admins" and (sort, direction) != ("username", "asc")):
+            raise Failure(400, "Invalid directory query")
         if not self.slots.acquire(blocking=False):
             raise Failure(503, "Service busy")
         try:
-            query = {"offset": offset, "limit": 25, "sort": "username"}
-            _, batch = self._api("/api/" + kind + "?" + urlencode(query))
+            connection = self.credential.sync_connection()
+            if sort == "status":
+                batch = self._directory_by_status(offset, direction, connection)
+            else:
+                upstream_sort = ("-" if direction == "desc" else "") + DIRECTORY_SORTS[sort]
+                query = {"offset": offset, "limit": DIRECTORY_PAGE_SIZE, "sort": upstream_sort}
+                batch = self._directory_batch(kind, query, connection)
         except Failure as exc:
             if exc.upstream_status in (401, 403):
                 return {"state": "forbidden", "items": [], "next_offset": None}
-            if exc.status == 503:
+            if exc.status == 503 and not self.credential.current_connection()[1]:
                 return {"state": "unconfigured", "items": [], "next_offset": None}
             raise
         finally:
             self.slots.release()
-        if (not isinstance(batch, dict) or not isinstance(batch.get(kind), list)
-                or len(batch[kind]) > 25 or type(batch.get("total")) is not int or batch["total"] < 0):
-            raise Failure(502, "Invalid provider list")
 
         def name(row):
             username = row.get("username") if isinstance(row, dict) else None
@@ -144,7 +187,7 @@ class AvaSubscriptions:
         for row in batch[kind]:
             item = {"username": name(row)}
             status = row.get("status")
-            item["status"] = status if status in ("active", "disabled", "limited", "expired", "on_hold") else None
+            item["status"] = status if status in DIRECTORY_STATUSES else None
             if kind == "users":
                 owner = row.get("admin")
                 item["operator"] = name(owner) if isinstance(owner, dict) and owner.get("username") else None

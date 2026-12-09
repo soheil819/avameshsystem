@@ -8,6 +8,16 @@ type Directory = {
   total?: number;
 };
 
+const sortKeys = ['username', 'status', 'expire', 'usage'] as const;
+type SortKey = typeof sortKeys[number];
+type SortDirection = 'asc' | 'desc';
+const sortCopy = {
+  en: {username: 'Username', status: 'Status', expire: 'Expiry', usage: 'Data usage',
+    asc: 'ascending', desc: 'descending', group: 'Sort PasarGuard users'},
+  fa: {username: 'نام کاربری', status: 'وضعیت', expire: 'انقضا', usage: 'مصرف داده',
+    asc: 'صعودی', desc: 'نزولی', group: 'مرتب‌سازی کاربران پاسارگارد'},
+};
+
 const statuses: Record<string, string> = {
   active: 'فعال', disabled: 'غیرفعال', limited: 'محدود', expired: 'منقضی', on_hold: 'در انتظار',
 };
@@ -29,6 +39,23 @@ export function createPasarGuardDirectory(
     const prev = section.querySelector<HTMLButtonElement>('[data-directory-prev]')!;
     const next = section.querySelector<HTMLButtonElement>('[data-directory-next]')!;
     const retry = section.querySelector<HTMLButtonElement>('[data-directory-retry]')!;
+    const sortGroup = section.querySelector<HTMLElement>('[data-directory-sort-group]');
+    const sortButtons = Array.from(sortGroup?.querySelectorAll<HTMLButtonElement>('[data-directory-sort]') ?? []);
+    let sort: SortKey = 'username';
+    let direction: SortDirection = 'asc';
+    const renderSort = () => {
+      const t = document.documentElement.lang.startsWith('en') ? sortCopy.en : sortCopy.fa;
+      sortGroup?.setAttribute('aria-label', t.group);
+      for (const button of sortButtons) {
+        const key = sortKeys.find(value => value === button.dataset.directorySort);
+        if (!key) continue;
+        const selected = key === sort;
+        button.setAttribute('aria-pressed', String(selected));
+        button.setAttribute('aria-label', selected ? `${t[key]} · ${t[direction]}` : t[key]);
+        button.querySelector('span')!.textContent = t[key];
+        button.querySelector('i')!.textContent = !selected ? '↕' : direction === 'asc' ? '↑' : '↓';
+      }
+    };
     let trail: number[] = [];
     let nextOffset: number | null = null;
     let offset = 0;
@@ -57,12 +84,15 @@ export function createPasarGuardDirectory(
     const load = async (target: number, history: number[], automatic = false) => {
       stop();
       if (!canView(kind)) { clear(); return; }
+      renderSort();
       if (!automatic) message.textContent = 'در حال دریافت فهرست پاسارگارد…';
       const request = new AbortController();
       pending = request;
       retry.disabled = true;
       try {
-        const response = await api<Directory>('/api/v1/settings/ava-service/directory/' + kind + '?offset=' + target,
+        const query = new URLSearchParams({ offset: String(target) });
+        if (kind === 'users') { query.set('sort', sort); query.set('direction', direction); }
+        const response = await api<Directory>('/api/v1/settings/ava-service/directory/' + kind + '?' + query,
           { signal: request.signal });
         if (pending !== request || !canView(kind)) return;
         offset = target;
@@ -123,7 +153,7 @@ export function createPasarGuardDirectory(
         }
       } finally {
         if (pending === request) {
-            retry.disabled = false;
+          retry.disabled = false;
           pending = null;
           if (canView(kind)) timer = setTimeout(function refresh() {
             if (!canView(kind)) return;
@@ -136,6 +166,19 @@ export function createPasarGuardDirectory(
         }
       }
     };
+    for (const button of sortButtons) {
+      button.addEventListener('click', () => {
+        if (!canView(kind)) return;
+        const key = sortKeys.find(value => value === button.dataset.directorySort);
+        if (!key) return;
+        direction = key === sort ? (direction === 'asc' ? 'desc' : 'asc') : key === 'usage' ? 'desc' : 'asc';
+        sort = key;
+        offset = 0;
+        trail = [];
+        resetRows();
+        void load(0, []);
+      });
+    }
     next.addEventListener('click', () => { if (nextOffset !== null) void load(nextOffset, [...trail, offset]); });
     prev.addEventListener('click', () => { if (trail.length) void load(trail[trail.length - 1], trail.slice(0, -1)); });
     retry.addEventListener('click', () => { void load(offset, trail); });
