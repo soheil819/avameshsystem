@@ -458,6 +458,7 @@ var palettes = [
 // web/src/panel/ava-manager-appearance.ts
 function createManagerAppearance() {
   const panel = document.querySelector("#avaManagerAppearance");
+  const toggle = document.querySelector("#avaManagerThemeToggle");
   const layout = document.querySelector("#avaManagerLayout");
   const color = document.querySelector("#avaManagerPalette");
   const notice = document.querySelector("#avaManagerAppearanceStatus");
@@ -479,11 +480,27 @@ function createManagerAppearance() {
     }
   }
   layout.onchange = color.onchange = change;
+  function show(expanded) {
+    panel.hidden = !expanded;
+    toggle.setAttribute("aria-expanded", String(expanded));
+  }
+  toggle.onclick = () => {
+    if (key) show(panel.hidden);
+  };
+  function escape(e) {
+    if (e.key === "Escape" && !panel.hidden) {
+      e.preventDefault();
+      show(false);
+      toggle.focus();
+    }
+  }
+  panel.addEventListener("keydown", escape);
+  toggle.addEventListener("keydown", escape);
   function close() {
     key = null;
     restore?.();
     restore = void 0;
-    panel.open = false;
+    show(false);
     notice.textContent = "";
   }
   function open(username) {

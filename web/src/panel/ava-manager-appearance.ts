@@ -1,7 +1,8 @@
 import {palettes} from './palette-registry';
 
 export function createManagerAppearance() {
- const panel=document.querySelector<HTMLDetailsElement>('#avaManagerAppearance')!;
+ const panel=document.querySelector<HTMLElement>('#avaManagerAppearance')!;
+ const toggle=document.querySelector<HTMLButtonElement>('#avaManagerThemeToggle')!;
  const layout=document.querySelector<HTMLSelectElement>('#avaManagerLayout')!;
  const color=document.querySelector<HTMLSelectElement>('#avaManagerPalette')!;
  const notice=document.querySelector<HTMLElement>('#avaManagerAppearanceStatus')!;
@@ -21,8 +22,18 @@ export function createManagerAppearance() {
   }catch{notice.textContent='تم اعمال شد، ولی این مرورگر اجازهٔ ذخیره نمی‌دهد.';}
  }
  layout.onchange=color.onchange=change;
+ function show(expanded:boolean){
+  panel.hidden=!expanded;
+  toggle.setAttribute('aria-expanded',String(expanded));
+ }
+ toggle.onclick=()=>{if(key)show(panel.hidden);};
+ function escape(e:KeyboardEvent){
+  if(e.key==='Escape'&&!panel.hidden){e.preventDefault();show(false);toggle.focus();}
+ }
+ panel.addEventListener('keydown',escape);
+ toggle.addEventListener('keydown',escape);
  function close(){
-  key=null;restore?.();restore=undefined;panel.open=false;notice.textContent='';
+  key=null;restore?.();restore=undefined;show(false);notice.textContent='';
  }
  function open(username:string){
   close();
