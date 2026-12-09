@@ -1,3 +1,4 @@
+import {paintAvaSubscriptionQr} from './ava-subscription-qr';
 type Api = <T>(path: string, options?: RequestInit) => Promise<T>;
 type Issued = {id:number; username:string; path:string};
 type Snapshot = {
@@ -20,6 +21,34 @@ export function createAvaSubscriptions(card:HTMLElement, api:Api) {
   const more=box.querySelector<HTMLButtonElement>('#avaNextLinks')!;
   const reset=box.querySelector<HTMLButtonElement>('#avaFirstLinks')!;
   let providerOffset:number|null=0, shownOffset=0, busy=false, configured=false;
+  const qrDialog=box.querySelector<HTMLDialogElement>('#avaQrDialog');
+  const qrCanvas=box.querySelector<HTMLCanvasElement>('#avaQrCanvas');
+  const existingLink=box.querySelector<HTMLInputElement>('#avaExistingLink');
+  const qrDownload=box.querySelector<HTMLButtonElement>('#avaQrDownload');
+  function showQr(link:string) {
+    if(!qrDialog||!qrCanvas)return;
+    try {
+      if(!paintAvaSubscriptionQr(link,location.origin,qrCanvas)) {
+        notice.textContent='لینک ساب اختصاصی همین پنل معتبر نیست.';
+        return;
+      }
+      notice.textContent='';
+      if(!qrDialog.open)qrDialog.showModal();
+    } catch {notice.textContent='ساخت QR انجام نشد.';}
+  }
+  box.querySelector<HTMLButtonElement>('#avaExistingQr')?.addEventListener('click',()=>{
+    if(existingLink){showQr(existingLink.value); existingLink.value='';}
+  });
+  box.querySelector<HTMLButtonElement>('#avaQrClose')?.addEventListener('click',()=>qrDialog?.close());
+  qrDialog?.addEventListener('close',()=>{if(qrCanvas)qrCanvas.width=qrCanvas.height=1;});
+  qrDownload?.addEventListener('click',()=>{
+    if(!qrDialog?.open||!qrCanvas)return;
+    const link=document.createElement('a');
+    link.download='ava-subscription-qr.png';
+    link.href=qrCanvas.toDataURL('image/png');
+    link.click();
+  });
+
   const post=<T>(body:Record<string,unknown>)=>api<T>(path,{method:'POST',body:JSON.stringify(body)});
   const el=<K extends keyof HTMLElementTagNameMap>(tag:K, value?:string) => {
     const node=document.createElement(tag); if(value!==undefined) node.textContent=value; return node;
@@ -35,7 +64,9 @@ export function createAvaSubscriptions(card:HTMLElement, api:Api) {
     input.value=location.origin+link.path;input.autocomplete='off';
     input.addEventListener('focus',()=>input.select());
     label.append(input);
-    generated.append(label);
+    const row=el('div');row.className='ava-sub-row';
+    row.append(label,button('نمایش QR',()=>showQr(input.value)));
+    generated.append(row);
   }
   async function load(offset=shownOffset) {
     const snapshot=await api<Snapshot>(path+'?offset='+offset);
@@ -108,6 +139,6 @@ export function createAvaSubscriptions(card:HTMLElement, api:Api) {
       issueSingle.disabled=busy||!configured;
       void load().catch(()=>{notice.textContent='فهرست در دسترس نیست.';});
     },
-    hide() {generated.replaceChildren();}
+    hide() {generated.replaceChildren();if(existingLink)existingLink.value='';if(qrDialog?.open)qrDialog.close();}
   };
 }
