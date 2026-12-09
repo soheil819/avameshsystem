@@ -5564,6 +5564,30 @@ def server(host,port):
                     if old and old.get('device_hash'):
                         with db() as c:c.execute('DELETE FROM mobile_admin_devices WHERE token_hash=?',(old['device_hash'],))
                 self.send_response(200);self.send_header("Content-Type","application/json");self.send_header("Set-Cookie","tunnelmgr_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"+('; Secure' if isinstance(self.connection,ssl.SSLSocket) else ''));self.send_header("Content-Length","11");self.end_headers();self.wfile.write(b'{"ok":true}');return
+            if self.path=="/api/v1/settings/ava-service/pasarguard":
+                # Consume the bounded POST body before sending a TLS rejection, but
+                # only parse it after the browser administrator checks pass.
+                try:
+                    size=int(self.headers.get('Content-Length','0'))
+                    if self.headers.get('Transfer-Encoding') or not 1<=size<=4096:raise ValueError()
+                    raw=self.rfile.read(size)
+                    if len(raw)!=size:raise ValueError()
+                except (ValueError,OSError):
+                    self.close_connection=True
+                    return self.send(400,{'error':'Invalid credential request'})
+                role=self.role()
+                if not role:return self.send(401,{'error':'Sign in required'})
+                if not self.ava_service_admin(role):return self.send(403,{'error':'Web admin over HTTPS required'})
+                if not server_rows():return self.send(404,{'error':'Ava Service is available on the central panel only'})
+                origin=self.headers.get('Origin','')
+                host=self.headers.get('Host','')
+                if not host or origin not in ('https://'+host,'https://'+host.removesuffix(':443')) or self.headers.get_content_type()!='application/json':
+                    return self.send(403,{'error':'Same-origin JSON required'})
+                try:
+                    status=pasarguard_credential.update(json.loads(raw))
+                except (ValueError,TypeError):
+                    return self.send(400,{'error':'Invalid credential request'})
+                return self.send(200,status)
             role=self.role()
             if not role:return self.send(401,{"error":"unauthorized"})
             if role in ('mfa_setup','mfa_verify') and self.path!='/api/v1/auth/mfa' and not (role=='mfa_setup' and self.path=='/api/v1/settings/panel-tls'):
@@ -5661,19 +5685,6 @@ def server(host,port):
                     if result.get('error'):return self.send(400,result)
                     return self.send(202,result)
                 except Exception as e:return self.send(400,{'error':str(e)})
-            if self.path=="/api/v1/settings/ava-service/pasarguard":
-                if not self.ava_service_admin(role):return self.send(403,{'error':'Web admin over HTTPS required'})
-                if not server_rows():return self.send(404,{'error':'Ava Service is available on the central panel only'})
-                origin=self.headers.get('Origin','')
-                host=self.headers.get('Host','')
-                if not host or origin not in ('https://'+host,'https://'+host.removesuffix(':443')) or self.headers.get_content_type()!='application/json':
-                    return self.send(403,{'error':'Same-origin JSON required'})
-                try:
-                    if not 1<=int(self.headers.get('Content-Length','0'))<=4096:raise ValueError()
-                    status=pasarguard_credential.update(self.body())
-                except (ValueError,TypeError):
-                    return self.send(400,{'error':'Invalid credential request'})
-                return self.send(200,status)
             if self.path=="/api/v1/settings/github":
                 if role!="admin":return self.send(403,{"error":"admin role required"})
                 if not self.is_secure():return self.send(400,{'error':'برای ذخیرهٔ توکن GitHub، پنل را با HTTPS باز کن.'})
