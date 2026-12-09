@@ -6,6 +6,7 @@ import http.client
 import io
 import json
 from pathlib import Path
+from hashlib import sha256
 import runpy
 import ssl
 import subprocess
@@ -46,7 +47,11 @@ def upstream(url,method='GET',data=None,key=None,max_bytes=0):
         assert method=='GET'
         if 'users' in blocked:
             raise subs.Failure(502, "Provider rejected the request", upstream_status=401)
-        return json.dumps({'users':list(users.values()),'total':2}).encode()
+        query=parse_qs(urlsplit(url).query)
+        data=list(users.values())
+        if 'username' in query: data=[entry for entry in data if entry['username']==query['username'][0]]
+        offset=int(query.get('offset',[0])[0]); limit=int(query.get('limit',[25])[0])
+        return json.dumps({'users':data[offset:offset+limit],'total':len(data)}).encode()
     if url.startswith(provider+'/api/user/by-id/'):
         user=users[int(url.rsplit('/',1)[1])]
         if method=='PUT':
@@ -154,10 +159,45 @@ def main():
             assert request(subs.ADMIN,{'action':'issue'},session=user)[1]['issued']==[]
             replacement=request(subs.ADMIN,{'action':'rotate','id':first['id']},session=user)[1]['path']
             assert replacement!=first['path'] and request(replacement)[0]==200
+
+            # A v2-era link had a digest but no decryptable copy. Never revoke it on import.
+            for index in range(3,29):
+                users[index]={**users[2],'id':index,'username':f'user{index}'}
+            legacy_token='L'*43
+            with panel.db() as c:
+                c.execute("INSERT INTO ava_subscriptions(provider,user_id,username,created_at,token_hash) VALUES(?,?,?,?,?)",
+                          (provider,3,'user3',now.isoformat(),sha256(legacy_token.encode()).hexdigest()))
+                c.execute("INSERT INTO ava_subscriptions(provider,user_id,username,created_at,token_hash) VALUES(?,?,?,?,NULL)",
+                          (provider,4,'user4',now.isoformat()))
+            do_import={'action':'import','offset':0}
+            assert request(subs.ADMIN,do_import,session=viewer)[0]==403
+            assert request(subs.ADMIN,do_import,session=user,tls=False)[0]==403
+            outcome=request(subs.ADMIN,do_import,session=user)
+            assert outcome==(200,{'created':21,'processed':25,'next_offset':25}), (outcome, logs.getvalue()[-2000:])
+            assert request(subs.ADMIN,{**do_import,'offset':25},session=user)==(200,{'created':3,'processed':3,'next_offset':None})
+            assert request(subs.ADMIN,do_import,session=user)==(200,{'created':0,'processed':25,'next_offset':25})
+            action={'action':'reveal','id':5}
+            assert request(subs.ADMIN,action,session=viewer)[0]==403
+            assert request(subs.ADMIN,action,session=user,tls=False)[0]==403
+            code, item=request(subs.ADMIN,action,session=user)
+            assert code==200 and set(item)=={'path'}
+            imported_token=item['path'].rsplit('/',1)[1]
+            assert request(subs.ADMIN,action,session=user)==(200,item)
+            blocked.add('users')
+            try:
+                assert request(subs.ADMIN,do_import,session=user)[0]==502
+            finally: blocked.remove('users')
+            assert request(subs.ADMIN,{**action,'id':3},session=user)[0]==409
+            with panel.db() as c:
+                value=c.execute("SELECT token_hash FROM ava_subscriptions WHERE provider=? AND user_id=3",(provider,)).fetchone()[0]
+                assert value==sha256(legacy_token.encode()).hexdigest()
+            assert request(subs.ADMIN,{**action,'id':4},session=user)[0]==410
+            assert request(subs.ADMIN,{**action,'id':1},session=user)==(200,{'path':replacement})
+            assert imported_token not in json.dumps(request(directory('users'),session=user)[1])
         assert '[redacted]' in logs.getvalue()
-        assert a not in logs.getvalue() and b not in logs.getvalue() and secret not in logs.getvalue()
+        assert all(item not in logs.getvalue() for item in (a,b,secret,imported_token))
         for f in base.glob('test.sqlite3*'):
-            assert a.encode() not in f.read_bytes() and b.encode() not in f.read_bytes()
+            assert all(item.encode() not in f.read_bytes() for item in (a,b,secret,imported_token))
     print('Ava links and directory: HTTPS, projected lists, permissions, pagination, role isolation, issuance, proxy, approvals, revocation and log redaction passed')
 
 if __name__=='__main__':

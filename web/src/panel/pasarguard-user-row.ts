@@ -7,12 +7,12 @@ export type DirectoryUser = {
 const labels = {
   en: { active: 'Active', disabled: 'Disabled', limited: 'Limited', expired: 'Expired', on_hold: 'On Hold', unknown: 'Unknown',
     by: 'Created by', total: 'Total', infinity: 'Unlimited', expires: 'Expires in', activity: 'Recent traffic',
-    noActivity: 'No recent traffic reported', usage: 'Traffic usage', copy: 'Copy username', copied: 'Username copied', copyFailed: 'Could not copy username',
-    link: 'Manage Ava subscription', details: 'More actions', expiry: 'Expiration' },
+    noActivity: 'No recent traffic reported', usage: 'Traffic usage', copy: 'Copy subscription link',
+    link: 'Show subscription link and QR', details: 'More actions', expiry: 'Expiration' },
   fa: { active: 'فعال', disabled: 'غیرفعال', limited: 'سقف مصرف', expired: 'منقضی', on_hold: 'در انتظار', unknown: 'نامشخص',
     by: 'ساخته‌شده توسط', total: 'مصرف کل', infinity: 'نامحدود', expires: 'تا انقضا:', activity: 'ترافیک اخیر',
-    noActivity: 'ترافیک اخیری گزارش نشده', usage: 'مصرف ترافیک', copy: 'کپی نام کاربری', copied: 'نام کاربری کپی شد', copyFailed: 'کپی نام کاربری ناموفق بود',
-    link: 'مدیریت ساب Ava', details: 'گزینه‌های بیشتر', expiry: 'تاریخ انقضا' },
+    noActivity: 'ترافیک اخیری گزارش نشده', usage: 'مصرف ترافیک', copy: 'کپی لینک ساب',
+    link: 'نمایش لینک و QR ساب', details: 'گزینه‌های بیشتر', expiry: 'تاریخ انقضا' },
 };
 const paths = {
   link: 'M10 13a5 5 0 0 0 7.5 0l3-3a5 5 0 0 0-7-7l-1.7 1.7 M14 11a5 5 0 0 0-7.5 0l-3 3a5 5 0 0 0 7 7l1.7-1.7',
@@ -60,8 +60,7 @@ function bytes(value: unknown, locale: string) {
   while (amount >= 1024 && unit < units.length - 1) { amount /= 1024; unit++; }
   return new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(amount) + ' ' + units[unit];
 }
-export function createDirectoryUserRow(item: DirectoryUser, openLinks: (username: string) => void,
-  notice: (text: string) => void, now = Date.now()) {
+export function createDirectoryUserRow(item: DirectoryUser, openLink: (id: number, action: 'show' | 'copy') => void, now = Date.now()) {
   const lang = document.documentElement.lang.startsWith('en') ? 'en' : 'fa';
   const t = labels[lang];
   const locale = lang === 'en' ? 'en' : 'fa-IR';
@@ -116,11 +115,11 @@ export function createDirectoryUserRow(item: DirectoryUser, openLinks: (username
   totals.append(usage, lifetime);
   traffic.append(progress, totals);
   const tools = element('div', 'ava-user-tools');
-  tools.append(action('link', t.link, () => openLinks(item.username)), action('copy', t.copy, () => {
-    const clipboard = navigator.clipboard;
-    if (!clipboard) { notice(t.copyFailed); return; }
-    void clipboard.writeText(item.username).then(() => notice(t.copied), () => notice(t.copyFailed));
-  }));
+  const id=item.id;
+  if (num(id) && id>0) {
+    tools.append(action('link', t.link, () => openLink(id, 'show')),
+      action('copy', t.copy, () => openLink(id, 'copy')));
+  }
   const more = element('details', 'ava-user-more');
   const summary = element('summary', 'ava-user-action');
   summary.title = t.details;

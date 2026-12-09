@@ -10,6 +10,7 @@ import { createAvaService } from './ava-service';
 import { createMfaSecurity } from './mfa';
 import { createForwardFeature } from './forward-feature';
 import { createAccountsFeature } from './accounts';
+import { createAvaSubscriptions } from './ava-subscriptions';
 import { createPasarGuardDirectory } from './pasarguard-directory';
 import { createProxyFeatures, proxyServicePresentation } from './proxy-features';
 import { createServerUpdates } from './server-update';
@@ -78,7 +79,6 @@ const routedMeshCacheKey='avatun.routed-mesh-status.v1';
 function loadCachedRoutedMeshStatus():RoutedMeshStatus|null{try{const value=JSON.parse(localStorage.getItem(routedMeshCacheKey)||'null');return value&&Array.isArray(value.nodes)?value:null}catch{return null}}
 function saveCachedRoutedMeshStatus(status:RoutedMeshStatus):void{try{localStorage.setItem(routedMeshCacheKey,JSON.stringify(status))}catch{}}
 const $=<T extends Element = any>(s:string):T=>document.querySelector(s) as T,$$=<T extends Element = any>(s:string):T[]=>[...document.querySelectorAll<T>(s)],state:RuntimeState={tunnels:[],servers:[],serverStatus:[],serverUpdateProgress:{},sharedMeshView:null,meshLayout:{},localGeo:null,localGeoBusy:false,localGeoCheckedAt:0,forwards:[],proxyLines:[],proxyForwards:[],meshProxyForwards:[],routedMesh:loadCachedRoutedMeshStatus(),routedMeshBusy:false,xrayStatus:null,proxyXrayStatus:null,haproxy:null,panelUpdateStatus:null,role:'viewer',page:'overview',busy:false,mfaChallenge:null,mfaStatus:null,username:null};
-let avaDirectoryUsername: string | undefined;
 const page = createPageNavigator(state, {
  onPageChange:()=>{
   if (!panelVisible()) return;
@@ -87,20 +87,14 @@ const page = createPageNavigator(state, {
   renderPageVisuals();
   loadPasarGuardDirectory('admins');
   loadPasarGuardDirectory('users');
+  if(canViewAvaUsers()) avaSubscriptions.open(); else avaSubscriptions.close();
   if (state.page==='mesh') void loadRoutedMeshSnapshot();
  },
  refreshRoutedMeshStatus:()=>{if(state.page==='mesh')void loadRoutedMeshSnapshot()},
  renderOverviewGlobe:()=>renderOverviewGlobe(),
  loadMfaSecurity:()=>{void loadMfaSecurity()},
  loadPanelTls:()=>{void loadPanelTls()},
- loadAvaService:()=>{
-  const username=avaDirectoryUsername;
-  avaDirectoryUsername=undefined;
-  void loadAvaService().then(()=>{
-   const input=document.querySelector<HTMLInputElement>('#avaIssueUsername');
-   if(username!==undefined && state.page==='settings' && input && !input.closest('[hidden]')) { input.value=username; input.focus(); }
-  });
- },
+ loadAvaService:()=>{void loadAvaService()},
  loadTelegramSettings:()=>{void loadTelegramSettings()},
  loadGithubUpdate:()=>{void loadGithubUpdate()},
  loadGithubSettings:()=>{void loadGithubSettings()},
@@ -170,7 +164,7 @@ const { showLogin, signed, finishAuthentication } = createAuthentication({
  renderGithubUpdate,
  panelVersion,
  onSigned:startLiveEvents,
- onLogout:()=>{clearPasarGuardDirectory();stopLiveEvents()},
+ onLogout:()=>{clearPasarGuardDirectory();avaSubscriptions.close();stopLiveEvents()},
 });
 tunnelLiveStatus=createTunnelLiveStatus(applyTunnelLiveSnapshot,showLogin,(connected)=>{
  tunnelEventsConnected=connected;
@@ -791,11 +785,11 @@ $('#tunnelForm').onsubmit=async (e:SubmitEvent)=>{
  showTunnelProgress('تونل آماده شد؛ در حال سنجش سرعت دوطرفه…');const speed=await runTunnelSpeedtest(id,serverA,serverB);hideTunnelProgress();$('#tunnelError').className='notice';$('#tunnelError').textContent=(editing?'تنظیمات تونل روی دو سرور ذخیره شد. پنجره باز می‌ماند؛ برای بستن، خودت «بستن» را بزن.':`تونل ${id} روی هر دو سرور ساخته و اجرا شد. پنجره باز می‌ماند؛ برای بستن، خودت «بستن» را بزن.`)+speedtestNotice(speed);submit.disabled=true;submit.textContent='انجام شد';await refreshAll();
 };
 const { loadAccounts } = createAccountsFeature(api,state);
+const canViewAvaUsers=()=>!$('#app').hidden&&state.role==='admin'&&state.page==='service-users';
+const avaSubscriptions=createAvaSubscriptions(api,canViewAvaUsers,()=>loadPasarGuardDirectory('users'));
 const { loadPasarGuardDirectory, clearPasarGuardDirectory } = createPasarGuardDirectory(api, (kind)=>
- !$('#app').hidden && state.role==='admin' && state.page===(kind==='admins'?'accounts':'service-users'), (username)=>{
- avaDirectoryUsername=username;
- page('settings');
-});
+ !$('#app').hidden && state.role==='admin' && state.page===(kind==='admins'?'accounts':'service-users'),
+ (id,action)=>{void avaSubscriptions.reveal(id,action)},ready=>avaSubscriptions.setImportReady(ready));
 showLogin();
 void loadPanelVersion();
 const hash=location.hash.slice(1);

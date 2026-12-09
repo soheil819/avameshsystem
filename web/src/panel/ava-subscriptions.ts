@@ -1,144 +1,145 @@
-import {paintAvaSubscriptionQr} from './ava-subscription-qr';
-type Api = <T>(path: string, options?: RequestInit) => Promise<T>;
-type Issued = {id:number; username:string; path:string};
-type Snapshot = {
-  subscriptions:{id:number; username:string; enabled:boolean}[];
-  renewals:{id:number; username:string; status:string; requested_at:string}[];
-  next_offset:number|null;
-};
-const path = '/api/v1/settings/ava-service/subscriptions';
-const statuses:Record<string,string> = {pending:'در انتظار تأیید',applying:'در حال اعمال',review:'نیاز به بررسی دستی',approved:'تمدید شد',rejected:'رد شد'};
+import {avaSubscriptionUrl,paintAvaSubscriptionQr} from './ava-subscription-qr';
 
-export function createAvaSubscriptions(card:HTMLElement, api:Api) {
-  const box=card.querySelector<HTMLElement>('#avaSubscriptionManager')!;
-  const list=box.querySelector<HTMLElement>('#avaIssuedList')!;
-  const queue=box.querySelector<HTMLElement>('#avaRenewalList')!;
-  const generated=box.querySelector<HTMLElement>('#avaNewLinks')!;
-  const notice=box.querySelector<HTMLElement>('#avaSubscriptionNotice')!;
-  const issue=box.querySelector<HTMLButtonElement>('#avaIssueBatch')!;
-  const issueSingle=box.querySelector<HTMLButtonElement>('#avaIssueSingle')!;
-  const username=box.querySelector<HTMLInputElement>('#avaIssueUsername')!;
-  const more=box.querySelector<HTMLButtonElement>('#avaNextLinks')!;
-  const reset=box.querySelector<HTMLButtonElement>('#avaFirstLinks')!;
-  let providerOffset:number|null=0, shownOffset=0, busy=false, configured=false;
-  const qrDialog=box.querySelector<HTMLDialogElement>('#avaQrDialog');
-  const qrCanvas=box.querySelector<HTMLCanvasElement>('#avaQrCanvas');
-  const existingLink=box.querySelector<HTMLInputElement>('#avaExistingLink');
-  const qrDownload=box.querySelector<HTMLButtonElement>('#avaQrDownload');
-  function showQr(link:string) {
-    if(!qrDialog||!qrCanvas)return;
-    try {
-      if(!paintAvaSubscriptionQr(link,location.origin,qrCanvas)) {
-        notice.textContent='لینک ساب اختصاصی همین پنل معتبر نیست.';
-        return;
-      }
-      notice.textContent='';
-      if(!qrDialog.open)qrDialog.showModal();
-    } catch {notice.textContent='ساخت QR انجام نشد.';}
-  }
-  box.querySelector<HTMLButtonElement>('#avaExistingQr')?.addEventListener('click',()=>{
-    if(existingLink){showQr(existingLink.value); existingLink.value='';}
-  });
-  box.querySelector<HTMLButtonElement>('#avaQrClose')?.addEventListener('click',()=>qrDialog?.close());
-  qrDialog?.addEventListener('close',()=>{if(qrCanvas)qrCanvas.width=qrCanvas.height=1;});
-  qrDownload?.addEventListener('click',()=>{
-    if(!qrDialog?.open||!qrCanvas)return;
-    const link=document.createElement('a');
-    link.download='ava-subscription-qr.png';
-    link.href=qrCanvas.toDataURL('image/png');
-    link.click();
-  });
+type Api=<T>(path:string, options?:RequestInit)=>Promise<T>;
+type Snapshot = {renewals:{id:number;username:string;status:string}[]};
+type Imported={created:number;processed:number;next_offset:number|null};
+const path='/api/v1/settings/ava-service/subscriptions';
+const statusLabels:Record<string,string>={pending:'در انتظار تأیید',applying:'در حال اعمال',review:'نیازمند بررسی',approved:'تمدید شد',rejected:'رد شد'};
 
-  const post=<T>(body:Record<string,unknown>)=>api<T>(path,{method:'POST',body:JSON.stringify(body)});
-  const el=<K extends keyof HTMLElementTagNameMap>(tag:K, value?:string) => {
-    const node=document.createElement(tag); if(value!==undefined) node.textContent=value; return node;
+export function createAvaSubscriptions(api:Api, canView:()=>boolean, refreshRows:()=>void) {
+  const section=document.querySelector<HTMLElement>('#pasarGuardDirectory-users')!;
+  const imports=section.querySelector<HTMLButtonElement>('#avaImportUsers')!;
+  const notice=section.querySelector<HTMLElement>('#avaImportNotice')!;
+  const queue=section.querySelector<HTMLElement>('#avaRenewalList')!;
+  const refresh=section.querySelector<HTMLButtonElement>('#avaRefreshRequests')!;
+  const dialog=section.querySelector<HTMLDialogElement>('#avaQrDialog')!;
+  const field=section.querySelector<HTMLInputElement>('#avaRowLink')!;
+  const canvas=section.querySelector<HTMLCanvasElement>('#avaQrCanvas')!;
+  const copy=section.querySelector<HTMLButtonElement>('#avaQrCopy')!;
+  const download=section.querySelector<HTMLButtonElement>('#avaQrDownload')!;
+  const close=section.querySelector<HTMLButtonElement>('#avaQrClose')!;
+  let importRun:AbortController|null=null, pendingLink:AbortController|null=null;
+  let generation=0, handlingRenewal=false, importReady=false;
+
+  const post=<T>(body:Record<string,unknown>,sig?:AbortSignal)=>api<T>(path,{method:'POST',body:JSON.stringify(body),signal:sig});
+  function text(kind:'p'|'span',value:string) { const node=document.createElement(kind);node.textContent=value;return node; }
+  function button(label:string, handler:()=>void) {const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=handler;return b;}
+  function clearDialog(){field.value='';canvas.width=canvas.height=1;}
+  dialog.addEventListener('close',()=>{if(!dialog.open)clearDialog();});
+  close.onclick=()=>{dialog.close();clearDialog();};
+  dialog.addEventListener('cancel',clearDialog);
+  field.addEventListener('focus',()=>field.select());
+  copy.onclick=()=>{if(dialog.open && field.value) void writeClipboard(field.value);};
+  download.onclick=()=>{
+    if(!dialog.open||!field.value||canvas.width<=1)return;
+    const a=document.createElement('a');
+    a.download='ava-subscription-qr.png';a.href=canvas.toDataURL('image/png');a.click();
   };
-  function button(label:string, action:()=>void) {
-    const b=el('button',label); b.type='button'; b.addEventListener('click',action); return b;
-  }
-  function showLink(link:Issued) {
-    if(!/^\/ava\/sub\/[A-Za-z0-9_-]{43}$/.test(link.path)) return;
-    const label=el('label');label.className='field';
-    label.append(el('span',link.username));
-    const input=el('input'); input.type='text';input.readOnly=true;input.dir='ltr';
-    input.value=location.origin+link.path;input.autocomplete='off';
-    input.addEventListener('focus',()=>input.select());
-    label.append(input);
-    const row=el('div');row.className='ava-sub-row';
-    row.append(label,button('نمایش QR',()=>showQr(input.value)));
-    generated.append(row);
-  }
-  async function load(offset=shownOffset) {
-    const snapshot=await api<Snapshot>(path+'?offset='+offset);
-    shownOffset=offset;
-    list.replaceChildren(); queue.replaceChildren();
-    more.hidden=snapshot.next_offset===null;more.onclick=()=>void run(()=>load(snapshot.next_offset!));
-    reset.hidden=offset===0;reset.onclick=()=>void run(()=>load(0));
-    if(!snapshot.subscriptions.length)list.append(el('p','هنوز لینکی صادر نشده.'));
-    for (const sub of snapshot.subscriptions) {
-      const row=el('div');row.className='ava-sub-row';
-      row.append(el('span',sub.username+' · '+(sub.enabled?'فعال':'لغوشده')));
-      row.append(button('صدور لینک جایگزین',()=>{
-        if(window.confirm('لینک قبلی این حساب از کار می‌افتد. ادامه می‌دهید؟'))
-          void run(async()=>{showLink(await post<Issued>({action:'rotate',id:sub.id}));await load();});
-      }));
-      if(sub.enabled) row.append(button('لغو لینک',()=>{
-        if(window.confirm('دسترسی از طریق این لینک قطع می‌شود. ادامه می‌دهید؟'))
-          void run(async()=>{await post({action:'revoke',id:sub.id});await load();});
-      }));
-      list.append(row);
+
+  async function writeClipboard(value:string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      if(canView())notice.textContent='لینک ساب کپی شد.';
+    } catch {
+      if(canView())notice.textContent='کپی خودکار نشد؛ از پنجرهٔ لینک، آدرس را دستی کپی کن.';
     }
-    if(!snapshot.renewals.length)queue.append(el('p','درخواست تمدیدی ثبت نشده.'));
-    for(const item of snapshot.renewals){
-      const row=el('div');row.className='ava-sub-row';
-      row.append(el('span',item.username+' · '+(statuses[item.status]||'نامشخص')));
-      if(item.status==='pending'){
-        const days=el('input');days.type='number';days.min='1';days.max='366';days.step='1';
-        days.placeholder='روز';days.setAttribute('aria-label','تعداد روز تمدید');
-        row.append(days,button('تأیید تمدید',()=>{
-          const period=Number(days.value);
-          if(!Number.isInteger(period)||period<1||period>366){notice.textContent='تعداد روز را بین ۱ تا ۳۶۶ وارد کن.';return;}
-          if(window.confirm('تمدید '+ item.username+' به مدت '+period+' روز اعمال شود؟'))
-            void run(async()=>{await post({action:'approve',id:item.id,days:period});await load();});
-        }),button('رد درخواست',()=>{
-          if(window.confirm('درخواست این حساب رد شود؟'))
-            void run(async()=>{await post({action:'reject',id:item.id});await load();});
-        }));
+  }
+  async function reveal(userId:number, action:'show'|'copy') {
+    if(!canView()||!Number.isSafeInteger(userId)||userId<1)return;
+    pendingLink?.abort();
+    const request=new AbortController();pendingLink=request;
+    if(dialog.open){dialog.close();clearDialog();}
+    notice.textContent='در حال دریافت لینک ساب…';
+    try {
+      const result=await post<{path:string}>({action:'reveal',id:userId},request.signal);
+      if(!canView()||pendingLink!==request)return;
+      if(typeof result.path!=='string'||!/^\/ava\/sub\/[A-Za-z0-9_-]{43}$/.test(result.path))throw new Error();
+      const url=avaSubscriptionUrl(location.origin+result.path,location.origin);
+      if(!url)throw new Error();
+      if(action==='copy'){await writeClipboard(url);return;}
+      if(!paintAvaSubscriptionQr(url,location.origin,canvas))throw new Error();
+      field.value=url;
+      dialog.showModal();
+      notice.textContent='';
+    } catch(error) {
+      if(canView()&&pendingLink===request){
+        const reason=error instanceof Error?error.message:'';
+        notice.textContent=reason.includes('Legacy link')
+          ? 'لینک قدیمی همچنان معتبره، ولی بعد از صدور اولیه قابل بازیابی نیست.'
+          : reason.includes('revoked') ? 'لینک این کاربر قبلاً لغو شده.'
+          : reason.includes('Import this user') ? 'اول «درون‌ریزی و ساخت لینک» رو بزن.'
+          : 'لینک در دسترس نیست؛ وضعیت درون‌ریزی و اتصال پاسارگارد رو بررسی کن.';
       }
-      queue.append(row);
+    } finally{if(pendingLink===request)pendingLink=null;}
+  }
+  async function doImport() {
+    if(!canView()||!importReady||importRun)return;
+    const controller=new AbortController(); importRun=controller;
+    imports.disabled=true;
+    let offset:number|null=0, created=0, processed=0;
+    try {
+      while(offset!==null) {
+        if(!canView()||importRun!==controller)return;
+        notice.textContent='درون‌ریزی کاربران… '+processed+' بررسی، '+created+' لینک جدید';
+        const result:Imported=await post<Imported>({action:'import',offset},controller.signal);
+        if(!canView()||importRun!==controller)return;
+        if(!Number.isSafeInteger(result.created)||!Number.isSafeInteger(result.processed)||
+          (result.next_offset!==null&&(!Number.isSafeInteger(result.next_offset)||result.next_offset<=offset))) throw new Error();
+        created+=result.created;processed+=result.processed;offset=result.next_offset;
+      }
+      notice.textContent=processed+' کاربر بررسی شد؛ '+created+' لینک جدید ساخته شد. لینک‌های قبلی تغییر نکردند.';
+      refreshRows();
+    } catch {
+      if(canView()&&importRun===controller)notice.textContent='درون‌ریزی کامل نشد. دوباره امتحان کن؛ لینک‌های ساخته‌شده دوباره صادر نمی‌شن.';
+    } finally{
+      if(importRun===controller){importRun=null;imports.disabled=!importReady;}
     }
   }
-  async function run(action:()=>Promise<void>){
-    if(busy)return;
-    busy=true;issue.disabled=issueSingle.disabled=true;notice.textContent='در حال انجام…';
-    try{await action();notice.textContent='';}
-    catch{notice.textContent='عملیات کامل نشد. وضعیت درخواست‌ها را بررسی کن.';try{await load();}catch{}}
-    finally{busy=false;issue.disabled=!configured||providerOffset===null;issueSingle.disabled=!configured;}
+  imports.onclick=()=>void doImport();
+
+  async function loadRenewals() {
+    if(!canView())return;
+    const turn=++generation;
+    try {
+      const data=await api<Snapshot>(path);
+      if(turn!==generation||!canView())return;
+      queue.replaceChildren();
+      if(!data.renewals.length)queue.append(text('p','درخواست تمدیدی ثبت نشده.'));
+      for(const item of data.renewals){
+        const row=document.createElement('div');row.className='ava-sub-row';
+        row.append(text('span',item.username+' · '+(statusLabels[item.status]||'نامشخص')));
+        if(item.status==='pending'){
+          const days=document.createElement('input');days.type='number';days.min='1';days.max='366';days.step='1';
+          days.placeholder='روز';days.setAttribute('aria-label','تعداد روز تمدید');
+          const apply=async (action:'approve'|'reject')=>{
+            if(handlingRenewal||!canView())return;
+            const period=Number(days.value);
+            if(action==='approve'&&(!Number.isInteger(period)||period<1||period>366)){
+              notice.textContent='تعداد روز را بین ۱ تا ۳۶۶ وارد کن.';return;
+            }
+            if(!window.confirm(action==='approve'?'تمدید '+item.username+' به مدت '+period+' روز اعمال شود؟':'درخواست این حساب رد شود؟'))return;
+            handlingRenewal=true;
+            try{await post({action,id:item.id,...(action==='approve'?{days:period}:{})});await loadRenewals();}
+            catch{if(canView())notice.textContent='ثبت نتیجهٔ تمدید انجام نشد.';}
+            finally{handlingRenewal=false;}
+          };
+          row.append(days,button('تأیید تمدید',()=>void apply('approve')),button('رد درخواست',()=>void apply('reject')));
+        }
+        queue.append(row);
+      }
+    } catch {if(turn===generation&&canView())queue.replaceChildren(text('p','درخواست‌های تمدید در دسترس نیست.'))}
   }
-  issueSingle.addEventListener('click',()=>void run(async()=>{
-    const exact=username.value.trim();
-    if(!exact){notice.textContent='نام کاربری را وارد کن.';return;}
-    const result=await post<{issued:Issued[]}>({action:'issue',username:exact});
-    for(const link of result.issued)showLink(link);
-    if(!result.issued.length){window.alert('این کاربر از قبل لینک دارد. برای ساخت لینک جدید از گزینهٔ جایگزین استفاده کن.');}
-    await load(0);
-  }));
-  issue.addEventListener('click',()=>void run(async()=>{
-    if(providerOffset===null)return;
-    const result=await post<{issued:Issued[];next_offset:number|null}>({action:'issue',offset:providerOffset});
-    for(const link of result.issued)showLink(link);
-    providerOffset=result.next_offset;
-    issue.textContent=providerOffset===null?'همهٔ صفحه‌ها بررسی شد':'صدور لینک برای صفحهٔ بعد';
-    await load(0);
-  }));
-  box.querySelector<HTMLButtonElement>('#avaRefreshRequests')!.addEventListener('click',()=>void run(()=>load()));
+  refresh.onclick=()=>void loadRenewals();
   return {
-    refresh(active:boolean) {
-      configured=active;
-      issue.disabled=busy||!configured||providerOffset===null;
-      issueSingle.disabled=busy||!configured;
-      void load().catch(()=>{notice.textContent='فهرست در دسترس نیست.';});
+    reveal,
+    setImportReady(ready:boolean){importReady=ready;imports.disabled=Boolean(importRun)||!ready;},
+    open(){void loadRenewals();},
+    close(){
+      ++generation;
+      importRun?.abort();importRun=null;pendingLink?.abort();pendingLink=null;
+      importReady=false;imports.disabled=true;
+      queue.replaceChildren();notice.textContent='';
+      if(dialog.open)dialog.close();clearDialog();
     },
-    hide() {generated.replaceChildren();if(existingLink)existingLink.value='';if(qrDialog?.open)qrDialog.close();}
   };
 }

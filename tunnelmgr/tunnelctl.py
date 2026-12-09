@@ -163,7 +163,7 @@ ROUTED_MESH_STATUS_LOCK_WAIT_SECONDS=240
 MESH_EVENT_COORDINATOR=None
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
 
-DB_SCHEMA_VERSION=2
+DB_SCHEMA_VERSION=3
 
 class LatestEventFrame:
     def __init__(self,event):
@@ -5018,7 +5018,7 @@ def server(host,port):
     from ava_service import CredentialStorageError, PasarGuardCredential
     from ava_subscriptions import ADMIN as AVA_ADMIN, CUSTOMER as AVA_CUSTOMER, DIRECTORY as AVA_DIRECTORY, PUBLIC as AVA_PUBLIC, AvaSubscriptions, Failure as AvaFailure
     pasarguard_credential=PasarGuardCredential(BASE)
-    ava_subscriptions=AvaSubscriptions(db,pasarguard_credential)
+    ava_subscriptions=AvaSubscriptions(db,pasarguard_credential,BASE)
     resource_event=LatestEventFrame('resources')
     tunnel_event=LatestEventFrame('tunnels')
     class H(BaseHTTPRequestHandler):
@@ -5538,9 +5538,15 @@ def server(host,port):
                         raise AvaFailure(403,'Same-origin request required')
                     action=payload.get('action')
                     if action=='issue':return self.send(200,ava_subscriptions.issue_batch(payload.get('offset',0),payload.get('username')))
+                    if action=='import' and set(payload)=={'action','offset'}:
+                        return self.send(200,ava_subscriptions.import_page(payload['offset']))
                     ident=payload.get('id')
                     if type(ident) is not int or not 1<=ident<=9223372036854775807:
                         raise AvaFailure(400,'Invalid identifier')
+                    if action=='reveal' and set(payload)=={'action','id'}:
+                        if not ava_subscriptions.slots.acquire(blocking=False):raise AvaFailure(503,'Service busy')
+                        try:return self.send(200,ava_subscriptions.reveal(ident))
+                        finally:ava_subscriptions.slots.release()
                     if action=='revoke':return self.send(200,ava_subscriptions.revoke(ident))
                     if action=='rotate':return self.send(200,ava_subscriptions.rotate(ident))
                     if action in ('approve','reject'):

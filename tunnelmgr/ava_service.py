@@ -100,8 +100,8 @@ def _validate_key(key):
 
 class CredentialStore:
     """Separate from installed code and SQLite backups; never stores plaintext."""
-    def __init__(self, state_dir):
-        self.root = Path(state_dir) / "pasarguard-private"
+    def __init__(self, state_dir, name="pasarguard-private"):
+        self.root = Path(state_dir) / name
         self.blob = self.root / "credential.enc"
         self.wrapping_key = self.root / "wrapping.key"
 
@@ -152,7 +152,7 @@ class CredentialStore:
         finally:
             temp.unlink(missing_ok=True)
 
-    def _fernet(self, create=False):
+    def wrapping_cipher(self, create=False):
         from cryptography.fernet import Fernet
         try:
             key = self._read(self.wrapping_key, 64)
@@ -179,14 +179,14 @@ class CredentialStore:
             blob = self._read(self.blob, 4096)
         except FileNotFoundError:
             return None
-        data = json.loads(self._fernet().decrypt(blob))
+        data = json.loads(self.wrapping_cipher().decrypt(blob))
         if not isinstance(data, dict) or set(data) != {"v", "panel_url", "api_key"} or data["v"] != 1:
             raise ValueError("Invalid stored credential")
         return _panel_origin(data["panel_url"]), _validate_key(data["api_key"])
 
     def save(self, origin, key):
         self._directory(create=True)
-        blob = self._fernet(create=True).encrypt(json.dumps(
+        blob = self.wrapping_cipher(create=True).encrypt(json.dumps(
             {"v": 1, "panel_url": origin, "api_key": key}, separators=(",", ":")).encode())
         self._write(self.blob, blob, replace=True)
 

@@ -15,7 +15,8 @@ const statuses: Record<string, string> = {
 export function createPasarGuardDirectory(
   api: <T>(path: string, options?: RequestInit) => Promise<T>,
   canView: (kind: Kind) => boolean,
-  openLinks: (username: string) => void,
+  openLink: (id: number, action: 'show' | 'copy') => void,
+  setImportReady: (ready: boolean) => void,
 ) {
   const loaders = new Map<Kind, () => void>();
   const clearers: (() => void)[] = [];
@@ -24,7 +25,6 @@ export function createPasarGuardDirectory(
     if (!section) continue;
     const message = section.querySelector<HTMLElement>('[role="status"]')!;
     const list = section.querySelector<HTMLUListElement>('ul')!;
-    const feedback = section.querySelector<HTMLElement>('.ava-user-feedback');
     list.hidden = true;
     const actions = section.querySelector<HTMLElement>('.directory-pagination')!;
     const prev = section.querySelector<HTMLButtonElement>('[data-directory-prev]')!;
@@ -39,7 +39,7 @@ export function createPasarGuardDirectory(
       pending = null;
       list.replaceChildren();
       list.hidden = true;
-      if (feedback) feedback.textContent = '';
+      if (kind === 'users') setImportReady(false);
       actions.hidden = true;
       message.textContent = '';
       retry.disabled = false;
@@ -70,9 +70,10 @@ export function createPasarGuardDirectory(
           return;
         }
         if (response.state !== 'connected' || !Array.isArray(response.items)) throw new Error('Invalid directory');
+        if (kind === 'users') setImportReady(true);
         for (const item of response.items) {
           if (kind === 'users') {
-            list.append(createDirectoryUserRow(item, openLinks, (text) => { if (feedback) feedback.textContent = text; }));
+            list.append(createDirectoryUserRow(item, openLink));
             continue;
           }
           const row = document.createElement('li');
