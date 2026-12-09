@@ -117,7 +117,7 @@ export function createMmdProvider(api:Api,canViewUsers:()=>boolean,openUsersPage
    cell(row,entry.expiry_ms===0?'بدون انقضا':entry.expiry_ms==null?'—':entry.expiry_ms<0
        ?'از اولین اتصال':new Date(entry.expiry_ms).toLocaleDateString('fa-IR'));
    const container=document.createElement('div');container.className='ava-mmd-table-action';
-   if(entry.enabled&&!entry.revoked)container.append(action('نمایش لینک',()=>void userAction(entry,'reveal')));
+   if(!entry.revoked)container.append(action('نمایش لینک',()=>void userAction(entry,'reveal')));
    if(entry.enabled||!entry.revoked){
     const menu=document.createElement('details'),label=document.createElement('summary'),controls=document.createElement('div');
     label.textContent='بیشتر';label.setAttribute('aria-label','عملیات لینک '+entry.name);controls.className='actions';
@@ -179,6 +179,7 @@ export function createMmdProvider(api:Api,canViewUsers:()=>boolean,openUsersPage
    if(kind==='rotate')await refreshUsers(page);
    if(!viewing())return;
    output.value=location.origin+result.path;
+   if(!entry.enabled)linkStatus.textContent='اشتراک فعلاً غیرفعال است؛ این لینک پس از فعال‌شدن دوباره قابل استفاده است.';
    dialog.showModal();output.focus();output.select();
   }catch(e){if(viewing())status.textContent=err(e);}
   finally{usersBusy=false;directoryControls();}

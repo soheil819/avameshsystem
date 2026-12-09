@@ -2662,7 +2662,7 @@ function createMmdProvider(api2, canViewUsers, openUsersPage) {
       cell(row, entry.expiry_ms === 0 ? "\u0628\u062F\u0648\u0646 \u0627\u0646\u0642\u0636\u0627" : entry.expiry_ms == null ? "\u2014" : entry.expiry_ms < 0 ? "\u0627\u0632 \u0627\u0648\u0644\u06CC\u0646 \u0627\u062A\u0635\u0627\u0644" : new Date(entry.expiry_ms).toLocaleDateString("fa-IR"));
       const container = document.createElement("div");
       container.className = "ava-mmd-table-action";
-      if (entry.enabled && !entry.revoked) container.append(action("\u0646\u0645\u0627\u06CC\u0634 \u0644\u06CC\u0646\u06A9", () => void userAction(entry, "reveal")));
+      if (!entry.revoked) container.append(action("\u0646\u0645\u0627\u06CC\u0634 \u0644\u06CC\u0646\u06A9", () => void userAction(entry, "reveal")));
       if (entry.enabled || !entry.revoked) {
         const menu = document.createElement("details"), label3 = document.createElement("summary"), controls = document.createElement("div");
         label3.textContent = "\u0628\u06CC\u0634\u062A\u0631";
@@ -2764,6 +2764,7 @@ function createMmdProvider(api2, canViewUsers, openUsersPage) {
       if (kind === "rotate") await refreshUsers(page2);
       if (!viewing()) return;
       output.value = location.origin + result.path;
+      if (!entry.enabled) linkStatus.textContent = "\u0627\u0634\u062A\u0631\u0627\u06A9 \u0641\u0639\u0644\u0627\u064B \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u0627\u0633\u062A\u061B \u0627\u06CC\u0646 \u0644\u06CC\u0646\u06A9 \u067E\u0633 \u0627\u0632 \u0641\u0639\u0627\u0644\u200C\u0634\u062F\u0646 \u062F\u0648\u0628\u0627\u0631\u0647 \u0642\u0627\u0628\u0644 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u0627\u0633\u062A.";
       dialog.showModal();
       output.focus();
       output.select();

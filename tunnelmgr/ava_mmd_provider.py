@@ -315,7 +315,9 @@ class MmdProvider:
                 if action=='revoke':
                     c.execute('UPDATE ava_mmd_accounts SET revoked=1,token_hash=NULL,token_cipher=NULL WHERE id=?',(row['id'],))
                     return {'ok':True}
-                if not row['enabled'] or action=='reveal' and row['revoked']:
+                if action=='reveal' and row['revoked']:
+                    raise MmdError(409,'لینک این کاربر لغو شده است.')
+                if action=='rotate' and not row['enabled']:
                     raise MmdError(409,'اشتراک این کاربر فعال نیست.')
                 try:
                     cipher=self._cipher()

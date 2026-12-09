@@ -226,7 +226,16 @@ def main():
             assert call(replacement,auth=None)[0]==404
             blocked.remove('expired')
             assert call(replacement,auth=None)[0]==200
-            assert call(blink,auth=None)[0]==200
+            assert call(blink,auth=None)==(200,RAW)
+            DATA['bob']['enable']=False
+            assert call(route,{'action':'sync'})==(200,{'ok':True,'count':2})
+            assert action('reveal','bob')==(200,{'path':blink})
+            assert call(route,{'action':'reveal','id':identities['bob']},auth=viewer)[0]==403
+            assert action('rotate','bob')[0]==409
+            assert call(blink,auth=None)[0]==404
+            DATA['bob']['enable']=True
+            assert call(route,{'action':'sync'})==(200,{'ok':True,'count':2})
+            assert call(blink,auth=None)==(200,RAW)
             existing=provider.MmdProvider(panel.db,root)
             assert existing.status()['configured'] is True
             response_views=json.dumps([status,existing.status()]).encode()
