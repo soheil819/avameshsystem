@@ -5326,6 +5326,21 @@ def server(host,port):
             from urllib.parse import urlsplit, parse_qs
             request=urlsplit(self.path)
             route=request.path
+            if route=='/api/v1/ava-service/mmd/customer':
+                if not self.is_secure() or request.query or not server_rows():
+                    return self.send(404,{'error':'Subscription not found'})
+                credential=self.headers.get('Authorization','')
+                token=credential[7:] if credential.startswith('Bearer ') else ''
+                if not mmd_provider.downloads.acquire(blocking=False):
+                    return self.send(503,{'error':'Subscription temporarily busy'})
+                try:
+                    return self.send(200,mmd_provider.customer_status(token))
+                except MmdError as error:
+                    return self.send(error.status,{'error':'Subscription not found'})
+                except sqlite3.Error:
+                    return self.send(503,{'error':'Subscription temporarily unavailable'})
+                finally:
+                    mmd_provider.downloads.release()
             if route.startswith(MMD_PUBLIC):
                 host=self.headers.get('Host','')
                 if (not self.is_secure() or not server_rows()

@@ -132,10 +132,11 @@ def main():
         ctx.check_hostname=False
         logs=io.StringIO()
         with contextlib.redirect_stderr(logs),fixture['running_panel'](https='0') as port:
-            def call(path,payload=None,*,auth=admin,origin='https://panel.test:8765',accept='text/plain'):
+            def call(path,payload=None,*,auth=admin,origin='https://panel.test:8765',accept='text/plain',bearer=None):
                 client=http.client.HTTPSConnection('127.0.0.1',port,context=ctx,timeout=10)
                 headers={'Host':'panel.test:8765','Origin':origin,'Connection':'close','Accept':accept,
                          'Content-Type':'application/json'}
+                if bearer:headers['Authorization']='Bearer '+bearer
                 if auth:headers['Cookie']='tunnelmgr_session='+auth
                 try:
                     client.request('GET' if payload is None else 'POST',path,
@@ -194,6 +195,27 @@ def main():
             alink=action('reveal','alice')[1]['path']
             blink=action('reveal','bob')[1]['path']
             assert alink.startswith(provider.PUBLIC) and len(alink.rsplit('/',1)[1])==43 and alink!=blink
+            customer='/api/v1/ava-service/mmd/customer'
+            astat=alink.rsplit('/',1)[1]
+            bstat=blink.rsplit('/',1)[1]
+            assert call(customer,auth=None)[0]==404
+            assert call(customer,auth=None,bearer='a'*43)[0]==404
+            assert call(customer+'?token=forbidden',auth=None,bearer=astat)[0]==404
+            DATA['alice'].update(up=10,down=20,total=100,expiryTime=-3*86400000)
+            DATA['bob'].update(up=10,down=12,total=0,expiryTime=0)
+            assert call(route,{'action':'sync'})==(200,{'ok':True,'count':2})
+            assert call(customer,auth=None,bearer=astat)==(200,{
+                'status':'on_hold','used_bytes':30,'limit_bytes':100,
+                'expires_at':None,'expiry_unlimited':False,'first_connection_days':3,'renewal':None})
+            assert call(customer,auth=None,bearer=bstat)==(200,{
+                'status':'active','used_bytes':22,'limit_bytes':0,
+                'expires_at':None,'expiry_unlimited':True,'first_connection_days':None,'renewal':None})
+            DATA['alice'].update(expiryTime=1000,enable=False)
+            assert call(route,{'action':'sync'})==(200,{'ok':True,'count':2})
+            assert call(customer,auth=None,bearer=astat)[1]['status']=='expired'
+            assert call(alink,auth=None)[0]==404
+            DATA['alice'].update(expiryTime=-3*86400000,enable=True)
+            assert call(route,{'action':'sync'})==(200,{'ok':True,'count':2})
             assert call(alink,auth=None)==(200,RAW)
             code,html=call(alink,auth=None,accept='text/html')
             assert code==200
@@ -216,6 +238,7 @@ def main():
             DATA['alice']['subId']=source
             assert call(alink,auth=None)[0]==200
             assert action('revoke','alice')[0]==200
+            assert call(customer,auth=None,bearer=astat)[0]==404
             assert call(alink,auth=None)[0]==404
             assert call(route,{'action':'sync'})[0]==200
             assert action('reveal','alice')[0]==409

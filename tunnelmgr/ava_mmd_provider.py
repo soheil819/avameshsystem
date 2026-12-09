@@ -409,6 +409,43 @@ class MmdProvider:
             finally:
                 self.network.release()
 
+    def customer_status(self, token):
+        """Read Core's reconciled snapshot, including disabled subscriptions eligible for review."""
+        if not AVA_TOKEN.fullmatch(token):
+            raise MmdError(404,'Subscription not found')
+        digest=sha256(token.encode()).hexdigest()
+        with self.lock:
+            cfg=self._config(required=False)
+            if not cfg:
+                raise MmdError(404,'Subscription not found')
+            with self.db() as c:
+                row=c.execute("""SELECT enabled,used_bytes,quota_bytes,expiry_ms
+                    FROM ava_mmd_accounts WHERE scope=? AND token_hash=? AND seen=1 AND revoked=0""",
+                    (cfg['scope'],digest)).fetchone()
+        if row is None:
+            raise MmdError(404,'Subscription not found')
+        expiry=row['expiry_ms']
+        used,limit=row['used_bytes'],row['quota_bytes']
+        end=None
+        if expiry is not None and expiry>0:
+            try:
+                end=datetime.fromtimestamp(expiry/1000,timezone.utc)
+            except (OverflowError, OSError, ValueError):
+                expiry=None
+        pending=bool(row['enabled'] and expiry is not None and expiry<0)
+        if end and end<=datetime.now(timezone.utc):
+            status='expired'
+        elif limit and used is not None and used>=limit:
+            status='limited'
+        elif not row['enabled']:
+            status='disabled'
+        else:
+            status='on_hold' if pending else 'active'
+        return {'status':status,'used_bytes':used,'limit_bytes':limit,
+                'expires_at':end.isoformat() if end else None,'expiry_unlimited':expiry==0,
+                'first_connection_days':(-expiry+86_399_999)//86_400_000 if pending else None,
+                'renewal':None}
+
     def _owned(self,token):
         if not AVA_TOKEN.fullmatch(token):
             raise MmdError(404,'Subscription not found')
