@@ -1,4 +1,5 @@
 """Read-only Sir-MmD/vpn-ui management connector and per-account subscription gateway."""
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from hashlib import sha256
 from html import escape
@@ -161,6 +162,22 @@ def _account_metrics(row):
     up,down=number('up'),number('down')
     usage=None if up is None or down is None else min(up+down,2**53-1)
     return usage,number('total'),number('expiryTime',-(2**53-1))
+
+
+@dataclass(frozen=True)
+class BillingSubject:
+    """An MMD account and its current upstream owner, not an Ava/PasarGuard identity."""
+    panel_scope: str
+    local_id: int
+    upstream_account_id: int
+    upstream_owner_id: int
+    name: str
+    token_hash: str = field(repr=False)
+    source_hash: str = field(repr=False)
+
+    @property
+    def direct(self):
+        return self.upstream_owner_id==0
 
 
 class MmdProvider:
@@ -445,6 +462,76 @@ class MmdProvider:
                 'expires_at':end.isoformat() if end else None,'expiry_unlimited':expiry==0,
                 'first_connection_days':(-expiry+86_399_999)//86_400_000 if pending else None,
                 'renewal':None}
+
+    @staticmethod
+    def _billing_client_page(cfg, name):
+        query=urlencode({'page':1,'size':100,'search':name})
+        path=cfg['admin_path']+'/panel/api/clients/list?'+query
+        try:
+            body,mime=_request(cfg['admin_origin'],path,'application/json',MAX_API,session=cfg['session'])
+            wrapper=json.loads(body)
+            page=wrapper.get('obj') if isinstance(wrapper,dict) and wrapper.get('success') is True else None
+            if (mime!='application/json' or not isinstance(page,dict)
+                    or not isinstance(page.get('rows'),list) or type(page.get('total')) is not int
+                    or not 1<=page['total']<=100 or len(page['rows'])!=page['total']
+                    or type(page.get('page')) is not int or page['page']!=1
+                    or any(not isinstance(row,dict) for row in page['rows'])):
+                raise ValueError()
+            return page['rows']
+        except (MmdError,ValueError,UnicodeError):
+            raise MmdError(503,'مالک حساب در MMD قابل تأیید نیست.') from None
+
+    def billing_subject(self, token):
+        """Resolve the bearer against a live MMD owner. Never guess from a name or cached owner."""
+        if not isinstance(token,str) or not AVA_TOKEN.fullmatch(token):
+            raise MmdError(404,'Subscription not found')
+        digest=sha256(token.encode()).hexdigest()
+        with self.lock:
+            cfg=self._config(required=False)
+            if not cfg:
+                raise MmdError(404,'Subscription not found')
+            with self.db() as c:
+                row=c.execute("""SELECT id,name,upstream_id,source_hash,source_cipher FROM ava_mmd_accounts
+                    WHERE scope=? AND token_hash=? AND seen=1 AND revoked=0""",(cfg['scope'],digest)).fetchone()
+            if row is None:
+                raise MmdError(404,'Subscription not found')
+            try:
+                source=self._cipher().decrypt(row['source_cipher']).decode('ascii')
+            except Exception:
+                raise MmdError(404,'Subscription not found') from None
+        name=row['name']
+        upstream=self._api(cfg,'getClientTraffics/'+quote(name,safe=''))
+        if (_account(upstream) or ())[:3]!=(row['upstream_id'],name,source):
+            raise MmdError(404,'Subscription not found')
+
+        # Traffic IDs and account IDs come from different MMD tables. Tie them
+        # through both the exact account name and its actual subscription ID.
+        pages=self._billing_client_page(cfg,name)
+        matches=[entry for entry in pages if isinstance(entry.get('email'),str)
+                 and entry['email'].casefold()==name.casefold()]
+        if len(matches)!=1 or matches[0]['email']!=name or matches[0].get('subId')!=source:
+            raise MmdError(409,'مالک حساب در MMD قابل تأیید نیست.')
+        account_id=matches[0].get('id')
+        owner_id=matches[0].get('ownedByReseller')
+        if type(account_id) is not int or not 1<=account_id<=2**53-1 or type(owner_id) is not int or not 0<=owner_id<=2**53-1:
+            raise MmdError(409,'مالک حساب در MMD قابل تأیید نیست.')
+        subject=BillingSubject(cfg['scope'],row['id'],account_id,owner_id,name,digest,row['source_hash'])
+        with self.lock:
+            live=self._config(required=False)
+            keys=('scope','session','admin_origin','admin_path','sub_origin','sub_path')
+            if not live or any(live.get(k)!=cfg.get(k) for k in keys):
+                raise MmdError(409,'اتصال MMD تغییر کرده است.')
+            with self.db() as c:
+                self.check_billing_subject(c,subject)
+        return subject
+
+    @staticmethod
+    def check_billing_subject(c,subject):
+        """Repeat the token/identity guard in the transaction that creates an invoice."""
+        if not c.execute("""SELECT 1 FROM ava_mmd_accounts WHERE scope=? AND id=? AND name=?
+                AND token_hash=? AND source_hash=? AND seen=1 AND revoked=0""",
+                (subject.panel_scope,subject.local_id,subject.name,subject.token_hash,subject.source_hash)).fetchone():
+            raise MmdError(404,'Subscription not found')
 
     def _owned(self,token):
         if not AVA_TOKEN.fullmatch(token):

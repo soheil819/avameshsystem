@@ -38,6 +38,7 @@ OVPN=b'client\nproto tcp-client\nremote vpn.example.net 1194\nremote-cert-tls se
 WG=b'[Interface]\nPrivateKey = synthetic-own-key\nDNS = 1.1.1.1\n[Peer]\nPublicKey = synthetic-public-key\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 25\n'
 calls=[]
 blocked=set()
+owners={'alice':0,'bob':321}
 
 
 def fake_request(origin,path,accept,limit,*,session=None,form=None):
@@ -51,6 +52,20 @@ def fake_request(origin,path,accept,limit,*,session=None,form=None):
         blocked.discard('expired')
         cookie='vpn-ui='+SESSION+'; Path=/private-provider-route/; HttpOnly; Secure'
         return b'{"success":true}', 'application/json', [cookie]
+    if origin==ADMIN and path.startswith(PRIVATE_ADMIN_PATH+'/panel/api/clients/list?'):
+        assert session==SESSION and form is None
+        name=parse_qs(path.split('?',1)[1])['search'][0]
+        if 'owners_unavailable' in blocked:
+            raise provider.MmdError(502,'fixture owner API unavailable')
+        user=DATA[name]
+        rows=[{'email':name,'id':user['id']+1000,'subId':user['subId']}]
+        if name in owners:
+            rows[0]['ownedByReseller']=owners[name]
+        if 'owner_mismatch' in blocked:
+            rows[0]['subId']=SOURCE2 if name=='alice' else SOURCE1
+        if 'owner_duplicate' in blocked:
+            rows.append({**rows[0],'email':name.upper()})
+        return json.dumps({'success':True,'obj':{'page':1,'total':len(rows),'rows':rows}}).encode(),'application/json'
     if origin==ADMIN:
         assert session==SESSION and path.startswith(PRIVATE_ADMIN_PATH+'/panel/api/inbounds/')
         suffix=path.rsplit('/',1)[1]
@@ -200,6 +215,29 @@ def main():
             bstat=blink.rsplit('/',1)[1]
             assert call(customer,auth=None)[0]==404
             assert call(customer,auth=None,bearer='a'*43)[0]==404
+            gate=provider.MmdProvider(panel.db,root)
+            direct=gate.billing_subject(astat)
+            rep=gate.billing_subject(bstat)
+            assert direct.direct and direct.upstream_owner_id==0 and direct.upstream_account_id==1011
+            assert not rep.direct and rep.upstream_owner_id==321 and rep.upstream_account_id==1012
+            assert astat not in repr(direct) and SOURCE1 not in repr(direct)
+            owners['bob']=444
+            assert gate.billing_subject(bstat).upstream_owner_id==444 # same link, live ownership reassignment
+            del owners['bob']
+            def owner_denied(token,status):
+                try:
+                    gate.billing_subject(token)
+                except provider.MmdError as error:
+                    assert error.status==status and token not in str(error)
+                else:
+                    raise AssertionError('unverified ownership accepted')
+            owner_denied(bstat,409) # missing owner is never treated as the direct admin
+            owners['bob']=321
+            for problem,code in (('owners_unavailable',503),('owner_mismatch',409),('owner_duplicate',409)):
+                blocked.add(problem)
+                owner_denied(astat,code)
+                blocked.remove(problem)
+
             assert call(customer+'?token=forbidden',auth=None,bearer=astat)[0]==404
             DATA['alice'].update(up=10,down=20,total=100,expiryTime=-3*86400000)
             DATA['bob'].update(up=10,down=12,total=0,expiryTime=0)
@@ -238,6 +276,15 @@ def main():
             DATA['alice']['subId']=source
             assert call(alink,auth=None)[0]==200
             assert action('revoke','alice')[0]==200
+            owner_denied(astat,404)
+            with panel.db() as c:
+                try:
+                    gate.check_billing_subject(c,direct)
+                except provider.MmdError as error:
+                    assert error.status==404
+                else:
+                    raise AssertionError('old billing subject survived revocation')
+
             assert call(customer,auth=None,bearer=astat)[0]==404
             assert call(alink,auth=None)[0]==404
             assert call(route,{'action':'sync'})[0]==200
