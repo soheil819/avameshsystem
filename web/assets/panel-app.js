@@ -918,7 +918,7 @@ function createPanelTlsSettings(api2) {
 var labels2 = {
   not_configured: "\u062A\u0646\u0638\u06CC\u0645 \u0646\u0634\u062F\u0647",
   checking: "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC\u2026",
-  connected: "\u0645\u062A\u0635\u0644\u061B \u06A9\u0644\u06CC\u062F API \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F",
+  connected: "\u0645\u062A\u0635\u0644 \xB7 \u06A9\u0644\u06CC\u062F API \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F",
   denied: "\u0645\u062A\u0635\u0644 \u0646\u0634\u062F\u061B \u06A9\u0644\u06CC\u062F \u06CC\u0627 \u0645\u062C\u0648\u0632 \u0622\u0646 \u0631\u062F \u0634\u062F",
   tls_error: "\u0645\u062A\u0635\u0644 \u0646\u0634\u062F\u061B \u062E\u0637\u0627\u06CC \u06AF\u0648\u0627\u0647\u06CC HTTPS",
   limited: "\u0645\u062A\u0635\u0644 \u0646\u0634\u062F\u061B \u0645\u062D\u062F\u0648\u062F\u06CC\u062A \u062A\u0639\u062F\u0627\u062F \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627",
@@ -931,6 +931,7 @@ function createAvaService(api2) {
   const address = document.querySelector("#pasarGuardPanelUrl");
   const input = document.querySelector("#pasarGuardApiKey");
   const message = document.querySelector("#avaServiceStatus");
+  const checkedAt = document.querySelector("#avaServiceCheckedAt");
   const clear = document.querySelector("#avaServiceClear");
   const check = document.querySelector("#avaServiceCheck");
   const submit = document.querySelector("#avaServiceSet");
@@ -940,11 +941,17 @@ function createAvaService(api2) {
     check.disabled = clear.disabled = busy || !ready;
     address.disabled = input.disabled = submit.disabled = busy;
   }
+  function setBadge(tone, label2, checked = null) {
+    message.className = tone ? "pill " + tone : "pill";
+    message.textContent = label2;
+    if (checkedAt) checkedAt.textContent = checked ? "\u0622\u062E\u0631\u06CC\u0646 \u0628\u0631\u0631\u0633\u06CC: " + new Date(checked).toLocaleString("fa-IR") : "";
+  }
   function render2(status) {
     ready = status.configured;
     address.value = status.panel_url || "";
-    const checked = status.checked_at ? " | \u0622\u062E\u0631\u06CC\u0646 \u0628\u0631\u0631\u0633\u06CC: " + new Date(status.checked_at).toLocaleString("fa-IR") : "";
-    message.textContent = "\u0648\u0636\u0639\u06CC\u062A \u0627\u062A\u0635\u0627\u0644: " + (labels2[status.connection] || labels2.unavailable) + checked;
+    const state2 = status.connection;
+    const tone = state2 === "connected" ? "up" : state2 === "checking" || state2 === "limited" ? "warn" : state2 === "not_configured" ? "" : "down";
+    setBadge(tone, labels2[state2] || labels2.unavailable, status.checked_at);
     controls();
   }
   async function loadAvaService2() {
@@ -965,14 +972,14 @@ function createAvaService(api2) {
     busy = true;
     input.value = "";
     controls();
-    if (action !== "clear") message.textContent = "\u0648\u0636\u0639\u06CC\u062A \u0627\u062A\u0635\u0627\u0644: " + labels2.checking;
+    if (action !== "clear") setBadge("warn", labels2.checking);
     try {
       render2(await api2(path2, {
         method: "POST",
         body: JSON.stringify(action === "set" ? { action, key, panel_url } : { action })
       }));
     } catch {
-      message.textContent = action === "set" ? "\u06A9\u0644\u06CC\u062F \u062B\u0628\u062A \u0646\u0634\u062F. \u0622\u062F\u0631\u0633 HTTPS \u0648 \u0642\u0627\u0644\u0628 \u06A9\u0644\u06CC\u062F \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F." : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F.";
+      setBadge("down", action === "set" ? "\u06A9\u0644\u06CC\u062F \u062B\u0628\u062A \u0646\u0634\u062F\u061B \u0622\u062F\u0631\u0633 HTTPS \u0648 \u0642\u0627\u0644\u0628 \u06A9\u0644\u06CC\u062F \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F." : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F");
     } finally {
       busy = false;
       controls();

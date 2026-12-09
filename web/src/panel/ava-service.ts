@@ -5,7 +5,7 @@ type CredentialStatus = {configured: boolean; panel_url: string | null; connecti
 const labels: Record<Connection, string> = {
   not_configured: 'تنظیم نشده',
   checking: 'در حال بررسی…',
-  connected: 'متصل؛ کلید API تأیید شد',
+  connected: 'متصل · کلید API تأیید شد',
   denied: 'متصل نشد؛ کلید یا مجوز آن رد شد',
   tls_error: 'متصل نشد؛ خطای گواهی HTTPS',
   limited: 'متصل نشد؛ محدودیت تعداد درخواست‌ها',
@@ -19,6 +19,7 @@ export function createAvaService(api: Api) {
   const address = document.querySelector<HTMLInputElement>('#pasarGuardPanelUrl')!;
   const input = document.querySelector<HTMLInputElement>('#pasarGuardApiKey')!;
   const message = document.querySelector<HTMLElement>('#avaServiceStatus')!;
+  const checkedAt = document.querySelector<HTMLElement>('#avaServiceCheckedAt');
   const clear = document.querySelector<HTMLButtonElement>('#avaServiceClear')!;
   const check = document.querySelector<HTMLButtonElement>('#avaServiceCheck')!;
   const submit = document.querySelector<HTMLButtonElement>('#avaServiceSet')!;
@@ -30,11 +31,18 @@ export function createAvaService(api: Api) {
     address.disabled = input.disabled = submit.disabled = busy;
   }
 
+  function setBadge(tone: '' | 'up' | 'warn' | 'down', label: string, checked: string | null = null) {
+    message.className = tone ? 'pill ' + tone : 'pill';
+    message.textContent = label;
+    if (checkedAt) checkedAt.textContent = checked ? 'آخرین بررسی: ' + new Date(checked).toLocaleString('fa-IR') : '';
+  }
+
   function render(status: CredentialStatus) {
     ready = status.configured;
     address.value = status.panel_url || '';
-    const checked = status.checked_at ? ' | آخرین بررسی: ' + new Date(status.checked_at).toLocaleString('fa-IR') : '';
-    message.textContent = 'وضعیت اتصال: ' + (labels[status.connection] || labels.unavailable) + checked;
+    const state = status.connection;
+    const tone = state === 'connected' ? 'up' : state === 'checking' || state === 'limited' ? 'warn' : state === 'not_configured' ? '' : 'down';
+    setBadge(tone, labels[state] || labels.unavailable, status.checked_at);
     controls();
   }
 
@@ -56,16 +64,16 @@ export function createAvaService(api: Api) {
     busy = true;
     input.value = '';
     controls();
-    if (action !== 'clear') message.textContent = 'وضعیت اتصال: ' + labels.checking;
+    if (action !== 'clear') setBadge('warn', labels.checking);
     try {
       render(await api<CredentialStatus>(path, {
         method: 'POST',
         body: JSON.stringify(action === 'set' ? {action, key, panel_url} : {action}),
       }));
     } catch {
-      message.textContent = action === 'set'
-        ? 'کلید ثبت نشد. آدرس HTTPS و قالب کلید را بررسی کنید.'
-        : 'درخواست انجام نشد.';
+      setBadge('down', action === 'set'
+        ? 'کلید ثبت نشد؛ آدرس HTTPS و قالب کلید را بررسی کنید.'
+        : 'درخواست انجام نشد');
     } finally {
       busy = false;
       controls();
