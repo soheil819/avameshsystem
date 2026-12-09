@@ -16,6 +16,7 @@ from urllib.parse import parse_qs
 fixture=runpy.run_path(str(Path(__file__).with_name('check-panel-auth-policy.py')))
 panel=fixture['panel']
 import ava_mmd_provider as provider
+import ava_mmd_representative as representative
 
 ADMIN='https://admin.example.net:8443'
 SUB='https://sub.example.net'
@@ -23,6 +24,9 @@ PRIVATE_ADMIN_PATH='/private-provider-route'
 SESSION='fixture-only-vpn-ui-signed-session'
 PANEL_PASS='fixture-only-pass%&+ ی'
 PANEL_OTP='028163'
+REP_COOKIE='fixture-only-vpn-ui-representative'
+REP_PASS='fixture-only-representative-pass'
+rep_roster={'id':321,'username':'fixture-rep','enable':True}
 SOURCE1='private-upstream-sub-alice'
 SOURCE2='private-upstream-sub-bob'
 ADMIN_VPN_PASS='synthetic-inbound-password'
@@ -44,6 +48,12 @@ owners={'alice':0,'bob':321}
 def fake_request(origin,path,accept,limit,*,session=None,form=None):
     calls.append((origin,path,accept))
     if origin==ADMIN and path==PRIVATE_ADMIN_PATH+'/login':
+        if form['username']=='fixture-rep':
+            assert session is None and form['password']==REP_PASS
+            if 'twoFactorCode' not in form:
+                return b'{"success":false,"obj":{"twoFactorRequired":true}}','application/json',[]
+            assert form['twoFactorCode']==PANEL_OTP
+            return b'{"success":true}','application/json',['vpn-ui='+REP_COOKIE+'; HttpOnly; Secure']
         assert session is None and form['username']=='fixture-admin' and form['password']==PANEL_PASS
         if 'twoFactorCode' not in form and 'requires_otp' in blocked:
             return b'{"success":false,"obj":{"twoFactorRequired":true}}','application/json',[]
@@ -52,6 +62,12 @@ def fake_request(origin,path,accept,limit,*,session=None,form=None):
         blocked.discard('expired')
         cookie='vpn-ui='+SESSION+'; Path=/private-provider-route/; HttpOnly; Secure'
         return b'{"success":true}', 'application/json', [cookie]
+    if origin==ADMIN and path==PRIVATE_ADMIN_PATH+'/panel/resellers/list':
+        assert session==SESSION and form is None
+        return json.dumps({'success':True,'obj':[rep_roster]}).encode(),'application/json'
+    if origin==ADMIN and path==PRIVATE_ADMIN_PATH+'/panel/api/inbounds/resellerBalance':
+        assert session in (SESSION,REP_COOKIE) and form is None
+        return json.dumps({'success':True,'obj':{'isReseller':session==REP_COOKIE and 'rep_expired' not in blocked}}).encode(),'application/json'
     if origin==ADMIN and path.startswith(PRIVATE_ADMIN_PATH+'/panel/api/clients/list?'):
         assert session==SESSION and form is None
         name=parse_qs(path.split('?',1)[1])['search'][0]
@@ -135,6 +151,7 @@ def main():
             stack.enter_context(patch.object(panel,key,value))
         stack.enter_context(patch.object(panel,'server_rows',return_value=[{'id':'synthetic'}]))
         stack.enter_context(patch.object(provider,'_request',side_effect=fake_request))
+        stack.enter_context(patch.object(representative,'_request',side_effect=fake_request))
         subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1',
             '-subj','/CN=panel.test','-keyout',str(root/'privkey.pem'),'-out',str(root/'fullchain.pem')],
             check=True,capture_output=True)
@@ -147,16 +164,18 @@ def main():
         ctx.check_hostname=False
         logs=io.StringIO()
         with contextlib.redirect_stderr(logs),fixture['running_panel'](https='0') as port:
-            def call(path,payload=None,*,auth=admin,origin='https://panel.test:8765',accept='text/plain',bearer=None):
+            def call(path,payload=None,*,auth=admin,origin='https://panel.test:8765',accept='text/plain',bearer=None,rep_token=None,cookies=None):
                 client=http.client.HTTPSConnection('127.0.0.1',port,context=ctx,timeout=10)
                 headers={'Host':'panel.test:8765','Origin':origin,'Connection':'close','Accept':accept,
                          'Content-Type':'application/json'}
                 if bearer:headers['Authorization']='Bearer '+bearer
                 if auth:headers['Cookie']='tunnelmgr_session='+auth
+                if rep_token:headers['Cookie']=(headers.get('Cookie','')+'; ' if 'Cookie' in headers else '')+representative.COOKIE+'='+rep_token
                 try:
                     client.request('GET' if payload is None else 'POST',path,
                         None if payload is None else json.dumps(payload),headers)
                     resp=client.getresponse()
+                    if cookies is not None:cookies.extend(value for key,value in resp.getheaders() if key.lower()=='set-cookie')
                     assert resp.getheader('Cache-Control')=='no-store'
                     raw=resp.read()
                     return resp.status,json.loads(raw) if 'application/json' in resp.getheader('Content-Type','') else raw
@@ -202,6 +221,29 @@ def main():
             assert sum(url==PRIVATE_ADMIN_PATH+'/login' for _,url,_ in calls)==1
             assert call(route,configure)==(200,{'ok':True,'count':2})
             assert 'login' not in provider.MmdProvider(panel.db,root)._config()
+            root_rep=representative.ROOT
+            login_rep={'username':'fixture-rep','password':REP_PASS,'code':PANEL_OTP}
+            assert call(root_rep+'/session',auth=None)[0]==401
+            assert call(root_rep+'/login',login_rep,auth=None,origin='https://elsewhere.test')[0]==403
+            assert call(root_rep+'/login',{**login_rep,'code':''},auth=None)[0]==409
+            assert call(root_rep+'/login',{'username':'fixture-admin','password':PANEL_PASS},auth=None)[0]==401
+            got=[]
+            assert call(root_rep+'/login',login_rep,auth=None,cookies=got)==(200,{'ok':True,'role':'mmd_representative','username':'fixture-rep'})
+            assert len(got)==1 and 'Secure' in got[0] and 'HttpOnly' in got[0] and 'SameSite=Strict' in got[0]
+            assert REP_COOKIE not in got[0]
+            rt=got[0].split(';',1)[0].split('=',1)[1]
+            assert call(root_rep+'/session',auth=None,rep_token=rt)==(200,{'role':'mmd_representative','username':'fixture-rep'})
+            assert call(route,{'action':'clear'},auth=None,rep_token=rt)[0]==403
+            assert call(root_rep+'/logout',{},auth=None,rep_token=rt)[0]==200
+            assert call(root_rep+'/session',auth=None,rep_token=rt)[0]==401
+            got.clear()
+            assert call(root_rep+'/login',login_rep,auth=None,cookies=got)[0]==200
+            rt=got[0].split(';',1)[0].split('=',1)[1]
+            rep_roster['enable']=False
+            assert call(root_rep+'/session',auth=None,rep_token=rt)[0]==401
+            rep_roster['enable']=True
+            assert call(root_rep+'/session',auth=None,rep_token=rt)[0]==401
+
             status=call(route)[1]
             identities={row['name']:row['id'] for row in status['users']}
             assert set(identities)=={'alice','bob'}
@@ -310,7 +352,7 @@ def main():
             assert existing.status()['configured'] is True
             response_views=json.dumps([status,existing.status()]).encode()
             files=(root/'state.sqlite3').read_bytes()+(root/'ava-mmd-provider-private'/'credential.enc').read_bytes()
-            for secret in (SESSION,PANEL_PASS,PANEL_OTP,SOURCE1,SOURCE2,ADMIN_VPN_PASS,HIDDEN_PASSWORD,alink,blink,replacement):
+            for secret in (SESSION,PANEL_PASS,PANEL_OTP,REP_PASS,REP_COOKIE,SOURCE1,SOURCE2,ADMIN_VPN_PASS,HIDDEN_PASSWORD,alink,blink,replacement):
                 assert secret.encode() not in files+response_views+logs.getvalue().encode()
             # Use two background snapshots without any HTTP request from an admin.
             worker=provider.MmdProvider(panel.db,root)

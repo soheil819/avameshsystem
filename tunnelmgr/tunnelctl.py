@@ -5020,6 +5020,7 @@ def server(host,port):
     from ava_service import CredentialStorageError, PasarGuardCredential
     from ava_mmd import MmdError, MmdInventory, ROUTE as MMD_ROUTE
     from ava_mmd_provider import MmdProvider, PUBLIC as MMD_PUBLIC, ROUTE as MMD_PROVIDER
+    from ava_mmd_representative import COOKIE as MMD_REP_COOKIE, LIFETIME as MMD_REP_LIFETIME, ROOT as MMD_REP, RepresentativeAuth
     from ava_subscriptions import ADMIN as AVA_ADMIN, CUSTOMER as AVA_CUSTOMER, DIRECTORY as AVA_DIRECTORY, PUBLIC as AVA_PUBLIC, AvaSubscriptions, Failure as AvaFailure
     from ava_subscriptions import MANAGER_LOGIN, MANAGER_PORTAL, MANAGER_ROLE, MANAGER_USERS, MANAGER_WALLETS
     from ava_billing import ACTIONS as BILLING_ACTIONS, MAX_BODY as BILLING_MAX_BODY
@@ -5045,6 +5046,7 @@ def server(host,port):
     ava_subscriptions=AvaSubscriptions(db,pasarguard_credential,BASE)
     ava_mmd=MmdInventory(BASE)
     mmd_provider=MmdProvider(db,BASE)
+    mmd_representatives=RepresentativeAuth(mmd_provider)
     resource_event=LatestEventFrame('resources')
     tunnel_event=LatestEventFrame('tunnels')
     class H(BaseHTTPRequestHandler):
@@ -5322,10 +5324,66 @@ def server(host,port):
                     self.close_connection=True
             finally:
                 ava_subscriptions.slots.release()
+        def mmd_rep_token(self):
+            from http.cookies import CookieError, SimpleCookie
+            try:
+                cookie=SimpleCookie(self.headers.get('Cookie',''))
+            except CookieError:
+                return None
+            value=cookie.get(MMD_REP_COOKIE)
+            return value.value if value else None
+        def mmd_rep_reply(self,token='',username=None):
+            data={'ok':True}
+            if username is not None:data.update(role='mmd_representative',username=username)
+            body=json.dumps(data,ensure_ascii=False).encode()
+            self.send_response(200)
+            self.send_header('Content-Type','application/json; charset=utf-8')
+            self.send_header('Cache-Control','no-store')
+            age=MMD_REP_LIFETIME if token else 0
+            self.send_header('Set-Cookie',f'{MMD_REP_COOKIE}={token}; Path={MMD_REP}; Max-Age={age}; Secure; HttpOnly; SameSite=Strict')
+            self.send_hsts()
+            self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
+        def mmd_rep_auth_post(self):
+            if not self.same_origin_ava():
+                return self.reject_ava_customer_post(403,'Same-origin HTTPS required')
+            if not server_rows():
+                return self.reject_ava_customer_post(404,'Central panel required')
+            try:
+                data=self.ava_body()
+                if self.path==MMD_REP+'/logout':
+                    if data:raise MmdError(400,'درخواست خروج نامعتبر است.')
+                    mmd_representatives.logout(self.mmd_rep_token())
+                    return self.mmd_rep_reply()
+                if set(data) not in ({'username','password'},{'username','password','code'}):
+                    raise MmdError(400,'اطلاعات ورود نامعتبر است.')
+                if not allow_manager_attempt(self.client_address[0]):
+                    raise MmdError(429,'تعداد تلاش‌ها زیاد شد؛ کمی بعد دوباره امتحان کن.')
+                if not mmd_provider.downloads.acquire(blocking=False):
+                    raise MmdError(503,'سرویس مشغول است.')
+                try:
+                    token,person=mmd_representatives.login(data['username'],data['password'],data.get('code',''))
+                finally:
+                    mmd_provider.downloads.release()
+                mmd_representatives.logout(self.mmd_rep_token())
+                return self.mmd_rep_reply(token,person.username)
+            except AvaFailure as error:return self.ava_error(error)
+            except MmdError as error:return self.send(error.status,{'error':str(error)})
+            except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
         def do_GET(self):
             from urllib.parse import urlsplit, parse_qs
             request=urlsplit(self.path)
             route=request.path
+            if route==MMD_REP+'/session':
+                if not self.is_secure() or request.query or not server_rows():
+                    return self.send(404,{'error':'Not found'})
+                if not mmd_provider.downloads.acquire(blocking=False):
+                    return self.send(503,{'error':'Service busy'})
+                try:
+                    person=mmd_representatives.verify(self.mmd_rep_token())
+                    return self.send(200,{'role':'mmd_representative','username':person.username})
+                except MmdError as error:return self.send(error.status,{'error':str(error)})
+                except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
+                finally:mmd_provider.downloads.release()
             if route=='/api/v1/ava-service/mmd/customer':
                 if not self.is_secure() or request.query or not server_rows():
                     return self.send(404,{'error':'Subscription not found'})
@@ -5777,6 +5835,8 @@ def server(host,port):
                 except Exception as e:return self.send(502,{"error":str(e)})
             return self.send(404,{"error":"not found"})
         def do_POST(self):
+            if self.path in (MMD_REP+'/login',MMD_REP+'/logout'):
+                return self.mmd_rep_auth_post()
             if self.path==MANAGER_PORTAL:
                 return self.ava_representative_post()
             if self.path in (MANAGER_LOGIN,MANAGER_WALLETS):
