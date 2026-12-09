@@ -461,6 +461,69 @@ def main():
         assert history(first['next_before'],bearer=rotated)[1]['billing']['history']==all_history[20:40]
         assert history(bearer=rotated)[1]['billing']==first
         assert b'1234567812345678' not in json.dumps(all_history).encode()
+        # Top-up receipt uses the central owner's card, not the representative's renewal card.
+        rep_topups=subs.MANAGER_PORTAL+'?topups=1'
+        owner_topups=subs.MANAGER_WALLETS+'?topups=1'
+        assert request(rep_topups,session=manager)[1]['topups']['holder']=='Direct fixture'
+        assert request(owner_topups,session=manager)[0]==403
+        assert request(owner_topups,session=root_session)[1]['topups']['card'] is None
+        image=base64.b64decode(JPEG)
+        app1=b'Exif'+b'x'*4000
+        large=base64.b64encode(image[:2]+b'\xff\xe1'+(len(app1)+2).to_bytes(2,'big')+app1+image[2:]).decode()
+        submit={'action':'topup_submit','amount':42000,'image':large}
+        assert len(json.dumps(submit))>4096
+        assert request(subs.MANAGER_PORTAL,{'action':'topup_submit','amount':42000,'image':JPEG})[0]==401
+        assert request(subs.MANAGER_PORTAL,{**submit,'image':JPEG},session=manager,csrf='https://invalid.local')[0]==403
+        assert app({**submit,'image':JPEG,'amount':0})[0]==400
+        assert app({**submit,'image':'PHN2Zy8+'})[0]==400
+        before=app()[1]['wallet']['balance']
+        status,queued,_=app(submit)
+        assert status==200 and queued['status']=='pending'
+        assert app({**submit,'image':JPEG})[1]==queued # same normalized image, identical request
+        assert app({**submit,'amount':43000})[0]==409
+        assert app(submit,session=other)[0]==409 # prevents replay into another wallet
+        assert app()[1]['wallet']['balance']==before
+        receipt_action={'action':'topup_receipt','id':queued['id']}
+        assert app(receipt_action)[0]==400
+        assert request(subs.MANAGER_WALLETS,receipt_action,manager)[0]==403
+        assert central(receipt_action)[0]==200
+        assert b'Exif' not in base64.b64decode(central(receipt_action)[1]['image'])
+        rep_rows=request(rep_topups,session=manager)[1]['topups']['requests']
+        assert len(rep_rows)==1 and rep_rows[0]['has_receipt'] and 'username' not in rep_rows[0]
+        assert not request(rep_topups,session=other)[1]['topups']['requests']
+        row=request(owner_topups,session=root_session)[1]['topups']['requests'][0]
+        assert row['username']=='admin100' and row['status']=='pending'
+        approve={'action':'topup_approve','id':queued['id']}
+        root_admin['role']['is_owner']=False
+        assert central(approve)[0]==409
+        root_admin['role']['is_owner']=True
+        admins[100]['status']='disabled'
+        assert central(approve)[0]==409
+        admins[100]['status']='active'
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes=list(pool.map(lambda _:central(approve),range(2)))
+        assert [x[0] for x in outcomes]==[200,200]
+        assert all(x[1]['status']=='approved' for x in outcomes)
+        assert app()[1]['wallet']['balance']==before+42000
+        assert app(submit)[1]=={'id':queued['id'],'status':'approved'}
+        # New valid-coded synthetic JPEG by changing a quantization table value.
+        i=image.index(b'\xff\xdb')+5
+        second=base64.b64encode(image[:i]+bytes([image[i]+1])+image[i+1:]).decode()
+        next_req=app({**submit,'image':second})[1]
+        assert next_req['status']=='pending' and next_req['id']!=queued['id']
+        reject={'action':'topup_reject','id':next_req['id'],'reason':'  '}
+        assert central(reject)[0]==400
+        assert central({**reject,'reason':'رسید با واریز تطابق ندارد.'})[1]['status']=='rejected'
+        assert central({'action':'topup_approve','id':next_req['id']})[0]==409
+        secret_photo=base64.b64decode(central(receipt_action)[1]['image'])
+        for f in base.glob('test.sqlite3*'):
+            assert secret_photo not in f.read_bytes()
+        rows=request(rep_topups,session=manager)[1]['topups']['requests']
+        assert next(r for r in rows if r['id']==next_req['id'])['reason']=='رسید با واریز تطابق ندارد.'
+        assert app()[1]['wallet']['balance']==before+42000
+        with panel.db() as c:
+            assert c.execute("SELECT COUNT(*) FROM ava_wallet_entries WHERE reference=? AND kind='credit'",
+                             ('ava-topup:'+queued['id'],)).fetchone()[0]==1
         blocked.add(100)
         assert app()[0]==401
         assert app({'action':'reject','id':6})[0]==401

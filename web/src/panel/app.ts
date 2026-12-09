@@ -795,7 +795,7 @@ const avaSubscriptions=createAvaSubscriptions(api,canViewAvaUsers);
 const canViewAvaBilling=()=>!$('#app').hidden&&state.role==='admin'&&state.page==='service-billing';
 const avaBillingPage=createAvaBillingPage($('#avaOwnerBilling'),$('#avaOwnerBillingStatus'),api,canViewAvaBilling);
 const canViewAvaAdmins=()=>!$('#app').hidden&&state.role==='admin'&&state.page==='accounts';
-const avaWalletAdmin=createAvaWalletAdmin(api,canViewAvaAdmins);
+const avaWalletAdmin=createAvaWalletAdmin(api,canViewAvaAdmins,()=>void loadPasarGuardDirectory('admins'));
 // Use a clean document after switching identities so old admin data cannot linger in the DOM.
 const avaManager=createAvaManager(api,()=>{void api('/api/v1/auth/logout',{method:'POST',body:'{}'}).finally(showLogin);},()=>location.reload());
 const adminWalletEditor=createAdminWalletEditor(api,()=>panelVisible()&&state.role==='admin'&&state.page==='accounts',()=>loadPasarGuardDirectory('admins'));

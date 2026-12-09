@@ -294,12 +294,12 @@ function createAvaBilling(host, api2, path4, canView, refresh, standalone = fals
   }
   return { render: render2, close };
 }
-function createAvaBillingPage(host, status, api2, canView) {
+function createAvaBillingPage(host, status2, api2, canView) {
   const path4 = "/api/v1/settings/ava-service/subscriptions";
   const billing = createAvaBilling(host, api2, path4, canView, () => void open(), true);
   const retry = button("\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647", () => void open());
   retry.hidden = true;
-  status.after(retry);
+  status2.after(retry);
   let generation = 0, request = null;
   async function open() {
     if (!canView()) return;
@@ -307,16 +307,16 @@ function createAvaBillingPage(host, status, api2, canView) {
     request = new AbortController();
     const turn = ++generation;
     retry.hidden = true;
-    status.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0641\u0627\u06A9\u062A\u0648\u0631\u0647\u0627\u2026";
+    status2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0641\u0627\u06A9\u062A\u0648\u0631\u0647\u0627\u2026";
     try {
       const data = await api2(path4 + "?billing=1", { signal: request.signal });
       if (!canView() || turn !== generation) return;
       billing.render(data.billing ?? void 0);
       retry.hidden = !!data.billing;
-      status.textContent = data.billing ? "" : "\u0627\u062A\u0635\u0627\u0644 \u062D\u0633\u0627\u0628 \u0645\u062F\u06CC\u0631 \u06A9\u0644 \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646.";
+      status2.textContent = data.billing ? "" : "\u0627\u062A\u0635\u0627\u0644 \u062D\u0633\u0627\u0628 \u0645\u062F\u06CC\u0631 \u06A9\u0644 \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646.";
     } catch (error) {
       if (canView() && turn === generation) {
-        status.textContent = message(error);
+        status2.textContent = message(error);
         retry.hidden = false;
       }
     }
@@ -327,7 +327,7 @@ function createAvaBillingPage(host, status, api2, canView) {
     request = null;
     billing.close();
     retry.hidden = true;
-    status.textContent = "";
+    status2.textContent = "";
   }
   return { open, close };
 }
@@ -457,11 +457,11 @@ function createPageNavigator(state2, actions) {
     const adminOnly = ["accounts", "service-users", "service-billing"];
     if (adminOnly.includes(name) && state2.role !== "admin") name = "overview";
     state2.page = name;
-    document.querySelectorAll("[data-page]").forEach((button3) => {
-      button3.hidden = ["mfa_setup", "mfa_verify"].includes(state2.role) && button3.dataset.page !== "settings" || adminOnly.includes(button3.dataset.page ?? "") && state2.role !== "admin";
-      button3.classList.toggle("active", button3.dataset.page === name);
-      if (button3.dataset.page === name) button3.setAttribute("aria-current", "page");
-      else button3.removeAttribute("aria-current");
+    document.querySelectorAll("[data-page]").forEach((button4) => {
+      button4.hidden = ["mfa_setup", "mfa_verify"].includes(state2.role) && button4.dataset.page !== "settings" || adminOnly.includes(button4.dataset.page ?? "") && state2.role !== "admin";
+      button4.classList.toggle("active", button4.dataset.page === name);
+      if (button4.dataset.page === name) button4.setAttribute("aria-current", "page");
+      else button4.removeAttribute("aria-current");
     });
     document.querySelectorAll("[data-page-view]").forEach((view) => {
       view.hidden = view.dataset.pageView !== name;
@@ -498,8 +498,8 @@ function createPageNavigator(state2, actions) {
 
 // web/src/panel/auth.ts
 function setHidden(selector, hidden) {
-  const element15 = document.querySelector(selector);
-  if (element15) element15.hidden = hidden;
+  const element16 = document.querySelector(selector);
+  if (element16) element16.hidden = hidden;
 }
 function messageFrom(error) {
   return error instanceof Error ? error.message : String(error);
@@ -856,11 +856,415 @@ function createManagerAppearance() {
   return { open, close };
 }
 
+// web/src/panel/ava-topups.ts
+var maxJpeg = 2 * 1024 * 1024;
+var maxInput = 12 * 1024 * 1024;
+var maxAmount = 1e12;
+var fmt2 = new Intl.NumberFormat("fa-IR");
+var amountText = (n) => fmt2.format(n) + " \u062A\u0648\u0645\u0627\u0646";
+var labels2 = { pending: "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u0628\u0631\u0631\u0633\u06CC", approved: "\u062A\u0623\u06CC\u06CC\u062F \u0634\u062F", rejected: "\u0631\u062F \u0634\u062F" };
+var element = (tag, text) => {
+  const node = document.createElement(tag);
+  if (text !== void 0) node.textContent = text;
+  return node;
+};
+var button2 = (text, fn, style = "ghost") => {
+  const node = element("button", text);
+  node.type = "button";
+  node.className = style;
+  node.onclick = fn;
+  return node;
+};
+var help = (text = "") => {
+  const node = element("p", text);
+  node.className = "help";
+  return node;
+};
+var status = () => {
+  const node = help();
+  node.setAttribute("role", "status");
+  return node;
+};
+var field2 = (name, input) => {
+  const label3 = element("label");
+  label3.className = "field";
+  label3.append(element("span", name), input);
+  return label3;
+};
+function parsedAmount(value) {
+  const ascii = value.trim().replace(/[۰-۹]/g, (c) => String(c.charCodeAt(0) - 1776)).replace(/[٠-٩]/g, (c) => String(c.charCodeAt(0) - 1632)).replace(/[٬,]/g, ",");
+  if (!/^(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)$/.test(ascii)) return 0;
+  const n = Number(ascii.replace(/,/g, ""));
+  return Number.isSafeInteger(n) && n >= 1 && n <= maxAmount ? n : 0;
+}
+var dateFmt = new Intl.DateTimeFormat("fa-IR", { dateStyle: "medium", timeStyle: "short" });
+function dateText(value) {
+  const normalized = value.includes("T") ? value : value.replace(" ", "T") + "Z";
+  const d = new Date(normalized);
+  return Number.isFinite(+d) ? dateFmt.format(d) : "";
+}
+async function encodeReceipt(file) {
+  if (!file.size || file.size > maxInput) throw Error("\u062A\u0635\u0648\u06CC\u0631 \u0628\u0627\u06CC\u062F \u062D\u062F\u0627\u06A9\u062B\u0631 \u06F1\u06F2 \u0645\u06AF\u0627\u0628\u0627\u06CC\u062A \u0628\u0627\u0634\u062F.");
+  const b = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+  const jpeg = b[0] === 255 && b[1] === 216 && b[2] === 255;
+  const png = [137, 80, 78, 71, 13, 10, 26, 10].every((v, i) => b[i] === v);
+  if (!jpeg && !png) throw Error("\u0641\u0642\u0637 \u062A\u0635\u0648\u06CC\u0631 JPEG \u06CC\u0627 PNG \u067E\u0630\u06CC\u0631\u0641\u062A\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.");
+  const src = URL.createObjectURL(new Blob([file], { type: jpeg ? "image/jpeg" : "image/png" }));
+  try {
+    const bitmap = element("img");
+    bitmap.src = src;
+    await bitmap.decode();
+    const width = bitmap.naturalWidth, height = bitmap.naturalHeight;
+    if (!width || !height || width * height > 36e6) throw Error("\u0627\u0628\u0639\u0627\u062F \u062A\u0635\u0648\u06CC\u0631 \u0628\u06CC\u0634 \u0627\u0632 \u062D\u062F \u0628\u0632\u0631\u06AF \u0627\u0633\u062A.");
+    const canvas = element("canvas"), scale = Math.min(1, 1600 / Math.max(width, height));
+    canvas.width = Math.max(1, Math.floor(width * scale));
+    canvas.height = Math.max(1, Math.floor(height * scale));
+    const ctx = canvas.getContext("2d", { alpha: false });
+    if (!ctx) throw Error("\u0622\u0645\u0627\u062F\u0647\u200C\u0633\u0627\u0632\u06CC \u062A\u0635\u0648\u06CC\u0631 \u0645\u0645\u06A9\u0646 \u0646\u06CC\u0633\u062A.");
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    for (const quality of [0.91, 0.78, 0.62]) {
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+      if (blob?.type === "image/jpeg" && blob.size > 0 && blob.size <= maxJpeg) return blob;
+    }
+    throw Error("\u0627\u0646\u062F\u0627\u0632\u0647\u0654 \u062A\u0635\u0648\u06CC\u0631 \u0631\u0633\u06CC\u062F \u0628\u0627\u06CC\u062F \u062D\u062F\u0627\u06A9\u062B\u0631 \u06F2 \u0645\u06AF\u0627\u0628\u0627\u06CC\u062A \u0628\u0627\u0634\u062F.");
+  } finally {
+    URL.revokeObjectURL(src);
+  }
+}
+function asBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(Error("\u062E\u0648\u0627\u0646\u062F\u0646 \u062A\u0635\u0648\u06CC\u0631 \u0645\u0645\u06A9\u0646 \u0646\u06CC\u0633\u062A."));
+    reader.onload = () => {
+      const value = reader.result;
+      if (typeof value === "string" && value.startsWith("data:image/jpeg;base64,")) resolve(value.slice(23));
+      else reject(Error("\u062E\u0648\u0627\u0646\u062F\u0646 \u062A\u0635\u0648\u06CC\u0631 \u0645\u0645\u06A9\u0646 \u0646\u06CC\u0633\u062A."));
+    };
+    reader.readAsDataURL(blob);
+  });
+}
+function receiptBlob(encoded) {
+  if (typeof encoded !== "string" || encoded.length > 2796204 || !/^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(encoded))
+    throw Error("\u0641\u0631\u0645\u062A \u0631\u0633\u06CC\u062F \u0645\u0639\u062A\u0628\u0631 \u0646\u06CC\u0633\u062A.");
+  const raw = atob(encoded);
+  if (raw.length > maxJpeg) throw Error("\u062A\u0635\u0648\u06CC\u0631 \u0631\u0633\u06CC\u062F \u0628\u06CC\u0634 \u0627\u0632 \u062D\u062F \u0628\u0632\u0631\u06AF \u0627\u0633\u062A.");
+  return new Blob([Uint8Array.from(raw, (c) => c.charCodeAt(0))], { type: "image/jpeg" });
+}
+var errorText2 = (e) => e instanceof Error ? e.message : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F.";
+function createAvaTopups(host, api2, path4, canView, owner, onChanged) {
+  const box = element("details");
+  box.className = "card ava-renewals ava-topups";
+  const heading = element("summary", owner ? "\u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627\u06CC \u0634\u0627\u0631\u0698 \u0646\u0645\u0627\u06CC\u0646\u062F\u06AF\u0627\u0646" : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0634\u0627\u0631\u0698 \u06A9\u06CC\u0641 \u067E\u0648\u0644");
+  const note = help(owner ? "\u0631\u0633\u06CC\u062F \u0631\u0627 \u0628\u0627 \u0648\u0627\u0631\u06CC\u0632 \u0628\u0627\u0646\u06A9\u06CC \u062A\u0637\u0628\u06CC\u0642 \u0628\u062F\u0647. \u062A\u0623\u06CC\u06CC\u062F\u060C \u0645\u0628\u0644\u063A \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u0631\u0627 \u0628\u0647 \u06A9\u06CC\u0641 \u067E\u0648\u0644 \u0647\u0645\u0627\u0646 \u0646\u0645\u0627\u06CC\u0646\u062F\u0647 \u0627\u0636\u0627\u0641\u0647 \u0645\u06CC\u200C\u06A9\u0646\u062F." : "\u0645\u0628\u0644\u063A \u0648\u0627\u0631\u06CC\u0632 \u062F\u0633\u062A\u06CC \u0631\u0627 \u0628\u0647 \u062A\u0648\u0645\u0627\u0646 \u0648\u0627\u0631\u062F \u06A9\u0646 \u0648 \u0639\u06A9\u0633 \u0631\u0633\u06CC\u062F \u0631\u0627 \u0628\u0641\u0631\u0633\u062A. \u06A9\u06CC\u0641 \u067E\u0648\u0644 \u0641\u0642\u0637 \u0628\u0639\u062F \u0627\u0632 \u062A\u0623\u06CC\u06CC\u062F \u0645\u062F\u06CC\u0631 \u06A9\u0644 \u0634\u0627\u0631\u0698 \u0645\u06CC\u200C\u0634\u0648\u062F.");
+  const notice = status(), cardInfo = help(), list = element("div");
+  const refresh = button2("\u062A\u0627\u0632\u0647\u200C\u0633\u0627\u0632\u06CC \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627", () => void load());
+  const amount2 = element("input");
+  amount2.type = "text";
+  amount2.inputMode = "numeric";
+  amount2.dir = "ltr";
+  amount2.required = true;
+  amount2.maxLength = 21;
+  amount2.autocomplete = "off";
+  const picker = element("input");
+  picker.type = "file";
+  picker.accept = "image/jpeg,image/png";
+  picker.required = true;
+  const form = element("form");
+  form.className = "form";
+  const submit = element("button", "\u0627\u0631\u0633\u0627\u0644 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0634\u0627\u0631\u0698");
+  submit.type = "submit";
+  submit.disabled = true;
+  const preview = element("img");
+  preview.alt = "\u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0631\u0633\u06CC\u062F \u0634\u0627\u0631\u0698";
+  preview.hidden = true;
+  const formActions = element("div");
+  formActions.className = "wide actions";
+  formActions.append(submit);
+  preview.className = "wide ava-topup-preview";
+  form.append(field2("\u0645\u0628\u0644\u063A \u0648\u0627\u0631\u06CC\u0632\u06CC (\u062A\u0648\u0645\u0627\u0646)", amount2), field2("\u062A\u0635\u0648\u06CC\u0631 \u0631\u0633\u06CC\u062F (JPEG \u06CC\u0627 PNG)", picker), preview, formActions);
+  box.append(heading, note, notice);
+  if (!owner) box.append(cardInfo, form);
+  box.append(refresh, list);
+  host.append(box);
+  const dialog = element("dialog");
+  dialog.className = "card ava-billing-dialog";
+  const title = element("h2", "\u0631\u0633\u06CC\u062F \u0634\u0627\u0631\u0698 \u0646\u0645\u0627\u06CC\u0646\u062F\u0647");
+  const header = element("div");
+  header.className = "row";
+  const dismiss = button2("\u0628\u0633\u062A\u0646", () => clearReview(true));
+  header.append(title, dismiss);
+  const detail = help(), reviewNotice = status(), proof = element("img");
+  proof.alt = "\u0631\u0633\u06CC\u062F \u0648\u0627\u0631\u06CC\u0632 \u0646\u0645\u0627\u06CC\u0646\u062F\u0647";
+  proof.hidden = true;
+  const reviewActions = element("div");
+  reviewActions.className = "actions";
+  const accept = button2("\u062A\u0623\u06CC\u06CC\u062F \u0648 \u0634\u0627\u0631\u0698 \u06A9\u06CC\u0641 \u067E\u0648\u0644", () => void decide(true), "");
+  accept.disabled = true;
+  const reason = element("textarea");
+  reason.rows = 3;
+  reason.maxLength = 500;
+  reason.required = true;
+  const rejectForm = element("form");
+  rejectForm.hidden = true;
+  const reject = button2("\u0631\u062F \u062F\u0631\u062E\u0648\u0627\u0633\u062A", () => {
+    rejectForm.hidden = false;
+    reason.focus();
+  });
+  const rejectSubmit = element("button", "\u062B\u0628\u062A \u062F\u0644\u06CC\u0644 \u0631\u062F");
+  rejectSubmit.type = "submit";
+  rejectSubmit.className = "danger";
+  reviewActions.append(accept, reject);
+  rejectForm.append(field2("\u062F\u0644\u06CC\u0644 \u0631\u062F\u060C \u0642\u0627\u0628\u0644 \u0645\u0634\u0627\u0647\u062F\u0647 \u0628\u0631\u0627\u06CC \u0646\u0645\u0627\u06CC\u0646\u062F\u0647", reason), rejectSubmit);
+  dialog.append(header, detail, reviewNotice, proof, reviewActions, rejectForm);
+  if (owner) host.append(dialog);
+  let epoch = 0, selection = 0, busy = false, preparing = false, ready = false, reviewReady = false;
+  let draft = null, previewUrl = "", reviewUrl = "", selected = null;
+  let query = null, reviewRequest = null;
+  const live = (turn) => canView() && box.open && turn === epoch;
+  const post3 = (data, signal) => api2(path4, { method: "POST", body: JSON.stringify(data), signal });
+  function setButtons() {
+    submit.disabled = !ready || !draft || busy || preparing;
+    amount2.disabled = busy;
+    picker.disabled = busy;
+    accept.disabled = busy || !reviewReady;
+    reject.disabled = busy;
+    rejectSubmit.disabled = busy;
+    dismiss.disabled = busy;
+  }
+  function clearPreview() {
+    ++selection;
+    draft = null;
+    preview.hidden = true;
+    preview.removeAttribute("src");
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = "";
+    preparing = false;
+    setButtons();
+  }
+  function clearReview(close2) {
+    reviewRequest?.abort();
+    reviewRequest = null;
+    selected = null;
+    detail.textContent = "";
+    reviewNotice.textContent = "";
+    reason.value = "";
+    rejectForm.hidden = true;
+    reviewReady = false;
+    proof.hidden = true;
+    proof.removeAttribute("src");
+    if (reviewUrl) URL.revokeObjectURL(reviewUrl);
+    reviewUrl = "";
+    if (close2 && dialog.open) dialog.close();
+    setButtons();
+  }
+  dialog.onclose = () => {
+    if (!dialog.open) clearReview(false);
+  };
+  dialog.oncancel = (e) => {
+    if (busy) e.preventDefault();
+  };
+  function reset() {
+    ++epoch;
+    query?.abort();
+    query = null;
+    busy = false;
+    ready = false;
+    clearPreview();
+    clearReview(true);
+    form.reset();
+    list.replaceChildren();
+    cardInfo.replaceChildren();
+    notice.textContent = "";
+  }
+  function close() {
+    box.open = false;
+    reset();
+  }
+  box.ontoggle = () => {
+    if (box.open && canView()) void load();
+    else reset();
+  };
+  async function load(keepMessage = false) {
+    if (!canView() || !box.open) return;
+    const turn = epoch;
+    query?.abort();
+    const req = new AbortController();
+    query = req;
+    refresh.disabled = true;
+    if (!keepMessage) notice.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627\u2026";
+    try {
+      const { topups } = await api2(path4 + "?topups=1", { signal: req.signal });
+      if (!live(turn) || req.signal.aborted) return;
+      if (!topups || !Array.isArray(topups.requests)) throw Error("\u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A\u0646\u062F.");
+      ready = true;
+      setButtons();
+      if (!owner) {
+        const digits = topups.card;
+        if (digits && /^[0-9]{16}$/.test(digits)) {
+          const number2 = element("bdi", digits.replace(/(.{4})(?!$)/g, "$1 "));
+          number2.dir = "ltr";
+          cardInfo.replaceChildren("\u06A9\u0627\u0631\u062A \u062F\u0631\u06CC\u0627\u0641\u062A \u0648\u062C\u0647 \u0645\u062F\u06CC\u0631 \u06A9\u0644: ", number2, topups.holder ? " \xB7 " + topups.holder : "");
+        } else cardInfo.textContent = "\u06A9\u0627\u0631\u062A \u0645\u062F\u06CC\u0631 \u06A9\u0644 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0646\u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u067E\u06CC\u0634 \u0627\u0632 \u0648\u0627\u0631\u06CC\u0632 \u0627\u0637\u0644\u0627\u0639\u0627\u062A \u067E\u0631\u062F\u0627\u062E\u062A \u0631\u0627 \u0627\u0632 \u0645\u062F\u06CC\u0631 \u06A9\u0644 \u0628\u06AF\u06CC\u0631.";
+      }
+      render2(topups.requests);
+      if (!keepMessage) notice.textContent = "";
+    } catch (e) {
+      if (live(turn) && !req.signal.aborted) notice.textContent = errorText2(e);
+    } finally {
+      if (query === req) {
+        query = null;
+        refresh.disabled = false;
+      }
+    }
+  }
+  function render2(rows) {
+    list.replaceChildren();
+    if (!rows.length) list.append(help("\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0634\u0627\u0631\u0698\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647."));
+    for (const row of rows) {
+      const item = element("div");
+      item.className = "ava-billing-row";
+      const copy = element("div");
+      copy.className = "ava-billing-copy";
+      const badge = element("span", labels2[row.status] || "\u0648\u0636\u0639\u06CC\u062A \u0646\u0627\u0645\u0634\u062E\u0635");
+      badge.className = "ava-billing-badge";
+      badge.dataset.state = row.status;
+      const details = [owner ? row.username : null, amountText(row.amount), dateText(row.created_at)].filter(Boolean);
+      copy.append(element("p", details.join(" \xB7 ")), badge);
+      if (row.reason) copy.append(help(row.reason));
+      item.append(copy);
+      if (owner && row.has_receipt) item.append(button2(row.status === "pending" ? "\u0628\u0631\u0631\u0633\u06CC \u0631\u0633\u06CC\u062F" : "\u0645\u0634\u0627\u0647\u062F\u0647\u0654 \u0631\u0633\u06CC\u062F", () => void inspect(row)));
+      list.append(item);
+    }
+  }
+  picker.onchange = async () => {
+    clearPreview();
+    const file = picker.files?.[0];
+    if (!file) return;
+    const turn = epoch, choice = selection;
+    preparing = true;
+    setButtons();
+    notice.textContent = "\u0622\u0645\u0627\u062F\u0647\u200C\u0633\u0627\u0632\u06CC \u062A\u0635\u0648\u06CC\u0631\u2026";
+    try {
+      const jpeg = await encodeReceipt(file);
+      if (!live(turn) || selection !== choice) return;
+      draft = jpeg;
+      previewUrl = URL.createObjectURL(draft);
+      preview.src = previewUrl;
+      preview.hidden = false;
+      notice.textContent = "";
+    } catch (e) {
+      if (live(turn) && selection === choice) {
+        picker.value = "";
+        notice.textContent = errorText2(e);
+      }
+    } finally {
+      if (live(turn) && selection === choice) {
+        preparing = false;
+        setButtons();
+      }
+    }
+  };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (owner || !canView() || !box.open || !ready || !draft || busy || preparing) return;
+    const value = parsedAmount(amount2.value);
+    if (!value) {
+      notice.textContent = "\u0645\u0628\u0644\u063A \u0631\u0627 \u0628\u0647 \u062A\u0648\u0645\u0627\u0646 \u0648 \u0628\u0647\u200C\u0635\u0648\u0631\u062A \u0639\u062F\u062F \u0635\u062D\u06CC\u062D \u0645\u062B\u0628\u062A \u0648\u0627\u0631\u062F \u06A9\u0646.";
+      amount2.focus();
+      return;
+    }
+    if (!window.confirm("\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0634\u0627\u0631\u0698 " + amountText(value) + " \u0628\u0627 \u0627\u06CC\u0646 \u0631\u0633\u06CC\u062F \u0628\u0647 \u0645\u062F\u06CC\u0631 \u06A9\u0644 \u0627\u0631\u0633\u0627\u0644 \u0634\u0648\u062F\u061F")) return;
+    const turn = epoch, receipt = draft;
+    busy = true;
+    setButtons();
+    notice.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0631\u0633\u0627\u0644 \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u2026";
+    try {
+      const image = await asBase64(receipt);
+      if (!live(turn)) return;
+      await post3({ action: "topup_submit", amount: value, image });
+      if (live(turn)) {
+        form.reset();
+        clearPreview();
+        notice.textContent = "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0628\u0647 \u0645\u062F\u06CC\u0631 \u06A9\u0644 \u0627\u0631\u0633\u0627\u0644 \u0634\u062F.";
+        void load(true);
+        onChanged();
+      }
+    } catch (e2) {
+      if (live(turn)) notice.textContent = errorText2(e2);
+    } finally {
+      if (live(turn)) {
+        busy = false;
+        setButtons();
+      }
+    }
+  };
+  async function inspect(row) {
+    if (!owner || !canView() || !box.open || busy || !row.has_receipt) return;
+    clearReview(false);
+    selected = row;
+    const turn = epoch, req = new AbortController();
+    reviewRequest = req;
+    detail.textContent = [row.username, amountText(row.amount), dateText(row.created_at)].filter(Boolean).join(" \xB7 ");
+    reviewActions.hidden = row.status !== "pending";
+    dialog.showModal();
+    reviewNotice.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u062A\u0635\u0648\u06CC\u0631\u2026";
+    try {
+      const { image } = await post3({ action: "topup_receipt", id: row.id }, req.signal);
+      if (!live(turn) || req.signal.aborted || selected !== row) return;
+      reviewUrl = URL.createObjectURL(receiptBlob(image));
+      proof.src = reviewUrl;
+      await proof.decode();
+      if (!live(turn) || req.signal.aborted || selected !== row) return;
+      proof.hidden = false;
+      reviewReady = true;
+      setButtons();
+      reviewNotice.textContent = "";
+    } catch (e) {
+      if (live(turn) && !req.signal.aborted) reviewNotice.textContent = errorText2(e);
+    }
+  }
+  async function decide(approve) {
+    if (!owner || !canView() || !box.open || busy || !selected || selected.status !== "pending" || approve && !reviewReady) return;
+    const why = reason.value.trim();
+    if (!approve && !why) {
+      reason.focus();
+      return;
+    }
+    if (approve && !window.confirm("\u0648\u0627\u0631\u06CC\u0632 " + amountText(selected.amount) + " \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0631\u062F\u06CC\u061F \u0628\u0627 \u062A\u0623\u06CC\u06CC\u062F\u060C \u06A9\u06CC\u0641 \u067E\u0648\u0644 \u0627\u06CC\u0646 \u0646\u0645\u0627\u06CC\u0646\u062F\u0647 \u0634\u0627\u0631\u0698 \u0645\u06CC\u200C\u0634\u0648\u062F.")) return;
+    const turn = epoch, id = selected.id;
+    busy = true;
+    setButtons();
+    try {
+      await post3(approve ? { action: "topup_approve", id } : { action: "topup_reject", id, reason: why });
+      if (live(turn)) {
+        clearReview(true);
+        notice.textContent = approve ? "\u06A9\u06CC\u0641 \u067E\u0648\u0644 \u0646\u0645\u0627\u06CC\u0646\u062F\u0647 \u0634\u0627\u0631\u0698 \u0634\u062F." : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0631\u062F \u0634\u062F.";
+        void load(true);
+        onChanged();
+      }
+    } catch (e) {
+      if (live(turn)) reviewNotice.textContent = errorText2(e);
+    } finally {
+      if (live(turn)) {
+        busy = false;
+        setButtons();
+      }
+    }
+  }
+  rejectForm.onsubmit = (e) => {
+    e.preventDefault();
+    void decide(false);
+  };
+  return { close, load };
+}
+
 // web/src/panel/ava-manager.ts
 var managerPath = "/api/v1/ava-service/manager";
 var rootPath = "/api/v1/settings/ava-service/wallets";
-var fmt2 = new Intl.NumberFormat("fa-IR");
-var toman3 = (n) => fmt2.format(n) + " \u062A\u0648\u0645\u0627\u0646";
+var fmt3 = new Intl.NumberFormat("fa-IR");
+var toman3 = (n) => fmt3.format(n) + " \u062A\u0648\u0645\u0627\u0646";
 var el2 = (id) => document.getElementById(id);
 var post2 = (api2, path4, data) => api2(path4, { method: "POST", body: JSON.stringify(data) });
 var msg = (e) => e instanceof Error ? e.message : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F.";
@@ -870,7 +1274,7 @@ var ts = (iso) => {
 };
 var states2 = { pending: "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631", applying: "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u0645\u0627\u0644", review: "\u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0628\u0631\u0631\u0633\u06CC \u0645\u062F\u06CC\u0631 \u06A9\u0644", approved: "\u062A\u0623\u06CC\u06CC\u062F \u0634\u062F", rejected: "\u0631\u062F \u0634\u062F" };
 var saleKeys = ["retail_gb", "retail_day"];
-function button2(label3, fn) {
+function button3(label3, fn) {
   const e = document.createElement("button");
   e.type = "button";
   e.textContent = label3;
@@ -894,6 +1298,7 @@ function createAvaManager(api2, logout, reloadOnLogin) {
   let busy = false, version = 0, epoch = 0, active = false;
   const appearance = createManagerAppearance();
   const billing = createAvaBilling(el2("avaManagerBilling"), api2, managerPath, () => active, () => void load());
+  const topups = createAvaTopups(el2("avaManagerTopups"), api2, managerPath, () => active, false, () => void load());
   const users = createManagerUsers(api2, () => active, () => void load());
   function resetLogin() {
     key.value = "";
@@ -908,6 +1313,7 @@ function createAvaManager(api2, logout, reloadOnLogin) {
     users.close();
     appearance.close();
     billing.close();
+    topups.close();
     view.hidden = true;
     rows.replaceChildren();
     resetLogin();
@@ -1010,12 +1416,12 @@ function createAvaManager(api2, logout, reloadOnLogin) {
           input.placeholder = text;
           input.setAttribute("aria-label", text);
         }
-        const reject = button2("\u0631\u062F", () => void action2(row, async () => {
+        const reject = button3("\u0631\u062F", () => void action2(row, async () => {
           if (!window.confirm("\u0627\u06CC\u0646 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0631\u062F \u0634\u0648\u062F\u061F")) return false;
           await post2(api2, managerPath, { action: "reject", id: item.id });
           return true;
         }));
-        const approve = button2("\u0628\u0631\u0631\u0633\u06CC \u0645\u0628\u0644\u063A \u0648 \u062A\u0623\u06CC\u06CC\u062F", () => void action2(row, async () => {
+        const approve = button3("\u0628\u0631\u0631\u0633\u06CC \u0645\u0628\u0644\u063A \u0648 \u062A\u0623\u06CC\u06CC\u062F", () => void action2(row, async () => {
           const authEpoch = epoch;
           const draft = { days: days.value === "" ? 0 : days.valueAsNumber, gb: gb.value === "" ? 0 : gb.valueAsNumber };
           if (!days.checkValidity() || !gb.checkValidity() || !draft.days && !draft.gb) throw Error("\u062A\u0639\u062F\u0627\u062F \u0631\u0648\u0632 \u06CC\u0627 \u062D\u062C\u0645 \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646.");
@@ -1077,13 +1483,18 @@ function createAvaManager(api2, logout, reloadOnLogin) {
       back = [];
       cursor = null;
       void load();
+      void topups.load();
       users.reload();
     }
   };
   return { open, close };
 }
-function createAvaWalletAdmin(api2, canView) {
+function createAvaWalletAdmin(api2, canView, refreshAdmins) {
   const card = el2("avaWalletAdmin"), notice = el2("avaWalletAdminNotice"), rates = el2("avaWalletRates"), credit = el2("avaWalletCredit"), holds = el2("avaWalletHolds");
+  const topups = createAvaTopups(el2("avaAdminTopups"), api2, rootPath, canView, true, () => {
+    void load();
+    refreshAdmins();
+  });
   let busy = false;
   async function load() {
     if (!canView() || !card.open) return;
@@ -1098,7 +1509,7 @@ function createAvaWalletAdmin(api2, canView) {
         div.className = "ava-sub-row";
         div.append(label2(row.username + " \xB7 " + toman3(row.charge) + " \xB7 " + (states2[row.status] || row.status)));
         for (const [action2, text] of [["capture", "\u062B\u0628\u062A \u062A\u0645\u062F\u06CC\u062F \u0627\u0646\u062C\u0627\u0645\u200C\u0634\u062F\u0647"], ["refund", "\u0628\u0631\u06AF\u0631\u062F\u0627\u0646\u062F\u0646 \u0648\u062C\u0647"]]) {
-          div.append(button2(text, () => void run(div, async () => {
+          div.append(button3(text, () => void run(div, async () => {
             if (!window.confirm(text + " \u0628\u0631\u0627\u06CC " + row.username + "\u061F \u0641\u0642\u0637 \u062F\u0631 \u0635\u0648\u0631\u062A \u062A\u0637\u0628\u06CC\u0642 \u0628\u0627 \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u0627\u0639\u0645\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F.")) return "";
             await post2(api2, rootPath, { action: action2, id: row.renewal });
             return "\u0646\u062A\u06CC\u062C\u0647 \u062B\u0628\u062A \u0634\u062F.";
@@ -1111,7 +1522,7 @@ function createAvaWalletAdmin(api2, canView) {
         div.className = "ava-sub-row";
         div.append(label2(row.username + " \xB7 \u062A\u063A\u06CC\u06CC\u0631 \u062D\u062C\u0645 \u06CC\u0627 \u0632\u0645\u0627\u0646 \xB7 " + toman3(Math.abs(row.amount))));
         for (const [action2, text] of [["adjust_capture", "\u062A\u0623\u06CC\u06CC\u062F \u062A\u063A\u06CC\u06CC\u0631 \u0627\u0646\u062C\u0627\u0645\u200C\u0634\u062F\u0647"], ["adjust_reverse", "\u0628\u0631\u06AF\u0634\u062A \u062A\u063A\u06CC\u06CC\u0631 \u0646\u0627\u0645\u0648\u0641\u0642"]]) {
-          div.append(button2(text, () => void run(div, async () => {
+          div.append(button3(text, () => void run(div, async () => {
             if (!window.confirm(text + " \u0628\u0631\u0627\u06CC " + row.username + "\u061F \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u0642\u0628\u0644 \u0627\u0632 \u062B\u0628\u062A \u0628\u0631\u0631\u0633\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F.")) return "";
             await post2(api2, rootPath, { action: action2, id: row.id });
             return "\u0646\u062A\u06CC\u062C\u0647 \u062B\u0628\u062A \u0634\u062F.";
@@ -1162,6 +1573,7 @@ function createAvaWalletAdmin(api2, canView) {
   };
   return { close() {
     card.open = false;
+    topups.close();
     rates.reset();
     credit.reset();
     holds.replaceChildren();
@@ -1171,10 +1583,10 @@ function createAvaWalletAdmin(api2, canView) {
 function createAdminWalletEditor(api2, canView, refresh) {
   const dialog = el2("avaAdminWalletEditor"), form = el2("avaAdminWalletForm");
   const submit = el2("avaAdminWalletSave"), notice = el2("avaAdminWalletStatus");
-  const field2 = (k) => form.elements.namedItem(k);
+  const field3 = (k) => form.elements.namedItem(k);
   let selected = null, busy = false, reference = null;
   function applyFields() {
-    field2("gb").disabled = field2("day").disabled = !field2("custom").checked || busy;
+    field3("gb").disabled = field3("day").disabled = !field3("custom").checked || busy;
   }
   function close() {
     if (dialog.open) dialog.close();
@@ -1197,7 +1609,7 @@ function createAdminWalletEditor(api2, canView, refresh) {
   el2("avaAdminWalletClose").onclick = () => {
     if (!busy) close();
   };
-  field2("custom").onchange = applyFields;
+  field3("custom").onchange = applyFields;
   form.oninput = () => {
     if (!busy) reference = null;
   };
@@ -1208,10 +1620,10 @@ function createAdminWalletEditor(api2, canView, refresh) {
     notice.textContent = "";
     el2("avaAdminWalletTitle").textContent = "\u06A9\u06CC\u0641 \u067E\u0648\u0644 " + admin.username;
     el2("avaAdminWalletInfo").textContent = "\u0645\u0648\u062C\u0648\u062F\u06CC: " + toman3(admin.wallet.balance) + " \xB7 \u0645\u0633\u062F\u0648\u062F: " + toman3(admin.wallet.held);
-    field2("target").value = String(admin.wallet.balance);
-    field2("custom").checked = admin.wallet.custom !== null;
-    field2("gb").value = admin.wallet.rates === null ? "" : String(admin.wallet.rates.gb);
-    field2("day").value = admin.wallet.rates === null ? "" : String(admin.wallet.rates.day);
+    field3("target").value = String(admin.wallet.balance);
+    field3("custom").checked = admin.wallet.custom !== null;
+    field3("gb").value = admin.wallet.rates === null ? "" : String(admin.wallet.rates.gb);
+    field3("day").value = admin.wallet.rates === null ? "" : String(admin.wallet.rates.day);
     applyFields();
     dialog.showModal();
   };
@@ -1219,8 +1631,8 @@ function createAdminWalletEditor(api2, canView, refresh) {
     ev.preventDefault();
     const admin = selected;
     if (!admin || !canView() || busy) return;
-    const target = field2("target").valueAsNumber;
-    const rates = field2("custom").checked ? { gb: field2("gb").valueAsNumber, day: field2("day").valueAsNumber } : null;
+    const target = field3("target").valueAsNumber;
+    const rates = field3("custom").checked ? { gb: field3("gb").valueAsNumber, day: field3("day").valueAsNumber } : null;
     if (!Number.isSafeInteger(target) || target < 0 || rates && Object.values(rates).some((x) => !Number.isSafeInteger(x) || x < 0)) {
       notice.textContent = "\u0645\u0648\u062C\u0648\u062F\u06CC \u0648 \u0646\u0631\u062E\u200C\u0647\u0627 \u0628\u0627\u06CC\u062F \u0639\u062F\u062F \u0635\u062D\u06CC\u062D \u0635\u0641\u0631 \u06CC\u0627 \u0628\u06CC\u0634\u062A\u0631 \u0628\u0627\u0634\u0646.";
       return;
@@ -1230,7 +1642,7 @@ function createAdminWalletEditor(api2, canView, refresh) {
     busy = true;
     submit.disabled = true;
     const fields = ["target", "custom"];
-    fields.forEach((k) => field2(k).disabled = true);
+    fields.forEach((k) => field3(k).disabled = true);
     applyFields();
     notice.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062B\u0628\u062A\u2026";
     try {
@@ -1254,7 +1666,7 @@ function createAdminWalletEditor(api2, canView, refresh) {
     } finally {
       busy = false;
       submit.disabled = false;
-      fields.forEach((k) => field2(k).disabled = false);
+      fields.forEach((k) => field3(k).disabled = false);
       applyFields();
     }
   };
@@ -1317,7 +1729,7 @@ function hasLegacyBackhaulNotice(data) {
 function messageFrom2(error) {
   return error instanceof Error ? error.message : String(error);
 }
-function element(selector) {
+function element2(selector) {
   return document.querySelector(selector);
 }
 function safeGithubUrl(value, fallback) {
@@ -1346,15 +1758,15 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
       backhaul_upgrade_skipped: data.backhaul_upgrade_skipped ?? (legacyNotice || state2.panelUpdateStatus?.backhaul_upgrade_skipped)
     };
     state2.panelUpdateStatus = data;
-    const pill = element("#githubUpdateState");
-    const message2 = element("#githubUpdateMessage");
-    const button3 = element("#githubUpdateButton");
-    const notice = element("#panelUpdateNotice");
-    const noticeText = element("#panelUpdateNoticeText");
-    if (!pill || !message2 || !button3 || !notice || !noticeText) return;
-    button3.hidden = false;
-    button3.disabled = data.state === "installing";
-    button3.textContent = data.update_available ? "\u0646\u0635\u0628 \u0646\u0633\u062E\u0647\u0654 \u062C\u062F\u06CC\u062F \u0631\u0648\u06CC \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC" : "\u0628\u0631\u0631\u0633\u06CC \u0648 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC";
+    const pill = element2("#githubUpdateState");
+    const message2 = element2("#githubUpdateMessage");
+    const button4 = element2("#githubUpdateButton");
+    const notice = element2("#panelUpdateNotice");
+    const noticeText = element2("#panelUpdateNoticeText");
+    if (!pill || !message2 || !button4 || !notice || !noticeText) return;
+    button4.hidden = false;
+    button4.disabled = data.state === "installing";
+    button4.textContent = data.update_available ? "\u0646\u0635\u0628 \u0646\u0633\u062E\u0647\u0654 \u062C\u062F\u06CC\u062F \u0631\u0648\u06CC \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC" : "\u0628\u0631\u0631\u0633\u06CC \u0648 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC";
     if (data.state === "available") {
       pill.className = "pill warn";
       pill.textContent = "\u0646\u0633\u062E\u0647\u0654 \u062C\u062F\u06CC\u062F \u0645\u0648\u062C\u0648\u062F \u0627\u0633\u062A";
@@ -1379,7 +1791,7 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
     const available = state2.role === "admin" && data.update_available === true && data.state === "available";
     const showBackhaulNotice = state2.role === "admin" && data.backhaul_upgrade_skipped && data.state !== "installing";
     notice.hidden = !available && !showBackhaulNotice;
-    const noticeButton = element("#panelUpdateNoticeButton");
+    const noticeButton = element2("#panelUpdateNoticeButton");
     if (noticeButton) noticeButton.hidden = !available;
     if (showBackhaulNotice) message2.textContent += ` ${backhaulUpgradeNotice}`;
     if (available) noticeText.textContent = `\u0646\u0633\u062E\u0647\u0654 ${data.latest_version} \u0627\u0632 GitHub \u0622\u0645\u0627\u062F\u0647 \u0627\u0633\u062A\u061B \u0646\u0633\u062E\u0647\u0654 \u0641\u0639\u0644\u06CC \u067E\u0646\u0644 ${data.current_version} \u0627\u0633\u062A.${showBackhaulNotice ? ` ${backhaulUpgradeNotice}` : ""}`;
@@ -1394,17 +1806,17 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
     }
   }
   function renderGithubSidebar(data) {
-    const stars = element("#githubStarCount");
-    const count = element("#githubGoalCount");
-    const status = element("#githubSidebarStatus");
-    const list = element("#githubGoalsList");
-    const connect = element("#githubConnectButton");
-    const toggle = element("#githubGoalsToggle");
-    if (!stars || !count || !status || !list || !connect || !toggle) return;
+    const stars = element2("#githubStarCount");
+    const count = element2("#githubGoalCount");
+    const status2 = element2("#githubSidebarStatus");
+    const list = element2("#githubGoalsList");
+    const connect = element2("#githubConnectButton");
+    const toggle = element2("#githubGoalsToggle");
+    if (!stars || !count || !status2 || !list || !connect || !toggle) return;
     if (!data.configured) {
       stars.textContent = "\u2014";
       count.textContent = "\u2014";
-      status.textContent = state2.role === "admin" ? "\u0628\u0631\u0627\u06CC \u062F\u06CC\u062F\u0646 \u0622\u0645\u0627\u0631\u060C GitHub \u0631\u0627 \u0627\u0632 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0648\u0635\u0644 \u06A9\u0646." : "\u0628\u0631\u0627\u06CC \u0627\u062A\u0635\u0627\u0644 GitHub \u0627\u0632 \u0645\u062F\u06CC\u0631 \u067E\u0646\u0644 \u06A9\u0645\u06A9 \u0628\u06AF\u06CC\u0631.";
+      status2.textContent = state2.role === "admin" ? "\u0628\u0631\u0627\u06CC \u062F\u06CC\u062F\u0646 \u0622\u0645\u0627\u0631\u060C GitHub \u0631\u0627 \u0627\u0632 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0648\u0635\u0644 \u06A9\u0646." : "\u0628\u0631\u0627\u06CC \u0627\u062A\u0635\u0627\u0644 GitHub \u0627\u0632 \u0645\u062F\u06CC\u0631 \u067E\u0646\u0644 \u06A9\u0645\u06A9 \u0628\u06AF\u06CC\u0631.";
       connect.hidden = state2.role !== "admin";
       list.innerHTML = "";
       toggle.setAttribute("aria-expanded", "false");
@@ -1414,14 +1826,14 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
     if (data.error) {
       stars.textContent = "\u2014";
       count.textContent = "\u2014";
-      status.textContent = data.error;
+      status2.textContent = data.error;
       list.innerHTML = "";
       return;
     }
     const goalCount = Number(data.goal_count ?? data.goals?.length ?? 0);
     stars.textContent = Number(data.stars || 0).toLocaleString("fa-IR");
     count.textContent = goalCount.toLocaleString("fa-IR");
-    status.textContent = `${goalCount.toLocaleString("fa-IR")} \u0647\u062F\u0641 \u0628\u0627\u0632 \xB7 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0647\u0631 \u06F5 \u062F\u0642\u06CC\u0642\u0647`;
+    status2.textContent = `${goalCount.toLocaleString("fa-IR")} \u0647\u062F\u0641 \u0628\u0627\u0632 \xB7 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0647\u0631 \u06F5 \u062F\u0642\u06CC\u0642\u0647`;
     const goals = Array.isArray(data.goals) ? data.goals : [];
     list.innerHTML = goals.length ? goals.slice(0, 5).map((goal) => {
       const url = safeGithubUrl(goal.url, "https://github.com/soheil819/avameshsystem/milestones");
@@ -1435,18 +1847,18 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
     try {
       renderGithubSidebar(await api2("/api/v1/github/overview"));
     } catch {
-      const status = element("#githubSidebarStatus");
-      const stars = element("#githubStarCount");
-      const count = element("#githubGoalCount");
-      if (status) status.textContent = "\u0627\u062A\u0635\u0627\u0644 GitHub \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A";
+      const status2 = element2("#githubSidebarStatus");
+      const stars = element2("#githubStarCount");
+      const count = element2("#githubGoalCount");
+      if (status2) status2.textContent = "\u0627\u062A\u0635\u0627\u0644 GitHub \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A";
       if (stars) stars.textContent = "\u2014";
       if (count) count.textContent = "\u2014";
     }
   }
   async function loadGithubSettings2() {
-    const pill = element("#githubSettingsState");
-    const message2 = element("#githubSettingsMessage");
-    const disconnect = element("#githubSettingsDisconnect");
+    const pill = element2("#githubSettingsState");
+    const message2 = element2("#githubSettingsMessage");
+    const disconnect = element2("#githubSettingsDisconnect");
     if (!pill || !message2 || !disconnect) return;
     try {
       const data = await api2("/api/v1/settings/github");
@@ -1480,20 +1892,20 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
   async function runPanelUpdate2() {
     if (state2.role !== "admin") return;
     const buttons = () => [
-      element("#githubUpdateButton"),
+      element2("#githubUpdateButton"),
       ...document.querySelectorAll('[data-panel-action="update"]')
-    ].filter((button3) => button3 !== null);
+    ].filter((button4) => button4 !== null);
     let installing = false;
-    buttons().forEach((button3) => {
-      button3.disabled = true;
-      button3.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC GitHub\u2026";
+    buttons().forEach((button4) => {
+      button4.disabled = true;
+      button4.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC GitHub\u2026";
     });
     try {
       renderGithubUpdate2({ state: "checking", current_version: panelVersion2(), update_available: false });
       const data = await checkPanelGithubUpdate2();
       if (data.state === "error") throw new Error(data.error || "\u0628\u0631\u0631\u0633\u06CC GitHub \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
       if (!data.update_available) {
-        const output2 = element("#globalError");
+        const output2 = element2("#globalError");
         if (output2) {
           output2.textContent = "\u067E\u0646\u0644 \u0628\u0647\u200C\u0631\u0648\u0632 \u0627\u0633\u062A\u061B \u0646\u0633\u062E\u0647\u0654 \u062C\u062F\u06CC\u062F\u06CC \u062F\u0631 GitHub \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F.";
           setTimeout(() => {
@@ -1506,28 +1918,28 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
       await api2("/api/v1/updates", { method: "POST", body: JSON.stringify({ action: "apply" }) });
       installing = true;
       renderGithubUpdate2({ ...data, state: "installing" });
-      const output = element("#globalError");
+      const output = element2("#globalError");
       if (output) output.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0646\u0635\u0628 \u0646\u0633\u062E\u0647\u0654 \u062C\u062F\u06CC\u062F\u061B \u0627\u06CC\u0646 \u0635\u0641\u062D\u0647 \u0648\u0636\u0639\u06CC\u062A \u0646\u0635\u0628 \u0631\u0627 \u062F\u0646\u0628\u0627\u0644 \u0645\u06CC\u200C\u06A9\u0646\u062F.";
       let sawTargetInstalling = false;
       for (let index = 0; index < 600; index += 1) {
         await new Promise((resolve) => setTimeout(resolve, 2e3));
         try {
-          const status = await readGithubUpdate();
-          renderGithubUpdate2(status);
-          if (status.state === "updated") {
+          const status2 = await readGithubUpdate();
+          renderGithubUpdate2(status2);
+          if (status2.state === "updated") {
             installing = false;
-            if (output) output.textContent = `avameshsystem ${status.current_version} \u0646\u0635\u0628 \u0634\u062F.${state2.panelUpdateStatus?.backhaul_upgrade_skipped ? ` ${backhaulUpgradeNotice}` : ""}`;
+            if (output) output.textContent = `avameshsystem ${status2.current_version} \u0646\u0635\u0628 \u0634\u062F.${state2.panelUpdateStatus?.backhaul_upgrade_skipped ? ` ${backhaulUpgradeNotice}` : ""}`;
             await refreshAll2();
             break;
           }
-          if (status.state === "error") {
+          if (status2.state === "error") {
             installing = false;
             throw new Error(state2.panelUpdateStatus?.error || "\u0646\u0635\u0628 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
           }
-          if (status.state === "installing" && status.current_version === data.latest_version) sawTargetInstalling = true;
-          if (sawTargetInstalling && status.state !== "installing" && status.current_version && status.current_version !== data.latest_version) {
+          if (status2.state === "installing" && status2.current_version === data.latest_version) sawTargetInstalling = true;
+          if (sawTargetInstalling && status2.state !== "installing" && status2.current_version && status2.current_version !== data.latest_version) {
             installing = false;
-            if (output) output.textContent = `\u0646\u0635\u0628 \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F. \u067E\u0646\u0644 \u0628\u0647 \u0646\u0633\u062E\u0647\u0654 ${status.current_version} \u0628\u0627\u0632\u06AF\u0634\u062A.${state2.panelUpdateStatus?.backhaul_upgrade_skipped ? ` ${backhaulUpgradeNotice}` : ""}`;
+            if (output) output.textContent = `\u0646\u0635\u0628 \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F. \u067E\u0646\u0644 \u0628\u0647 \u0646\u0633\u062E\u0647\u0654 ${status2.current_version} \u0628\u0627\u0632\u06AF\u0634\u062A.${state2.panelUpdateStatus?.backhaul_upgrade_skipped ? ` ${backhaulUpgradeNotice}` : ""}`;
             break;
           }
         } catch (error) {
@@ -1539,41 +1951,41 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
     } catch (error) {
       const message2 = messageFrom2(error);
       renderGithubUpdate2({ state: "error", current_version: panelVersion2(), update_available: false, error: message2 });
-      const output = element("#globalError");
+      const output = element2("#globalError");
       if (output) output.textContent = state2.panelUpdateStatus?.backhaul_upgrade_skipped ? `${message2} ${backhaulUpgradeNotice}` : message2;
     } finally {
-      buttons().forEach((button3) => {
-        button3.disabled = installing;
-        if (!installing) button3.textContent = state2.panelUpdateStatus?.update_available ? `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644 \u0628\u0647 ${state2.panelUpdateStatus.latest_version}` : "\u0628\u0631\u0631\u0633\u06CC \u0648 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644";
+      buttons().forEach((button4) => {
+        button4.disabled = installing;
+        if (!installing) button4.textContent = state2.panelUpdateStatus?.update_available ? `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644 \u0628\u0647 ${state2.panelUpdateStatus.latest_version}` : "\u0628\u0631\u0631\u0633\u06CC \u0648 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644";
       });
     }
   }
-  element("#githubGoalsToggle")?.addEventListener("click", () => {
-    const list = element("#githubGoalsList");
-    const toggle = element("#githubGoalsToggle");
+  element2("#githubGoalsToggle")?.addEventListener("click", () => {
+    const list = element2("#githubGoalsList");
+    const toggle = element2("#githubGoalsToggle");
     if (!list || !toggle) return;
     list.hidden = !list.hidden;
     toggle.setAttribute("aria-expanded", String(!list.hidden));
   });
-  element("#githubConnectButton")?.addEventListener("click", () => {
+  element2("#githubConnectButton")?.addEventListener("click", () => {
     page2("settings");
-    setTimeout(() => element("#githubSettingsCard")?.scrollIntoView({ behavior: "smooth", block: "center" }), 80);
+    setTimeout(() => element2("#githubSettingsCard")?.scrollIntoView({ behavior: "smooth", block: "center" }), 80);
   });
-  element("#githubSettingsForm")?.addEventListener("submit", async (event) => {
+  element2("#githubSettingsForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const token = String(new FormData(form).get("token") || "").trim();
-    const button3 = element("#githubSettingsSave");
-    const message2 = element("#githubSettingsMessage");
-    const pill = element("#githubSettingsState");
-    const disconnect = element("#githubSettingsDisconnect");
-    if (!button3 || !message2 || !pill || !disconnect) return;
+    const button4 = element2("#githubSettingsSave");
+    const message2 = element2("#githubSettingsMessage");
+    const pill = element2("#githubSettingsState");
+    const disconnect = element2("#githubSettingsDisconnect");
+    if (!button4 || !message2 || !pill || !disconnect) return;
     if (!token) {
       message2.textContent = "\u062A\u0648\u06A9\u0646 \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646.";
       return;
     }
-    button3.disabled = true;
-    button3.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC\u2026";
+    button4.disabled = true;
+    button4.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC\u2026";
     message2.textContent = "\u062F\u0633\u062A\u0631\u0633\u06CC read-only \u0645\u062E\u0632\u0646 \u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC \u0627\u0633\u062A\u2026";
     try {
       const result = await api2("/api/v1/settings/github", { method: "POST", body: JSON.stringify({ action: "connect", token }) });
@@ -1588,44 +2000,44 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
       pill.textContent = "\u0627\u062A\u0635\u0627\u0644 \u0646\u0627\u0645\u0648\u0641\u0642";
       message2.textContent = messageFrom2(error);
     } finally {
-      button3.disabled = false;
-      button3.textContent = "\u0627\u062A\u0635\u0627\u0644 \u0648 \u0630\u062E\u06CC\u0631\u0647\u0654 \u0627\u0645\u0646";
+      button4.disabled = false;
+      button4.textContent = "\u0627\u062A\u0635\u0627\u0644 \u0648 \u0630\u062E\u06CC\u0631\u0647\u0654 \u0627\u0645\u0646";
     }
   });
-  element("#githubSettingsDisconnect")?.addEventListener("click", async () => {
-    const button3 = element("#githubSettingsDisconnect");
-    const pill = element("#githubSettingsState");
-    const message2 = element("#githubSettingsMessage");
-    const form = element("#githubSettingsForm");
-    if (!button3 || !pill || !message2 || !form) return;
-    button3.disabled = true;
+  element2("#githubSettingsDisconnect")?.addEventListener("click", async () => {
+    const button4 = element2("#githubSettingsDisconnect");
+    const pill = element2("#githubSettingsState");
+    const message2 = element2("#githubSettingsMessage");
+    const form = element2("#githubSettingsForm");
+    if (!button4 || !pill || !message2 || !form) return;
+    button4.disabled = true;
     try {
       const result = await api2("/api/v1/settings/github", { method: "POST", body: JSON.stringify({ action: "disconnect" }) });
       pill.className = "pill warn";
       pill.textContent = "\u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0627\u062A\u0635\u0627\u0644";
       message2.textContent = "\u062A\u0648\u06A9\u0646 \u0627\u0632 \u067E\u0646\u0644 \u062D\u0630\u0641 \u0634\u062F.";
-      button3.hidden = true;
+      button4.hidden = true;
       renderGithubSidebar(result);
       form.elements.namedItem("token").value = "";
     } catch (error) {
       message2.textContent = messageFrom2(error);
     } finally {
-      button3.disabled = false;
+      button4.disabled = false;
     }
   });
-  element("#githubUpdateButton")?.addEventListener("click", () => void runPanelUpdate2());
-  element("#panelUpdateNoticeButton")?.addEventListener("click", () => void runPanelUpdate2());
-  element("#githubCheckButton")?.addEventListener("click", async (event) => {
-    const button3 = event.currentTarget;
-    button3.disabled = true;
-    button3.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC\u2026";
+  element2("#githubUpdateButton")?.addEventListener("click", () => void runPanelUpdate2());
+  element2("#panelUpdateNoticeButton")?.addEventListener("click", () => void runPanelUpdate2());
+  element2("#githubCheckButton")?.addEventListener("click", async (event) => {
+    const button4 = event.currentTarget;
+    button4.disabled = true;
+    button4.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC\u2026";
     try {
       await checkPanelGithubUpdate2();
     } catch (error) {
       renderGithubUpdate2({ state: "error", current_version: panelVersion2(), update_available: false, error: messageFrom2(error) });
     } finally {
-      button3.disabled = false;
-      button3.textContent = "\u0628\u0631\u0631\u0633\u06CC \u0627\u06A9\u0646\u0648\u0646";
+      button4.disabled = false;
+      button4.textContent = "\u0628\u0631\u0631\u0633\u06CC \u0627\u06A9\u0646\u0648\u0646";
     }
   });
   return { renderGithubUpdate: renderGithubUpdate2, loadGithubUpdate: loadGithubUpdate2, loadGithubSidebar: loadGithubSidebar2, loadGithubSettings: loadGithubSettings2, checkPanelGithubUpdate: checkPanelGithubUpdate2, runPanelUpdate: runPanelUpdate2 };
@@ -1635,12 +2047,12 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
 function messageFrom3(error) {
   return error instanceof Error ? error.message : String(error);
 }
-function element2(selector) {
+function element3(selector) {
   return document.querySelector(selector);
 }
 function createTelegramSettings(api2) {
   function renderStatus(data) {
-    const pill = element2("#telegramSettingsState");
+    const pill = element3("#telegramSettingsState");
     if (!pill) return;
     if (!data.configured) {
       pill.className = "pill warn";
@@ -1673,15 +2085,15 @@ function createTelegramSettings(api2) {
     try {
       const data = await api2("/api/v1/settings/telegram");
       renderStatus(data);
-      const adminIds = element2('#telegramSettingsForm [name="admin_ids"]');
+      const adminIds = element3('#telegramSettingsForm [name="admin_ids"]');
       if (adminIds) adminIds.value = (data.admin_ids || []).join(", ");
     } catch (error) {
-      const pill = element2("#telegramSettingsState");
+      const pill = element3("#telegramSettingsState");
       if (pill) {
         pill.className = "pill down";
         pill.textContent = "\u0648\u0636\u0639\u06CC\u062A \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A";
       }
-      const message2 = element2("#telegramSettingsMessage");
+      const message2 = element3("#telegramSettingsMessage");
       if (message2) message2.textContent = messageFrom3(error);
     }
   }
@@ -1689,52 +2101,52 @@ function createTelegramSettings(api2) {
     for (let index = 0; index < 25; index += 1) {
       await new Promise((resolve) => setTimeout(resolve, 800));
       try {
-        const status = await api2("/api/v1/settings/telegram");
-        renderStatus(status);
-        if (status.bot_state === "ready" && Number(status.bot_updated_at) >= requestedAt) {
-          const message4 = element2("#telegramSettingsMessage");
+        const status2 = await api2("/api/v1/settings/telegram");
+        renderStatus(status2);
+        if (status2.bot_state === "ready" && Number(status2.bot_updated_at) >= requestedAt) {
+          const message4 = element3("#telegramSettingsMessage");
           if (message4) message4.textContent = "\u0631\u0628\u0627\u062A \u0628\u0627 \u0645\u0648\u0641\u0642\u06CC\u062A \u0628\u0647 \u062A\u0644\u06AF\u0631\u0627\u0645 \u0648\u0635\u0644 \u0634\u062F \u0648 \u0622\u0645\u0627\u062F\u0647\u0654 \u067E\u0627\u0633\u062E\u200C\u06AF\u0648\u06CC\u06CC \u0627\u0633\u062A.";
           return;
         }
-        if (status.bot_state === "ready") {
-          const pill = element2("#telegramSettingsState");
+        if (status2.bot_state === "ready") {
+          const pill = element3("#telegramSettingsState");
           if (pill) {
             pill.className = "pill warn";
             pill.textContent = "\u0631\u0628\u0627\u062A \u062F\u0631 \u062D\u0627\u0644 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F";
           }
         }
-        if (status.bot_state === "retrying") {
-          const message4 = element2("#telegramSettingsMessage");
-          const reason = status.bot_error ? ` (${status.bot_error})` : "";
+        if (status2.bot_state === "retrying") {
+          const message4 = element3("#telegramSettingsMessage");
+          const reason = status2.bot_error ? ` (${status2.bot_error})` : "";
           if (message4) message4.textContent = `\u0631\u0628\u0627\u062A \u0628\u0647 \u062A\u0644\u06AF\u0631\u0627\u0645 \u0648\u0635\u0644 \u0646\u0634\u062F \u0648 \u062F\u0631 \u062D\u0627\u0644 \u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647 \u0627\u0633\u062A${reason}\u061B \u0648\u0636\u0639\u06CC\u062A \u0628\u0627\u0644\u0627 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646.`;
           return;
         }
-        const message3 = element2("#telegramSettingsMessage");
+        const message3 = element3("#telegramSettingsMessage");
         if (message3) message3.textContent = "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u061B \u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u0627\u062A\u0635\u0627\u0644 \u0631\u0628\u0627\u062A \u0628\u0647 \u062A\u0644\u06AF\u0631\u0627\u0645\u2026";
       } catch (error) {
-        const message3 = element2("#telegramSettingsMessage");
+        const message3 = element3("#telegramSettingsMessage");
         if (message3) message3.textContent = `\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u060C \u0627\u0645\u0627 \u062F\u0631\u06CC\u0627\u0641\u062A \u0648\u0636\u0639\u06CC\u062A \u0631\u0628\u0627\u062A \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F: ${messageFrom3(error)}`;
         return;
       }
     }
-    const message2 = element2("#telegramSettingsMessage");
+    const message2 = element3("#telegramSettingsMessage");
     if (message2) message2.textContent = "\u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0628\u06CC\u0634 \u0627\u0632 \u06F2\u06F0 \u062B\u0627\u0646\u06CC\u0647 \u0637\u0648\u0644 \u06A9\u0634\u06CC\u062F\u061B \u0648\u0636\u0639\u06CC\u062A \u0641\u0639\u0644\u06CC \u062F\u0631 \u0646\u0634\u0627\u0646\u06AF\u0631 \u0628\u0627\u0644\u0627\u06CC \u0627\u06CC\u0646 \u0628\u062E\u0634 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.";
   }
-  element2("#telegramSettingsForm")?.addEventListener("submit", async (event) => {
+  element3("#telegramSettingsForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
-    const button3 = element2("#telegramSettingsSubmit");
-    const message2 = element2("#telegramSettingsMessage");
-    const pill = element2("#telegramSettingsState");
-    if (!button3 || !message2 || !pill) return;
+    const button4 = element3("#telegramSettingsSubmit");
+    const message2 = element3("#telegramSettingsMessage");
+    const pill = element3("#telegramSettingsState");
+    if (!button4 || !message2 || !pill) return;
     const ids = String(data.get("admin_ids") || "").split(",").map((value) => Number(value.trim()));
     if (!ids.length || ids.some((value) => !Number.isSafeInteger(value) || value <= 0)) {
       message2.textContent = "\u0634\u0646\u0627\u0633\u0647\u0654 \u0639\u062F\u062F\u06CC \u0645\u0639\u062A\u0628\u0631 \u0648\u0627\u0631\u062F \u06A9\u0646\u061B \u0686\u0646\u062F \u0634\u0646\u0627\u0633\u0647 \u0631\u0627 \u0628\u0627 \u0648\u06CC\u0631\u06AF\u0648\u0644 \u062C\u062F\u0627 \u06A9\u0646.";
       return;
     }
-    button3.disabled = true;
-    button3.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0630\u062E\u06CC\u0631\u0647\u2026";
+    button4.disabled = true;
+    button4.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0630\u062E\u06CC\u0631\u0647\u2026";
     message2.textContent = "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0627\u0645\u0646 \u0630\u062E\u06CC\u0631\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F\u2026";
     try {
       const result = await api2("/api/v1/settings/telegram", {
@@ -1752,8 +2164,8 @@ function createTelegramSettings(api2) {
       pill.textContent = "\u0630\u062E\u06CC\u0631\u0647 \u0646\u0627\u0645\u0648\u0641\u0642";
       message2.textContent = messageFrom3(error);
     } finally {
-      button3.disabled = false;
-      button3.textContent = "\u0630\u062E\u06CC\u0631\u0647 \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0631\u0628\u0627\u062A";
+      button4.disabled = false;
+      button4.textContent = "\u0630\u062E\u06CC\u0631\u0647 \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0631\u0628\u0627\u062A";
     }
   });
   return { loadTelegramSettings: loadTelegramSettings2 };
@@ -1763,14 +2175,14 @@ function createTelegramSettings(api2) {
 function messageFrom4(error) {
   return error instanceof Error ? error.message : String(error);
 }
-function element3(selector) {
+function element4(selector) {
   return document.querySelector(selector);
 }
 function createPanelTlsSettings(api2) {
   function renderLinks(data) {
     const domain = String(data.domain || "");
     const port = Number(data.port) || 8765;
-    const links = element3("#panelTlsLinks");
+    const links = element4("#panelTlsLinks");
     if (!links) return;
     links.hidden = !domain;
     if (!domain) return;
@@ -1779,12 +2191,12 @@ function createPanelTlsSettings(api2) {
     links.innerHTML = `HTTP: <a href="http://${safeDomain}:${port}/">http://${safeDomain}:${port}</a> &nbsp; HTTPS: <a href="https://${safeDomain}:${port}/">https://${safeDomain}:${port}</a><br><small>\u0647\u0631 \u062F\u0648 \u0646\u0634\u0627\u0646\u06CC \u0631\u0648\u06CC \u06CC\u06A9 \u067E\u0648\u0631\u062A \u0647\u0633\u062A\u0646\u062F\u061B HTTP \u0628\u062F\u0648\u0646 \u0627\u062C\u0628\u0627\u0631 \u0628\u0647 HTTPS \u0641\u0639\u0627\u0644 \u0645\u06CC\u200C\u0645\u0627\u0646\u062F.</small>`;
   }
   function render2(data) {
-    const pill = element3("#panelTlsState");
-    const form = element3("#panelTlsForm");
-    const message2 = element3("#panelTlsMessage");
-    const progress = element3("#panelTlsProgress");
-    const progressText = element3("#panelTlsProgressText");
-    const policy = element3("#panelTlsPolicy");
+    const pill = element4("#panelTlsState");
+    const form = element4("#panelTlsForm");
+    const message2 = element4("#panelTlsMessage");
+    const progress = element4("#panelTlsProgress");
+    const progressText = element4("#panelTlsProgressText");
+    const policy = element4("#panelTlsPolicy");
     if (policy && typeof data.require_https === "boolean") {
       policy.textContent = data.require_https ? "\u0628\u0631\u0627\u06CC \u0627\u062A\u0635\u0627\u0644 \u0645\u0633\u062A\u0642\u06CC\u0645 \u0627\u0632 \u0634\u0628\u06A9\u0647\u060C HTTPS \u0627\u062C\u0628\u0627\u0631\u06CC \u0627\u0633\u062A." : "HTTPS \u0627\u062E\u062A\u06CC\u0627\u0631\u06CC \u0627\u0633\u062A. \u0627\u062A\u0635\u0627\u0644 HTTP \u0631\u0645\u0632\u0646\u06AF\u0627\u0631\u06CC \u0646\u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0641\u0642\u0637 \u062F\u0631 \u0634\u0628\u06A9\u0647\u0654 \u0645\u0648\u0631\u062F \u0627\u0639\u062A\u0645\u0627\u062F \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646.";
     }
@@ -1823,8 +2235,8 @@ function createPanelTlsSettings(api2) {
     try {
       render2(await api2("/api/v1/settings/panel-tls"));
     } catch {
-      const pill = element3("#panelTlsState");
-      const message2 = element3("#panelTlsMessage");
+      const pill = element4("#panelTlsState");
+      const message2 = element4("#panelTlsMessage");
       if (pill) {
         pill.className = "pill down";
         pill.textContent = "\u0648\u0636\u0639\u06CC\u062A \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A";
@@ -1838,50 +2250,50 @@ function createPanelTlsSettings(api2) {
       try {
         const data = await api2("/api/v1/settings/panel-tls");
         render2(data);
-        const button4 = element3("#panelTlsSubmit");
-        const message3 = element3("#panelTlsMessage");
+        const button5 = element4("#panelTlsSubmit");
+        const message3 = element4("#panelTlsMessage");
         if (data.state === "ready") {
-          if (button4) {
-            button4.disabled = false;
-            button4.textContent = "\u0630\u062E\u06CC\u0631\u0647 \u0648 \u062A\u0645\u062F\u06CC\u062F \u06AF\u0648\u0627\u0647\u06CC";
+          if (button5) {
+            button5.disabled = false;
+            button5.textContent = "\u0630\u062E\u06CC\u0631\u0647 \u0648 \u062A\u0645\u062F\u06CC\u062F \u06AF\u0648\u0627\u0647\u06CC";
           }
           return;
         }
         if (data.state === "error" || data.state === "unconfigured") {
-          if (button4) {
-            button4.disabled = false;
-            button4.textContent = "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647";
+          if (button5) {
+            button5.disabled = false;
+            button5.textContent = "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647";
           }
           if (data.state === "unconfigured" && message3) message3.textContent = "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062B\u0628\u062A \u0634\u062F\u060C \u0627\u0645\u0627 \u0633\u0631\u0648\u06CC\u0633 \u0635\u062F\u0648\u0631 \u06AF\u0648\u0627\u0647\u06CC \u0634\u0631\u0648\u0639 \u0646\u0634\u062F. \u0648\u0636\u0639\u06CC\u062A \u0633\u0631\u0648\u0631 \u0631\u0627 \u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC \u06A9\u0646.";
           return;
         }
       } catch {
-        const progressText = element3("#panelTlsProgressText");
+        const progressText = element4("#panelTlsProgressText");
         if (progressText) progressText.textContent = "\u0633\u0631\u0648\u06CC\u0633 \u067E\u0646\u0644 \u062F\u0631 \u062D\u0627\u0644 \u0627\u0646\u062A\u0642\u0627\u0644 \u0628\u0647 \u067E\u0648\u0631\u062A \u0627\u0646\u062A\u062E\u0627\u0628\u06CC \u0627\u0633\u062A\u061B \u0628\u0631\u0627\u06CC \u0627\u062A\u0635\u0627\u0644 \u062F\u0648\u0628\u0627\u0631\u0647 \u0627\u0632 \u067E\u06CC\u0648\u0646\u062F\u0647\u0627\u06CC \u0628\u0627\u0644\u0627 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646.";
       }
     }
-    const button3 = element3("#panelTlsSubmit");
-    const message2 = element3("#panelTlsMessage");
-    if (button3) button3.disabled = false;
+    const button4 = element4("#panelTlsSubmit");
+    const message2 = element4("#panelTlsMessage");
+    if (button4) button4.disabled = false;
     if (message2) message2.textContent = "\u0639\u0645\u0644\u06CC\u0627\u062A \u0647\u0646\u0648\u0632 \u062F\u0631 \u062D\u0627\u0644 \u0627\u062C\u0631\u0627\u0633\u062A\u061B \u0686\u0646\u062F \u0644\u062D\u0638\u0647\u0654 \u062F\u06CC\u06AF\u0631 \u0648\u0636\u0639\u06CC\u062A \u0631\u0627 \u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC \u06A9\u0646.";
   }
-  element3("#panelTlsForm")?.addEventListener("submit", async (event) => {
+  element4("#panelTlsForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const fields = new FormData(form);
-    const button3 = element3("#panelTlsSubmit");
-    const message2 = element3("#panelTlsMessage");
-    const progress = element3("#panelTlsProgress");
-    const progressText = element3("#panelTlsProgressText");
-    const links = element3("#panelTlsLinks");
-    if (!button3 || !message2 || !progress || !progressText || !links) return;
+    const button4 = element4("#panelTlsSubmit");
+    const message2 = element4("#panelTlsMessage");
+    const progress = element4("#panelTlsProgress");
+    const progressText = element4("#panelTlsProgressText");
+    const links = element4("#panelTlsLinks");
+    if (!button4 || !message2 || !progress || !progressText || !links) return;
     const body = {
       domain: String(fields.get("domain") || "").trim(),
       email: String(fields.get("email") || "").trim(),
       port: Number(fields.get("port"))
     };
-    button3.disabled = true;
-    button3.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0634\u0631\u0648\u0639\u2026";
+    button4.disabled = true;
+    button4.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0634\u0631\u0648\u0639\u2026";
     message2.textContent = "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0628\u0647 \u0633\u0631\u0648\u06CC\u0633 \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647 \u0641\u0631\u0633\u062A\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F\u2026";
     progress.hidden = false;
     progressText.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0622\u0645\u0627\u062F\u0647\u200C\u0633\u0627\u0632\u06CC \u0635\u062F\u0648\u0631 \u06AF\u0648\u0627\u0647\u06CC\u2026";
@@ -1889,11 +2301,11 @@ function createPanelTlsSettings(api2) {
     try {
       const queued = await api2("/api/v1/settings/panel-tls", { method: "POST", body: JSON.stringify(body) });
       render2(queued);
-      button3.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0635\u062F\u0648\u0631 \u06AF\u0648\u0627\u0647\u06CC\u2026";
+      button4.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0635\u062F\u0648\u0631 \u06AF\u0648\u0627\u0647\u06CC\u2026";
       await waitUntilComplete();
     } catch (error) {
-      button3.disabled = false;
-      button3.textContent = "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647";
+      button4.disabled = false;
+      button4.textContent = "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647";
       progress.hidden = true;
       message2.textContent = messageFrom4(error);
     }
@@ -1902,7 +2314,7 @@ function createPanelTlsSettings(api2) {
 }
 
 // web/src/panel/ava-service.ts
-var labels2 = {
+var labels3 = {
   not_configured: "\u062A\u0646\u0638\u06CC\u0645 \u0646\u0634\u062F\u0647",
   unchecked: "\u06A9\u0644\u06CC\u062F \u0628\u0627\u0632\u06CC\u0627\u0628\u06CC \u0634\u062F \xB7 \u0627\u062A\u0635\u0627\u0644 \u0647\u0646\u0648\u0632 \u0628\u0631\u0631\u0633\u06CC \u0646\u0634\u062F\u0647",
   storage_error: "\u06A9\u0644\u06CC\u062F \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 \u0642\u0627\u0628\u0644 \u0628\u0627\u0632\u06CC\u0627\u0628\u06CC \u0646\u06CC\u0633\u062A",
@@ -1937,15 +2349,15 @@ function createAvaService(api2) {
     message2.textContent = label3;
     if (checkedAt) checkedAt.textContent = checked ? "\u0622\u062E\u0631\u06CC\u0646 \u0628\u0631\u0631\u0633\u06CC: " + new Date(checked).toLocaleString("fa-IR") : "";
   }
-  function render2(status) {
-    ready = status.configured;
-    storageError = status.connection === "storage_error";
-    address.value = status.panel_url || "";
-    const state2 = status.connection;
+  function render2(status2) {
+    ready = status2.configured;
+    storageError = status2.connection === "storage_error";
+    address.value = status2.panel_url || "";
+    const state2 = status2.connection;
     const tone = state2 === "connected" ? "up" : state2 === "checking" || state2 === "limited" || state2 === "unchecked" ? "warn" : state2 === "not_configured" ? "" : "down";
-    if (status.save_error) {
-      setBadge("down", "\u06A9\u0644\u06CC\u062F \u062C\u062F\u06CC\u062F \u0630\u062E\u06CC\u0631\u0647 \u0646\u0634\u062F. " + labels2[status.save_error] + (ready ? " \u06A9\u0644\u06CC\u062F \u0642\u0628\u0644\u06CC \u0628\u062F\u0648\u0646 \u062A\u063A\u06CC\u06CC\u0631 \u0627\u0633\u062A." : ""));
-    } else setBadge(tone, labels2[state2] || labels2.unavailable, status.checked_at);
+    if (status2.save_error) {
+      setBadge("down", "\u06A9\u0644\u06CC\u062F \u062C\u062F\u06CC\u062F \u0630\u062E\u06CC\u0631\u0647 \u0646\u0634\u062F. " + labels3[status2.save_error] + (ready ? " \u06A9\u0644\u06CC\u062F \u0642\u0628\u0644\u06CC \u0628\u062F\u0648\u0646 \u062A\u063A\u06CC\u06CC\u0631 \u0627\u0633\u062A." : ""));
+    } else setBadge(tone, labels3[state2] || labels3.unavailable, status2.checked_at);
     controls();
   }
   async function loadAvaService2() {
@@ -1966,7 +2378,7 @@ function createAvaService(api2) {
     busy = true;
     input.value = "";
     controls();
-    if (action2 !== "clear") setBadge("warn", labels2.checking);
+    if (action2 !== "clear") setBadge("warn", labels3.checking);
     try {
       render2(await api2(path4, {
         method: "POST",
@@ -1996,7 +2408,7 @@ function createAvaService(api2) {
 }
 
 // web/src/panel/mfa.ts
-function element4(selector) {
+function element5(selector) {
   return document.querySelector(selector);
 }
 function messageFrom5(error) {
@@ -2004,8 +2416,8 @@ function messageFrom5(error) {
 }
 function createMfaSecurity({ state: state2, api: api2, page: page2, refreshAll: refreshAll2 }) {
   function showRecoveryCodes(codes = []) {
-    const output = element4("#mfaRecoveryCodes");
-    const panel = element4("#mfaRecoveryPanel");
+    const output = element5("#mfaRecoveryCodes");
+    const panel = element5("#mfaRecoveryPanel");
     if (!output || !panel) return;
     output.innerHTML = codes.map((code) => `<code>${escapeHtml(code)}</code>`).join("");
     panel.hidden = false;
@@ -2014,11 +2426,11 @@ function createMfaSecurity({ state: state2, api: api2, page: page2, refreshAll: 
     try {
       const data = await api2("/api/v1/auth/mfa");
       state2.mfaStatus = data;
-      const info2 = element4("#mfaSecurityInfo");
+      const info2 = element5("#mfaSecurityInfo");
       if (info2) info2.textContent = data.required ? "\u0628\u0631\u0627\u06CC \u0645\u062F\u06CC\u0631\u0647\u0627 \u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u0627\u062C\u0628\u0627\u0631\u06CC \u0627\u0633\u062A." : "\u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC \u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u0631\u0627 \u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u062D\u0633\u0627\u0628 \u0641\u0639\u0627\u0644 \u06A9\u0646\u06CC.";
       const secure = location.protocol === "https:";
       const setHidden2 = (selector, hidden) => {
-        const node = element4(selector);
+        const node = element5(selector);
         if (node) node.hidden = hidden;
       };
       setHidden2("#mfaHttpsNotice", secure);
@@ -2030,22 +2442,22 @@ function createMfaSecurity({ state: state2, api: api2, page: page2, refreshAll: 
       setHidden2("#mfaEnabledActions", !data.enabled || state2.role === "mfa_verify");
       setHidden2("#mfaDisableForm", Boolean(data.required) || !data.enabled);
     } catch (error) {
-      const info2 = element4("#mfaSecurityInfo");
+      const info2 = element5("#mfaSecurityInfo");
       if (info2) info2.textContent = messageFrom5(error);
     }
   }
-  element4("#mfaTlsSettingsButton")?.addEventListener("click", () => page2("settings"));
-  element4("#mfaBeginForm")?.addEventListener("submit", async (event) => {
+  element5("#mfaTlsSettingsButton")?.addEventListener("click", () => page2("settings"));
+  element5("#mfaBeginForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const message2 = element4("#mfaActionMessage");
+    const message2 = element5("#mfaActionMessage");
     if (message2) message2.textContent = "";
     try {
-      const password = element4("#mfaCurrentPassword")?.value || "";
+      const password = element5("#mfaCurrentPassword")?.value || "";
       const result = await api2("/api/v1/auth/mfa", { method: "POST", body: JSON.stringify({ action: "begin", current_password: password }) });
-      const qr = element4("#mfaQr");
-      const key = element4("#mfaManualKey");
-      const form = element4("#mfaBeginForm");
-      const enrollment = element4("#mfaEnrollment");
+      const qr = element5("#mfaQr");
+      const key = element5("#mfaManualKey");
+      const form = element5("#mfaBeginForm");
+      const enrollment = element5("#mfaEnrollment");
       if (qr) qr.src = `data:image/svg+xml;base64,${result.qr_svg_base64 || ""}`;
       if (key) key.textContent = result.secret || "";
       if (form) form.hidden = true;
@@ -2054,25 +2466,25 @@ function createMfaSecurity({ state: state2, api: api2, page: page2, refreshAll: 
       if (message2) message2.textContent = messageFrom5(error);
     }
   });
-  element4("#mfaConfirmForm")?.addEventListener("submit", async (event) => {
+  element5("#mfaConfirmForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     try {
       const form = event.currentTarget;
       const result = await api2("/api/v1/auth/mfa", { method: "POST", body: JSON.stringify({ action: "confirm", code: new FormData(form).get("code") }) });
       state2.role = result.role || state2.role;
       showRecoveryCodes(result.recovery_codes);
-      const enrollment = element4("#mfaEnrollment");
-      const enabled = element4("#mfaEnabledActions");
-      const message2 = element4("#mfaActionMessage");
+      const enrollment = element5("#mfaEnrollment");
+      const enabled = element5("#mfaEnabledActions");
+      const message2 = element5("#mfaActionMessage");
       if (enrollment) enrollment.hidden = true;
       if (enabled) enabled.hidden = true;
       if (message2) message2.textContent = "\u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u0641\u0639\u0627\u0644 \u0634\u062F.";
     } catch (error) {
-      const message2 = element4("#mfaEnrollMessage");
+      const message2 = element5("#mfaEnrollMessage");
       if (message2) message2.textContent = messageFrom5(error);
     }
   });
-  element4("#mfaVerifySessionForm")?.addEventListener("submit", async (event) => {
+  element5("#mfaVerifySessionForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     try {
       const form = event.currentTarget;
@@ -2082,11 +2494,11 @@ function createMfaSecurity({ state: state2, api: api2, page: page2, refreshAll: 
       page2("overview");
       await refreshAll2();
     } catch (error) {
-      const message2 = element4("#mfaVerifyMessage");
+      const message2 = element5("#mfaVerifyMessage");
       if (message2) message2.textContent = messageFrom5(error);
     }
   });
-  element4("#mfaRotateForm")?.addEventListener("submit", async (event) => {
+  element5("#mfaRotateForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     try {
@@ -2094,27 +2506,27 @@ function createMfaSecurity({ state: state2, api: api2, page: page2, refreshAll: 
       showRecoveryCodes(result.recovery_codes);
       form.reset();
     } catch (error) {
-      const message2 = element4("#mfaActionMessage");
+      const message2 = element5("#mfaActionMessage");
       if (message2) message2.textContent = messageFrom5(error);
     }
   });
-  element4("#mfaDisableForm")?.addEventListener("submit", async (event) => {
+  element5("#mfaDisableForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (!window.confirm("\u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u0627\u06CC\u0646 \u062D\u0633\u0627\u0628 \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u0634\u0648\u062F\u061F")) return;
     const form = event.currentTarget;
     try {
       const values = Object.fromEntries(new FormData(form));
       await api2("/api/v1/auth/mfa", { method: "POST", body: JSON.stringify({ action: "disable", ...values }) });
-      const message2 = element4("#mfaActionMessage");
+      const message2 = element5("#mfaActionMessage");
       if (message2) message2.textContent = "\u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u0634\u062F.";
       await loadMfaSecurity2();
     } catch (error) {
-      const message2 = element4("#mfaActionMessage");
+      const message2 = element5("#mfaActionMessage");
       if (message2) message2.textContent = messageFrom5(error);
     }
   });
-  element4("#mfaRecoveryDone")?.addEventListener("click", () => {
-    const panel = element4("#mfaRecoveryPanel");
+  element5("#mfaRecoveryDone")?.addEventListener("click", () => {
+    const panel = element5("#mfaRecoveryPanel");
     if (panel) panel.hidden = true;
     if (state2.role === "mfa_setup") state2.role = "admin";
     page2("overview");
@@ -2203,15 +2615,15 @@ function createForwardModel(state2) {
   function pathBadge(rule, backend) {
     if (rule.enabled === false) return '<span class="pill warn">\u0645\u062A\u0648\u0642\u0641</span>';
     const service = !state2.forwardStatusServer || state2.forwardStatusServer === (rule.server_id || "local") ? state2.haproxy : null;
-    const status = service?.active === false ? void 0 : service?.paths?.[rule.id]?.[backendId(backend) || ""];
-    const className = status === "UP" ? "up" : ["DOWN", "MAINT", "NOLB"].includes(status || "") ? "down" : "";
-    return `<span class="pill ${className}">${escapeHtml(status || (service?.active === false && service.status === "inactive" ? "\u0633\u0631\u0648\u06CC\u0633 \u0645\u062A\u0648\u0642\u0641" : "\u0646\u0627\u0645\u0634\u062E\u0635"))}</span>`;
+    const status2 = service?.active === false ? void 0 : service?.paths?.[rule.id]?.[backendId(backend) || ""];
+    const className = status2 === "UP" ? "up" : ["DOWN", "MAINT", "NOLB"].includes(status2 || "") ? "down" : "";
+    return `<span class="pill ${className}">${escapeHtml(status2 || (service?.active === false && service.status === "inactive" ? "\u0633\u0631\u0648\u06CC\u0633 \u0645\u062A\u0648\u0642\u0641" : "\u0646\u0627\u0645\u0634\u062E\u0635"))}</span>`;
   }
   return { tunnelList, isIpx, peerAddress, tunnelOptions, backendId, pathBadge };
 }
 
 // web/src/panel/forward-feature.ts
-function element5(selector) {
+function element6(selector) {
   return document.querySelector(selector);
 }
 function messageFrom6(error) {
@@ -2227,36 +2639,36 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
   const model = createForwardModel(state2);
   let editingForward = null;
   function renderForwards2() {
-    const serverId = element5("#forwardServer")?.value || "local";
+    const serverId = element6("#forwardServer")?.value || "local";
     const selected = !state2.forwardStatusServer || state2.forwardStatusServer === serverId;
-    const status = selected ? state2.haproxy : null;
+    const status2 = selected ? state2.haproxy : null;
     const readOnly = selected && Boolean(state2.forwardReadOnly);
-    const unavailable = selected && (state2.forwardStatusError || status?.inventory_available === false);
+    const unavailable = selected && (state2.forwardStatusError || status2?.inventory_available === false);
     const serverLabel = serverId === "local" ? "\u0627\u06CC\u0646 \u0633\u0631\u0648\u0631" : serverId;
-    const service = element5("#haproxyServiceState");
+    const service = element6("#haproxyServiceState");
     if (service) {
-      service.textContent = !selected ? "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0648\u0636\u0639\u06CC\u062A\u2026" : status?.active ? `HAProxy \u0641\u0639\u0627\u0644 \u0631\u0648\u06CC ${serverLabel}${status.stats_available === false ? " \xB7 \u0622\u0645\u0627\u0631 \u0632\u0646\u062F\u0647 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A" : ""}` : ["inactive", "failed", "deactivating"].includes(status?.status || "") ? `HAProxy \u0645\u062A\u0648\u0642\u0641 \u0631\u0648\u06CC ${serverLabel}` : `\u0648\u0636\u0639\u06CC\u062A HAProxy \u0631\u0648\u06CC ${serverLabel} \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A`;
-      service.className = `pill ${status?.active ? "up" : "warn"}`;
+      service.textContent = !selected ? "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0648\u0636\u0639\u06CC\u062A\u2026" : status2?.active ? `HAProxy \u0641\u0639\u0627\u0644 \u0631\u0648\u06CC ${serverLabel}${status2.stats_available === false ? " \xB7 \u0622\u0645\u0627\u0631 \u0632\u0646\u062F\u0647 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A" : ""}` : ["inactive", "failed", "deactivating"].includes(status2?.status || "") ? `HAProxy \u0645\u062A\u0648\u0642\u0641 \u0631\u0648\u06CC ${serverLabel}` : `\u0648\u0636\u0639\u06CC\u062A HAProxy \u0631\u0648\u06CC ${serverLabel} \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A`;
+      service.className = `pill ${status2?.active ? "up" : "warn"}`;
     }
-    const notice = element5("#forwardReadOnlyNotice");
+    const notice = element6("#forwardReadOnlyNotice");
     if (notice) {
       notice.hidden = !readOnly && !unavailable;
       notice.textContent = unavailable ? "\u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u06A9\u0627\u0645\u0644 \u067E\u0648\u0631\u062A\u200C\u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u0645\u0645\u06A9\u0646 \u0646\u0634\u062F." : "\u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627\u06CC\u06CC \u062F\u0627\u0631\u062F \u06A9\u0647 \u0627\u0632 \u067E\u0646\u0644 \u062F\u06CC\u06AF\u0631\u06CC \u0627\u0639\u0645\u0627\u0644 \u0634\u062F\u0647\u200C\u0627\u0646\u062F. \u0628\u0631\u0627\u06CC \u062A\u063A\u06CC\u06CC\u0631 \u0642\u0648\u0627\u0646\u06CC\u0646 \u0627\u0632 \u0647\u0645\u0627\u0646 \u067E\u0646\u0644 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646.";
     }
-    const submit = element5("#forwardSubmit");
+    const submit = element6("#forwardSubmit");
     if (submit) submit.disabled = !selected || readOnly || Boolean(unavailable);
-    const jump = element5("#forwardCreateJump");
+    const jump = element6("#forwardCreateJump");
     if (jump) jump.disabled = !selected || readOnly || Boolean(unavailable) || Boolean(editingForward);
-    const choices = element5("#forwardTunnelChoices");
+    const choices = element6("#forwardTunnelChoices");
     if (choices) {
       const selectedTunnels = new Set(checkedValues("forward_tunnels").map((input) => input.value));
       const selectedMesh = new Set(checkedValues("forward_mesh_nodes").map((input) => input.value));
       const weights = new Map([...document.querySelectorAll("input[data-forward-weight]")].map((input) => [input.dataset.forwardWeight, input.value]));
       const addresses = new Map([...document.querySelectorAll("input[data-forward-address]")].map((input) => [input.dataset.forwardAddress, input.value]));
       const roles = new Map([...document.querySelectorAll("select[data-forward-role]")].map((select) => [select.dataset.forwardRole, select.value]));
-      const algorithm = element5("#forwardForm [name=algorithm]")?.value || "leastconn";
+      const algorithm = element6("#forwardForm [name=algorithm]")?.value || "leastconn";
       const failover = algorithm === "first";
-      const hint = element5("#forwardAlgorithmHint");
+      const hint = element6("#forwardAlgorithmHint");
       if (hint) hint.textContent = algorithm === "first" ? "\u062F\u0631 Failover \u062F\u0642\u06CC\u0642\u0627\u064B \u06CC\u06A9 \u0645\u0633\u06CC\u0631 \u0631\u0627 \xAB\u0627\u0635\u0644\u06CC\xBB \u0648 \u0628\u0642\u06CC\u0647 \u0631\u0627 \xAB\u067E\u0634\u062A\u06CC\u0628\u0627\u0646\xBB \u06A9\u0646. \u067E\u0634\u062A\u06CC\u0628\u0627\u0646 \u0641\u0642\u0637 \u0648\u0642\u062A\u06CC \u0645\u0633\u06CC\u0631 \u0627\u0635\u0644\u06CC \u0646\u0627\u0633\u0627\u0644\u0645 \u0628\u0627\u0634\u062F \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F. \u0627\u062A\u0635\u0627\u0644\u200C\u0647\u0627\u06CC TCP \u0642\u0637\u0639\u200C\u0634\u062F\u0647 \u0628\u0627 \u062A\u063A\u06CC\u06CC\u0631 \u0645\u0633\u06CC\u0631 \u062E\u0648\u062F\u06A9\u0627\u0631 \u0627\u0632 \u0627\u0628\u062A\u062F\u0627 \u0648\u0635\u0644 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F." : algorithm === "consistent" ? "\u0647\u0634 \u067E\u0627\u06CC\u062F\u0627\u0631\u060C \u0627\u062A\u0635\u0627\u0644\u200C\u0647\u0627\u06CC \u0647\u0631 IP \u0645\u0628\u062F\u0623 \u0631\u0627 \u0628\u0647 \u0645\u0642\u0635\u062F \u062B\u0627\u0628\u062A\u06CC \u0645\u06CC\u200C\u0641\u0631\u0633\u062A\u062F \u0648 \u0647\u0646\u06AF\u0627\u0645 \u0627\u0636\u0627\u0641\u0647 \u06CC\u0627 \u062D\u0630\u0641 \u0645\u0633\u06CC\u0631\u0647\u0627 \u062C\u0627\u0628\u0647\u200C\u062C\u0627\u06CC\u06CC \u0645\u0642\u0635\u062F\u0647\u0627 \u0631\u0627 \u0645\u062D\u062F\u0648\u062F \u0645\u06CC\u200C\u06A9\u0646\u062F." : algorithm === "source" ? "Source \u0628\u0631 \u0627\u0633\u0627\u0633 IP \u0645\u0628\u062F\u0623 \u0645\u0642\u0635\u062F \u062B\u0627\u0628\u062A\u06CC \u0627\u0646\u062A\u062E\u0627\u0628 \u0645\u06CC\u200C\u06A9\u0646\u062F\u061B \u0628\u0627 \u062A\u063A\u06CC\u06CC\u0631 \u062A\u0639\u062F\u0627\u062F \u0645\u0642\u0635\u062F\u0647\u0627 \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u062A\u0639\u062F\u0627\u062F \u0632\u06CC\u0627\u062F\u06CC \u0627\u0632 IP\u0647\u0627 \u0628\u0647 \u0645\u0642\u0635\u062F \u062F\u06CC\u06AF\u0631\u06CC \u0628\u0631\u0648\u0646\u062F." : algorithm === "random" ? "HAProxy \u062F\u0648 \u0645\u0642\u0635\u062F \u0631\u0627 \u062A\u0635\u0627\u062F\u0641\u06CC \u0627\u0646\u062A\u062E\u0627\u0628 \u0645\u06CC\u200C\u06A9\u0646\u062F \u0648 \u0627\u062A\u0635\u0627\u0644 \u0631\u0627 \u0628\u0647 \u06A9\u0645\u200C\u0628\u0627\u0631\u062A\u0631\u0634\u0627\u0646 \u0645\u06CC\u200C\u0641\u0631\u0633\u062A\u062F\u061B \u0648\u0632\u0646 \u0645\u0633\u06CC\u0631\u0647\u0627 \u0647\u0645 \u062F\u0631 \u0627\u0646\u062A\u062E\u0627\u0628 \u0627\u062B\u0631 \u062F\u0627\u0631\u062F." : algorithm === "roundrobin" ? "\u0627\u062A\u0635\u0627\u0644\u200C\u0647\u0627\u06CC \u062C\u062F\u06CC\u062F \u0628\u0647\u200C\u062A\u0631\u062A\u06CC\u0628 \u0628\u06CC\u0646 \u0645\u0642\u0635\u062F\u0647\u0627\u06CC \u0633\u0627\u0644\u0645 \u067E\u062E\u0634 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F\u061B \u0648\u0632\u0646 \u0647\u0631 \u0645\u0633\u06CC\u0631 \u0633\u0647\u0645 \u0622\u0646 \u0631\u0627 \u0645\u0634\u062E\u0635 \u0645\u06CC\u200C\u06A9\u0646\u062F." : "\u0647\u0631 \u0627\u062A\u0635\u0627\u0644 \u062C\u062F\u06CC\u062F \u0628\u0647 \u0645\u0633\u06CC\u0631\u06CC \u0628\u0627 \u06A9\u0645\u062A\u0631\u06CC\u0646 \u062A\u0639\u062F\u0627\u062F \u0627\u062A\u0635\u0627\u0644 \u0641\u0639\u0627\u0644 \u0647\u062F\u0627\u06CC\u062A \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0628\u0631\u0627\u06CC \u0627\u062A\u0635\u0627\u0644\u200C\u0647\u0627\u06CC \u0637\u0648\u0644\u0627\u0646\u06CC\u200C\u0645\u062F\u062A \u0645\u0646\u0627\u0633\u0628 \u0627\u0633\u062A.";
       const tunnelHtml = model.tunnelOptions(serverId).map((tunnel) => {
         const id = escapeHtml(tunnel.id);
@@ -2271,7 +2683,7 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
       }).join("");
       choices.innerHTML = tunnelHtml || meshHtml ? tunnelHtml + meshHtml : '<div class="empty">\u062A\u0648\u0646\u0644 \u06CC\u0627 \u06AF\u0631\u0647 Mesh \u062F\u06CC\u06AF\u0631\u06CC \u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F.</div>';
     }
-    const body = element5("#forwardRows");
+    const body = element6("#forwardRows");
     if (!body) return;
     const items = selected ? state2.forwards.filter((rule) => (rule.server_id || "local") === serverId) : [];
     const rows = items.map((rule) => {
@@ -2286,7 +2698,7 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
         return `<div class="forward-path-item"><div class="forward-path-head"><strong>${escapeHtml(label3)}</strong><span class="pill">${escapeHtml(backendType)}</span>${role ? `<span class="pill path-role">${role}</span>` : ""}${model.pathBadge(rule, backend)}</div><code class="forward-path-address">${escapeHtml(endpoint(backend.address, backend.port ?? rule.backend_port))}</code></div>`;
       }).join("");
       const algorithm = rule.algorithm === "first" ? "Failover \xB7 \u0627\u0635\u0644\u06CC \u0648 \u067E\u0634\u062A\u06CC\u0628\u0627\u0646" : rule.algorithm === "leastconn" ? "\u06A9\u0645\u062A\u0631\u06CC\u0646 \u0627\u062A\u0635\u0627\u0644" : rule.algorithm === "roundrobin" ? "\u0686\u0631\u062E\u0634\u06CC" : rule.algorithm === "source" ? "\u062B\u0628\u0627\u062A \u0628\u0631 \u0627\u0633\u0627\u0633 IP \u0645\u0628\u062F\u0623" : rule.algorithm === "consistent" ? "\u0647\u0634 \u067E\u0627\u06CC\u062F\u0627\u0631 IP \u0645\u0628\u062F\u0623" : rule.algorithm === "random" ? "\u062A\u0635\u0627\u062F\u0641\u06CC \xB7 \u062F\u0648 \u0627\u0646\u062A\u062E\u0627\u0628" : rule.algorithm || "";
-      const listener = rule.enabled === false ? "\u063A\u06CC\u0631\u0641\u0639\u0627\u0644" : status?.active === false && ["inactive", "failed", "deactivating"].includes(status.status || "") ? "\u0633\u0631\u0648\u06CC\u0633 \u0645\u062A\u0648\u0642\u0641" : status?.active && rule.listener_status === "OPEN" ? "\u0634\u0646\u0648\u062F \u0641\u0639\u0627\u0644" : status?.active && rule.listener_status ? rule.listener_status : status?.active && status.stats_available ? "\u0634\u0646\u0648\u062F \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F" : "\u0648\u0636\u0639\u06CC\u062A \u0634\u0646\u0648\u062F \u0646\u0627\u0645\u0634\u062E\u0635";
+      const listener = rule.enabled === false ? "\u063A\u06CC\u0631\u0641\u0639\u0627\u0644" : status2?.active === false && ["inactive", "failed", "deactivating"].includes(status2.status || "") ? "\u0633\u0631\u0648\u06CC\u0633 \u0645\u062A\u0648\u0642\u0641" : status2?.active && rule.listener_status === "OPEN" ? "\u0634\u0646\u0648\u062F \u0641\u0639\u0627\u0644" : status2?.active && rule.listener_status ? rule.listener_status : status2?.active && status2.stats_available ? "\u0634\u0646\u0648\u062F \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F" : "\u0648\u0636\u0639\u06CC\u062A \u0634\u0646\u0648\u062F \u0646\u0627\u0645\u0634\u062E\u0635";
       const listenerClass = listener === "\u0634\u0646\u0648\u062F \u0641\u0639\u0627\u0644" ? "up" : "warn";
       const actions = rule.runtime_only || readOnly || unavailable ? "<small>\u0641\u0642\u0637 \u0646\u0645\u0627\u06CC\u0634</small>" : `<button class="ghost" data-forward-edit="${escapeHtml(rule.id)}">\u0648\u06CC\u0631\u0627\u06CC\u0634</button><button class="danger" data-forward-delete="${escapeHtml(rule.id)}" data-forward-server="${escapeHtml(ruleServerId)}">\u062D\u0630\u0641</button>`;
       return `<tr class="forward-rule-row"><td class="code"><strong>${escapeHtml(rule.id)}</strong><br><small>${escapeHtml(serverLabel)}</small><br><span class="pill ${listenerClass}">${escapeHtml(listener)}</span></td><td class="code">${escapeHtml(endpoint(rule.listen_ip, rule.listen_port))}</td><td class="forward-paths-cell"><div class="forward-backend-grid">${paths2}</div></td><td><span class="pill algorithm-pill">${escapeHtml(algorithm)}</span></td><td><div class="forward-actions">${actions}</div></td></tr>`;
@@ -2303,8 +2715,8 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
     }
   }
   function resetForwardForm() {
-    const form = element5("#forwardForm");
-    const server = element5("#forwardServer");
+    const form = element6("#forwardForm");
+    const server = element6("#forwardServer");
     if (!form || !server) return;
     const serverId = server.value;
     editingForward = null;
@@ -2313,9 +2725,9 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
     server.value = serverId;
     form.elements.namedItem("listen_ip").value = "";
     form.elements.namedItem("id").readOnly = false;
-    const submit = element5("#forwardSubmit");
-    const cancel = element5("#forwardCancel");
-    const message2 = element5("#forwardMessage");
+    const submit = element6("#forwardSubmit");
+    const cancel = element6("#forwardCancel");
+    const message2 = element6("#forwardMessage");
     if (submit) submit.textContent = "\u0633\u0627\u062E\u062A \u0648 \u0641\u0639\u0627\u0644\u200C\u0633\u0627\u0632\u06CC";
     if (cancel) cancel.hidden = true;
     if (message2) message2.textContent = "";
@@ -2324,16 +2736,16 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
   }
   function editForward(id) {
     const rule = state2.forwards.find((item) => item.id === id);
-    const form = element5("#forwardForm");
-    const server = element5("#forwardServer");
+    const form = element6("#forwardForm");
+    const server = element6("#forwardServer");
     if (!rule || rule.runtime_only || state2.forwardReadOnly || !form || !server) return;
     editingForward = { id: rule.id, server_id: rule.server_id || "local" };
     server.value = editingForward.server_id;
     server.disabled = true;
     renderForwards2();
     const setValue = (name, value) => {
-      const field2 = form.elements.namedItem(name);
-      if (field2) field2.value = value;
+      const field3 = form.elements.namedItem(name);
+      if (field3) field3.value = value;
     };
     setValue("id", rule.id);
     form.elements.namedItem("id").readOnly = true;
@@ -2349,9 +2761,9 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
       const backend = rule.backends.find((item) => item.target_type !== "mesh" && item.tunnel_id === input.value);
       input.checked = Boolean(backend);
       const key = input.value;
-      const weight = element5(`[data-forward-weight="${CSS.escape(key)}"]`);
-      const role = element5(`[data-forward-role="${CSS.escape(key)}"]`);
-      const address = element5(`[data-forward-address="${CSS.escape(key)}"]`);
+      const weight = element6(`[data-forward-weight="${CSS.escape(key)}"]`);
+      const role = element6(`[data-forward-role="${CSS.escape(key)}"]`);
+      const address = element6(`[data-forward-address="${CSS.escape(key)}"]`);
       if (weight) weight.value = String(backend?.weight || 1);
       if (role) role.value = backend?.role || "primary";
       if (address) address.value = backend?.address || "";
@@ -2360,20 +2772,20 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
       const backend = rule.backends.find((item) => item.target_type === "mesh" && item.node_id === input.value);
       input.checked = Boolean(backend);
       const key = `mesh_${input.value}`;
-      const weight = element5(`[data-forward-weight="${CSS.escape(key)}"]`);
-      const role = element5(`[data-forward-role="${CSS.escape(key)}"]`);
+      const weight = element6(`[data-forward-weight="${CSS.escape(key)}"]`);
+      const role = element6(`[data-forward-role="${CSS.escape(key)}"]`);
       if (weight) weight.value = String(backend?.weight || 1);
       if (role) role.value = backend?.role || "primary";
     }
-    const submit = element5("#forwardSubmit");
-    const cancel = element5("#forwardCancel");
-    const message2 = element5("#forwardMessage");
+    const submit = element6("#forwardSubmit");
+    const cancel = element6("#forwardCancel");
+    const message2 = element6("#forwardMessage");
     if (submit) submit.textContent = "\u0630\u062E\u06CC\u0631\u0647 \u0648 \u0627\u0639\u0645\u0627\u0644";
     if (cancel) cancel.hidden = false;
     if (message2) message2.textContent = "";
     form.scrollIntoView({ behavior: "smooth", block: "center" });
   }
-  element5("#forwardForm")?.addEventListener("submit", async (event) => {
+  element6("#forwardForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const formData = new FormData(form);
@@ -2381,9 +2793,9 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
       const key = input.value;
       return {
         tunnel_id: key,
-        weight: Number(element5(`[data-forward-weight="${CSS.escape(key)}"]`)?.value) || 1,
-        address: element5(`[data-forward-address="${CSS.escape(key)}"]`)?.value.trim() || void 0,
-        role: element5(`[data-forward-role="${CSS.escape(key)}"]`)?.value || "primary"
+        weight: Number(element6(`[data-forward-weight="${CSS.escape(key)}"]`)?.value) || 1,
+        address: element6(`[data-forward-address="${CSS.escape(key)}"]`)?.value.trim() || void 0,
+        role: element6(`[data-forward-role="${CSS.escape(key)}"]`)?.value || "primary"
       };
     });
     const meshBackends = checkedValues("forward_mesh_nodes").map((input) => {
@@ -2393,20 +2805,20 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
         target_type: "mesh",
         node_id: input.value,
         address: node?.mesh_ip,
-        weight: Number(element5(`[data-forward-weight="${CSS.escape(key)}"]`)?.value) || 1,
-        role: element5(`[data-forward-role="${CSS.escape(key)}"]`)?.value || "primary"
+        weight: Number(element6(`[data-forward-weight="${CSS.escape(key)}"]`)?.value) || 1,
+        role: element6(`[data-forward-role="${CSS.escape(key)}"]`)?.value || "primary"
       };
     });
     const backends = [...tunnelBackends, ...meshBackends];
-    const message2 = element5("#forwardMessage");
-    const button3 = element5("#forwardSubmit");
-    if (!message2 || !button3) return;
-    if ((element5("#forwardServer")?.value || "local") === state2.forwardStatusServer && (state2.forwardReadOnly || state2.forwardStatusError)) return;
+    const message2 = element6("#forwardMessage");
+    const button4 = element6("#forwardSubmit");
+    if (!message2 || !button4) return;
+    if ((element6("#forwardServer")?.value || "local") === state2.forwardStatusServer && (state2.forwardReadOnly || state2.forwardStatusError)) return;
     if (!backends.length) {
       message2.textContent = "\u062D\u062F\u0627\u0642\u0644 \u06CC\u06A9 \u0645\u0633\u06CC\u0631 \u062A\u0648\u0646\u0644\u06CC \u06CC\u0627 Mesh \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646.";
       return;
     }
-    const server = element5("#forwardServer");
+    const server = element6("#forwardServer");
     const data = {
       action: editingForward ? "update" : "create",
       server_id: editingForward?.server_id || server?.value || "local",
@@ -2420,7 +2832,7 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
       shutdown_sessions: formData.get("shutdown_sessions") === "true",
       backends
     };
-    button3.disabled = true;
+    button4.disabled = true;
     message2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC \u0648 \u0627\u0639\u0645\u0627\u0644 HAProxy \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647\u2026";
     try {
       const saved = await api2("/api/v1/forwards", { method: "POST", body: JSON.stringify(data) });
@@ -2437,20 +2849,20 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
       renderForwards2();
     }
   });
-  element5("#forwardForm [name=algorithm]")?.addEventListener("change", renderForwards2);
-  element5("#forwardCancel")?.addEventListener("click", resetForwardForm);
-  element5("#forwardCreateJump")?.addEventListener("click", () => {
-    const field2 = element5("#forwardForm [name=id]");
-    if (field2 && !field2.readOnly) field2.focus();
+  element6("#forwardForm [name=algorithm]")?.addEventListener("change", renderForwards2);
+  element6("#forwardCancel")?.addEventListener("click", resetForwardForm);
+  element6("#forwardCreateJump")?.addEventListener("click", () => {
+    const field3 = element6("#forwardForm [name=id]");
+    if (field3 && !field3.readOnly) field3.focus();
   });
-  element5("#forwardRefresh")?.addEventListener("click", () => {
+  element6("#forwardRefresh")?.addEventListener("click", () => {
     void refreshAll2();
   });
-  element5("#forwardServer")?.addEventListener("change", () => {
+  element6("#forwardServer")?.addEventListener("change", () => {
     renderForwards2();
     void refreshAll2();
   });
-  element5("#forwardRows")?.addEventListener("click", async (event) => {
+  element6("#forwardRows")?.addEventListener("click", async (event) => {
     const target = event.target instanceof Element ? event.target : null;
     const edit = target?.closest("[data-forward-edit]");
     const del = target?.closest("[data-forward-delete]");
@@ -2470,7 +2882,7 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
 }
 
 // web/src/panel/accounts.ts
-function element6(selector) {
+function element7(selector) {
   return document.querySelector(selector);
 }
 function messageFrom7(error) {
@@ -2478,7 +2890,7 @@ function messageFrom7(error) {
 }
 function createAccountsFeature(api2, state2) {
   async function loadAccounts2() {
-    const rows = element6("#accountRows");
+    const rows = element7("#accountRows");
     if (!rows) return;
     try {
       const result = await api2("/api/v1/admin/accounts", { method: "POST", body: JSON.stringify({ action: "list" }) });
@@ -2493,11 +2905,11 @@ function createAccountsFeature(api2, state2) {
       rows.textContent = messageFrom7(error);
     }
   }
-  element6("#accountForm")?.addEventListener("submit", async (event) => {
+  element7("#accountForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const data = Object.fromEntries(new FormData(form));
-    const message2 = element6("#accountMessage");
+    const message2 = element7("#accountMessage");
     try {
       await api2("/api/v1/admin/accounts", { method: "POST", body: JSON.stringify({ ...data, action: "create" }) });
       if (message2) message2.textContent = "\u06A9\u0627\u0631\u0628\u0631 \u0633\u0627\u062E\u062A\u0647 \u0634\u062F.";
@@ -2507,7 +2919,7 @@ function createAccountsFeature(api2, state2) {
       if (message2) message2.textContent = messageFrom7(error);
     }
   });
-  element6("#accountRows")?.addEventListener("click", async (event) => {
+  element7("#accountRows")?.addEventListener("click", async (event) => {
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
     const revoke = target.closest("[data-revoke]");
@@ -4210,7 +4622,7 @@ function createAvaSubscriptions(api2, canView) {
   const queue = section.querySelector("#avaRenewalList");
   const refresh = section.querySelector("#avaRefreshRequests");
   const dialog = section.querySelector("#avaQrDialog");
-  const field2 = section.querySelector("#avaRowLink");
+  const field3 = section.querySelector("#avaRowLink");
   const canvas = section.querySelector("#avaQrCanvas");
   const copy = section.querySelector("#avaQrCopy");
   const download = section.querySelector("#avaQrDownload");
@@ -4270,7 +4682,7 @@ function createAvaSubscriptions(api2, canView) {
     node.textContent = value;
     return node;
   }
-  function button3(label3, handler) {
+  function button4(label3, handler) {
     const b = document.createElement("button");
     b.type = "button";
     b.textContent = label3;
@@ -4278,7 +4690,7 @@ function createAvaSubscriptions(api2, canView) {
     return b;
   }
   function clearDialog() {
-    field2.value = "";
+    field3.value = "";
     canvas.width = canvas.height = 1;
   }
   dialog.addEventListener("close", () => {
@@ -4289,12 +4701,12 @@ function createAvaSubscriptions(api2, canView) {
     clearDialog();
   };
   dialog.addEventListener("cancel", clearDialog);
-  field2.addEventListener("focus", () => field2.select());
+  field3.addEventListener("focus", () => field3.select());
   copy.onclick = () => {
-    if (dialog.open && field2.value) void writeClipboard(field2.value);
+    if (dialog.open && field3.value) void writeClipboard(field3.value);
   };
   download.onclick = () => {
-    if (!dialog.open || !field2.value || canvas.width <= 1) return;
+    if (!dialog.open || !field3.value || canvas.width <= 1) return;
     const a = document.createElement("a");
     a.download = "ava-subscription-qr.png";
     a.href = canvas.toDataURL("image/png");
@@ -4329,7 +4741,7 @@ function createAvaSubscriptions(api2, canView) {
         return;
       }
       if (!paintAvaSubscriptionQr(url, location.origin, canvas)) throw new Error();
-      field2.value = url;
+      field3.value = url;
       dialog.showModal();
       notice.textContent = "";
     } catch (error) {
@@ -4388,7 +4800,7 @@ function createAvaSubscriptions(api2, canView) {
             gb.step = "1";
             gb.placeholder = "\u06AF\u06CC\u06AF";
             gb.setAttribute("aria-label", "\u06AF\u06CC\u06AF \u062D\u062C\u0645 \u0627\u0641\u0632\u0648\u062F\u0647");
-            row.append(text("span", "\u0645\u0634\u062A\u0631\u06CC \u0645\u0633\u062A\u0642\u06CC\u0645"), days, gb, button3("\u0645\u062D\u0627\u0633\u0628\u0647 \u0648 \u062A\u0623\u06CC\u06CC\u062F \u062A\u0645\u062F\u06CC\u062F", () => void (async () => {
+            row.append(text("span", "\u0645\u0634\u062A\u0631\u06CC \u0645\u0633\u062A\u0642\u06CC\u0645"), days, gb, button4("\u0645\u062D\u0627\u0633\u0628\u0647 \u0648 \u062A\u0623\u06CC\u06CC\u062F \u062A\u0645\u062F\u06CC\u062F", () => void (async () => {
               if (handlingRenewal || !canView()) return;
               const period = Number(days.value), volume = Number(gb.value);
               if (!Number.isInteger(period) || period < 0 || period > 366 || !Number.isInteger(volume) || volume < 0 || volume > 1e4 || !(period || volume)) {
@@ -4413,8 +4825,8 @@ function createAvaSubscriptions(api2, canView) {
               }
             })()));
           } else if (data.paid_mode) row.append(text("span", "\u062A\u0623\u06CC\u06CC\u062F \u0627\u0632 \u062D\u0633\u0627\u0628 \u0627\u062F\u0645\u06CC\u0646 \u0645\u0633\u0626\u0648\u0644 \u0648 \u06A9\u06CC\u0641 \u067E\u0648\u0644 \u0627\u0648 \u0627\u0646\u062C\u0627\u0645 \u0645\u06CC\u200C\u0634\u0648\u062F."));
-          else row.append(days, button3("\u062A\u0623\u06CC\u06CC\u062F \u062A\u0645\u062F\u06CC\u062F", () => void apply("approve")));
-          row.append(button3("\u0631\u062F \u062F\u0631\u062E\u0648\u0627\u0633\u062A", () => void apply("reject")));
+          else row.append(days, button4("\u062A\u0623\u06CC\u06CC\u062F \u062A\u0645\u062F\u06CC\u062F", () => void apply("approve")));
+          row.append(button4("\u0631\u062F \u062F\u0631\u062E\u0648\u0627\u0633\u062A", () => void apply("reject")));
         }
         queue.append(row);
       }
@@ -4443,7 +4855,7 @@ function createAvaSubscriptions(api2, canView) {
 }
 
 // web/src/panel/pasarguard-user-row.ts
-var labels3 = {
+var labels4 = {
   en: {
     active: "Active",
     disabled: "Disabled",
@@ -4490,7 +4902,7 @@ var paths = {
   active: "M3 9a14 14 0 0 1 18 0 M6 13a9 9 0 0 1 12 0 M9 17a4 4 0 0 1 6 0 M12 20h.01",
   clock: "M22 12a10 10 0 1 0-20 0 10 10 0 0 0 20 0 M12 6v6l4 2"
 };
-function element7(kind, name, value) {
+function element8(kind, name, value) {
   const node = document.createElement(kind);
   if (name) node.className = name;
   if (value !== void 0) node.textContent = value;
@@ -4507,13 +4919,13 @@ function icon(name) {
   return svg;
 }
 function action(name, label3, handler) {
-  const button3 = element7("button", "ava-user-action");
-  button3.type = "button";
-  button3.title = label3;
-  button3.setAttribute("aria-label", label3);
-  button3.append(icon(name));
-  button3.addEventListener("click", handler);
-  return button3;
+  const button4 = element8("button", "ava-user-action");
+  button4.type = "button";
+  button4.title = label3;
+  button4.setAttribute("aria-label", label3);
+  button4.append(icon(name));
+  button4.addEventListener("click", handler);
+  return button4;
 }
 function num(value) {
   return Number.isSafeInteger(value) && value >= 0;
@@ -4533,60 +4945,60 @@ function bytes(value, locale) {
 }
 function createDirectoryUserRow(item, openLink, now = Date.now()) {
   const lang = document.documentElement.lang.startsWith("en") ? "en" : "fa";
-  const t = labels3[lang];
+  const t = labels4[lang];
   const locale = lang === "en" ? "en" : "fa-IR";
-  const row = element7("li", "ava-user-row");
+  const row = element8("li", "ava-user-row");
   const activity = Date.parse(item.last_activity ?? "");
   const recent = activity <= now && now - activity <= 12e4;
-  const dot = element7("span", "ava-user-dot" + (recent ? " is-recent" : ""));
+  const dot = element8("span", "ava-user-dot" + (recent ? " is-recent" : ""));
   dot.setAttribute("role", "img");
   dot.setAttribute("aria-label", recent ? t.activity : t.noActivity);
   dot.title = recent ? t.activity : t.noActivity;
-  const identity = element7("div", "ava-user-identity");
-  const title = element7("div", "ava-user-title");
-  title.append(element7("bdi", "ava-user-name", item.username));
-  if (num(item.id) && item.id > 0) title.append(element7("bdi", "ava-user-id", "#" + item.id));
+  const identity = element8("div", "ava-user-identity");
+  const title = element8("div", "ava-user-title");
+  title.append(element8("bdi", "ava-user-name", item.username));
+  if (num(item.id) && item.id > 0) title.append(element8("bdi", "ava-user-id", "#" + item.id));
   identity.append(title);
   if (item.operator) {
-    const owner = element7("div", "ava-user-owner");
-    owner.append(t.by + " ", element7("bdi", "", item.operator));
+    const owner = element8("div", "ava-user-owner");
+    owner.append(t.by + " ", element8("bdi", "", item.operator));
     identity.append(owner);
   }
-  const status = element7("div", "ava-user-state");
+  const status2 = element8("div", "ava-user-state");
   const state2 = ["active", "disabled", "limited", "expired", "on_hold"].find((v) => v === item.status) ?? "unknown";
-  const badge = element7("span", "ava-user-badge is-" + state2);
+  const badge = element8("span", "ava-user-badge is-" + state2);
   if (state2 === "active" || state2 === "on_hold") badge.append(icon(state2 === "active" ? "active" : "clock"));
   badge.append(t[state2]);
-  status.append(badge);
+  status2.append(badge);
   const expiry = Date.parse(item.expires_at ?? "");
   if (Number.isFinite(expiry) && state2 !== "on_hold") {
     const days = Math.ceil((expiry - now) / 864e5);
     const expiryText = days > 0 ? t.expires + " " + new Intl.NumberFormat(locale, { style: "unit", unit: "day", unitDisplay: "long" }).format(days) : t.expired;
-    const time = element7("time", "ava-user-expiry", expiryText);
+    const time = element8("time", "ava-user-expiry", expiryText);
     time.dateTime = new Date(expiry).toISOString();
     time.title = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(expiry);
-    if (expiry > now || state2 !== "expired") status.append(time);
+    if (expiry > now || state2 !== "expired") status2.append(time);
   }
-  const traffic = element7("div", "ava-user-traffic");
-  const progress = element7("progress", "ava-user-meter");
+  const traffic = element8("div", "ava-user-traffic");
+  const progress = element8("progress", "ava-user-meter");
   const percent = directoryUsage(item.used_bytes, item.limit_bytes);
   progress.max = 100;
   progress.value = percent ?? 0;
   progress.setAttribute("aria-label", t.usage + ": " + item.username);
   if (percent === null) progress.setAttribute("aria-hidden", "true");
-  const totals = element7("div", "ava-user-totals");
-  const usage = element7("span", "ava-user-usage");
+  const totals = element8("div", "ava-user-totals");
+  const usage = element8("span", "ava-user-usage");
   usage.dir = "ltr";
   usage.append(
-    element7("bdi", "", bytes(item.used_bytes, locale)),
+    element8("bdi", "", bytes(item.used_bytes, locale)),
     " / ",
-    item.limit_bytes === 0 ? t.infinity : element7("bdi", "", bytes(item.limit_bytes, locale))
+    item.limit_bytes === 0 ? t.infinity : element8("bdi", "", bytes(item.limit_bytes, locale))
   );
-  const lifetime = element7("span", "ava-user-lifetime");
-  lifetime.append(t.total + ": ", element7("bdi", "", bytes(item.total_bytes, locale)));
+  const lifetime = element8("span", "ava-user-lifetime");
+  lifetime.append(t.total + ": ", element8("bdi", "", bytes(item.total_bytes, locale)));
   totals.append(usage, lifetime);
   traffic.append(progress, totals);
-  const tools = element7("div", "ava-user-tools");
+  const tools = element8("div", "ava-user-tools");
   const id = item.id;
   if (num(id) && id > 0) {
     tools.append(
@@ -4594,22 +5006,22 @@ function createDirectoryUserRow(item, openLink, now = Date.now()) {
       action("copy", t.copy, () => openLink(id, "copy"))
     );
   }
-  const more = element7("details", "ava-user-more");
-  const summary = element7("summary", "ava-user-action");
+  const more = element8("details", "ava-user-more");
+  const summary = element8("summary", "ava-user-action");
   summary.title = t.details;
   summary.setAttribute("aria-label", t.details);
   summary.append(icon("details"));
-  const info2 = element7("div", "ava-user-popover");
+  const info2 = element8("div", "ava-user-popover");
   info2.append(
-    element7("bdi", "ava-user-name", item.username),
-    element7("span", "", recent ? t.activity : t.noActivity)
+    element8("bdi", "ava-user-name", item.username),
+    element8("span", "", recent ? t.activity : t.noActivity)
   );
   if (Number.isFinite(expiry)) {
-    info2.append(element7("span", "", t.expiry + ": " + new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(expiry)));
+    info2.append(element8("span", "", t.expiry + ": " + new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(expiry)));
   }
   more.append(summary, info2);
   tools.append(more);
-  row.append(dot, identity, status, traffic, tools);
+  row.append(dot, identity, status2, traffic, tools);
   return row;
 }
 
@@ -4662,14 +5074,14 @@ function createPasarGuardDirectory(api2, canView, openLink, editWallet) {
     const renderSort = () => {
       const t = document.documentElement.lang.startsWith("en") ? sortCopy.en : sortCopy.fa;
       sortGroup?.setAttribute("aria-label", t.group);
-      for (const button3 of sortButtons) {
-        const key = sortKeys.find((value) => value === button3.dataset.directorySort);
+      for (const button4 of sortButtons) {
+        const key = sortKeys.find((value) => value === button4.dataset.directorySort);
         if (!key) continue;
         const selected = key === sort;
-        button3.setAttribute("aria-pressed", String(selected));
-        button3.setAttribute("aria-label", selected ? `${t[key]} \xB7 ${t[direction]}` : t[key]);
-        button3.querySelector("span").textContent = t[key];
-        button3.querySelector("i").textContent = !selected ? "\u2195" : direction === "asc" ? "\u2191" : "\u2193";
+        button4.setAttribute("aria-pressed", String(selected));
+        button4.setAttribute("aria-label", selected ? `${t[key]} \xB7 ${t[direction]}` : t[key]);
+        button4.querySelector("span").textContent = t[key];
+        button4.querySelector("i").textContent = !selected ? "\u2195" : direction === "asc" ? "\u2191" : "\u2193";
       }
     };
     let trail = [];
@@ -4799,10 +5211,10 @@ function createPasarGuardDirectory(api2, canView, openLink, editWallet) {
         }
       }
     };
-    for (const button3 of sortButtons) {
-      button3.addEventListener("click", () => {
+    for (const button4 of sortButtons) {
+      button4.addEventListener("click", () => {
         if (!canView(kind)) return;
-        const key = sortKeys.find((value) => value === button3.dataset.directorySort);
+        const key = sortKeys.find((value) => value === button4.dataset.directorySort);
         if (!key) return;
         direction = key === sort ? direction === "asc" ? "desc" : "asc" : key === "usage" ? "desc" : "asc";
         sort = key;
@@ -4833,7 +5245,7 @@ function createPasarGuardDirectory(api2, canView, openLink, editWallet) {
 }
 
 // web/src/panel/proxy-features.ts
-function element8(selector) {
+function element9(selector) {
   return document.querySelector(selector);
 }
 function messageFrom8(error) {
@@ -4853,25 +5265,25 @@ function proxyServicePresentation(service, context = {}) {
   return { tone: "", label: "\u0646\u0627\u0645\u0634\u062E\u0635" };
 }
 function createProxyFeatures(api2, refreshAll2) {
-  element8("#proxyLineRefresh")?.addEventListener("click", () => {
+  element9("#proxyLineRefresh")?.addEventListener("click", () => {
     void refreshAll2();
   });
-  element8("#proxyForwardRefresh")?.addEventListener("click", () => {
+  element9("#proxyForwardRefresh")?.addEventListener("click", () => {
     void refreshAll2();
   });
-  element8("#proxyForwardServer")?.addEventListener("change", () => {
+  element9("#proxyForwardServer")?.addEventListener("change", () => {
     void refreshAll2();
   });
-  element8("#proxyLineForm")?.addEventListener("submit", async (event) => {
+  element9("#proxyLineForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const id = String(form.elements.namedItem("id").value).trim();
     const link = String(form.elements.namedItem("link").value).trim();
-    const button3 = element8("#proxyLineSubmit");
-    const message2 = element8("#proxyLineMessage");
-    if (!link || !button3 || !message2 || button3.dataset.readOnly === "true") return;
-    button3.dataset.busy = "true";
-    button3.disabled = true;
+    const button4 = element9("#proxyLineSubmit");
+    const message2 = element9("#proxyLineMessage");
+    if (!link || !button4 || !message2 || button4.dataset.readOnly === "true") return;
+    button4.dataset.busy = "true";
+    button4.disabled = true;
     form.elements.namedItem("link").value = "";
     message2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC \u0644\u06CC\u0646\u06A9 \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC Xray \u0645\u0631\u06A9\u0632\u06CC\u2026";
     try {
@@ -4883,15 +5295,15 @@ function createProxyFeatures(api2, refreshAll2) {
       message2.textContent = messageFrom8(error);
       await refreshAll2();
     } finally {
-      delete button3.dataset.busy;
-      button3.disabled = button3.dataset.readOnly === "true";
+      delete button4.dataset.busy;
+      button4.disabled = button4.dataset.readOnly === "true";
     }
   });
-  element8("#proxyLineRows")?.addEventListener("click", async (event) => {
+  element9("#proxyLineRows")?.addEventListener("click", async (event) => {
     const target = event.target instanceof Element ? event.target : null;
-    const button3 = target?.closest("[data-proxy-line-delete]");
-    if (!button3) return;
-    const id = button3.dataset.proxyLineDelete || "";
+    const button4 = target?.closest("[data-proxy-line-delete]");
+    if (!button4) return;
+    const id = button4.dataset.proxyLineDelete || "";
     if (!window.confirm(`\u062E\u0637 ${id} \u062D\u0630\u0641 \u0634\u0648\u062F\u061F`)) return;
     try {
       await api2("/api/v1/proxy-lines", { method: "POST", body: JSON.stringify({ action: "delete", id }) });
@@ -4900,16 +5312,16 @@ function createProxyFeatures(api2, refreshAll2) {
       window.alert(messageFrom8(error));
     }
   });
-  element8("#proxyForwardForm")?.addEventListener("submit", async (event) => {
+  element9("#proxyForwardForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const data = Object.fromEntries(new FormData(form));
     const payload = { ...data, action: "create", listen_port: Number(data.listen_port), target_port: Number(data.target_port) };
-    const button3 = element8("#proxyForwardSubmit");
-    const message2 = element8("#proxyForwardMessage");
-    if (!button3 || !message2 || button3.dataset.readOnly === "true") return;
-    button3.dataset.busy = "true";
-    button3.disabled = true;
+    const button4 = element9("#proxyForwardSubmit");
+    const message2 = element9("#proxyForwardMessage");
+    if (!button4 || !message2 || button4.dataset.readOnly === "true") return;
+    button4.dataset.busy = "true";
+    button4.disabled = true;
     message2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC \u0648 \u0627\u0639\u0645\u0627\u0644 Xray \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0634\u0646\u0648\u062F\u2026";
     try {
       await api2("/api/v1/proxy-forwards", { method: "POST", body: JSON.stringify(payload) });
@@ -4921,11 +5333,11 @@ function createProxyFeatures(api2, refreshAll2) {
       message2.textContent = messageFrom8(error);
       await refreshAll2();
     } finally {
-      delete button3.dataset.busy;
-      button3.disabled = button3.dataset.readOnly === "true";
+      delete button4.dataset.busy;
+      button4.disabled = button4.dataset.readOnly === "true";
     }
   });
-  for (const form of [element8("#serverForm"), element8("#serverEditForm")]) {
+  for (const form of [element9("#serverForm"), element9("#serverEditForm")]) {
     const proxyServer = form?.elements.namedItem("proxy_server_id");
     const proxyLine = form?.elements.namedItem("proxy_line_id");
     if (!proxyServer || !proxyLine) continue;
@@ -4936,12 +5348,12 @@ function createProxyFeatures(api2, refreshAll2) {
       if (proxyLine.value) proxyServer.value = "";
     });
   }
-  element8("#proxyForwardRows")?.addEventListener("click", async (event) => {
+  element9("#proxyForwardRows")?.addEventListener("click", async (event) => {
     const target = event.target instanceof Element ? event.target : null;
-    const button3 = target?.closest("[data-proxy-forward-delete]");
-    if (!button3) return;
-    const id = button3.dataset.proxyForwardDelete || "";
-    const serverId = button3.dataset.server || "";
+    const button4 = target?.closest("[data-proxy-forward-delete]");
+    if (!button4) return;
+    const id = button4.dataset.proxyForwardDelete || "";
+    const serverId = button4.dataset.server || "";
     if (!window.confirm(`\u0641\u0648\u0631\u0648\u0627\u0631\u062F ${id} \u062D\u0630\u0641 \u0634\u0648\u062F\u061F`)) return;
     try {
       await api2("/api/v1/proxy-forwards", { method: "POST", body: JSON.stringify({ action: "delete", id, server_id: serverId }) });
@@ -4953,22 +5365,22 @@ function createProxyFeatures(api2, refreshAll2) {
 }
 
 // web/src/panel/server-update.ts
-function element9(selector) {
+function element10(selector) {
   return document.querySelector(selector);
 }
 function messageFrom9(error) {
   return error instanceof Error ? error.message : String(error);
 }
 function createServerUpdates({ state: state2, api: api2, panelVersion: panelVersion2, refreshAll: refreshAll2 }) {
-  async function runServerUpdate2(id, button3) {
+  async function runServerUpdate2(id, button4) {
     const desired = panelVersion2();
-    const idleLabel = button3.dataset.idleLabel || `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0628\u0647 ${desired}`;
+    const idleLabel = button4.dataset.idleLabel || `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0628\u0647 ${desired}`;
     state2.serverUpdateProgress[id] = { label: "\u062F\u0631 \u062D\u0627\u0644 \u0646\u0635\u0628 \u0648 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0627\u0633\u0644\u06CC\u0648\u2026", idleLabel, phase: "running" };
     const selector = `#serverRows [data-server-action="install"][data-id="${CSS.escape(id)}"]`;
-    const findButton = () => element9(selector);
+    const findButton = () => element10(selector);
     const paintProgress = (text, done = false) => {
       state2.serverUpdateProgress[id] = { label: text, idleLabel, phase: done ? "done" : "running", succeeded: done ? text === "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u06A9\u0627\u0645\u0644 \u0634\u062F" : void 0 };
-      const current = findButton() || button3;
+      const current = findButton() || button4;
       current.disabled = true;
       current.classList.toggle("is-running", !done);
       const fill = current.querySelector(".server-install-fill");
@@ -4994,15 +5406,15 @@ function createServerUpdates({ state: state2, api: api2, panelVersion: panelVers
       if (currentVersion === desired || attempt === 7) break;
       await new Promise((resolve) => setTimeout(resolve, 1500));
     }
-    const status = state2.serverStatus.find((item) => item.id === id);
+    const status2 = state2.serverStatus.find((item) => item.id === id);
     const verifiedVersion = result?.ok === true ? result.app_version : void 0;
-    if (status && verifiedVersion) status.app_version = verifiedVersion;
-    const installed = status?.app_version || verifiedVersion || "\u0646\u0627\u0645\u0634\u062E\u0635";
+    if (status2 && verifiedVersion) status2.app_version = verifiedVersion;
+    const installed = status2?.app_version || verifiedVersion || "\u0646\u0627\u0645\u0634\u062E\u0635";
     const upToDate = installed === desired;
     const succeeded = !error && result?.ok === true && verifiedVersion === desired && upToDate;
     const details = error || result?.output || "";
     paintProgress(succeeded ? "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u06A9\u0627\u0645\u0644 \u0634\u062F" : "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F", true);
-    const finalButton = findButton() || button3;
+    const finalButton = findButton() || button4;
     const finalFill = finalButton.querySelector(".server-install-fill");
     if (finalFill) finalFill.style.background = succeeded ? "linear-gradient(90deg,#087f78,#20b89f)" : "linear-gradient(90deg,#a83d44,#e35c64)";
     await new Promise((resolve) => setTimeout(resolve, 450));
@@ -5014,7 +5426,7 @@ function createServerUpdates({ state: state2, api: api2, panelVersion: panelVers
     } else {
       showServerUpdateDialog2({ title: "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F", subtitle: `${id} \xB7 \u0646\u0633\u062E\u0647\u0654 \u0641\u0639\u0644\u06CC ${installed}`, body: "\u0646\u0635\u0628\u200C\u06A9\u0646\u0646\u062F\u0647 \u067E\u0627\u06CC\u0627\u0646 \u06CC\u0627\u0641\u062A\u060C \u0627\u0645\u0627 \u0646\u0633\u062E\u0647\u0654 \u0645\u0648\u0631\u062F \u0627\u0646\u062A\u0638\u0627\u0631 \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F. \u0627\u062A\u0635\u0627\u0644 SSH \u0648 \u0633\u0631\u0648\u06CC\u0633 \u067E\u0646\u0644 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646 \u0648 \u0633\u067E\u0633 \u062F\u0648\u0628\u0627\u0631\u0647 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0631\u0627 \u0628\u0632\u0646.", details, retryId: id });
     }
-    const resetButton = findButton() || button3;
+    const resetButton = findButton() || button4;
     delete state2.serverUpdateProgress[id];
     const resetFill = resetButton.querySelector(".server-install-fill");
     const resetLabel = resetButton.querySelector(".server-install-label");
@@ -5028,13 +5440,13 @@ function createServerUpdates({ state: state2, api: api2, panelVersion: panelVers
     if (resetLabel) resetLabel.textContent = idleLabel;
   }
   function showServerUpdateDialog2({ title, subtitle, body, details = "", retryId = "" }) {
-    const dialog = element9("#serverUpdateDialog");
-    const titleElement = element9("#serverUpdateTitle");
-    const subtitleElement = element9("#serverUpdateSubtitle");
-    const bodyElement = element9("#serverUpdateBody");
-    const detailsElement = element9("#serverUpdateDetails");
-    const log = element9("#serverUpdateLog");
-    const retry = element9("#serverUpdateRetry");
+    const dialog = element10("#serverUpdateDialog");
+    const titleElement = element10("#serverUpdateTitle");
+    const subtitleElement = element10("#serverUpdateSubtitle");
+    const bodyElement = element10("#serverUpdateBody");
+    const detailsElement = element10("#serverUpdateDetails");
+    const log = element10("#serverUpdateLog");
+    const retry = element10("#serverUpdateRetry");
     if (!dialog || !titleElement || !subtitleElement || !bodyElement || !detailsElement || !log || !retry) return;
     titleElement.textContent = title;
     subtitleElement.textContent = subtitle;
@@ -5045,13 +5457,13 @@ function createServerUpdates({ state: state2, api: api2, panelVersion: panelVers
     retry.onclick = () => {
       const id = retryId;
       dialog.close();
-      const button3 = element9(`#serverRows [data-server-action="install"][data-id="${CSS.escape(id)}"]`);
-      if (button3) void runServerUpdate2(id, button3);
+      const button4 = element10(`#serverRows [data-server-action="install"][data-id="${CSS.escape(id)}"]`);
+      if (button4) void runServerUpdate2(id, button4);
     };
     if (!dialog.open) dialog.showModal();
   }
-  element9("#serverUpdateClose")?.addEventListener("click", () => element9("#serverUpdateDialog")?.close());
-  element9("#serverUpdateDialog")?.addEventListener("click", (event) => {
+  element10("#serverUpdateClose")?.addEventListener("click", () => element10("#serverUpdateDialog")?.close());
+  element10("#serverUpdateDialog")?.addEventListener("click", (event) => {
     if (event.target === event.currentTarget) event.currentTarget.close();
   });
   return { runServerUpdate: runServerUpdate2, showServerUpdateDialog: showServerUpdateDialog2 };
@@ -5137,16 +5549,16 @@ ${messageFrom10(result.reason)}`).join("\n");
   }
   document.querySelector("#tunnelRows")?.addEventListener("click", async (event) => {
     const target = event.target instanceof Element ? event.target : null;
-    const button3 = target?.closest("[data-tunnel-speedtest]");
-    if (!button3) return;
-    const id = button3.dataset.tunnelSpeedtest || "";
+    const button4 = target?.closest("[data-tunnel-speedtest]");
+    if (!button4) return;
+    const id = button4.dataset.tunnelSpeedtest || "";
     const endpoints = uniqueEndpoints(state2.tunnels, id);
     if (endpoints.length !== 2) {
       window.alert("\u0628\u0631\u0627\u06CC \u062A\u0633\u062A \u0633\u0631\u0639\u062A \u0628\u0627\u06CC\u062F \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A \u062A\u0648\u0646\u0644 \u062F\u0631 \u067E\u0646\u0644 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0628\u0627\u0634\u0646\u062F.");
       return;
     }
-    button3.disabled = true;
-    button3.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062A\u0633\u062A\u2026";
+    button4.disabled = true;
+    button4.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062A\u0633\u062A\u2026";
     try {
       const result = await runSpeedtest(id, String(endpoints[0].server_id || "local"), String(endpoints[1].server_id || "local"));
       await refreshAll2();
@@ -5155,9 +5567,9 @@ ${messageFrom10(result.reason)}`).join("\n");
     } catch (error) {
       window.alert(`\u062A\u0633\u062A \u0633\u0631\u0639\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F: ${messageFrom10(error)}`);
     } finally {
-      if (button3.isConnected) {
-        button3.disabled = false;
-        button3.textContent = "\u062A\u0633\u062A \u062F\u0633\u062A\u06CC";
+      if (button4.isConnected) {
+        button4.disabled = false;
+        button4.textContent = "\u062A\u0633\u062A \u062F\u0633\u062A\u06CC";
       }
     }
   });
@@ -5193,7 +5605,7 @@ function createTunnelLiveStatus(onSnapshot, onAuthExpired, onConnection) {
 }
 
 // web/src/panel/server-management.ts
-function element10(selector) {
+function element11(selector) {
   return document.querySelector(selector);
 }
 function messageFrom11(error) {
@@ -5214,38 +5626,38 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
       hint.textContent = `GeoIP \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F: ${messageFrom11(error)} \xB7 \u0645\u0648\u0642\u0639\u06CC\u062A \u0631\u0627 \u062F\u0633\u062A\u06CC \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646.`;
     }
   }
-  const serverHost = element10("#serverHost");
-  const serverForm = element10("#serverForm");
-  const serverGeoHint = element10("#serverGeoipHint");
+  const serverHost = element11("#serverHost");
+  const serverForm = element11("#serverForm");
+  const serverGeoHint = element11("#serverGeoipHint");
   serverHost?.addEventListener("change", () => {
     const location2 = serverForm?.elements.namedItem("location");
     if (location2 && serverGeoHint) void detectGeoIp(serverHost.value, location2, serverGeoHint);
   });
-  const editHost = element10("#serverEditHost");
-  const editForm = element10("#serverEditForm");
-  const editGeoHint = element10("#serverEditGeoipHint");
+  const editHost = element11("#serverEditHost");
+  const editForm = element11("#serverEditForm");
+  const editGeoHint = element11("#serverEditGeoipHint");
   editHost?.addEventListener("change", () => {
     const location2 = editForm?.elements.namedItem("location");
     if (location2 && editGeoHint) void detectGeoIp(editHost.value, location2, editGeoHint);
   });
-  const serverAutoGeo = element10("#serverForm [name=auto_geoip]");
+  const serverAutoGeo = element11("#serverForm [name=auto_geoip]");
   serverAutoGeo?.addEventListener("change", () => {
     const location2 = serverForm?.elements.namedItem("location");
     if (serverAutoGeo.checked && serverHost && location2 && serverGeoHint) void detectGeoIp(serverHost.value, location2, serverGeoHint);
   });
-  const editAutoGeo = element10("#serverEditForm [name=auto_geoip]");
+  const editAutoGeo = element11("#serverEditForm [name=auto_geoip]");
   editAutoGeo?.addEventListener("change", () => {
     const location2 = editForm?.elements.namedItem("location");
     if (editAutoGeo.checked && editHost && location2 && editGeoHint) void detectGeoIp(editHost.value, location2, editGeoHint);
   });
   function openServerEdit(id) {
     const server = state2.servers.find((item) => item.id === id);
-    const form = element10("#serverEditForm");
-    const dialog = element10("#serverEditDialog");
+    const form = element11("#serverEditForm");
+    const dialog = element11("#serverEditDialog");
     if (!server || !form || !dialog) return;
     const setValue = (name, value) => {
-      const field2 = form.elements.namedItem(name);
-      if (field2) field2.value = value;
+      const field3 = form.elements.namedItem(name);
+      if (field3) field3.value = value;
     };
     setValue("id", id);
     setValue("id_view", id);
@@ -5261,18 +5673,18 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
     const lines = form.elements.namedItem("proxy_line_id");
     lines.innerHTML = '<option value="">\u0628\u062F\u0648\u0646 \u062E\u0637 \u067E\u0631\u0648\u06A9\u0633\u06CC</option>' + state2.proxyLines.filter((line) => !line.runtime_only && line.private_ready !== false).map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} \xB7 ${escapeHtml(line.protocol)} \xB7 ${escapeHtml(line.address)}:${escapeHtml(line.port)}</option>`).join("");
     lines.value = server.proxy_line_id || "";
-    const message2 = element10("#serverEditMessage");
+    const message2 = element11("#serverEditMessage");
     if (message2) message2.textContent = "";
     dialog.showModal();
   }
   function closeServerEdit() {
-    const form = element10("#serverEditForm");
-    const dialog = element10("#serverEditDialog");
+    const form = element11("#serverEditForm");
+    const dialog = element11("#serverEditDialog");
     if (form) form.elements.namedItem("ssh_password").value = "";
     dialog?.close();
   }
-  element10("#serverEditClose")?.addEventListener("click", closeServerEdit);
-  element10("#serverEditCancel")?.addEventListener("click", closeServerEdit);
+  element11("#serverEditClose")?.addEventListener("click", closeServerEdit);
+  element11("#serverEditCancel")?.addEventListener("click", closeServerEdit);
   editForm?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -5286,17 +5698,17 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
     const proxyServerId = String(fields.get("proxy_server_id") || "");
     const proxyLineId = String(fields.get("proxy_line_id") || "");
     const password = String(fields.get("ssh_password") || "");
-    const button3 = element10("#serverEditSubmit");
-    const message2 = element10("#serverEditMessage");
-    if (!button3 || !message2) return;
-    const status = state2.serverStatus.find((item) => item.id === id);
+    const button4 = element11("#serverEditSubmit");
+    const message2 = element11("#serverEditMessage");
+    if (!button4 || !message2) return;
+    const status2 = state2.serverStatus.find((item) => item.id === id);
     const tunnelCount = (/* @__PURE__ */ new Set([
       ...state2.tunnels.filter((tunnel) => String(tunnel.server_id || "local") === id).map((tunnel) => tunnel.id),
-      ...(status?.tunnels || []).map((tunnel) => tunnel.id)
+      ...(status2?.tunnels || []).map((tunnel) => tunnel.id)
     ])).size;
     if (old && host !== old.host && tunnelCount && !window.confirm(`IP \u0633\u0631\u0648\u0631 \u0639\u0648\u0636 \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u062A\u0646\u0638\u06CC\u0645\u0627\u062A ${tunnelCount} \u062A\u0648\u0646\u0644 \u0645\u0631\u062A\u0628\u0637 \u062F\u0631 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A \u0627\u0639\u0645\u0627\u0644 \u0648 endpoint\u0647\u0627\u06CC\u0634\u0627\u0646 restart \u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u0627\u062F\u0627\u0645\u0647 \u0645\u06CC\u200C\u062F\u0647\u06CC\u061F`)) return;
     const connectionChanged = Boolean(old && (host !== old.host || user !== old.user || proxyServerId !== (old.proxy_server_id || "") || proxyLineId !== (old.proxy_line_id || "") || password));
-    button3.disabled = true;
+    button4.disabled = true;
     message2.textContent = connectionChanged ? "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC SSH \u0648 \u0627\u0639\u0645\u0627\u0644 \u062A\u063A\u06CC\u06CC\u0631 \u0627\u062A\u0635\u0627\u0644\u2026" : "\u062F\u0631 \u062D\u0627\u0644 \u0630\u062E\u06CC\u0631\u0647\u0654 \u0645\u0648\u0642\u0639\u06CC\u062A \u0633\u0631\u0648\u0631 \u0628\u0631\u0627\u06CC \u0646\u0642\u0634\u0647\u2026";
     const request = api2("/api/v1/servers", { method: "POST", body: JSON.stringify({ action: "update-connection", id, host, user, location: location2, auto_geoip: autoGeoIp, proxy_server_id: proxyServerId, proxy_line_id: proxyLineId, ssh_password: password }) });
     form.elements.namedItem("ssh_password").value = "";
@@ -5311,17 +5723,17 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
       message2.textContent = `\u0627\u062A\u0635\u0627\u0644 \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F. ${result.updated_tunnels || 0} \u062A\u0648\u0646\u0644 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0648 ${result.restarted_endpoints || 0} \u0633\u0645\u062A \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0634\u062F.${geo}`;
       await refreshAll2();
       setTimeout(() => {
-        if (element10("#serverEditDialog")?.open) closeServerEdit();
+        if (element11("#serverEditDialog")?.open) closeServerEdit();
       }, 1200);
     } catch (error) {
       message2.textContent = messageFrom11(error);
       await refreshAll2();
     } finally {
-      button3.disabled = false;
+      button4.disabled = false;
     }
   });
-  const installPanel = element10("#serverForm [name=install]");
-  const registerSubmit = element10("#serverRegisterSubmit");
+  const installPanel = element11("#serverForm [name=install]");
+  const registerSubmit = element11("#serverRegisterSubmit");
   function renderRegisterAction() {
     if (registerSubmit) registerSubmit.textContent = installPanel?.checked ? "\u062B\u0628\u062A \u0633\u0631\u0648\u0631 \u0648 \u0646\u0635\u0628 / \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644" : "\u0641\u0642\u0637 \u062B\u0628\u062A \u0633\u0631\u0648\u0631";
   }
@@ -5343,7 +5755,7 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
     data.install = shouldInstall;
     data.auto_geoip = form.elements.namedItem("auto_geoip").checked;
     const password = form.elements.namedItem("ssh_password");
-    const message2 = element10("#serverMessage");
+    const message2 = element11("#serverMessage");
     if (!message2) return;
     message2.textContent = shouldInstall ? "\u062F\u0631 \u062D\u0627\u0644 \u062B\u0628\u062A \u0633\u0631\u0648\u0631 \u0648 \u0646\u0635\u0628 \u067E\u0646\u0644 \u0627\u0632 \u0637\u0631\u06CC\u0642 SSH\u2026" : "\u062F\u0631 \u062D\u0627\u0644 \u062B\u0628\u062A \u0633\u0631\u0648\u0631\u2026";
     const payload = JSON.stringify(data);
@@ -5361,7 +5773,7 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
       await refreshAll2();
     }
   });
-  element10("#serverRows")?.addEventListener("click", async (event) => {
+  element11("#serverRows")?.addEventListener("click", async (event) => {
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
     if (target.closest('[data-panel-action="update"]')) {
@@ -5373,20 +5785,20 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
       openResourceReportDialog2(report.dataset.resourceConfig || "");
       return;
     }
-    const button3 = target.closest("[data-server-action]");
-    if (!button3) return;
-    const id = button3.dataset.id || "";
-    const action2 = button3.dataset.serverAction || "";
+    const button4 = target.closest("[data-server-action]");
+    if (!button4) return;
+    const id = button4.dataset.id || "";
+    const action2 = button4.dataset.serverAction || "";
     if (action2 === "edit") {
       openServerEdit(id);
       return;
     }
     if (action2 === "delete" && !window.confirm(`\u0633\u0631\u0648\u0631 ${id} \u0627\u0632 \u0641\u0647\u0631\u0633\u062A \u062D\u0630\u0641 \u0634\u0648\u062F\u061F`)) return;
     if (action2 === "install") {
-      await runServerUpdate2(id, button3);
+      await runServerUpdate2(id, button4);
       return;
     }
-    button3.disabled = true;
+    button4.disabled = true;
     try {
       if (action2 === "host-rewrite-retry") {
         const result = await api2(`/api/v1/servers/${encodeURIComponent(id)}/host-rewrite/retry`, { method: "POST", body: "{}" });
@@ -5420,17 +5832,17 @@ ${result.cleanup_warnings.join("\n")}`);
         window.alert(messageFrom11(error));
       }
     } finally {
-      button3.disabled = false;
+      button4.disabled = false;
     }
   });
-  element10("#serverRefresh")?.addEventListener("click", () => {
+  element11("#serverRefresh")?.addEventListener("click", () => {
     void refreshAll2();
   });
   return { openServerEdit, closeServerEdit, detectGeoIp };
 }
 
 // web/src/panel/server-rendering.ts
-function element11(selector) {
+function element12(selector) {
   return document.querySelector(selector);
 }
 function updateOptions(select, html) {
@@ -5439,12 +5851,12 @@ function updateOptions(select, html) {
   select.value = selected;
 }
 function rewritePhaseLabel(phase) {
-  const labels4 = {
+  const labels5 = {
     discovering: "\u0634\u0646\u0627\u0633\u0627\u06CC\u06CC \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \u0648 \u0645\u0642\u0635\u062F\u0647\u0627\u06CC \u0645\u0631\u062A\u0628\u0637",
     rewriting_forwards: "\u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC \u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627",
     mesh_reconcile: "\u0647\u0645\u0627\u0647\u0646\u06AF\u200C\u0633\u0627\u0632\u06CC Mesh (\u0634\u0627\u0645\u0644 Pango)"
   };
-  return phase ? labels4[phase] || `\u0645\u0631\u062D\u0644\u0647\u0654 \u06AF\u0632\u0627\u0631\u0634\u200C\u0634\u062F\u0647: ${phase}` : "\u0645\u0631\u062D\u0644\u0647 \u0627\u0632 \u0633\u0631\u0648\u0631 \u06AF\u0632\u0627\u0631\u0634 \u0646\u0634\u062F\u0647";
+  return phase ? labels5[phase] || `\u0645\u0631\u062D\u0644\u0647\u0654 \u06AF\u0632\u0627\u0631\u0634\u200C\u0634\u062F\u0647: ${phase}` : "\u0645\u0631\u062D\u0644\u0647 \u0627\u0632 \u0633\u0631\u0648\u0631 \u06AF\u0632\u0627\u0631\u0634 \u0646\u0634\u062F\u0647";
 }
 function renderSharedServerRows(view) {
   const listed = new Map((view.nodes || []).map((node) => [node.id, node]));
@@ -5471,25 +5883,25 @@ function createServerRenderer(state2, panelVersion2) {
     const localServicesActive = local?.services?.every((service) => service === "active");
     const localTunnelCount = state2.tunnels.filter((tunnel) => String(tunnel.server_id || "local") === "local").length;
     const options = state2.servers.map((server) => `<option value="${escapeHtml(server.id)}">${escapeHtml(server.name || server.id)} \xB7 ${escapeHtml(server.host)}</option>`).join("");
-    const proxyServerSelect = element11("#proxyServerSelect");
+    const proxyServerSelect = element12("#proxyServerSelect");
     if (proxyServerSelect) updateOptions(proxyServerSelect, '<option value="">\u0628\u062F\u0648\u0646 \u067E\u0631\u0648\u06A9\u0633\u06CC</option>' + options);
-    const editProxySelect = element11("#serverEditForm [name=proxy_server_id]");
+    const editProxySelect = element12("#serverEditForm [name=proxy_server_id]");
     if (editProxySelect) updateOptions(editProxySelect, '<option value="">\u0628\u062F\u0648\u0646 \u067E\u0631\u0648\u06A9\u0633\u06CC</option>' + options);
     const lineOptions = state2.proxyLines.filter((line) => !line.runtime_only && line.private_ready !== false).map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} \xB7 ${escapeHtml(line.protocol)} \xB7 ${escapeHtml(line.address)}:${escapeHtml(line.port)}</option>`).join("");
     for (const selector of ["#proxyLineSelect", "#serverEditForm [name=proxy_line_id]"]) {
-      const select = element11(selector);
+      const select = element12(selector);
       if (select) updateOptions(select, '<option value="">\u0628\u062F\u0648\u0646 \u062E\u0637 \u067E\u0631\u0648\u06A9\u0633\u06CC</option>' + lineOptions);
     }
-    const addForm = element11("#serverForm");
+    const addForm = element12("#serverForm");
     if (addForm) addForm.hidden = !isAdmin;
-    const newTunnel = element11("#newTunnel");
+    const newTunnel = element12("#newTunnel");
     if (newTunnel) newTunnel.hidden = state2.role === "viewer";
-    const accountsNav = element11('[data-page="accounts"]');
+    const accountsNav = element12('[data-page="accounts"]');
     if (accountsNav) accountsNav.hidden = !isAdmin;
     const shared = state2.sharedMeshView;
-    const registration = element11("#serverRegistrationCard");
+    const registration = element12("#serverRegistrationCard");
     if (registration) registration.hidden = Boolean(shared) || !isAdmin;
-    const notice = element11("#sharedServerNotice");
+    const notice = element12("#sharedServerNotice");
     if (notice) {
       notice.hidden = !shared;
       if (shared) {
@@ -5499,7 +5911,7 @@ function createServerRenderer(state2, panelVersion2) {
       }
     }
     if (shared) {
-      const rows2 = element11("#serverRows");
+      const rows2 = element12("#serverRows");
       if (rows2) rows2.innerHTML = renderSharedServerRows(shared);
       return;
     }
@@ -5513,30 +5925,30 @@ function createServerRenderer(state2, panelVersion2) {
     const localReport = reportButton("local", local);
     const localRow = `<tr><td>local</td><td>\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC \xB7 \u067E\u0646\u0644</td><td>\u2014</td><td>${localServicesActive ? '<span class="pill up">\u0641\u0639\u0627\u0644</span>' : '<span class="pill warn">\u0628\u0631\u0631\u0633\u06CC \u0634\u0648\u062F</span>'}</td><td>${localTunnelCount}</td><td><span class="pill">${escapeHtml(local?.app_version || currentVersion)}${update?.update_available ? " \xB7 \u0646\u0633\u062E\u0647\u0654 \u062C\u062F\u06CC\u062F \u0645\u0648\u062C\u0648\u062F \u0627\u0633\u062A" : ""}</span></td><td>${localReport}</td><td>${localAction}</td></tr>`;
     const remoteRows = state2.servers.map((server) => {
-      const status = statusById.get(server.id);
-      const servicesActive = status?.services?.every((service) => service === "active");
+      const status2 = statusById.get(server.id);
+      const servicesActive = status2?.services?.every((service) => service === "active");
       const location2 = server.location === "iran" ? "\u0627\u06CC\u0631\u0627\u0646" : "\u062E\u0627\u0631\u062C \u0627\u0632 \u0627\u06CC\u0631\u0627\u0646";
-      const report = reportButton(server.id, status);
+      const report = reportButton(server.id, status2);
       const updateProgress = state2.serverUpdateProgress[server.id];
       const proxyRoute = server.proxy_server_id ? `<br><small>\u0627\u0632 \u0645\u0633\u06CC\u0631 SSH ${escapeHtml(server.proxy_server_id)}</small>` : "";
       const proxyLine = server.proxy_line_id ? `<br><small>\u0627\u0632 \u062E\u0637 Xray ${escapeHtml(server.proxy_line_id)}</small>` : "";
       const rewriteInfo = server.host_rewrite;
       const rewrite = rewriteInfo?.state === "pending" ? `<br><small>IP \u0642\u0628\u0644\u06CC: <span class="code">${escapeHtml(rewriteInfo.old_host || "\u2014")}</span> \u2190 IP \u062C\u062F\u06CC\u062F: <span class="code">${escapeHtml(rewriteInfo.new_host || server.host)}</span></small><br><span class="pill warn">\u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC \u0645\u0639\u0648\u0642 \xB7 \u0633\u0631\u0648\u06CC\u0633 \u062A\u0623\u06CC\u06CC\u062F\u0646\u0634\u062F\u0647</span><small> \u0645\u0631\u062D\u0644\u0647: ${escapeHtml(rewritePhaseLabel(rewriteInfo.phase))}</small>${rewriteInfo.error ? `<br><small>\u062E\u0637\u0627: ${escapeHtml(rewriteInfo.error)}</small>` : ""}<small> \xB7 \u062A\u0644\u0627\u0634\u200C\u0647\u0627: ${Number.isFinite(rewriteInfo.attempts) ? rewriteInfo.attempts : 0}</small>` : "";
       const actions = isAdmin ? `${rewriteInfo?.state === "pending" ? `<button class="ghost" data-server-action="host-rewrite-retry" data-id="${escapeHtml(server.id)}">\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647\u0654 \u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC (${Number.isFinite(rewriteInfo.attempts) ? rewriteInfo.attempts : 0})</button> ` : ""}<button class="ghost" data-server-action="test" data-id="${escapeHtml(server.id)}">\u062A\u0633\u062A SSH</button> <button class="ghost server-install-btn${updateProgress?.phase === "running" ? " is-running" : ""}" data-server-action="install" data-id="${escapeHtml(server.id)}" data-idle-label="${escapeHtml(updateProgress?.idleLabel || `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0628\u0647 ${currentVersion}`)}" ${updateProgress ? "disabled" : ""}><span class="server-install-fill" aria-hidden="true"${updateProgress?.phase === "done" ? ` style="width:100%;${updateProgress.succeeded ? "background:linear-gradient(90deg,#087f78,#20b89f)" : "background:linear-gradient(90deg,#a83d44,#e35c64)"}"` : ""}></span><span class="server-install-label">${escapeHtml(updateProgress?.label || `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0628\u0647 ${currentVersion}`)}</span></button> <button class="ghost" data-server-action="edit" data-id="${escapeHtml(server.id)}">\u0648\u06CC\u0631\u0627\u06CC\u0634 \u0627\u062A\u0635\u0627\u0644</button> <button class="danger" data-server-action="delete" data-id="${escapeHtml(server.id)}">\u062D\u0630\u0641</button>` : "\u0641\u0642\u0637 \u0645\u0634\u0627\u0647\u062F\u0647";
-      const appVersion = status?.app_version || "\u0646\u0627\u0645\u0634\u062E\u0635";
-      const updateNotice = status?.app_version && status.app_version !== currentVersion ? " \xB7 \u0646\u06CC\u0627\u0632 \u0628\u0647 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC" : "";
-      const serviceLabel = server.host_rewrite?.state === "pending" ? '<span class="pill warn">\u0648\u0636\u0639\u06CC\u062A runtime \u062A\u0623\u06CC\u06CC\u062F\u0646\u0634\u062F\u0647</span>' : servicesActive ? '<span class="pill up">\u0641\u0639\u0627\u0644</span>' : status?.reachable ? '<span class="pill warn">\u0628\u0631\u0631\u0633\u06CC \u0634\u0648\u062F</span>' : "\u2014";
-      const sshLabel = status?.reachable ? '<span class="pill up">SSH \u0645\u062A\u0635\u0644</span>' : '<span class="pill down">\u062F\u0631\u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A</span>';
-      return `<tr><td>${escapeHtml(server.id)}</td><td class="code">${escapeHtml(server.user || "root")}@${escapeHtml(server.host)}<br><small class="pill">${location2}</small>${proxyRoute}${proxyLine}${rewrite}</td><td>${sshLabel}</td><td>${serviceLabel}</td><td>${status?.tunnels?.length ?? "\u2014"}</td><td><span class="pill">${escapeHtml(appVersion)}${updateNotice}</span></td><td>${report}</td><td>${actions}</td></tr>`;
+      const appVersion = status2?.app_version || "\u0646\u0627\u0645\u0634\u062E\u0635";
+      const updateNotice = status2?.app_version && status2.app_version !== currentVersion ? " \xB7 \u0646\u06CC\u0627\u0632 \u0628\u0647 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC" : "";
+      const serviceLabel = server.host_rewrite?.state === "pending" ? '<span class="pill warn">\u0648\u0636\u0639\u06CC\u062A runtime \u062A\u0623\u06CC\u06CC\u062F\u0646\u0634\u062F\u0647</span>' : servicesActive ? '<span class="pill up">\u0641\u0639\u0627\u0644</span>' : status2?.reachable ? '<span class="pill warn">\u0628\u0631\u0631\u0633\u06CC \u0634\u0648\u062F</span>' : "\u2014";
+      const sshLabel = status2?.reachable ? '<span class="pill up">SSH \u0645\u062A\u0635\u0644</span>' : '<span class="pill down">\u062F\u0631\u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A</span>';
+      return `<tr><td>${escapeHtml(server.id)}</td><td class="code">${escapeHtml(server.user || "root")}@${escapeHtml(server.host)}<br><small class="pill">${location2}</small>${proxyRoute}${proxyLine}${rewrite}</td><td>${sshLabel}</td><td>${serviceLabel}</td><td>${status2?.tunnels?.length ?? "\u2014"}</td><td><span class="pill">${escapeHtml(appVersion)}${updateNotice}</span></td><td>${report}</td><td>${actions}</td></tr>`;
     }).join("");
-    const rows = element11("#serverRows");
+    const rows = element12("#serverRows");
     if (rows) rows.innerHTML = localRow + (remoteRows || '<tr><td colspan="8" class="empty">\u0647\u0646\u0648\u0632 \u0633\u0631\u0648\u0631 \u0645\u062F\u06CC\u0631\u06CC\u062A\u200C\u0634\u062F\u0647\u200C\u0627\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</td></tr>');
   }
   return { renderServers: renderServers2 };
 }
 
 // web/src/panel/resource-report.ts
-function element12(selector) {
+function element13(selector) {
   return document.querySelector(selector);
 }
 function messageFrom12(error) {
@@ -5546,57 +5958,57 @@ function createResourceReport({ getSettings, api: api2, refreshAll: refreshAll2 
   function openResourceReportDialog2(id) {
     const settings = getSettings(id);
     const selected = new Set(settings?.telegram_resource_metrics || ["cpu", "memory", "swap", "disk", "network"]);
-    const dialog = element12("#resourceReportDialog");
-    const form = element12("#resourceReportForm");
+    const dialog = element13("#resourceReportDialog");
+    const form = element13("#resourceReportForm");
     if (!dialog || !form) return;
     const serverId = form.elements.namedItem("server_id");
     const enabled = form.elements.namedItem("enabled");
     if (serverId) serverId.value = id;
-    const subtitle = element12("#resourceReportSubtitle");
+    const subtitle = element13("#resourceReportSubtitle");
     if (subtitle) subtitle.textContent = `${id === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC \u067E\u0646\u0644" : id} \xB7 \u0627\u0646\u062A\u062E\u0627\u0628 \u0634\u0627\u062E\u0635\u200C\u0647\u0627\u06CC \u06AF\u0632\u0627\u0631\u0634`;
     if (enabled) enabled.checked = settings?.telegram_resources_enabled !== false;
     form.querySelectorAll('input[name="metric"]').forEach((input) => {
       input.checked = selected.has(input.value);
     });
-    const message2 = element12("#resourceReportMessage");
+    const message2 = element13("#resourceReportMessage");
     if (message2) message2.textContent = "";
     dialog.showModal();
   }
-  element12("#resourceReportCancel")?.addEventListener("click", () => {
-    element12("#resourceReportDialog")?.close();
+  element13("#resourceReportCancel")?.addEventListener("click", () => {
+    element13("#resourceReportDialog")?.close();
   });
-  element12("#resourceReportDialog")?.addEventListener("click", (event) => {
+  element13("#resourceReportDialog")?.addEventListener("click", (event) => {
     if (event.target === event.currentTarget) event.currentTarget.close();
   });
-  element12("#resourceReportForm")?.addEventListener("submit", async (event) => {
+  element13("#resourceReportForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const serverId = form.elements.namedItem("server_id")?.value || "";
     const enabled = form.elements.namedItem("enabled")?.checked ?? true;
     const metrics = [...form.querySelectorAll('input[name="metric"]:checked')].map((input) => input.value);
-    const button3 = element12("#resourceReportSubmit");
-    const message2 = element12("#resourceReportMessage");
-    if (!button3 || !message2) return;
-    button3.disabled = true;
+    const button4 = element13("#resourceReportSubmit");
+    const message2 = element13("#resourceReportMessage");
+    if (!button4 || !message2) return;
+    button4.disabled = true;
     message2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0630\u062E\u06CC\u0631\u0647 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A\u2026";
     try {
       await api2("/api/v1/servers/resources", {
         method: "POST",
         body: JSON.stringify({ server_id: serverId, telegram_resources_enabled: enabled, telegram_resource_metrics: metrics })
       });
-      element12("#resourceReportDialog")?.close();
+      element13("#resourceReportDialog")?.close();
       await refreshAll2();
     } catch (error) {
       message2.textContent = messageFrom12(error);
     } finally {
-      button3.disabled = false;
+      button4.disabled = false;
     }
   });
   return { openResourceReportDialog: openResourceReportDialog2 };
 }
 
 // web/src/panel/overview-globe.ts
-function element13(selector) {
+function element14(selector) {
   return document.querySelector(selector);
 }
 function createOverviewGlobe(state2) {
@@ -5608,7 +6020,7 @@ function createOverviewGlobe(state2) {
   let overviewGlobeDrag = null;
   let overviewGlobeObserver = null;
   let overviewGlobeWebGL = null;
-  const $2 = element13;
+  const $2 = element14;
   function globeTextureSource() {
     const version = state2.serverStatus.find((server) => server.id === "local")?.app_version;
     const suffix = version ? `?v=${encodeURIComponent(version)}` : "";
@@ -5750,8 +6162,8 @@ function createOverviewGlobe(state2) {
     if (local && valid(local.latitude, local.longitude)) nodes.push({ id: "local", name: "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC", host: "", city: local.city || "", country: local.country_name || "", lat: Number(local.latitude), lon: Number(local.longitude), online: true });
     for (const server of state2.servers) {
       if (!valid(server.geo_latitude, server.geo_longitude)) continue;
-      const status = state2.serverStatus.find((x) => x.id === server.id);
-      nodes.push({ id: server.id, name: server.name || server.id, host: server.host || "", city: server.geo_city || "", country: server.geo_country_name || "", lat: Number(server.geo_latitude), lon: Number(server.geo_longitude), online: status?.reachable !== false });
+      const status2 = state2.serverStatus.find((x) => x.id === server.id);
+      nodes.push({ id: server.id, name: server.name || server.id, host: server.host || "", city: server.geo_city || "", country: server.geo_country_name || "", lat: Number(server.geo_latitude), lon: Number(server.geo_longitude), online: status2?.reachable !== false });
     }
     const byId = new Map(nodes.map((n) => [n.id, n])), links = /* @__PURE__ */ new Map(), groups = /* @__PURE__ */ new Map();
     for (const tunnel of state2.tunnels) {
@@ -5968,7 +6380,7 @@ function createOverviewGlobe(state2) {
 }
 
 // web/src/panel/overview-resources.ts
-function element14(selector) {
+function element15(selector) {
   return document.querySelector(selector);
 }
 function overviewServerCounts(servers, statuses2) {
@@ -5992,7 +6404,7 @@ function createOverviewResources({ state: state2, getPositions }) {
     });
   }
   function renderOverviewResources2() {
-    const box = element14("#resourceCards");
+    const box = element15("#resourceCards");
     if (!box) return;
     const samples = state2.serverStatus.filter((server) => server.resources);
     const checked = Math.max(0, ...samples.map((server) => Number(server.resources?.checked_at) || 0));
@@ -6000,10 +6412,10 @@ function createOverviewResources({ state: state2, getPositions }) {
     const isFresh = (server) => server.id === "local" || Boolean(server.resources?.checked_at && now - server.resources.checked_at <= 45);
     const activeTunnels = new Set(state2.tunnels.filter((tunnel) => tunnel.health?.state === "up").map((tunnel) => tunnel.id)).size;
     const central = state2.serverStatus.find((server) => server.id === "local")?.resources;
-    const download = element14("#overviewDownload");
-    const upload = element14("#overviewUpload");
-    const tunnelCount = element14("#overviewHeroTunnels");
-    const updated = element14("#overviewUpdated");
+    const download = element15("#overviewDownload");
+    const upload = element15("#overviewUpload");
+    const tunnelCount = element15("#overviewHeroTunnels");
+    const updated = element15("#overviewUpdated");
     if (download) download.textContent = central ? formatRate(central.download_bytes_per_sec) : "\u2014";
     if (upload) upload.textContent = central ? formatRate(central.upload_bytes_per_sec) : "\u2014";
     if (tunnelCount) tunnelCount.textContent = String(activeTunnels);
@@ -6089,8 +6501,8 @@ function renderTrafficDashboard(state2) {
     const serverItems = items.filter((item) => item.server === id).sort((a, b) => sortMode === "name" ? a.id.localeCompare(b.id) : counter(b.traffic) - counter(a.traffic));
     const serverTunnels = serverItems.filter((item) => item.kind === "\u062A\u0648\u0646\u0644");
     const serverForwards = serverItems.filter((item) => item.kind !== "\u062A\u0648\u0646\u0644");
-    const status = (state2.serverStatus || []).find((item) => (item.id || "local") === id);
-    const download = amount(status?.resources?.download_bytes_per_sec), upload = amount(status?.resources?.upload_bytes_per_sec);
+    const status2 = (state2.serverStatus || []).find((item) => (item.id || "local") === id);
+    const download = amount(status2?.resources?.download_bytes_per_sec), upload = amount(status2?.resources?.upload_bytes_per_sec);
     const label3 = serverLabel(id);
     const sum = serverItems.reduce((n, item) => n + counter(item.traffic), 0);
     const rx = serverItems.reduce((n, item) => n + amount(item.traffic.received_bytes), 0);
@@ -6185,10 +6597,10 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
       "\u0627\u0639\u0645\u0627\u0644 Mesh \u0631\u0648\u06CC \u0647\u0645\u0647\u0654 \u0633\u0631\u0648\u0631\u0647\u0627\u06CC \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 IPsec \u0648 BGP \u0631\u0627 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0645\u06CC\u200C\u06A9\u0646\u062F \u0648 \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u0641\u0639\u0644\u06CC \u0644\u062D\u0638\u0647\u200C\u0627\u06CC \u062C\u0627\u0628\u0647\u200C\u062C\u0627 \u0634\u0648\u0646\u062F. \u0627\u062F\u0627\u0645\u0647 \u0628\u062F\u0647\u0645\u061F"
     )) return;
     const controls = [applyButton, deleteButton, planButton].filter(
-      (button3) => Boolean(button3)
+      (button4) => Boolean(button4)
     );
-    controls.forEach((button3) => {
-      button3.disabled = true;
+    controls.forEach((button4) => {
+      button4.disabled = true;
     });
     output.className = "mesh-routed-result";
     output.textContent = t("mesh.apply.started");
@@ -6235,8 +6647,8 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
       output.className = "mesh-routed-result is-error";
       output.textContent = `\u0627\u0639\u0645\u0627\u0644 Mesh \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F: ${error instanceof Error ? error.message : String(error)}`;
     } finally {
-      controls.forEach((button3) => {
-        button3.disabled = false;
+      controls.forEach((button4) => {
+        button4.disabled = false;
       });
     }
   });
@@ -6562,7 +6974,7 @@ function pendingTunnelDesiredLabel(tunnels) {
   const ids = update.servers?.length ? update.servers : Object.keys(update.desired_by_server);
   return ids.map((id) => {
     const config = update.desired_by_server?.[id] || {};
-    const addresses = [...new Set(fields.map((field2) => config[field2]).filter(Boolean).map(String))];
+    const addresses = [...new Set(fields.map((field3) => config[field3]).filter(Boolean).map(String))];
     return addresses.length ? `${id}: ${addresses.join(" / ")}` : "";
   }).filter(Boolean).join(" \u21C4 ");
 }
@@ -6591,9 +7003,9 @@ function loadCachedRoutedMeshStatus() {
     return null;
   }
 }
-function saveCachedRoutedMeshStatus(status) {
+function saveCachedRoutedMeshStatus(status2) {
   try {
-    localStorage.setItem(routedMeshCacheKey, JSON.stringify(status));
+    localStorage.setItem(routedMeshCacheKey, JSON.stringify(status2));
   } catch {
   }
 }
@@ -6653,7 +7065,7 @@ function stopResourceEvents() {
   resourceEvents = null;
 }
 function applyResourceItems(items) {
-  const merged = new Map(state.serverStatus.map((status) => [status.id, status]));
+  const merged = new Map(state.serverStatus.map((status2) => [status2.id, status2]));
   for (const item of items || []) merged.set(item.id, { ...merged.get(item.id) || {}, ...item });
   state.serverStatus = [...merged.values()];
   if (!panelVisible()) return;
@@ -6715,9 +7127,9 @@ function stopLiveEvents() {
   tunnelEventsConnected = false;
 }
 function api(path4, options = {}) {
-  return requestJson(path4, options, (requestPath, status, payload) => {
-    if (status === 401 && requestPath !== "/api/v1/auth/pasarguard" && (requestPath !== "/api/v1/auth/mfa/verify" || payload.restart_login)) showLogin();
-    if (status === 429 && requestPath === "/api/v1/auth/mfa/verify") showLogin();
+  return requestJson(path4, options, (requestPath, status2, payload) => {
+    if (status2 === 401 && requestPath !== "/api/v1/auth/pasarguard" && (requestPath !== "/api/v1/auth/mfa/verify" || payload.restart_login)) showLogin();
+    if (status2 === 429 && requestPath === "/api/v1/auth/mfa/verify") showLogin();
   });
 }
 var { renderGithubUpdate, loadGithubUpdate, loadGithubSidebar, loadGithubSettings, checkPanelGithubUpdate, runPanelUpdate } = createGithubFeatures({ state, api, page, panelVersion: () => panelVersion(), refreshAll: () => refreshAll(), renderServers: () => renderServers() });
@@ -6787,8 +7199,8 @@ var meshLegendItem = document.createElement("span");
 meshLegendItem.innerHTML = '<i class="legend-line routed-mesh-key"></i> \u0644\u06CC\u0646\u06A9 IPsec/BGP Mesh';
 document.querySelector(".mesh-redesign .mesh-legend")?.prepend(meshLegendItem);
 $("#meshRoutedPlan").onclick = async () => {
-  const button3 = $("#meshRoutedPlan"), output = $("#meshRoutedPlanResult");
-  button3.disabled = true;
+  const button4 = $("#meshRoutedPlan"), output = $("#meshRoutedPlanResult");
+  button4.disabled = true;
   output.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \u0648 \u0634\u0628\u06A9\u0647\u200C\u0647\u0627\u06CC \u0633\u0631\u0648\u0631\u0647\u0627\u2026";
   try {
     const plan = await readRoutedMeshPlan(api, (phase) => {
@@ -6801,35 +7213,35 @@ $("#meshRoutedPlan").onclick = async () => {
   } catch (error) {
     output.textContent = `\u0633\u0627\u062E\u062A \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F: ${errorMessage(error)}`;
   } finally {
-    button3.disabled = false;
+    button4.disabled = false;
   }
 };
 function meshStatusPhaseLabel(phase) {
   const [key, ...parts] = String(phase || "mesh.status.phase.check_topology").split(":");
   return window.avatunLanguage?.t(key, { server: parts[0] || "", profile: parts.slice(1).join(":") }) || key;
 }
-function meshStatusRepairHtml(status) {
-  const ids = new Set(status.retryable_links || []), driftCount = status.nodes.filter((node) => node.configured === false).length, staleCount = status.stale_profiles?.length || 0;
+function meshStatusRepairHtml(status2) {
+  const ids = new Set(status2.retryable_links || []), driftCount = status2.nodes.filter((node) => node.configured === false).length, staleCount = status2.stale_profiles?.length || 0;
   if (!ids.size && !driftCount && !staleCount) return "";
   const name = (id) => id === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : state.servers.find((server) => server.id === id)?.name || id;
-  const affected = (status.links || []).filter((link) => ids.has(link.id)).map((link) => `${name(link.a)} \u2194 ${name(link.b)}`).join("\u060C ");
+  const affected = (status2.links || []).filter((link) => ids.has(link.id)).map((link) => `${name(link.a)} \u2194 ${name(link.b)}`).join("\u060C ");
   const details = [driftCount ? `\u067E\u06CC\u06A9\u0631\u0628\u0646\u062F\u06CC Mesh \u0631\u0648\u06CC ${driftCount} \u0633\u0631\u0648\u0631 \u0628\u0627 \u0637\u0631\u062D \u0641\u0639\u0644\u06CC \u0647\u0645\u06AF\u0627\u0645 \u0646\u06CC\u0633\u062A` : "", affected ? `\u0646\u0634\u0633\u062A IPsec \u0644\u06CC\u0646\u06A9 ${escapeHtml(affected)} \u06A9\u0627\u0645\u0644 \u0646\u06CC\u0633\u062A` : ids.size ? `\u0646\u0634\u0633\u062A IPsec ${ids.size} \u0644\u06CC\u0646\u06A9 \u06A9\u0627\u0645\u0644 \u0646\u06CC\u0633\u062A` : "", staleCount ? `${staleCount} \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 \u0642\u062F\u06CC\u0645\u06CC \u0628\u0631\u0627\u06CC \u067E\u0627\u06A9\u0633\u0627\u0632\u06CC \u0628\u0627\u0642\u06CC \u0645\u0627\u0646\u062F\u0647` : ""].filter(Boolean).join(" \xB7 ");
   const action2 = state.role === "admin" ? '<button type="button" class="ghost" data-mesh-reapply>\u0627\u0639\u0645\u0627\u0644 \u062F\u0648\u0628\u0627\u0631\u0647\u0654 Mesh \u0631\u0648\u06CC \u0647\u0645\u0647\u0654 \u0633\u0631\u0648\u0631\u0647\u0627</button>' : "<span>\u0628\u0631\u0627\u06CC \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u06CC\u0627 \u062A\u0631\u0645\u06CC\u0645\u060C \u0627\u0632 \u0645\u062F\u06CC\u0631 \u067E\u0646\u0644 \u0628\u062E\u0648\u0627\u0647 Mesh \u0631\u0627 \u062F\u0648\u0628\u0627\u0631\u0647 \u0627\u0639\u0645\u0627\u0644 \u06A9\u0646\u062F.</span>";
   return `<div class="mesh-routed-issue"><span>${details}\u061B \u0627\u0639\u0645\u0627\u0644 \u062F\u0648\u0628\u0627\u0631\u0647\u0654 Mesh \u062A\u0644\u0627\u0634 \u0645\u06CC\u200C\u06A9\u0646\u062F \u0645\u0648\u0627\u0631\u062F \u0628\u0627\u0644\u0627 \u0631\u0627 \u0628\u0631\u0637\u0631\u0641 \u06A9\u0646\u062F.</span>${action2}</div>`;
 }
-function renderRoutedMeshStatus(status, cached = false) {
+function renderRoutedMeshStatus(status2, cached = false) {
   const output = $("#meshRoutedPlanResult");
   if (output && !meshMaintenance.isDeleting()) {
-    if (!status) {
+    if (!status2) {
       output.className = "mesh-routed-result";
       output.textContent = "\u0647\u0646\u0648\u0632 \u0648\u0636\u0639\u06CC\u062A\u06CC \u0630\u062E\u06CC\u0631\u0647 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A. \u0628\u0631\u0627\u06CC \u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u0632\u0646\u062F\u0647\u060C \xAB\u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC Mesh\xBB \u0631\u0627 \u0628\u0632\u0646.";
-    } else if (status.installed === false) {
+    } else if (status2.installed === false) {
       output.className = "mesh-routed-result is-incomplete";
       output.innerHTML = `<div class="mesh-routed-overview"><b>Mesh \u067E\u0627\u06A9 \u0634\u062F\u0647 \u0627\u0633\u062A</b><span>\u0647\u06CC\u0686 \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 Mesh \u0631\u0648\u06CC \u0633\u0631\u0648\u0631\u0647\u0627 \u0628\u0627\u0642\u06CC \u0646\u0645\u0627\u0646\u062F\u0647</span>${cached ? "<span>\u0622\u062E\u0631\u06CC\u0646 \u0648\u0636\u0639\u06CC\u062A \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 \u062F\u0631 \u0627\u06CC\u0646 \u0645\u0631\u0648\u0631\u06AF\u0631</span>" : ""}</div>`;
-    } else if (Array.isArray(status.nodes)) {
-      const nodeCards = status.nodes.map((node) => `<div class="mesh-routed-node"><b>${escapeHtml(node.id)}</b><code>${escapeHtml(node.mesh_ip)}</code><span class="pill ${node.active ? "up" : "down"}">${node.active ? "\u0641\u0639\u0627\u0644" : "route \u0642\u0637\u0639"}</span></div>`).join(""), stale = status.stale_profiles?.length || 0, routeDrift = status.nodes.filter((node) => !node.configured).length, drift = stale ? `${stale} \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 \u0642\u062F\u06CC\u0645\u06CC \u0628\u0631\u0627\u06CC \u067E\u0627\u06A9\u0633\u0627\u0632\u06CC` : routeDrift ? `\u067E\u06CC\u06A9\u0631\u0628\u0646\u062F\u06CC Mesh \u0631\u0648\u06CC ${routeDrift} \u0633\u0631\u0648\u0631 \u0628\u0627 \u0637\u0631\u062D \u0641\u0639\u0644\u06CC \u0647\u0645\u06AF\u0627\u0645 \u0646\u06CC\u0633\u062A` : "", age = status.age_seconds == null ? "" : `${Math.floor(status.age_seconds / 60)} \u062F\u0642\u06CC\u0642\u0647 \u067E\u06CC\u0634`, freshness = status.refreshing ? "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u062F\u0631 \u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC\u2026" : status.stale ? "\u062F\u0627\u062F\u0647\u0654 \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 \u0642\u062F\u06CC\u0645\u06CC \u0627\u0633\u062A" : status.updated_at ? `\u0622\u062E\u0631\u06CC\u0646 \u0628\u0631\u0631\u0633\u06CC ${age || "\u0647\u0645\u06CC\u0646 \u062D\u0627\u0644\u0627"}` : "";
-      output.className = `mesh-routed-result ${status.applied ? "is-ready" : "is-incomplete"}${status.stale ? " is-stale" : ""}`;
-      output.innerHTML = `<div class="mesh-routed-overview"><b>${status.applied ? "Mesh \u0641\u0639\u0627\u0644 \u0627\u0633\u062A" : "\u0648\u0636\u0639\u06CC\u062A Mesh \u0646\u0627\u0642\u0635 \u0627\u0633\u062A"}</b><span>${status.node_count ?? status.nodes.length} \u0633\u0631\u0648\u0631</span><span>${status.active_link_count ?? 0} \u0627\u0632 ${status.link_count ?? status.links?.length ?? 0} \u0644\u06CC\u0646\u06A9 Mesh</span><span>${status.route_count ?? 0} \u0645\u0633\u06CC\u0631</span>${freshness ? `<span>${escapeHtml(freshness)}</span>` : ""}${status.last_error ? `<span class="mesh-routed-drift">\u062E\u0637\u0627\u06CC \u0622\u062E\u0631\u06CC\u0646 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC: ${escapeHtml(status.last_error)}</span>` : ""}${cached ? "<span>\u0622\u062E\u0631\u06CC\u0646 \u0648\u0636\u0639\u06CC\u062A \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 \u062F\u0631 \u0627\u06CC\u0646 \u0645\u0631\u0648\u0631\u06AF\u0631</span>" : ""}${drift ? `<span class="mesh-routed-drift">${escapeHtml(drift)}</span>` : ""}</div>${meshStatusRepairHtml(status)}<div class="mesh-routed-nodes">${nodeCards}</div>`;
+    } else if (Array.isArray(status2.nodes)) {
+      const nodeCards = status2.nodes.map((node) => `<div class="mesh-routed-node"><b>${escapeHtml(node.id)}</b><code>${escapeHtml(node.mesh_ip)}</code><span class="pill ${node.active ? "up" : "down"}">${node.active ? "\u0641\u0639\u0627\u0644" : "route \u0642\u0637\u0639"}</span></div>`).join(""), stale = status2.stale_profiles?.length || 0, routeDrift = status2.nodes.filter((node) => !node.configured).length, drift = stale ? `${stale} \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 \u0642\u062F\u06CC\u0645\u06CC \u0628\u0631\u0627\u06CC \u067E\u0627\u06A9\u0633\u0627\u0632\u06CC` : routeDrift ? `\u067E\u06CC\u06A9\u0631\u0628\u0646\u062F\u06CC Mesh \u0631\u0648\u06CC ${routeDrift} \u0633\u0631\u0648\u0631 \u0628\u0627 \u0637\u0631\u062D \u0641\u0639\u0644\u06CC \u0647\u0645\u06AF\u0627\u0645 \u0646\u06CC\u0633\u062A` : "", age = status2.age_seconds == null ? "" : `${Math.floor(status2.age_seconds / 60)} \u062F\u0642\u06CC\u0642\u0647 \u067E\u06CC\u0634`, freshness = status2.refreshing ? "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u062F\u0631 \u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC\u2026" : status2.stale ? "\u062F\u0627\u062F\u0647\u0654 \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 \u0642\u062F\u06CC\u0645\u06CC \u0627\u0633\u062A" : status2.updated_at ? `\u0622\u062E\u0631\u06CC\u0646 \u0628\u0631\u0631\u0633\u06CC ${age || "\u0647\u0645\u06CC\u0646 \u062D\u0627\u0644\u0627"}` : "";
+      output.className = `mesh-routed-result ${status2.applied ? "is-ready" : "is-incomplete"}${status2.stale ? " is-stale" : ""}`;
+      output.innerHTML = `<div class="mesh-routed-overview"><b>${status2.applied ? "Mesh \u0641\u0639\u0627\u0644 \u0627\u0633\u062A" : "\u0648\u0636\u0639\u06CC\u062A Mesh \u0646\u0627\u0642\u0635 \u0627\u0633\u062A"}</b><span>${status2.node_count ?? status2.nodes.length} \u0633\u0631\u0648\u0631</span><span>${status2.active_link_count ?? 0} \u0627\u0632 ${status2.link_count ?? status2.links?.length ?? 0} \u0644\u06CC\u0646\u06A9 Mesh</span><span>${status2.route_count ?? 0} \u0645\u0633\u06CC\u0631</span>${freshness ? `<span>${escapeHtml(freshness)}</span>` : ""}${status2.last_error ? `<span class="mesh-routed-drift">\u062E\u0637\u0627\u06CC \u0622\u062E\u0631\u06CC\u0646 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC: ${escapeHtml(status2.last_error)}</span>` : ""}${cached ? "<span>\u0622\u062E\u0631\u06CC\u0646 \u0648\u0636\u0639\u06CC\u062A \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 \u062F\u0631 \u0627\u06CC\u0646 \u0645\u0631\u0648\u0631\u06AF\u0631</span>" : ""}${drift ? `<span class="mesh-routed-drift">${escapeHtml(drift)}</span>` : ""}</div>${meshStatusRepairHtml(status2)}<div class="mesh-routed-nodes">${nodeCards}</div>`;
     }
   }
   renderMeshGraph();
@@ -6901,9 +7313,9 @@ async function refreshRoutedMeshStatus(verifiedStatus, live = true) {
     return;
   }
   if (state.routedMeshBusy) return;
-  const button3 = $("#meshRoutedStatus"), output = $("#meshRoutedPlanResult");
+  const button4 = $("#meshRoutedStatus"), output = $("#meshRoutedPlanResult");
   state.routedMeshBusy = true;
-  if (button3) button3.disabled = true;
+  if (button4) button4.disabled = true;
   if (!verifiedStatus && output && !meshMaintenance.isDeleting()) output.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062A\u0627\u0632\u0647\u200C\u0633\u0627\u0632\u06CC cache Mesh \u0627\u0632 \u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC\u2026";
   try {
     if (verifiedStatus) {
@@ -6915,18 +7327,18 @@ async function refreshRoutedMeshStatus(verifiedStatus, live = true) {
         await api("/api/v1/mesh/routed-status", { method: "POST", body: "{}" });
         const loaded = await loadRoutedMeshSnapshot();
         if (!loaded) {
-          const status = await readRoutedMeshStatus(api, (phase) => {
+          const status2 = await readRoutedMeshStatus(api, (phase) => {
             if (output && !meshMaintenance.isDeleting()) output.textContent = `\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A Mesh: ${meshStatusPhaseLabel(phase)}\u2026`;
           });
-          state.routedMesh = { ...status, stale: false, refreshing: false, updated_at: Math.floor(Date.now() / 1e3), age_seconds: 0, last_error: null };
+          state.routedMesh = { ...status2, stale: false, refreshing: false, updated_at: Math.floor(Date.now() / 1e3), age_seconds: 0, last_error: null };
           saveCachedRoutedMeshStatus(state.routedMesh);
           renderRoutedMeshStatus(state.routedMesh);
         } else if (state.page === "mesh") await pollRoutedMeshCache();
       } catch (error) {
-        const status = await readRoutedMeshStatus(api, (phase) => {
+        const status2 = await readRoutedMeshStatus(api, (phase) => {
           if (output && !meshMaintenance.isDeleting()) output.textContent = `\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A Mesh: ${meshStatusPhaseLabel(phase)}\u2026`;
         });
-        state.routedMesh = { ...status, stale: false, refreshing: false, updated_at: Math.floor(Date.now() / 1e3), age_seconds: 0, last_error: null };
+        state.routedMesh = { ...status2, stale: false, refreshing: false, updated_at: Math.floor(Date.now() / 1e3), age_seconds: 0, last_error: null };
         saveCachedRoutedMeshStatus(state.routedMesh);
         renderRoutedMeshStatus(state.routedMesh);
       }
@@ -6940,10 +7352,10 @@ async function refreshRoutedMeshStatus(verifiedStatus, live = true) {
     if (state.page === "forwards") renderForwards();
   } finally {
     state.routedMeshBusy = false;
-    if (button3) button3.disabled = false;
+    if (button4) button4.disabled = false;
   }
 }
-var meshMaintenance = createMeshMaintenance({ api, getRole: () => state.role, refreshStatus: (status) => refreshRoutedMeshStatus(status), t: (key, values) => window.avatunLanguage?.t(key, values) || key });
+var meshMaintenance = createMeshMaintenance({ api, getRole: () => state.role, refreshStatus: (status2) => refreshRoutedMeshStatus(status2), t: (key, values) => window.avatunLanguage?.t(key, values) || key });
 $("#meshRoutedStatus").onclick = () => {
   void refreshRoutedMeshStatus();
 };
@@ -7110,7 +7522,7 @@ var { renderOverviewGlobe } = createOverviewGlobe(state);
 function renderProxyLines() {
   const endpoint2 = (host, port) => host?.includes(":") ? `[${host}]:${port ?? ""}` : `${host ?? ""}:${port ?? ""}`;
   const pill = (label3, up = false) => `<span class="pill ${up ? "up" : "warn"}">${escapeHtml(label3)}</span>`;
-  const status = (item, service, isLine = false) => {
+  const status2 = (item, service, isLine = false) => {
     if (isLine && item.private_ready === false) return pill("\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u062E\u0635\u0648\u0635\u06CC \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A");
     if (item.installed === false) return pill("\u0627\u0639\u0645\u0627\u0644 \u0646\u0634\u062F\u0647");
     if (["inactive", "failed"].includes(service?.state || "")) return pill("\u0633\u0631\u0648\u06CC\u0633 \u0645\u062A\u0648\u0642\u0641");
@@ -7137,13 +7549,13 @@ function renderProxyLines() {
   serverSelect.value = [...serverSelect.options].some((option) => option.value === selectedServer) ? selectedServer : "local";
   const localLocked = Boolean(state.proxyReadOnly || state.proxyStatusError);
   const setReadOnly = (selector, readOnly) => {
-    const button3 = $(selector);
-    button3.dataset.readOnly = String(readOnly);
-    button3.disabled = readOnly || button3.dataset.busy === "true";
+    const button4 = $(selector);
+    button4.dataset.readOnly = String(readOnly);
+    button4.disabled = readOnly || button4.dataset.busy === "true";
   };
   setReadOnly("#proxyLineSubmit", localLocked);
   setReadOnly("#proxyForwardSubmit", serverSelect.value === "local" && localLocked);
-  $("#proxyLineRows").innerHTML = state.proxyLines.map((line) => `<tr><td class="code">${escapeHtml(line.id)}<br><small>${escapeHtml(line.label || "")}</small></td><td>${escapeHtml(line.protocol)}</td><td class="code">${escapeHtml(endpoint2(line.address, line.port))}</td><td>${status(line, state.xrayStatus, true)}</td><td>${line.runtime_only || localLocked || line.private_ready === false ? "<small>\u0641\u0642\u0637 \u0646\u0645\u0627\u06CC\u0634</small>" : `<button class="danger" data-proxy-line-delete="${escapeHtml(line.id)}">\u062D\u0630\u0641</button>`}</td></tr>`).join("") || `<tr><td colspan="5" class="empty">${state.proxyStatusError ? "\u0641\u0647\u0631\u0633\u062A \u062E\u0637\u200C\u0647\u0627 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A." : "\u0631\u0648\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u062E\u0637\u06CC \u062A\u0639\u0631\u06CC\u0641 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A."}</td></tr>`;
+  $("#proxyLineRows").innerHTML = state.proxyLines.map((line) => `<tr><td class="code">${escapeHtml(line.id)}<br><small>${escapeHtml(line.label || "")}</small></td><td>${escapeHtml(line.protocol)}</td><td class="code">${escapeHtml(endpoint2(line.address, line.port))}</td><td>${status2(line, state.xrayStatus, true)}</td><td>${line.runtime_only || localLocked || line.private_ready === false ? "<small>\u0641\u0642\u0637 \u0646\u0645\u0627\u06CC\u0634</small>" : `<button class="danger" data-proxy-line-delete="${escapeHtml(line.id)}">\u062D\u0630\u0641</button>`}</td></tr>`).join("") || `<tr><td colspan="5" class="empty">${state.proxyStatusError ? "\u0641\u0647\u0631\u0633\u062A \u062E\u0637\u200C\u0647\u0627 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A." : "\u0631\u0648\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u062E\u0637\u06CC \u062A\u0639\u0631\u06CC\u0641 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A."}</td></tr>`;
   const selected = state.proxyStatusHost === serverSelect.value, forwardService = selected ? state.proxyXrayStatus : null;
   const forwardBadge = $("#proxyForwardServiceState");
   const forwardInventory = serverSelect.value === "local" && selected ? localInventory : proxyServicePresentation(forwardService, { pending: !selected });
@@ -7153,7 +7565,7 @@ function renderProxyLines() {
   $("#proxyForwardRows").innerHTML = items.map((item) => {
     const serverId = item.server_id || "local";
     const readOnly = Boolean(item.runtime_only || serverId === "local" && localLocked);
-    return `<tr><td class="code">${escapeHtml(item.id)}</td><td>${escapeHtml(serverId === "local" ? "\u0627\u06CC\u0646 \u0633\u0631\u0648\u0631" : serverId)}</td><td class="code">${escapeHtml(endpoint2(item.listen_ip, item.listen_port))} \xB7 ${escapeHtml(String(item.network || "").toUpperCase())}</td><td class="code">${escapeHtml(endpoint2(item.target_host, item.target_port))}</td><td>${escapeHtml(item.line_id)}</td><td>${status(item, forwardService)}</td><td>${readOnly ? "<small>\u0641\u0642\u0637 \u0646\u0645\u0627\u06CC\u0634</small>" : `<button class="danger" data-proxy-forward-delete="${escapeHtml(item.id)}" data-server="${escapeHtml(serverId)}">\u062D\u0630\u0641</button>`}</td></tr>`;
+    return `<tr><td class="code">${escapeHtml(item.id)}</td><td>${escapeHtml(serverId === "local" ? "\u0627\u06CC\u0646 \u0633\u0631\u0648\u0631" : serverId)}</td><td class="code">${escapeHtml(endpoint2(item.listen_ip, item.listen_port))} \xB7 ${escapeHtml(String(item.network || "").toUpperCase())}</td><td class="code">${escapeHtml(endpoint2(item.target_host, item.target_port))}</td><td>${escapeHtml(item.line_id)}</td><td>${status2(item, forwardService)}</td><td>${readOnly ? "<small>\u0641\u0642\u0637 \u0646\u0645\u0627\u06CC\u0634</small>" : `<button class="danger" data-proxy-forward-delete="${escapeHtml(item.id)}" data-server="${escapeHtml(serverId)}">\u062D\u0630\u0641</button>`}</td></tr>`;
   }).join("") || `<tr><td colspan="7" class="empty">${!selected ? "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0641\u0647\u0631\u0633\u062A\u2026" : (serverSelect.value === "local" ? state.proxyStatusError : !forwardService || forwardService.state === "unreachable") ? "\u0641\u0647\u0631\u0633\u062A \u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A." : "\u0631\u0648\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u0641\u0648\u0631\u0648\u0627\u0631\u062F Xray \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A."}</td></tr>`;
 }
 function pendingFailureNotice(id) {
@@ -7188,8 +7600,8 @@ function renderTunnelCards() {
     groups.set(id, list);
   }
   const query = ($("#meshSearch")?.value || "").trim().toLocaleLowerCase("fa-IR"), cards = [...groups].filter(([id, all]) => !query || `${id} ${all.map(tunnelType).join(" ")} ${all.map((t) => state.servers.find((server) => server.id === t.server_id)?.name || t.server_id || "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC").join(" ")} ${all.map((t) => t.metadata?.peer || t.metadata?.outer_peer || "").join(" ")}`.toLocaleLowerCase("fa-IR").includes(query)).map(([id, all]) => {
-    const nodes = [...new Map(all.map((t) => [String(t.server_id || "local"), t])).values()], local = nodes.find((t) => String(t.server_id || "local") === "local") || nodes[0], remote = nodes.find((t) => t !== local), server = remote && state.servers.find((s) => s.id === remote.server_id), host = server?.host || remote?.metadata?.outer_local || remote?.metadata?.peer || local?.metadata?.outer_peer || local?.metadata?.peer || "\u0645\u0642\u0635\u062F \u062B\u0628\u062A\u200C\u0634\u062F\u0647", serverName = server?.name || server?.id || remote?.server_id || "\u0645\u0642\u0635\u062F \u062A\u0648\u0646\u0644", pairKey = remote ? [String(local?.server_id || "local"), String(remote.server_id || "local")].sort().join("|") : "", type = [...new Set(all.map(tunnelType))].join(" + "), desiredLabel = pendingTunnelDesiredLabel(all), pending = Boolean(all.some((t) => t.desired_update?.pending)), isUp = !pending && all.some((t) => t.health?.state === "up"), live = all.every((t) => t.live?.active !== false), rtts = all.map((t) => t.health?.rtt_ms).filter((x) => x != null), rtt = rtts.length ? Math.max(...rtts) : null, localIp = tunnelEndpointIp(local) || "\u2014", remoteIp = tunnelEndpointIp(remote) || local?.health?.interface_peer_ip || local?.health?.tun_peer_ip || "\u2014", direction = tunnelType(local).startsWith("Backhaul") ? local?.mode === "client" ? "\u062F\u0627\u06CC\u0631\u06A9\u062A" : "\u0631\u06CC\u0648\u0631\u0633" : "\u062F\u0648\u0637\u0631\u0641\u0647", status = pending ? '<span class="pill warn">IP \u0645\u0637\u0644\u0648\u0628 \u0627\u0639\u0645\u0627\u0644\u200C\u0646\u0634\u062F\u0647 \xB7 runtime \u062A\u0623\u06CC\u06CC\u062F\u0646\u0634\u062F\u0647</span>' : statusPill({ state: isUp ? "up" : all.some((t) => t.health?.state === "down") ? "down" : "monitor-only" }, live, tunnelInactiveReason(all)), menus = `<select aria-label="\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644 ${escapeHtml(id)} \u0631\u0648\u06CC \u0647\u0645\u0647 \u0633\u0631\u0648\u0631\u0647\u0627" data-tunnel="${escapeHtml(id)}"><option value="">\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644</option><option value="edit">\u0648\u06CC\u0631\u0627\u06CC\u0634 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A</option><option value="logs">\u06AF\u0632\u0627\u0631\u0634 \u0633\u0631\u0648\u06CC\u0633</option><option value="start">\u0634\u0631\u0648\u0639 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="restart">\u0628\u0627\u0632\u0633\u0627\u0632\u06CC \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="stop">\u062A\u0648\u0642\u0641 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="delete">\u062D\u0630\u0641 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option></select>`;
-    return `<article class="tunnel-card ${isUp ? "" : "is-down"}"><div class="tunnel-card-top"><button type="button" class="tunnel-peer mesh-pair-select" ${pairKey ? `data-mesh-select-pair="${escapeHtml(pairKey)}"` : "disabled"}><span class="tunnel-led"></span><span class="tunnel-peer-name">${escapeHtml(serverName)}</span><span class="tunnel-peer-host">${escapeHtml(host)}</span></button><div class="tunnel-badges"><span class="tunnel-badge">${escapeHtml(type)}</span><span class="tunnel-badge type">${escapeHtml(direction)}</span></div></div><div class="tunnel-card-bottom"><div class="tunnel-metrics">${status}<span>${rtt === null ? "\u2014" : escapeHtml(rtt) + " ms"}</span><span class="muted">${escapeHtml(id)}</span></div><div class="tunnel-detail"><b>\u0645\u0648\u062C\u0648\u062F\u06CC \u0641\u0639\u0644\u06CC:</b> <span dir="ltr">${escapeHtml(localIp)}</span> \u21C4 <span dir="ltr">${escapeHtml(remoteIp)}</span></div>${pending ? `<div class="tunnel-detail"><b>IP \u0645\u0637\u0644\u0648\u0628 (\u0627\u0639\u0645\u0627\u0644\u200C\u0646\u0634\u062F\u0647):</b> ${escapeHtml(desiredLabel || "\u0647\u0646\u0648\u0632 \u0627\u0639\u0645\u0627\u0644 \u0646\u0634\u062F\u0647")}</div>` : ""}</div><div class="tunnel-card-actions">${menus}</div></article>`;
+    const nodes = [...new Map(all.map((t) => [String(t.server_id || "local"), t])).values()], local = nodes.find((t) => String(t.server_id || "local") === "local") || nodes[0], remote = nodes.find((t) => t !== local), server = remote && state.servers.find((s) => s.id === remote.server_id), host = server?.host || remote?.metadata?.outer_local || remote?.metadata?.peer || local?.metadata?.outer_peer || local?.metadata?.peer || "\u0645\u0642\u0635\u062F \u062B\u0628\u062A\u200C\u0634\u062F\u0647", serverName = server?.name || server?.id || remote?.server_id || "\u0645\u0642\u0635\u062F \u062A\u0648\u0646\u0644", pairKey = remote ? [String(local?.server_id || "local"), String(remote.server_id || "local")].sort().join("|") : "", type = [...new Set(all.map(tunnelType))].join(" + "), desiredLabel = pendingTunnelDesiredLabel(all), pending = Boolean(all.some((t) => t.desired_update?.pending)), isUp = !pending && all.some((t) => t.health?.state === "up"), live = all.every((t) => t.live?.active !== false), rtts = all.map((t) => t.health?.rtt_ms).filter((x) => x != null), rtt = rtts.length ? Math.max(...rtts) : null, localIp = tunnelEndpointIp(local) || "\u2014", remoteIp = tunnelEndpointIp(remote) || local?.health?.interface_peer_ip || local?.health?.tun_peer_ip || "\u2014", direction = tunnelType(local).startsWith("Backhaul") ? local?.mode === "client" ? "\u062F\u0627\u06CC\u0631\u06A9\u062A" : "\u0631\u06CC\u0648\u0631\u0633" : "\u062F\u0648\u0637\u0631\u0641\u0647", status2 = pending ? '<span class="pill warn">IP \u0645\u0637\u0644\u0648\u0628 \u0627\u0639\u0645\u0627\u0644\u200C\u0646\u0634\u062F\u0647 \xB7 runtime \u062A\u0623\u06CC\u06CC\u062F\u0646\u0634\u062F\u0647</span>' : statusPill({ state: isUp ? "up" : all.some((t) => t.health?.state === "down") ? "down" : "monitor-only" }, live, tunnelInactiveReason(all)), menus = `<select aria-label="\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644 ${escapeHtml(id)} \u0631\u0648\u06CC \u0647\u0645\u0647 \u0633\u0631\u0648\u0631\u0647\u0627" data-tunnel="${escapeHtml(id)}"><option value="">\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644</option><option value="edit">\u0648\u06CC\u0631\u0627\u06CC\u0634 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A</option><option value="logs">\u06AF\u0632\u0627\u0631\u0634 \u0633\u0631\u0648\u06CC\u0633</option><option value="start">\u0634\u0631\u0648\u0639 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="restart">\u0628\u0627\u0632\u0633\u0627\u0632\u06CC \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="stop">\u062A\u0648\u0642\u0641 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="delete">\u062D\u0630\u0641 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option></select>`;
+    return `<article class="tunnel-card ${isUp ? "" : "is-down"}"><div class="tunnel-card-top"><button type="button" class="tunnel-peer mesh-pair-select" ${pairKey ? `data-mesh-select-pair="${escapeHtml(pairKey)}"` : "disabled"}><span class="tunnel-led"></span><span class="tunnel-peer-name">${escapeHtml(serverName)}</span><span class="tunnel-peer-host">${escapeHtml(host)}</span></button><div class="tunnel-badges"><span class="tunnel-badge">${escapeHtml(type)}</span><span class="tunnel-badge type">${escapeHtml(direction)}</span></div></div><div class="tunnel-card-bottom"><div class="tunnel-metrics">${status2}<span>${rtt === null ? "\u2014" : escapeHtml(rtt) + " ms"}</span><span class="muted">${escapeHtml(id)}</span></div><div class="tunnel-detail"><b>\u0645\u0648\u062C\u0648\u062F\u06CC \u0641\u0639\u0644\u06CC:</b> <span dir="ltr">${escapeHtml(localIp)}</span> \u21C4 <span dir="ltr">${escapeHtml(remoteIp)}</span></div>${pending ? `<div class="tunnel-detail"><b>IP \u0645\u0637\u0644\u0648\u0628 (\u0627\u0639\u0645\u0627\u0644\u200C\u0646\u0634\u062F\u0647):</b> ${escapeHtml(desiredLabel || "\u0647\u0646\u0648\u0632 \u0627\u0639\u0645\u0627\u0644 \u0646\u0634\u062F\u0647")}</div>` : ""}</div><div class="tunnel-card-actions">${menus}</div></article>`;
   }).join("");
   $("#tunnelCards").innerHTML = cards || `<div class="empty">${query ? "\u062A\u0648\u0646\u0644\u06CC \u0628\u0627 \u0627\u06CC\u0646 \u062C\u0633\u062A\u200C\u0648\u062C\u0648 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F." : "\u0647\u0646\u0648\u0632 \u062A\u0648\u0646\u0644\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A."}</div>`;
 }
@@ -7204,11 +7616,11 @@ var mesh3d = (() => {
   }
 })();
 function applyMesh3d() {
-  const canvas = $(".mesh-canvas"), button3 = $("#mesh3dToggle");
+  const canvas = $(".mesh-canvas"), button4 = $("#mesh3dToggle");
   canvas?.classList.toggle("is-3d", mesh3d);
-  if (button3) {
-    button3.textContent = mesh3d ? "\u062D\u0627\u0644\u062A \u062F\u0648\u0628\u0639\u062F\u06CC" : "\u062D\u0627\u0644\u062A \u0633\u0647\u200C\u0628\u0639\u062F\u06CC";
-    button3.setAttribute("aria-pressed", String(mesh3d));
+  if (button4) {
+    button4.textContent = mesh3d ? "\u062D\u0627\u0644\u062A \u062F\u0648\u0628\u0639\u062F\u06CC" : "\u062D\u0627\u0644\u062A \u0633\u0647\u200C\u0628\u0639\u062F\u06CC";
+    button4.setAttribute("aria-pressed", String(mesh3d));
   }
 }
 var meshPositions = (() => {
@@ -7403,8 +7815,8 @@ function renderMeshGraph() {
     else group.tunnelEdges.push(edge);
   }
   meshPairGroups = [...groups.values()].map((group) => {
-    const tunnelIds = [...new Set(group.tunnelEdges.map((edge) => edge.id))], tunnelHealth = tunnelIds.map((id) => state.tunnels.filter((tunnel) => tunnel.id === id)), upTunnels = tunnelHealth.filter((items) => items.some((tunnel) => tunnel.health?.state === "up")).length, downTunnels = tunnelHealth.filter((items) => items.length && items.every((tunnel) => ["down", "error"].includes(tunnel.health?.state || ""))).length, upMesh = group.meshLinks.filter((link) => link.active === true).length, count = tunnelIds.length + group.meshLinks.length, up = upTunnels + upMesh, down = downTunnels + group.meshLinks.filter((link) => link.active === false).length, status = up === count ? "good" : up ? "partial" : down === count ? "down" : "unknown";
-    return { ...group, tunnelIds, count, up, down, status };
+    const tunnelIds = [...new Set(group.tunnelEdges.map((edge) => edge.id))], tunnelHealth = tunnelIds.map((id) => state.tunnels.filter((tunnel) => tunnel.id === id)), upTunnels = tunnelHealth.filter((items) => items.some((tunnel) => tunnel.health?.state === "up")).length, downTunnels = tunnelHealth.filter((items) => items.length && items.every((tunnel) => ["down", "error"].includes(tunnel.health?.state || ""))).length, upMesh = group.meshLinks.filter((link) => link.active === true).length, count = tunnelIds.length + group.meshLinks.length, up = upTunnels + upMesh, down = downTunnels + group.meshLinks.filter((link) => link.active === false).length, status2 = up === count ? "good" : up ? "partial" : down === count ? "down" : "unknown";
+    return { ...group, tunnelIds, count, up, down, status: status2 };
   });
   if (selectedMeshPair && !groups.has(selectedMeshPair)) selectedMeshPair = null;
   const W = 1520, H = Math.max(940, 920 + Math.max(0, servers.length - 8) * 14), cx = W / 2, cy = H / 2, ring = Math.max(1, servers.length - 1), rx = Math.min(630, Math.max(390, ring * 190 / (2 * Math.PI))), ry = Math.min(420, Math.max(270, ring * 150 / (2 * Math.PI))), defaultPos = /* @__PURE__ */ new Map([["local", { x: cx, y: cy }]]);
@@ -7427,15 +7839,15 @@ function renderMeshGraph() {
   for (const group of visibleGroups) {
     const a = positions.get(group.a), b = positions.get(group.b), nodeA = nodes.get(group.a), nodeB = nodes.get(group.b);
     if (!a || !b || !nodeA || !nodeB) continue;
-    const selected = selectedMeshPair === group.key && !selectedMeshNode, dx = b.x - a.x, dy = b.y - a.y, length = Math.max(1, Math.hypot(dx, dy)), nx = -dy / length, ny = dx / length, mx = (a.x + b.x) / 2 + nx * 16, my = (a.y + b.y) / 2 + ny * 16, d = `M ${a.x} ${a.y} Q ${mx} ${my} ${b.x} ${b.y}`, label3 = `${group.count} \u062A\u0648\u0646\u0644 \xB7 ${group.up} \u0628\u0631\u0642\u0631\u0627\u0631`, width = Math.max(126, Math.min(210, label3.length * 7.2 + 28)), status = group.status === "good" ? "up" : group.status === "down" ? "down" : group.status === "partial" ? "partial" : "unknown";
-    body += `<g class="mesh-link grouped ${status} ${selected ? "selected" : ""}" data-mesh-select-pair="${escapeHtml(group.key)}" tabindex="0" role="button" aria-label="${escapeHtml(nodeA.name)} \u0648 ${escapeHtml(nodeB.name)}\u060C ${group.count} \u062A\u0648\u0646\u0644\u060C ${group.up} \u0628\u0631\u0642\u0631\u0627\u0631"><title>${escapeHtml(nodeA.name)} \u2194 ${escapeHtml(nodeB.name)} \xB7 ${label3}</title><path class="mesh-edge-hit" d="${d}"/><path class="mesh-edge grouped ${status}" d="${d}"/><rect class="mesh-edge-label-bg grouped" x="${mx - width / 2}" y="${my - 17}" width="${width}" height="34" rx="12"/><text class="mesh-edge-label grouped" x="${mx}" y="${my + 1}">${escapeHtml(label3)}</text></g>`;
+    const selected = selectedMeshPair === group.key && !selectedMeshNode, dx = b.x - a.x, dy = b.y - a.y, length = Math.max(1, Math.hypot(dx, dy)), nx = -dy / length, ny = dx / length, mx = (a.x + b.x) / 2 + nx * 16, my = (a.y + b.y) / 2 + ny * 16, d = `M ${a.x} ${a.y} Q ${mx} ${my} ${b.x} ${b.y}`, label3 = `${group.count} \u062A\u0648\u0646\u0644 \xB7 ${group.up} \u0628\u0631\u0642\u0631\u0627\u0631`, width = Math.max(126, Math.min(210, label3.length * 7.2 + 28)), status2 = group.status === "good" ? "up" : group.status === "down" ? "down" : group.status === "partial" ? "partial" : "unknown";
+    body += `<g class="mesh-link grouped ${status2} ${selected ? "selected" : ""}" data-mesh-select-pair="${escapeHtml(group.key)}" tabindex="0" role="button" aria-label="${escapeHtml(nodeA.name)} \u0648 ${escapeHtml(nodeB.name)}\u060C ${group.count} \u062A\u0648\u0646\u0644\u060C ${group.up} \u0628\u0631\u0642\u0631\u0627\u0631"><title>${escapeHtml(nodeA.name)} \u2194 ${escapeHtml(nodeB.name)} \xB7 ${label3}</title><path class="mesh-edge-hit" d="${d}"/><path class="mesh-edge grouped ${status2}" d="${d}"/><rect class="mesh-edge-label-bg grouped" x="${mx - width / 2}" y="${my - 17}" width="${width}" height="34" rx="12"/><text class="mesh-edge-label grouped" x="${mx}" y="${my + 1}">${escapeHtml(label3)}</text></g>`;
   }
   for (const node of servers) {
     if (!visible.has(node.id)) continue;
     const point = positions.get(node.id);
     if (!point) continue;
-    const local = node.id === "local", kind = local ? "central" : node.location === "iran" ? "iran" : "abroad", status = local ? "online" : state.serverStatus.find((item) => item.id === node.id)?.reachable === true ? "online" : state.serverStatus.find((item) => item.id === node.id)?.reachable === false ? "offline" : "unknown", text = shownNodeText.get(node.id), selected = selectedMeshNode === node.id;
-    body += `<g class="mesh-node-card-wrap ${selected ? "selected" : ""}" data-mesh-drag="${escapeHtml(node.id)}" data-node="${escapeHtml(node.id)}" tabindex="0" role="button" aria-label="\u0627\u0646\u062A\u062E\u0627\u0628 ${escapeHtml(node.name)} ${escapeHtml(node.host)}"><title>${escapeHtml(node.name)} \xB7 ${escapeHtml(node.host || "")}</title><g transform="translate(${point.x} ${point.y})"><rect x="-88" y="-112" width="176" height="192" fill="transparent" pointer-events="all"/><g transform="translate(0 -56) scale(.5)">${meshServerArt(kind)}</g><circle class="mesh-node-status ${status}" cx="67" cy="-102" r="5"/><text class="mesh-node-label" x="0" y="9">${escapeHtml(text.label)}</text><text class="mesh-node-host" x="0" y="28">${escapeHtml(text.host)}</text>${text.meshIp ? `<text class="mesh-node-meship" x="0" y="45">Mesh \xB7 ${escapeHtml(text.meshIp)}</text>` : ""}<text class="mesh-node-meta" x="0" y="${text.meshIp ? 62 : 47}">${meshPairGroups.filter((group) => group.a === node.id || group.b === node.id).length} \u0627\u0631\u062A\u0628\u0627\u0637 \xB7 ${local ? "\u067E\u0646\u0644 \u0641\u0639\u0627\u0644" : status === "online" ? "\u0622\u0646\u0644\u0627\u06CC\u0646" : status === "offline" ? "\u0642\u0637\u0639" : "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u067E\u0627\u06CC\u0634"}</text></g></g>`;
+    const local = node.id === "local", kind = local ? "central" : node.location === "iran" ? "iran" : "abroad", status2 = local ? "online" : state.serverStatus.find((item) => item.id === node.id)?.reachable === true ? "online" : state.serverStatus.find((item) => item.id === node.id)?.reachable === false ? "offline" : "unknown", text = shownNodeText.get(node.id), selected = selectedMeshNode === node.id;
+    body += `<g class="mesh-node-card-wrap ${selected ? "selected" : ""}" data-mesh-drag="${escapeHtml(node.id)}" data-node="${escapeHtml(node.id)}" tabindex="0" role="button" aria-label="\u0627\u0646\u062A\u062E\u0627\u0628 ${escapeHtml(node.name)} ${escapeHtml(node.host)}"><title>${escapeHtml(node.name)} \xB7 ${escapeHtml(node.host || "")}</title><g transform="translate(${point.x} ${point.y})"><rect x="-88" y="-112" width="176" height="192" fill="transparent" pointer-events="all"/><g transform="translate(0 -56) scale(.5)">${meshServerArt(kind)}</g><circle class="mesh-node-status ${status2}" cx="67" cy="-102" r="5"/><text class="mesh-node-label" x="0" y="9">${escapeHtml(text.label)}</text><text class="mesh-node-host" x="0" y="28">${escapeHtml(text.host)}</text>${text.meshIp ? `<text class="mesh-node-meship" x="0" y="45">Mesh \xB7 ${escapeHtml(text.meshIp)}</text>` : ""}<text class="mesh-node-meta" x="0" y="${text.meshIp ? 62 : 47}">${meshPairGroups.filter((group) => group.a === node.id || group.b === node.id).length} \u0627\u0631\u062A\u0628\u0627\u0637 \xB7 ${local ? "\u067E\u0646\u0644 \u0641\u0639\u0627\u0644" : status2 === "online" ? "\u0622\u0646\u0644\u0627\u06CC\u0646" : status2 === "offline" ? "\u0642\u0637\u0639" : "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u067E\u0627\u06CC\u0634"}</text></g></g>`;
   }
   if (!visibleGroups.length && !visible.size) body += `<text class="mesh-empty-label" x="${cx}" y="${cy}">\u0633\u0631\u0648\u0631\u06CC \u0628\u0627 \u0627\u06CC\u0646 \u062C\u0633\u062A\u200C\u0648\u062C\u0648 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F.</text>`;
   else if (!visibleGroups.length) body += `<text class="mesh-empty-label" x="${cx}" y="${cy}">\u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631\u0647\u0627 \u0627\u0631\u062A\u0628\u0627\u0637\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</text>`;
@@ -7461,8 +7873,8 @@ function meshTunnelOperation(id) {
   return `<select aria-label="\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644 ${escapeHtml(id)}" data-tunnel="${escapeHtml(id)}"><option value="">\u0639\u0645\u0644\u06CC\u0627\u062A</option><option value="edit">\u0648\u06CC\u0631\u0627\u06CC\u0634</option><option value="logs">\u06AF\u0632\u0627\u0631\u0634 \u0633\u0631\u0648\u06CC\u0633</option><option value="start">\u0634\u0631\u0648\u0639</option><option value="restart">\u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F</option><option value="stop">\u062A\u0648\u0642\u0641</option><option value="delete">\u062D\u0630\u0641</option></select>`;
 }
 function renderMeshTunnelDetail(id, peerName, pairKey) {
-  const endpoints = state.tunnels.filter((tunnel) => tunnel.id === id), states3 = endpoints.map((tunnel) => tunnel.health?.state || "unknown"), upCount = states3.filter((value) => value === "up").length, downCount = states3.filter((value) => value === "down" || value === "error").length, status = upCount === states3.length && states3.length ? "up" : upCount && downCount ? "partial" : upCount ? "warn" : downCount === states3.length && states3.length ? "down" : "unknown", statusText = status === "up" ? "\u0628\u0631\u0642\u0631\u0627\u0631" : status === "partial" ? "\u0646\u0627\u0642\u0635" : status === "warn" ? "\u06CC\u06A9\u200C\u0637\u0631\u0641\u0647" : status === "down" ? "\u0642\u0637\u0639" : "\u0646\u0627\u0645\u0634\u062E\u0635", pings = endpoints.map((tunnel) => Number(tunnel.health?.rtt_ms)).filter(Number.isFinite), local = endpoints.find((tunnel) => String(tunnel.server_id || "local") === "local") || endpoints[0], remote = endpoints.find((tunnel) => String(tunnel.server_id || "local") !== "local") || endpoints[1], localIp = tunnelEndpointIp(local) || local?.health?.interface_local_ip || "\u2014", remoteIp = String(local?.metadata?.tun_remote || "").split("/")[0] || tunnelEndpointIp(remote) || local?.health?.interface_peer_ip || local?.health?.tun_peer_ip || "\u2014", type = [...new Set(endpoints.map(tunnelType))].join(" + "), peerAction = pairKey ? `<button type="button" class="mesh-detail-peer" data-mesh-select-pair="${escapeHtml(pairKey)}">${escapeHtml(peerName || id)}</button>` : `<strong>${escapeHtml(peerName || id)}</strong>`;
-  return `<article class="mesh-detail-tunnel"><div>${peerAction}<small>${escapeHtml(type)} \xB7 \u067E\u06CC\u0646\u06AF ${pings.length ? Math.max(...pings).toFixed(1) + " ms" : "\u2014"}</small></div><span class="pill ${status === "up" ? "up" : status === "down" ? "down" : status === "partial" ? "warn" : ""} mesh-detail-status">${statusText}</span><code>${escapeHtml(localIp)} \u21C4 ${escapeHtml(remoteIp)}</code>${meshTunnelOperation(id)}</article>`;
+  const endpoints = state.tunnels.filter((tunnel) => tunnel.id === id), states3 = endpoints.map((tunnel) => tunnel.health?.state || "unknown"), upCount = states3.filter((value) => value === "up").length, downCount = states3.filter((value) => value === "down" || value === "error").length, status2 = upCount === states3.length && states3.length ? "up" : upCount && downCount ? "partial" : upCount ? "warn" : downCount === states3.length && states3.length ? "down" : "unknown", statusText = status2 === "up" ? "\u0628\u0631\u0642\u0631\u0627\u0631" : status2 === "partial" ? "\u0646\u0627\u0642\u0635" : status2 === "warn" ? "\u06CC\u06A9\u200C\u0637\u0631\u0641\u0647" : status2 === "down" ? "\u0642\u0637\u0639" : "\u0646\u0627\u0645\u0634\u062E\u0635", pings = endpoints.map((tunnel) => Number(tunnel.health?.rtt_ms)).filter(Number.isFinite), local = endpoints.find((tunnel) => String(tunnel.server_id || "local") === "local") || endpoints[0], remote = endpoints.find((tunnel) => String(tunnel.server_id || "local") !== "local") || endpoints[1], localIp = tunnelEndpointIp(local) || local?.health?.interface_local_ip || "\u2014", remoteIp = String(local?.metadata?.tun_remote || "").split("/")[0] || tunnelEndpointIp(remote) || local?.health?.interface_peer_ip || local?.health?.tun_peer_ip || "\u2014", type = [...new Set(endpoints.map(tunnelType))].join(" + "), peerAction = pairKey ? `<button type="button" class="mesh-detail-peer" data-mesh-select-pair="${escapeHtml(pairKey)}">${escapeHtml(peerName || id)}</button>` : `<strong>${escapeHtml(peerName || id)}</strong>`;
+  return `<article class="mesh-detail-tunnel"><div>${peerAction}<small>${escapeHtml(type)} \xB7 \u067E\u06CC\u0646\u06AF ${pings.length ? Math.max(...pings).toFixed(1) + " ms" : "\u2014"}</small></div><span class="pill ${status2 === "up" ? "up" : status2 === "down" ? "down" : status2 === "partial" ? "warn" : ""} mesh-detail-status">${statusText}</span><code>${escapeHtml(localIp)} \u21C4 ${escapeHtml(remoteIp)}</code>${meshTunnelOperation(id)}</article>`;
 }
 function renderMeshInspector() {
   const box = $("#meshInspector"), selectedGroup = meshPairGroups.find((group) => group.key === selectedMeshPair);
@@ -7472,10 +7884,10 @@ function renderMeshInspector() {
     box.className = "mesh-inspector";
     box.innerHTML = `<div class="mesh-inspector-title"><small>\u0627\u0631\u062A\u0628\u0627\u0637 \u06AF\u0631\u0648\u0647\u200C\u0628\u0646\u062F\u06CC\u200C\u0634\u062F\u0647</small><strong>${escapeHtml(name(selectedGroup.a))} \u2194 ${escapeHtml(name(selectedGroup.b))}</strong><div class="mesh-inspector-types">${displayTypes.map((type) => `<span class="mesh-type-chip">${escapeHtml(type)}</span>`).join("") || '<span class="mesh-type-chip">\u0628\u062F\u0648\u0646 \u0646\u0648\u0639 \u062A\u0648\u0646\u0644</span>'}</div></div><div class="mesh-inspector-summary"><b>${selectedGroup.count} \u062A\u0648\u0646\u0644 \xB7 ${up} \u0628\u0631\u0642\u0631\u0627\u0631</b><span>${selectedGroup.count - up} \u0642\u0637\u0639 \u06CC\u0627 \u0646\u0627\u0645\u0634\u062E\u0635</span></div><div class="mesh-detail-list">${items}${routes}</div>`;
   } else if (selectedMeshNode) {
-    const local = selectedMeshNode === "local", server = state.servers.find((item) => item.id === selectedMeshNode), status = state.serverStatus.find((item) => item.id === selectedMeshNode), meshNode = state.routedMesh?.nodes?.find((item) => item.id === selectedMeshNode), name = local ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : server?.name || server?.id || selectedMeshNode, host = local ? $("#panelHost").value.trim() || "\u0633\u0631\u0648\u0631 \u067E\u0646\u0644" : server?.host || "\u0622\u062F\u0631\u0633 \u062B\u0628\u062A\u200C\u0646\u0634\u062F\u0647", groups = meshPairGroups.filter((group) => group.a === selectedMeshNode || group.b === selectedMeshNode), tunnelRows = groups.flatMap((group) => group.tunnelIds.map((id) => ({ id, group }))).map(({ id, group }) => renderMeshTunnelDetail(id, `${group.a === selectedMeshNode ? state.servers.find((item) => item.id === group.b)?.name || group.b : state.servers.find((item) => item.id === group.a)?.name || group.a}`, group.key)).join(""), routeRows = groups.flatMap((group) => group.meshLinks.map((link) => {
+    const local = selectedMeshNode === "local", server = state.servers.find((item) => item.id === selectedMeshNode), status2 = state.serverStatus.find((item) => item.id === selectedMeshNode), meshNode = state.routedMesh?.nodes?.find((item) => item.id === selectedMeshNode), name = local ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : server?.name || server?.id || selectedMeshNode, host = local ? $("#panelHost").value.trim() || "\u0633\u0631\u0648\u0631 \u067E\u0646\u0644" : server?.host || "\u0622\u062F\u0631\u0633 \u062B\u0628\u062A\u200C\u0646\u0634\u062F\u0647", groups = meshPairGroups.filter((group) => group.a === selectedMeshNode || group.b === selectedMeshNode), tunnelRows = groups.flatMap((group) => group.tunnelIds.map((id) => ({ id, group }))).map(({ id, group }) => renderMeshTunnelDetail(id, `${group.a === selectedMeshNode ? state.servers.find((item) => item.id === group.b)?.name || group.b : state.servers.find((item) => item.id === group.a)?.name || group.a}`, group.key)).join(""), routeRows = groups.flatMap((group) => group.meshLinks.map((link) => {
       const peer = group.a === selectedMeshNode ? group.b : group.a, ip = link.locals?.[selectedMeshNode] || meshNode?.mesh_ip || "\u2014", peerIp = link.locals?.[peer] || "\u2014";
       return `<article class="mesh-detail-tunnel"><div><button type="button" class="mesh-detail-peer" data-mesh-select-pair="${escapeHtml(group.key)}">${escapeHtml(state.servers.find((item) => item.id === peer)?.name || peer)}</button><small>IPsec/BGP Mesh \xB7 ping \u2014</small></div><span class="pill ${link.active ? "up" : "down"} mesh-detail-status">${link.active ? "\u0628\u0631\u0642\u0631\u0627\u0631" : "\u0642\u0637\u0639"}</span><code>${escapeHtml(ip)} \u21C4 ${escapeHtml(peerIp)}</code></article>`;
-    })).join(""), up = groups.reduce((total2, group) => total2 + group.up, 0), total = groups.reduce((total2, group) => total2 + group.count, 0), reachable = local ? "\u067E\u0646\u0644 \u0641\u0639\u0627\u0644" : status?.reachable === true ? "SSH \u0645\u062A\u0635\u0644" : status?.reachable === false ? "SSH \u0642\u0637\u0639" : "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u067E\u0627\u06CC\u0634";
+    })).join(""), up = groups.reduce((total2, group) => total2 + group.up, 0), total = groups.reduce((total2, group) => total2 + group.count, 0), reachable = local ? "\u067E\u0646\u0644 \u0641\u0639\u0627\u0644" : status2?.reachable === true ? "SSH \u0645\u062A\u0635\u0644" : status2?.reachable === false ? "SSH \u0642\u0637\u0639" : "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u067E\u0627\u06CC\u0634";
     box.className = "mesh-inspector";
     box.innerHTML = `<div class="mesh-inspector-title"><small>\u0633\u0631\u0648\u0631 \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647</small><strong>${escapeHtml(name)}</strong><code dir="ltr">${escapeHtml(host)}</code></div><div class="mesh-inspector-summary"><b>${escapeHtml(reachable)}</b><span>${groups.length} \u0647\u0645\u0633\u0627\u06CC\u0647 \xB7 ${total} \u062A\u0648\u0646\u0644</span></div>${meshNode ? `<div class="mesh-inspector-summary"><small>IP Mesh</small><b dir="ltr">${escapeHtml(meshNode.mesh_ip)}</b><span>${meshNode.active ? "\u0645\u0633\u06CC\u0631\u0647\u0627 \u0641\u0639\u0627\u0644" : "\u0645\u0633\u06CC\u0631\u0647\u0627 \u0642\u0637\u0639"} \xB7 ${meshNode.routes} \u0645\u0633\u06CC\u0631</span></div>` : ""}<div class="mesh-inspector-summary"><span>${up} \u0628\u0631\u0642\u0631\u0627\u0631 \xB7 ${Math.max(0, total - up)} \u0642\u0637\u0639 \u06CC\u0627 \u0646\u0627\u0645\u0634\u062E\u0635</span></div><div class="mesh-detail-list">${tunnelRows}${routeRows || ""}</div>`;
   } else {
@@ -7484,14 +7896,14 @@ function renderMeshInspector() {
     return;
   }
   if (!["admin", "operator"].includes(state.role)) return;
-  const button3 = document.createElement("button");
-  button3.className = "ghost mesh-connect" + (wireSource ? " connect-active" : "");
-  button3.textContent = wireSource ? "\u0644\u063A\u0648 \u0633\u06CC\u0645\u200C\u06A9\u0634\u06CC" : "\u0633\u06CC\u0645\u200C\u06A9\u0634\u06CC \u0627\u0632 \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631";
-  button3.onclick = () => {
+  const button4 = document.createElement("button");
+  button4.className = "ghost mesh-connect" + (wireSource ? " connect-active" : "");
+  button4.textContent = wireSource ? "\u0644\u063A\u0648 \u0633\u06CC\u0645\u200C\u06A9\u0634\u06CC" : "\u0633\u06CC\u0645\u200C\u06A9\u0634\u06CC \u0627\u0632 \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631";
+  button4.onclick = () => {
     wireSource = wireSource ? null : selectedMeshNode;
     renderMeshInspector();
   };
-  if (selectedMeshNode) box.append(button3);
+  if (selectedMeshNode) box.append(button4);
   if (wireSource) {
     const note = document.createElement("span");
     note.className = "mesh-wire-note";
@@ -7509,10 +7921,10 @@ function selectMeshPair(key) {
 function setMeshView(view) {
   if (!["map", "matrix", "list"].includes(view)) return;
   meshView = view;
-  document.querySelectorAll("[data-mesh-view]").forEach((button3) => {
-    const active = button3.dataset.meshView === view;
-    button3.classList.toggle("active", active);
-    button3.setAttribute("aria-selected", String(active));
+  document.querySelectorAll("[data-mesh-view]").forEach((button4) => {
+    const active = button4.dataset.meshView === view;
+    button4.classList.toggle("active", active);
+    button4.setAttribute("aria-selected", String(active));
   });
   $("#meshMapView").hidden = view !== "map";
   $("#meshMatrixView").hidden = view !== "matrix";
@@ -7689,8 +8101,8 @@ async function measureAndApplyTunnelMtu(id, endpoints) {
   return { ...measured, mtu };
 }
 async function measureAllTunnelMtus() {
-  const button3 = $("#measureAllMtu"), message2 = $("#mtuBatchMessage");
-  if (!button3 || button3.disabled) return;
+  const button4 = $("#measureAllMtu"), message2 = $("#mtuBatchMessage");
+  if (!button4 || button4.disabled) return;
   const groups = /* @__PURE__ */ new Map();
   for (const t of state.tunnels) {
     const list = groups.get(t.id) || [];
@@ -7701,7 +8113,7 @@ async function measureAllTunnelMtus() {
     message2.textContent = "\u062A\u0648\u0646\u0644\u06CC \u0628\u0631\u0627\u06CC \u0633\u0646\u062C\u0634 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F.";
     return;
   }
-  button3.disabled = true;
+  button4.disabled = true;
   const results = [];
   let index = 0;
   try {
@@ -7718,7 +8130,7 @@ async function measureAllTunnelMtus() {
 ${results.filter((x) => x.ok).length} \u0645\u0648\u0641\u0642 \xB7 ${results.filter((x) => !x.ok).length} \u0646\u0627\u0645\u0648\u0641\u0642`;
     }
   } finally {
-    button3.disabled = false;
+    button4.disabled = false;
     message2.textContent = `\u067E\u0627\u06CC\u0627\u0646 \u0633\u0646\u062C\u0634 MTU \u0647\u0645\u0647\u0654 \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \xB7 ${results.filter((x) => x.ok).length} \u0645\u0648\u0641\u0642 \xB7 ${results.filter((x) => !x.ok).length} \u0646\u0627\u0645\u0648\u0641\u0642
 ${results.map((x) => x.ok ? `\u2713 ${x.id}: MTU ${x.mtu} \u0631\u0648\u06CC \u062F\u0648 \u0633\u0645\u062A \u0627\u0639\u0645\u0627\u0644 \u0634\u062F` : `\u2717 ${x.id}: ${x.error}`).join("\n")}`;
     await refreshAll();
@@ -7735,14 +8147,14 @@ var renderTunnelRows = () => {
   const html = [...groups].map(([id, all]) => {
     const local = all.find((tunnel) => String(tunnel.server_id || "local") === "local") || all[0];
     if (!local) return "";
-    const remote = all.find((tunnel) => tunnel !== local), server = remote && state.servers.find((item) => item.id === remote.server_id), src = local.server_id === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : state.servers.find((item) => item.id === local.server_id)?.id || local.server_id, dst = server?.id || remote?.server_id || local.metadata?.outer_peer || local.metadata?.peer || "\u0645\u0642\u0635\u062F \u0646\u0627\u0645\u0634\u062E\u0635", hosts = [local.metadata?.outer_local, server?.host || remote?.metadata?.outer_local || local.metadata?.outer_peer].filter(Boolean), ips = [tunnelEndpointIp(local), tunnelEndpointIp(remote) || local.health?.interface_peer_ip || local.health?.tun_peer_ip].filter(Boolean).join(" \u21C4 ") || "\u2014", desiredLabel = pendingTunnelDesiredLabel(all), pending = Boolean(all.some((tunnel) => tunnel.desired_update?.pending)), ipCell = pending ? `<small>\u0645\u0648\u062C\u0648\u062F\u06CC \u0641\u0639\u0644\u06CC: ${escapeHtml(ips)}</small><br><span class="pill warn">IP \u0645\u0637\u0644\u0648\u0628\u060C \u0647\u0646\u0648\u0632 \u0627\u0639\u0645\u0627\u0644\u200C\u0646\u0634\u062F\u0647: ${escapeHtml(desiredLabel || "\u062F\u0631 \u062C\u0632\u0626\u06CC\u0627\u062A \u067E\u06CC\u06A9\u0631\u0628\u0646\u062F\u06CC")}</span>` : escapeHtml(ips), mtu = all.map((tunnel) => tunnel.metadata?.mtu || tunnel.metadata?.tun_mtu || tunnel.mtu).find((value) => Number(value) > 0) || "\u2014", type = [...new Set(all.map(tunnelType))].join(" + "), isUp = all.some((tunnel) => tunnel.health?.state === "up"), active = all.every((tunnel) => tunnel.live?.active !== false), rtt = all.map((tunnel) => tunnel.health?.rtt_ms).filter((value) => value != null), canSpeedTest = Boolean(remote && String(local.server_id || "local") !== String(remote.server_id || "local") && speedTestEligible(all)), status = pending ? '<span class="pill warn" title="\u067E\u06CC\u06A9\u0631\u0628\u0646\u062F\u06CC \u0645\u0637\u0644\u0648\u0628 \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u0647 \u0648\u0644\u06CC runtime \u0647\u0646\u0648\u0632 \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F\u0647 \u0627\u0633\u062A">\u062A\u063A\u06CC\u06CC\u0631 IP \u0627\u0639\u0645\u0627\u0644\u200C\u0646\u0634\u062F\u0647 \xB7 runtime \u062A\u0623\u06CC\u06CC\u062F\u0646\u0634\u062F\u0647</span>' : statusPill({ state: isUp ? "up" : all.some((tunnel) => tunnel.health?.state === "down") ? "down" : "monitor-only" }, active, tunnelInactiveReason(all)), speedCell = `<span class="code">${escapeHtml(tunnelSpeedTestText(all))}</span><br><button type="button" class="ghost tunnel-speedtest" data-tunnel-speedtest="${escapeHtml(id)}" ${canSpeedTest ? "" : 'disabled title="\u0627\u06CC\u0646 \u0646\u0648\u0639 \u062A\u0648\u0646\u0644 IP \u062F\u0627\u062E\u0644\u06CC \u0642\u0627\u0628\u0644 \u0622\u0632\u0645\u0648\u0646 \u0646\u062F\u0627\u0631\u062F"'}>\u062A\u0633\u062A \u062F\u0633\u062A\u06CC</button>`, menus = `<select aria-label="\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644 ${escapeHtml(id)} \u0631\u0648\u06CC \u0647\u0645\u0647 \u0633\u0631\u0648\u0631\u0647\u0627" data-tunnel="${escapeHtml(id)}"><option value="">\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644</option><option value="edit">\u0648\u06CC\u0631\u0627\u06CC\u0634 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A</option><option value="logs">\u06AF\u0632\u0627\u0631\u0634 \u0633\u0631\u0648\u06CC\u0633</option><option value="mtu">\u0633\u0646\u062C\u0634 \u0648 \u0627\u0639\u0645\u0627\u0644 MTU</option><option value="start">\u0634\u0631\u0648\u0639 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="restart">\u0628\u0627\u0632\u0633\u0627\u0632\u06CC \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="stop">\u062A\u0648\u0642\u0641 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="delete">\u062D\u0630\u0641 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option></select>`;
-    return `<tr><td class="code">${escapeHtml(id)}</td><td>${escapeHtml(src)} \u21C4 ${escapeHtml(dst)}<br><small class="code">${escapeHtml(hosts.join(" \u21C4 ") || "IP \u062B\u0628\u062A \u0646\u0634\u062F\u0647")}</small></td><td>${escapeHtml(type)}</td><td>${tunnelType(local).startsWith("Backhaul") ? local.mode === "client" ? "\u062F\u0627\u06CC\u0631\u06A9\u062A" : "\u0631\u06CC\u0648\u0631\u0633" : "\u062F\u0648\u0637\u0631\u0641\u0647"}</td><td class="code">${ipCell}</td><td class="code">${escapeHtml(mtu)}${mtu === "\u2014" ? "" : " B"}</td><td>${status}</td><td class="code">${rtt.length ? escapeHtml(Math.max(...rtt)) + " ms" : "\u2014"}</td><td class="traffic-cell">${tunnelTrafficCell(all.find((tunnel) => tunnel.traffic)?.traffic)}</td><td>${speedCell}</td><td>${menus}</td></tr>`;
+    const remote = all.find((tunnel) => tunnel !== local), server = remote && state.servers.find((item) => item.id === remote.server_id), src = local.server_id === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : state.servers.find((item) => item.id === local.server_id)?.id || local.server_id, dst = server?.id || remote?.server_id || local.metadata?.outer_peer || local.metadata?.peer || "\u0645\u0642\u0635\u062F \u0646\u0627\u0645\u0634\u062E\u0635", hosts = [local.metadata?.outer_local, server?.host || remote?.metadata?.outer_local || local.metadata?.outer_peer].filter(Boolean), ips = [tunnelEndpointIp(local), tunnelEndpointIp(remote) || local.health?.interface_peer_ip || local.health?.tun_peer_ip].filter(Boolean).join(" \u21C4 ") || "\u2014", desiredLabel = pendingTunnelDesiredLabel(all), pending = Boolean(all.some((tunnel) => tunnel.desired_update?.pending)), ipCell = pending ? `<small>\u0645\u0648\u062C\u0648\u062F\u06CC \u0641\u0639\u0644\u06CC: ${escapeHtml(ips)}</small><br><span class="pill warn">IP \u0645\u0637\u0644\u0648\u0628\u060C \u0647\u0646\u0648\u0632 \u0627\u0639\u0645\u0627\u0644\u200C\u0646\u0634\u062F\u0647: ${escapeHtml(desiredLabel || "\u062F\u0631 \u062C\u0632\u0626\u06CC\u0627\u062A \u067E\u06CC\u06A9\u0631\u0628\u0646\u062F\u06CC")}</span>` : escapeHtml(ips), mtu = all.map((tunnel) => tunnel.metadata?.mtu || tunnel.metadata?.tun_mtu || tunnel.mtu).find((value) => Number(value) > 0) || "\u2014", type = [...new Set(all.map(tunnelType))].join(" + "), isUp = all.some((tunnel) => tunnel.health?.state === "up"), active = all.every((tunnel) => tunnel.live?.active !== false), rtt = all.map((tunnel) => tunnel.health?.rtt_ms).filter((value) => value != null), canSpeedTest = Boolean(remote && String(local.server_id || "local") !== String(remote.server_id || "local") && speedTestEligible(all)), status2 = pending ? '<span class="pill warn" title="\u067E\u06CC\u06A9\u0631\u0628\u0646\u062F\u06CC \u0645\u0637\u0644\u0648\u0628 \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u0647 \u0648\u0644\u06CC runtime \u0647\u0646\u0648\u0632 \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F\u0647 \u0627\u0633\u062A">\u062A\u063A\u06CC\u06CC\u0631 IP \u0627\u0639\u0645\u0627\u0644\u200C\u0646\u0634\u062F\u0647 \xB7 runtime \u062A\u0623\u06CC\u06CC\u062F\u0646\u0634\u062F\u0647</span>' : statusPill({ state: isUp ? "up" : all.some((tunnel) => tunnel.health?.state === "down") ? "down" : "monitor-only" }, active, tunnelInactiveReason(all)), speedCell = `<span class="code">${escapeHtml(tunnelSpeedTestText(all))}</span><br><button type="button" class="ghost tunnel-speedtest" data-tunnel-speedtest="${escapeHtml(id)}" ${canSpeedTest ? "" : 'disabled title="\u0627\u06CC\u0646 \u0646\u0648\u0639 \u062A\u0648\u0646\u0644 IP \u062F\u0627\u062E\u0644\u06CC \u0642\u0627\u0628\u0644 \u0622\u0632\u0645\u0648\u0646 \u0646\u062F\u0627\u0631\u062F"'}>\u062A\u0633\u062A \u062F\u0633\u062A\u06CC</button>`, menus = `<select aria-label="\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644 ${escapeHtml(id)} \u0631\u0648\u06CC \u0647\u0645\u0647 \u0633\u0631\u0648\u0631\u0647\u0627" data-tunnel="${escapeHtml(id)}"><option value="">\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644</option><option value="edit">\u0648\u06CC\u0631\u0627\u06CC\u0634 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A</option><option value="logs">\u06AF\u0632\u0627\u0631\u0634 \u0633\u0631\u0648\u06CC\u0633</option><option value="mtu">\u0633\u0646\u062C\u0634 \u0648 \u0627\u0639\u0645\u0627\u0644 MTU</option><option value="start">\u0634\u0631\u0648\u0639 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="restart">\u0628\u0627\u0632\u0633\u0627\u0632\u06CC \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="stop">\u062A\u0648\u0642\u0641 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option><option value="delete">\u062D\u0630\u0641 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A</option></select>`;
+    return `<tr><td class="code">${escapeHtml(id)}</td><td>${escapeHtml(src)} \u21C4 ${escapeHtml(dst)}<br><small class="code">${escapeHtml(hosts.join(" \u21C4 ") || "IP \u062B\u0628\u062A \u0646\u0634\u062F\u0647")}</small></td><td>${escapeHtml(type)}</td><td>${tunnelType(local).startsWith("Backhaul") ? local.mode === "client" ? "\u062F\u0627\u06CC\u0631\u06A9\u062A" : "\u0631\u06CC\u0648\u0631\u0633" : "\u062F\u0648\u0637\u0631\u0641\u0647"}</td><td class="code">${ipCell}</td><td class="code">${escapeHtml(mtu)}${mtu === "\u2014" ? "" : " B"}</td><td>${status2}</td><td class="code">${rtt.length ? escapeHtml(Math.max(...rtt)) + " ms" : "\u2014"}</td><td class="traffic-cell">${tunnelTrafficCell(all.find((tunnel) => tunnel.traffic)?.traffic)}</td><td>${speedCell}</td><td>${menus}</td></tr>`;
   }).join("");
   $("#tunnelRows").innerHTML = html || '<tr><td colspan="11" class="empty">\u0647\u0646\u0648\u0632 \u062A\u0648\u0646\u0644\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</td></tr>';
 };
-function renderGraph(element15, w, h) {
-  if (!element15) return;
-  const svg = element15;
+function renderGraph(element16, w, h) {
+  if (!element16) return;
+  const svg = element16;
   const W = 1100, nodes = /* @__PURE__ */ new Map();
   const add = (id, name, host, registered = true, location2 = "abroad") => {
     if (!nodes.has(id)) nodes.set(id, { id, name, host, registered, location: location2 });
@@ -7812,8 +8224,8 @@ function renderGraph(element15, w, h) {
   for (const node of nodes.values()) {
     const p = pos.get(node.id);
     if (!p) continue;
-    const local = node.id === "local", kind = local ? "central" : node.location === "iran" ? "iran" : "abroad", serverState = state.serverStatus.find((s) => s.id === node.id), status = local ? "online" : serverState?.reachable === true ? "online" : serverState?.reachable === false ? "offline" : "unknown", title = (node.name || node.id).length > 23 ? (node.name || node.id).slice(0, 21) + "\u2026" : node.name || node.id, connected = edges.filter((e) => e.source === node.id || e.target === node.id).length, layout = meshNodeLayout(kind), labelY = layout.labelY, liveLabel = local ? "\u067E\u0646\u0644 \u0641\u0639\u0627\u0644" : status === "online" ? "\u0622\u0646\u0644\u0627\u06CC\u0646" : status === "offline" ? "\u0642\u0637\u0639" : "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u067E\u0627\u06CC\u0634";
-    body += `<g class="mesh-node-card-wrap"><title>${escapeHtml(node.name || node.id)} \xB7 ${escapeHtml(node.host || "")}</title><g transform="translate(${p.x} ${p.y}) scale(.78)"><rect x="-120" y="${layout.top}" width="240" height="${layout.bottom - layout.top}" fill="transparent" pointer-events="all"/>${meshServerArt(kind)}<circle class="mesh-node-status ${status}" cx="80" cy="${layout.top + 12}" r="4"/><text class="mesh-node-label" x="0" y="${labelY}">${escapeHtml(title)}</text><text class="mesh-node-host" x="0" y="${labelY + 22}">${escapeHtml(node.host || "")}</text><text class="mesh-node-meta" x="0" y="${labelY + 42}">${connected} \u062A\u0648\u0646\u0644 \xB7 ${liveLabel}</text></g></g>`;
+    const local = node.id === "local", kind = local ? "central" : node.location === "iran" ? "iran" : "abroad", serverState = state.serverStatus.find((s) => s.id === node.id), status2 = local ? "online" : serverState?.reachable === true ? "online" : serverState?.reachable === false ? "offline" : "unknown", title = (node.name || node.id).length > 23 ? (node.name || node.id).slice(0, 21) + "\u2026" : node.name || node.id, connected = edges.filter((e) => e.source === node.id || e.target === node.id).length, layout = meshNodeLayout(kind), labelY = layout.labelY, liveLabel = local ? "\u067E\u0646\u0644 \u0641\u0639\u0627\u0644" : status2 === "online" ? "\u0622\u0646\u0644\u0627\u06CC\u0646" : status2 === "offline" ? "\u0642\u0637\u0639" : "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u067E\u0627\u06CC\u0634";
+    body += `<g class="mesh-node-card-wrap"><title>${escapeHtml(node.name || node.id)} \xB7 ${escapeHtml(node.host || "")}</title><g transform="translate(${p.x} ${p.y}) scale(.78)"><rect x="-120" y="${layout.top}" width="240" height="${layout.bottom - layout.top}" fill="transparent" pointer-events="all"/>${meshServerArt(kind)}<circle class="mesh-node-status ${status2}" cx="80" cy="${layout.top + 12}" r="4"/><text class="mesh-node-label" x="0" y="${labelY}">${escapeHtml(title)}</text><text class="mesh-node-host" x="0" y="${labelY + 22}">${escapeHtml(node.host || "")}</text><text class="mesh-node-meta" x="0" y="${labelY + 42}">${connected} \u062A\u0648\u0646\u0644 \xB7 ${liveLabel}</text></g></g>`;
   }
   if (!edges.length) body += `<text class="mesh-empty-label" x="${W / 2}" y="${H - 35}">\u0647\u0646\u0648\u0632 \u067E\u06CC\u0648\u0646\u062F \u062A\u0648\u0646\u0644\u06CC \u062F\u0631 \u0634\u0628\u06A9\u0647 \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</text>`;
   svg.innerHTML = body;
@@ -7840,7 +8252,7 @@ var { openResourceReportDialog } = createResourceReport({
   api,
   refreshAll: () => refreshAll()
 });
-createServerManagement({ state, api, refreshAll: () => refreshAll(), runPanelUpdate: () => runPanelUpdate(), runServerUpdate: (id, button3) => runServerUpdate(id, button3), showServerUpdateDialog, openResourceReportDialog });
+createServerManagement({ state, api, refreshAll: () => refreshAll(), runPanelUpdate: () => runPanelUpdate(), runServerUpdate: (id, button4) => runServerUpdate(id, button4), showServerUpdateDialog, openResourceReportDialog });
 function setTunnelDialogMode(edit) {
   $("#tunnelDialogTitle").textContent = edit ? "\u0648\u06CC\u0631\u0627\u06CC\u0634 \u062A\u0648\u0646\u0644" : "\u0633\u0627\u062E\u062A \u062A\u0648\u0646\u0644";
   $("#tunnelDialogHelp").textContent = edit ? "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0627\u06CC\u0646 \u062A\u0648\u0646\u0644 \u0631\u0648\u06CC \u0647\u0631 \u062F\u0648 \u0633\u0631\u0648\u0631 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F." : "\u0646\u0648\u0639\u060C \u062C\u0647\u062A \u0627\u062A\u0635\u0627\u0644 \u0648 \u0645\u0634\u062E\u0635\u0627\u062A \u062F\u0648 \u0633\u0631 \u062A\u0648\u0646\u0644 \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F.";
@@ -7914,8 +8326,8 @@ async function openTunnelEdit(id, source, target) {
     updateTunnelOuterDefaults();
     for (const [name, value] of Object.entries(primary)) {
       const fields = transport === "backhaul" ? $("#backhaulFields") : transport === "pango" ? $("#pangoFields") : $("#nativeFields");
-      const field2 = Array.from(fields.querySelectorAll("[name]")).find((input) => input.name === name);
-      if (field2 && value !== null && value !== void 0 && ["id", "transport", "mode", "kind", "server_id"].indexOf(name) < 0) field2.value = String(value);
+      const field3 = Array.from(fields.querySelectorAll("[name]")).find((input) => input.name === name);
+      if (field3 && value !== null && value !== void 0 && ["id", "transport", "mode", "kind", "server_id"].indexOf(name) < 0) field3.value = String(value);
     }
     if (transport === "pango") {
       const serverCfg = configs.find((c) => c.mode === "server") || primary;
@@ -8008,8 +8420,8 @@ function speedtestNotice(result) {
   return result?.state === "unsupported" ? "" : result?.state === "complete" ? ` \xB7 \u0633\u0631\u0639\u062A \u062A\u0642\u0631\u06CC\u0628\u06CC A\u2192B ${Number(result.a_to_b_mbps).toFixed(2)} \u0648 B\u2192A ${Number(result.b_to_a_mbps).toFixed(2)} Mbps` : result?.error ? ` \xB7 \u062A\u0633\u062A \u0633\u0631\u0639\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F: ${result.error}` : "";
 }
 function updatePanelHostVisibility() {
-  const required = $("#serverASelect").value === "local" || $("#serverBSelect").value === "local", field2 = $("#panelHostField"), input = $("#panelHost");
-  if (field2) field2.hidden = !required;
+  const required = $("#serverASelect").value === "local" || $("#serverBSelect").value === "local", field3 = $("#panelHostField"), input = $("#panelHost");
+  if (field3) field3.hidden = !required;
   if (input) input.required = required;
 }
 function updateTunnelOuterDefaults() {
@@ -8096,11 +8508,11 @@ async function loadPangoCapabilities() {
   try {
     const caps = await api("/api/v1/tunnels/pango-capabilities");
     pangoModeCapabilities = caps.modes || [];
-    const select = $("#pangoTransport"), labels4 = { tcp: "TCP", udp: "UDP", ipx: "IPX \u062E\u0627\u0645", dns: "DNS mimicry", ssh: "SSH mimicry", "PGprotocol-NUM1": "PGprotocol-NUM1", "PGprotocol-NUM2": "PGprotocol-NUM2", "PGprotocol-NUM3": "PGprotocol-NUM3", tcpfwd: "TCP Forward", tls: "TLS", ws: "WebSocket", wss: "WebSocket TLS", xhttp: "XHTTP", xhttps: "XHTTPS" };
+    const select = $("#pangoTransport"), labels5 = { tcp: "TCP", udp: "UDP", ipx: "IPX \u062E\u0627\u0645", dns: "DNS mimicry", ssh: "SSH mimicry", "PGprotocol-NUM1": "PGprotocol-NUM1", "PGprotocol-NUM2": "PGprotocol-NUM2", "PGprotocol-NUM3": "PGprotocol-NUM3", tcpfwd: "TCP Forward", tls: "TLS", ws: "WebSocket", wss: "WebSocket TLS", xhttp: "XHTTP", xhttps: "XHTTPS" };
     select.replaceChildren(...pangoModeCapabilities.flatMap((mode) => mode.transports.map((value) => {
       const option = document.createElement("option");
       option.value = value;
-      option.textContent = labels4[value] || value;
+      option.textContent = labels5[value] || value;
       return option;
     })));
     const profile = $("#pango_ipx_profile");
@@ -8198,14 +8610,14 @@ $("#tunnelForm").onsubmit = async (e) => {
   let autoMtu = null;
   const mtuApplicable = native || (f.get("carrier") !== "tun" || f.get("encapsulation") !== "ipx"), autoMtuEnabled = !editing && transport !== "pango" && mtuApplicable && f.get("auto_mtu") === "on";
   if (autoMtuEnabled) {
-    const status = $("#mtuStatus");
+    const status2 = $("#mtuStatus");
     submit.disabled = true;
     showTunnelProgress("\u062F\u0631 \u062D\u0627\u0644 \u0633\u0646\u062C\u0634 MTU \u0645\u0633\u06CC\u0631 \u0627\u0632 \u0647\u0631 \u062F\u0648 \u0633\u0631\u0648\u0631\u2026");
     $("#tunnelError").textContent = "";
     try {
       const measured = await api("/api/v1/tunnels/mtu-probe", { method: "POST", body: JSON.stringify({ server_a: serverA, server_b: serverB, host_a: hostA, host_b: hostB, transport }) });
       autoMtu = Math.min(1400, Number(measured.mtu));
-      status.textContent = `MTU \u067E\u06CC\u0634\u0646\u0647\u0627\u062F\u06CC ${autoMtu} \xB7 \u0645\u0633\u06CC\u0631\u0647\u0627 ${measured.path_mtu_a}/${measured.path_mtu_b} \xB7 \u0633\u0631\u0628\u0627\u0631 ${measured.overhead} \xB7 ${measured.method_a}/${measured.method_b}`;
+      status2.textContent = `MTU \u067E\u06CC\u0634\u0646\u0647\u0627\u062F\u06CC ${autoMtu} \xB7 \u0645\u0633\u06CC\u0631\u0647\u0627 ${measured.path_mtu_a}/${measured.path_mtu_b} \xB7 \u0633\u0631\u0628\u0627\u0631 ${measured.overhead} \xB7 ${measured.method_a}/${measured.method_b}`;
       $("#tunnelError").textContent = `MTU \u0645\u0633\u06CC\u0631 \u0627\u0646\u062F\u0627\u0632\u0647\u200C\u06AF\u06CC\u0631\u06CC \u0634\u062F: ${autoMtu}`;
       hideTunnelProgress();
     } catch (error) {
@@ -8514,7 +8926,7 @@ var avaSubscriptions = createAvaSubscriptions(api, canViewAvaUsers);
 var canViewAvaBilling = () => !$("#app").hidden && state.role === "admin" && state.page === "service-billing";
 var avaBillingPage = createAvaBillingPage($("#avaOwnerBilling"), $("#avaOwnerBillingStatus"), api, canViewAvaBilling);
 var canViewAvaAdmins = () => !$("#app").hidden && state.role === "admin" && state.page === "accounts";
-var avaWalletAdmin = createAvaWalletAdmin(api, canViewAvaAdmins);
+var avaWalletAdmin = createAvaWalletAdmin(api, canViewAvaAdmins, () => void loadPasarGuardDirectory("admins"));
 var avaManager = createAvaManager(api, () => {
   void api("/api/v1/auth/logout", { method: "POST", body: "{}" }).finally(showLogin);
 }, () => location.reload());

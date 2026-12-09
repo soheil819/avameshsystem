@@ -163,7 +163,7 @@ ROUTED_MESH_STATUS_LOCK_WAIT_SECONDS=240
 MESH_EVENT_COORDINATOR=None
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
 
-DB_SCHEMA_VERSION=9
+DB_SCHEMA_VERSION=10
 
 class LatestEventFrame:
     def __init__(self,event):
@@ -5019,6 +5019,7 @@ def server(host,port):
     from ava_subscriptions import ADMIN as AVA_ADMIN, CUSTOMER as AVA_CUSTOMER, DIRECTORY as AVA_DIRECTORY, PUBLIC as AVA_PUBLIC, AvaSubscriptions, Failure as AvaFailure
     from ava_subscriptions import MANAGER_LOGIN, MANAGER_PORTAL, MANAGER_ROLE, MANAGER_USERS, MANAGER_WALLETS
     from ava_billing import ACTIONS as BILLING_ACTIONS, MAX_BODY as BILLING_MAX_BODY
+    from ava_topups import ADMIN_ACTIONS as TOPUP_ACTIONS, SUBMIT as TOPUP_SUBMIT
     from ava_wallet import WalletError
     manager_attempts={}
     manager_attempts_lock=threading.Lock()
@@ -5180,8 +5181,8 @@ def server(host,port):
             host=self.headers.get('Host','')
             origin=self.headers.get('Origin')
             return self.is_secure() and bool(host) and origin in ('https://'+host,'https://'+host.removesuffix(':443'))
-        def manager_json(self, operation):
-            if not ava_subscriptions.slots.acquire(blocking=False):
+        def manager_json(self, operation, *, already_limited=False):
+            if not already_limited and not ava_subscriptions.slots.acquire(blocking=False):
                 return self.send(503,{'error':'سرویس مشغول است؛ دوباره امتحان کن.'})
             try:
                 return self.send(200,operation())
@@ -5212,7 +5213,8 @@ def server(host,port):
             except sqlite3.Error:
                 return self.send(503,{'error':'سرویس موقتاً در دسترس نیست.'})
             finally:
-                ava_subscriptions.slots.release()
+                if not already_limited:
+                    ava_subscriptions.slots.release()
         def ava_error(self,error):
             return self.send(error.status,{'error':str(error)})
         def ava_body(self,limit=4096):
@@ -5278,6 +5280,42 @@ def server(host,port):
                 return self.send(503,{'error':'Service temporarily unavailable'})
             finally:
                 ava_subscriptions.slots.release()
+        def ava_representative_post(self):
+            # Reject non-browser/non-representative callers before accepting a proof body.
+            if not self.same_origin_ava():
+                return self.reject_ava_customer_post(403,'درخواست HTTPS از همین پنل لازم است.')
+            if not server_rows():
+                return self.reject_ava_customer_post(404,'فقط پنل مرکزی')
+            scope=(self.session() or {}).get('ava_manager')
+            role=self.role()
+            if scope is None or role!=MANAGER_ROLE:
+                return self.reject_ava_customer_post(403 if role else 401,'ورود ادمین پاسارگارد لازم است.')
+            if not ava_subscriptions.slots.acquire(blocking=False):
+                return self.reject_ava_customer_post(503,'سرویس مشغول است؛ دوباره امتحان کن.')
+            try:
+                def process():
+                    size=self.headers.get('Content-Length','')
+                    large=bool(re.fullmatch(r'[0-9]{1,7}',size) and int(size)>4096)
+                    verified=False
+                    if large:
+                        try:
+                            ava_subscriptions.verify_manager(scope)
+                        except AvaFailure as error:
+                            self.close_connection=True
+                            raise error
+                        verified=True
+                    data=self.ava_body(BILLING_MAX_BODY if large else 4096)
+                    if data.get('action')==TOPUP_SUBMIT:
+                        return ava_subscriptions.topups.submit(scope,data,verified=verified)
+                    if large:
+                        raise AvaFailure(400,'بدنهٔ درخواست بیش از حد بزرگ است.')
+                    return ava_subscriptions.manager_action(scope,data)
+                try:
+                    return self.manager_json(process,already_limited=True)
+                finally:
+                    self.close_connection=True
+            finally:
+                ava_subscriptions.slots.release()
         def do_GET(self):
             from urllib.parse import urlsplit, parse_qs
             request=urlsplit(self.path)
@@ -5305,6 +5343,9 @@ def server(host,port):
                 role=self.role()
                 if scope is None or role!=MANAGER_ROLE:
                     return self.send(403 if role else 401,{'error':'ورود ادمین پاسارگارد لازم است.'})
+                if request.query=='topups=1':
+                    if not server_rows():return self.send(404,{'error':'فقط پنل مرکزی'})
+                    return self.manager_json(lambda:ava_subscriptions.topups.portal(scope))
                 query=parse_qs(request.query,keep_blank_values=True)
                 val=query.get('before',[])
                 if set(query)-{'before'} or ('before' in query and (len(val)!=1 or not re.fullmatch(r'[1-9][0-9]{0,15}',val[0]))):
@@ -5324,7 +5365,10 @@ def server(host,port):
                 return self.manager_json(lambda:ava_subscriptions.manager_users(scope,int(values[0])))
             if route==MANAGER_WALLETS:
                 if not self.ava_service_admin(self.role()):return self.send(403,{'error':'مدیر کل با HTTPS لازم است.'})
-                if request.query or not server_rows():return self.send(404,{'error':'فقط پنل مرکزی'})
+                if not server_rows():return self.send(404,{'error':'فقط پنل مرکزی'})
+                if request.query=='topups=1':
+                    return self.manager_json(ava_subscriptions.topups.portal)
+                if request.query:return self.send(404,{'error':'فقط پنل مرکزی'})
                 return self.manager_json(ava_subscriptions.wallet_admin)
             if route in (AVA_DIRECTORY+'/users',AVA_DIRECTORY+'/admins'):
                 if not self.ava_service_admin(self.role()):return self.send(403,{'error':'Web admin over HTTPS required'})
@@ -5674,7 +5718,9 @@ def server(host,port):
                 except Exception as e:return self.send(502,{"error":str(e)})
             return self.send(404,{"error":"not found"})
         def do_POST(self):
-            if self.path in (MANAGER_LOGIN,MANAGER_PORTAL,MANAGER_WALLETS):
+            if self.path==MANAGER_PORTAL:
+                return self.ava_representative_post()
+            if self.path in (MANAGER_LOGIN,MANAGER_WALLETS):
                 try:
                     data=self.ava_body()
                     if not self.same_origin_ava():
@@ -5695,13 +5741,9 @@ def server(host,port):
                         self.send_response(200);self.send_header('Content-Type','application/json; charset=utf-8')
                         self.send_header('Cache-Control','no-store');self.session_cookie(session);self.send_hsts()
                         self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body);return
-                    if self.path==MANAGER_PORTAL:
-                        scope=(self.session() or {}).get('ava_manager')
-                        role=self.role()
-                        if scope is None or role!=MANAGER_ROLE:
-                            raise AvaFailure(403 if role else 401,'ورود ادمین پاسارگارد لازم است.')
-                        return self.manager_json(lambda:ava_subscriptions.manager_action(scope,data))
                     if not self.ava_service_admin(self.role()):raise AvaFailure(403,'مدیر کل با HTTPS لازم است.')
+                    if data.get('action') in TOPUP_ACTIONS:
+                        return self.manager_json(lambda:ava_subscriptions.topups.manage(self.session()['name'],data))
                     return self.manager_json(lambda:ava_subscriptions.wallet_admin(data,self.session()['name']))
                 except AvaFailure as error:
                     return self.ava_error(error)

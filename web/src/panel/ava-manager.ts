@@ -1,6 +1,7 @@
 import {createManagerUsers} from './ava-manager-users';
 import {createManagerAppearance} from './ava-manager-appearance';
 import {createAvaBilling, type BillingSnapshot} from './ava-billing';
+import {createAvaTopups} from './ava-topups';
 type Api=<T>(path:string,opts?:RequestInit)=>Promise<T>;
 type Snapshot={
  wallet:{balance:number;held:number;rates:{gb:number;day:number}|null;sale:Record<string,number>|null;activity:{kind:string;amount:number;created:string}[]};
@@ -30,12 +31,13 @@ export function createAvaManager(api:Api, logout:()=>void, reloadOnLogin?:()=>vo
  let busy=false,version=0,epoch=0,active=false;
  const appearance=createManagerAppearance();
  const billing=createAvaBilling(el('avaManagerBilling'),api,managerPath,()=>active,()=>void load());
+ const topups=createAvaTopups(el('avaManagerTopups'),api,managerPath,()=>active,false,()=>void load());
  const users=createManagerUsers(api,()=>active,()=>void load());
  function resetLogin(){
   key.value='';keyForm.hidden=true;login.hidden=false;el('avaManagerLoginError').textContent='';
  }
  function close(){
-  active=false;++version;++epoch;users.close();appearance.close();billing.close();view.hidden=true;rows.replaceChildren();resetLogin();sale.reset();
+  active=false;++version;++epoch;users.close();appearance.close();billing.close();topups.close();view.hidden=true;rows.replaceChildren();resetLogin();sale.reset();
   for(const id of ['avaManagerName','avaManagerBalance','avaManagerHeld','avaManagerRates','avaManagerActivity','avaManagerNotice'])el(id).replaceChildren();
  }
  el('avaSwitchLogin').onclick=()=>{const p=login.querySelector<HTMLInputElement>('input[type=password]');if(p)p.value='';login.hidden=true;keyForm.hidden=false;key.focus();};
@@ -129,13 +131,14 @@ export function createAvaManager(api:Api, logout:()=>void, reloadOnLogin?:()=>vo
  };
  prev.onclick=()=>{if(!busy&&back.length){cursor=back.pop()??null;void load();}};
  next.onclick=()=>{if(!busy&&following!==null){back.push(cursor);cursor=following;void load();}};
- el('avaManagerReload').onclick=()=>{if(!busy){back=[];cursor=null;void load();users.reload();}};
+ el('avaManagerReload').onclick=()=>{if(!busy){back=[];cursor=null;void load();void topups.load();users.reload();}};
  return {open,close};
 }
 
-export function createAvaWalletAdmin(api:Api,canView:()=>boolean){
+export function createAvaWalletAdmin(api:Api,canView:()=>boolean,refreshAdmins:()=>void){
  const card=el<HTMLDetailsElement>('avaWalletAdmin'),notice=el('avaWalletAdminNotice'),
        rates=el<HTMLFormElement>('avaWalletRates'),credit=el<HTMLFormElement>('avaWalletCredit'),holds=el('avaWalletHolds');
+ const topups=createAvaTopups(el('avaAdminTopups'),api,rootPath,canView,true,()=>{void load();refreshAdmins();});
  let busy=false;
  async function load(){
   if(!canView()||!card.open)return;
@@ -188,7 +191,7 @@ export function createAvaWalletAdmin(api:Api,canView:()=>boolean){
   const result=await post<{balance:number}>(api,rootPath,{action:'credit',username,amount,reference});
   credit.reset();return 'شارژ ثبت شد. موجودی: '+toman(result.balance);
  });};
- return {close(){card.open=false;rates.reset();credit.reset();holds.replaceChildren();notice.textContent='';}};
+ return {close(){card.open=false;topups.close();rates.reset();credit.reset();holds.replaceChildren();notice.textContent='';}};
 }
 
 export type AdminWalletView={

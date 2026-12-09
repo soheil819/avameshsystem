@@ -16,6 +16,7 @@ from urllib.parse import urlencode, urlsplit
 from ava_service import CredentialStore, _PinnedHttps
 import ava_wallet as wallet
 import ava_billing as billing
+import ava_topups as topups
 import ava_adjustments as changes
 
 PUBLIC = "/ava/sub/"
@@ -99,6 +100,7 @@ def migrate(c):
     c.execute("""CREATE UNIQUE INDEX IF NOT EXISTS ava_renewal_open
         ON ava_renewals(sub_id) WHERE status IN ('pending','applying','review')""")
     billing.migrate(c)
+    topups.migrate(c)
 
 
 def _https(url, method="GET", data=None, key=None, max_bytes=768 * 1024):
@@ -148,6 +150,7 @@ class AvaSubscriptions:
         self.slots = BoundedSemaphore(6)
         self.approve_lock = Lock()
         self.billing = billing.Billing(self,state_dir)
+        self.topups = topups.Topups(self)
         self.adjust_quote_key=secrets.token_bytes(32)
 
     def _api(self, path, method="GET", data=None, provider=None, connection=None):
@@ -424,6 +427,7 @@ class AvaSubscriptions:
                     self.sync_users()
                     if time.monotonic()>=next_billing_cleanup:
                         self.billing.cleanup()
+                        self.topups.cleanup()
                         next_billing_cleanup=time.monotonic()+3600
                 delay = SYNC_INTERVAL
             except (Failure, sqlite3.Error):
@@ -535,9 +539,9 @@ class AvaSubscriptions:
                       (provider,owner["id"])).fetchone()
         return dict(row) if row is not None else None
 
-    def _direct_admin(self):
-        connection=self.credential.current_connection()
-        if not all(connection):
+    def _direct_admin(self, connection=None):
+        connection=self.credential.current_connection() if connection is None else connection
+        if not all(connection[:2]):
             raise Failure(503,"اتصال پاسارگارد تنظیم نشده.")
         # The HTTPS route holds a single permit for the operation (identity + provider work).
         _,admin=self._api("/api/admin",connection=connection)
