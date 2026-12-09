@@ -202,6 +202,17 @@ apply(selected);
 renderSelection();
 window.avatunTheme = {
   apply,
+  preview: (palette, layout) => {
+    const oldPalette = selected, oldLayout = selectedLayout;
+    apply(palette);
+    applyLayout(layout);
+    renderSelection();
+    return () => {
+      apply(oldPalette);
+      applyLayout(oldLayout);
+      renderSelection();
+    };
+  },
   renderSelection,
   load: async () => {
     const data = await requestJson("/api/v1/settings/theme");

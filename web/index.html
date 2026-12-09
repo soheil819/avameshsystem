@@ -439,6 +439,15 @@ html[data-layout-theme="atlas"] .ava-user-list{--user-bg:#f5f4ed;--user-line:#c9
 <div class="login-wrap ava-manager-portal" id="avaManagerView" hidden>
 <section class="card" style="width:min(920px,100%);margin:24px auto">
 <div class="row"><div><h1>مدیریت کاربران آوامش</h1><p id="avaManagerName" class="help"></p></div><div class="actions"><button id="avaManagerReload" type="button" class="ghost">تازه‌سازی</button><button id="avaManagerLogout" type="button" class="ghost">خروج</button></div></div>
+<details id="avaManagerAppearance">
+<summary>تم و رنگ پنل</summary>
+<p class="help">این انتخاب فقط برای حساب نماینده در همین مرورگر ذخیره می‌شود.</p>
+<div class="form">
+<label class="field"><span>تم چیدمان</span><select id="avaManagerLayout"><option value="classic">نئون</option><option value="atlas">اطلس</option></select></label>
+<label class="field"><span>رنگ پنل</span><select id="avaManagerPalette"></select></label>
+</div>
+<p id="avaManagerAppearanceStatus" class="help" role="status"></p>
+</details>
 <p role="status" id="avaManagerNotice" class="help"></p>
 <div class="row"><div><span class="help">موجودی قابل استفاده</span><p id="avaManagerBalance"></p></div><div><span class="help">وجه مسدود در انتظار بررسی</span><p id="avaManagerHeld"></p></div><div><span class="help">تعرفهٔ خرید از مدیر کل</span><p id="avaManagerRates"></p></div></div>
 <details><summary>قیمت فروش به کاربران خودم</summary><p class="help">قیمت فروش کاربر عادی نمی‌تواند از نرخ خرید همان واحد کمتر باشد. صفر فقط وقتی مجاز است که نرخ خرید آن واحد صفر باشد.</p>

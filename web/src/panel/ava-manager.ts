@@ -1,4 +1,5 @@
 import {createManagerUsers} from './ava-manager-users';
+import {createManagerAppearance} from './ava-manager-appearance';
 type Api=<T>(path:string,opts?:RequestInit)=>Promise<T>;
 type Snapshot={
  wallet:{balance:number;held:number;rates:{gb:number;day:number}|null;sale:Record<string,number>|null;activity:{kind:string;amount:number;created:string}[]};
@@ -26,12 +27,13 @@ export function createAvaManager(api:Api, logout:()=>void, reloadOnLogin?:()=>vo
  const prev=el<HTMLButtonElement>('avaManagerPrev'), next=el<HTMLButtonElement>('avaManagerNext');
  let back:(number|null)[]=[],cursor:number|null=null,following:number|null=null;
  let busy=false,version=0,epoch=0,active=false;
+ const appearance=createManagerAppearance();
  const users=createManagerUsers(api,()=>active,()=>void load());
  function resetLogin(){
   key.value='';keyForm.hidden=true;login.hidden=false;el('avaManagerLoginError').textContent='';
  }
  function close(){
-  active=false;++version;++epoch;users.close();view.hidden=true;rows.replaceChildren();resetLogin();sale.reset();
+  active=false;++version;++epoch;users.close();appearance.close();view.hidden=true;rows.replaceChildren();resetLogin();sale.reset();
   for(const id of ['avaManagerName','avaManagerBalance','avaManagerHeld','avaManagerRates','avaManagerActivity','avaManagerNotice'])el(id).replaceChildren();
  }
  el('avaSwitchLogin').onclick=()=>{const p=login.querySelector<HTMLInputElement>('input[type=password]');if(p)p.value='';login.hidden=true;keyForm.hidden=false;key.focus();};
@@ -51,7 +53,7 @@ export function createAvaManager(api:Api, logout:()=>void, reloadOnLogin?:()=>vo
  function open(name:string){
   el('loginView').hidden=true;el('app').hidden=true;keyForm.hidden=true;key.value='';
   view.hidden=false;active=true;++epoch;back=[];cursor=null;el('avaManagerName').textContent='ادمین پاسارگارد: '+name;
-  void load();users.reload();
+  appearance.open(name);void load();users.reload();
  }
  async function load(){
   if(!active)return;

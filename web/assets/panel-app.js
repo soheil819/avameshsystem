@@ -443,6 +443,66 @@ function createManagerUsers(api2, canView, onWalletChange) {
   } };
 }
 
+// web/src/panel/palette-registry.ts
+var palettes = [
+  { id: "teal", name: "\u0641\u06CC\u0631\u0648\u0632\u0647\u200C\u0627\u06CC", primary: "#0fae9e", secondary: "#23ddc6", soft: "#10332f", border: "#1f675d", highlight: "#88f1dd", glow: "#00d7bc24", glowSoft: "#00d7bc10", page: "#07100f", pageMid: "#0a1917", sidebar: "#071310", panel: "#0d1c1a", panelAlt: "#10221f", panelRaised: "#142a26", field: "#091715", note: "#102a25", line: "#193b37", grid: "#68c9b31d" },
+  { id: "blue", name: "\u0622\u0628\u06CC", primary: "#4d91ff", secondary: "#73b6ff", soft: "#142d4d", border: "#315b8e", highlight: "#a8d1ff", glow: "#4d91ff24", glowSoft: "#4d91ff10", page: "#080e18", pageMid: "#0d1728", sidebar: "#070e19", panel: "#0e1927", panelAlt: "#122033", panelRaised: "#172944", field: "#0a1422", note: "#14263c", line: "#263951", grid: "#76a9f01d" },
+  { id: "mint", name: "\u0633\u0628\u0632 \u0646\u0639\u0646\u0627\u06CC\u06CC", primary: "#30b779", secondary: "#72dfa8", soft: "#143528", border: "#2f704f", highlight: "#a3e7bf", glow: "#30b77924", glowSoft: "#30b77910", page: "#08120d", pageMid: "#0b1a12", sidebar: "#08140e", panel: "#0e1d14", panelAlt: "#12251a", panelRaised: "#193323", field: "#0a1710", note: "#132a1c", line: "#214132", grid: "#74d69a1d" },
+  { id: "amber", name: "\u06A9\u0647\u0631\u0628\u0627\u06CC\u06CC", primary: "#d79825", secondary: "#f2bd55", soft: "#38290f", border: "#806021", highlight: "#f7d58b", glow: "#d7982524", glowSoft: "#d7982510", page: "#151108", pageMid: "#20170a", sidebar: "#171207", panel: "#21190b", panelAlt: "#29200e", panelRaised: "#38290f", field: "#191407", note: "#34230c", line: "#493815", grid: "#e2b7521d" },
+  { id: "coral", name: "\u0645\u0631\u062C\u0627\u0646\u06CC", primary: "#d56450", secondary: "#f58d78", soft: "#3b211e", border: "#7b453c", highlight: "#ffb2a3", glow: "#d5645024", glowSoft: "#d5645010", page: "#160d0c", pageMid: "#21110f", sidebar: "#170c0b", panel: "#211412", panelAlt: "#2b1916", panelRaised: "#39211d", field: "#190f0d", note: "#35201b", line: "#4b2b28", grid: "#e88b741d" },
+  { id: "rose", name: "\u0631\u0632", primary: "#ef668f", secondary: "#ff9bb7", soft: "#3b1d2d", border: "#85445f", highlight: "#ffb0cb", glow: "#ef668f24", glowSoft: "#ef668f10", page: "#160a11", pageMid: "#200d17", sidebar: "#150913", panel: "#20111a", panelAlt: "#2a1522", panelRaised: "#3b1d2d", field: "#180c14", note: "#351a28", line: "#4b2637", grid: "#ed83aa1d" },
+  { id: "violet", name: "\u0628\u0646\u0641\u0634", primary: "#9675f4", secondary: "#b8a3ff", soft: "#271d43", border: "#5d4b93", highlight: "#d2c3ff", glow: "#9675f424", glowSoft: "#9675f410", page: "#100c1a", pageMid: "#19102a", sidebar: "#100b1b", panel: "#191326", panelAlt: "#211a32", panelRaised: "#271d43", field: "#110d1c", note: "#281c3e", line: "#392c58", grid: "#aa94f21d" },
+  { id: "ice", name: "\u06CC\u062E\u06CC", primary: "#36a8ca", secondary: "#65d0e5", soft: "#12303b", border: "#26586b", highlight: "#8edfeb", glow: "#36a8ca24", glowSoft: "#36a8ca10", page: "#081219", pageMid: "#0c1b25", sidebar: "#07141b", panel: "#0e1c25", panelAlt: "#122632", panelRaised: "#12303b", field: "#09151c", note: "#142a34", line: "#20404b", grid: "#6dc9dd1d" }
+];
+
+// web/src/panel/ava-manager-appearance.ts
+function createManagerAppearance() {
+  const panel = document.querySelector("#avaManagerAppearance");
+  const layout = document.querySelector("#avaManagerLayout");
+  const color = document.querySelector("#avaManagerPalette");
+  const notice = document.querySelector("#avaManagerAppearanceStatus");
+  const ids = new Set(palettes.map((p) => p.id));
+  for (const palette of palettes) color.add(new Option(palette.name, palette.id));
+  let key = null, restore;
+  function apply() {
+    restore?.();
+    restore = window.avatunTheme?.preview?.(color.value, layout.value);
+  }
+  function change() {
+    if (!key) return;
+    apply();
+    try {
+      localStorage.setItem(key, JSON.stringify({ layout: layout.value, palette: color.value }));
+      notice.textContent = "";
+    } catch {
+      notice.textContent = "\u062A\u0645 \u0627\u0639\u0645\u0627\u0644 \u0634\u062F\u060C \u0648\u0644\u06CC \u0627\u06CC\u0646 \u0645\u0631\u0648\u0631\u06AF\u0631 \u0627\u062C\u0627\u0632\u0647\u0654 \u0630\u062E\u06CC\u0631\u0647 \u0646\u0645\u06CC\u200C\u062F\u0647\u062F.";
+    }
+  }
+  layout.onchange = color.onchange = change;
+  function close() {
+    key = null;
+    restore?.();
+    restore = void 0;
+    panel.open = false;
+    notice.textContent = "";
+  }
+  function open(username) {
+    close();
+    key = "avamesh.representative.appearance.v1:" + username;
+    let pref;
+    try {
+      pref = JSON.parse(localStorage.getItem(key) ?? "null");
+    } catch {
+      pref = null;
+    }
+    const values = pref && typeof pref === "object" ? pref : {};
+    layout.value = values.layout === "atlas" ? "atlas" : "classic";
+    color.value = typeof values.palette === "string" && ids.has(values.palette) ? values.palette : "teal";
+    apply();
+  }
+  return { open, close };
+}
+
 // web/src/panel/ava-manager.ts
 var managerPath = "/api/v1/ava-service/manager";
 var rootPath = "/api/v1/settings/ava-service/wallets";
@@ -479,6 +539,7 @@ function createAvaManager(api2, logout, reloadOnLogin) {
   const prev = el2("avaManagerPrev"), next = el2("avaManagerNext");
   let back = [], cursor = null, following = null;
   let busy = false, version = 0, epoch = 0, active = false;
+  const appearance = createManagerAppearance();
   const users = createManagerUsers(api2, () => active, () => void load());
   function resetLogin() {
     key.value = "";
@@ -491,6 +552,7 @@ function createAvaManager(api2, logout, reloadOnLogin) {
     ++version;
     ++epoch;
     users.close();
+    appearance.close();
     view.hidden = true;
     rows.replaceChildren();
     resetLogin();
@@ -535,6 +597,7 @@ function createAvaManager(api2, logout, reloadOnLogin) {
     back = [];
     cursor = null;
     el2("avaManagerName").textContent = "\u0627\u062F\u0645\u06CC\u0646 \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F: " + name;
+    appearance.open(name);
     void load();
     users.reload();
   }

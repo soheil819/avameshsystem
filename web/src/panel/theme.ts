@@ -137,20 +137,19 @@ renderLabels();
 apply(selected);
 renderSelection();
 
-declare global {
-  interface Window {
-    avatunTheme?: {
-      apply: (id: string) => void;
-      renderSelection: () => void;
-      load: () => Promise<string>;
-      set: (id: string) => Promise<void>;
-      reset: () => Promise<void>;
-    };
-  }
-}
-
 window.avatunTheme = {
   apply,
+  preview: (palette, layout) => {
+    const oldPalette = selected, oldLayout = selectedLayout;
+    apply(palette);
+    applyLayout(layout);
+    renderSelection();
+    return () => {
+      apply(oldPalette);
+      applyLayout(oldLayout);
+      renderSelection();
+    };
+  },
   renderSelection,
   load: async () => {
     const data = await requestJson<{ palette: string; layout_theme?: string }>('/api/v1/settings/theme');
