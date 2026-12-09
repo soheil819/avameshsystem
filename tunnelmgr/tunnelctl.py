@@ -163,7 +163,7 @@ ROUTED_MESH_STATUS_LOCK_WAIT_SECONDS=240
 MESH_EVENT_COORDINATOR=None
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
 
-DB_SCHEMA_VERSION=7
+DB_SCHEMA_VERSION=8
 
 class LatestEventFrame:
     def __init__(self,event):
@@ -5018,6 +5018,7 @@ def server(host,port):
     from ava_service import CredentialStorageError, PasarGuardCredential
     from ava_subscriptions import ADMIN as AVA_ADMIN, CUSTOMER as AVA_CUSTOMER, DIRECTORY as AVA_DIRECTORY, PUBLIC as AVA_PUBLIC, AvaSubscriptions, Failure as AvaFailure
     from ava_subscriptions import MANAGER_LOGIN, MANAGER_PORTAL, MANAGER_ROLE, MANAGER_USERS, MANAGER_WALLETS
+    from ava_billing import ACTIONS as BILLING_ACTIONS, MAX_BODY as BILLING_MAX_BODY
     from ava_wallet import WalletError
     manager_attempts={}
     manager_attempts_lock=threading.Lock()
@@ -5214,10 +5215,10 @@ def server(host,port):
                 ava_subscriptions.slots.release()
         def ava_error(self,error):
             return self.send(error.status,{'error':str(error)})
-        def ava_body(self):
+        def ava_body(self,limit=4096):
             try:
                 size=int(self.headers.get('Content-Length','0'))
-                if self.headers.get('Transfer-Encoding') or not 1<=size<=4096:raise ValueError()
+                if self.headers.get('Transfer-Encoding') or not 1<=size<=limit:raise ValueError()
                 raw=self.rfile.read(size)
                 if len(raw)!=size or self.headers.get_content_type()!='application/json':raise ValueError()
                 data=json.loads(raw)
@@ -5233,6 +5234,32 @@ def server(host,port):
             except AvaFailure as error:return self.ava_error(error)
             except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
             finally:ava_subscriptions.slots.release()
+        def ava_customer_post(self):
+            if not self.is_secure():
+                self.close_connection=True
+                return self.send(403,{'error':'HTTPS required'})
+            credential=self.headers.get('Authorization','')
+            token=credential[7:] if credential.startswith('Bearer ') else ''
+            if not ava_subscriptions.slots.acquire(blocking=False):
+                self.close_connection=True
+                return self.send(503,{'error':'Service busy'})
+            try:
+                # Reject unauthenticated callers before reading an image upload.
+                ava_subscriptions._lookup(token)
+                data=self.ava_body(BILLING_MAX_BODY)
+                if data=={'action':'request'}:
+                    return self.send(200,ava_subscriptions.customer(token,'request'))
+                return self.send(200,ava_subscriptions.billing.order(token,data))
+            except AvaFailure as error:
+                self.close_connection=True
+                return self.ava_error(error)
+            except WalletError as error:
+                return self.send(400 if str(error)=='Invalid amount' else 409,{'error':str(error)})
+            except sqlite3.Error:
+                self.close_connection=True
+                return self.send(503,{'error':'Service temporarily unavailable'})
+            finally:
+                ava_subscriptions.slots.release()
         def do_GET(self):
             from urllib.parse import urlsplit, parse_qs
             request=urlsplit(self.path)
@@ -5651,12 +5678,11 @@ def server(host,port):
                     return self.manager_json(lambda:ava_subscriptions.wallet_admin(data,self.session()['name']))
                 except AvaFailure as error:
                     return self.ava_error(error)
-            if self.path in (AVA_CUSTOMER,AVA_ADMIN):
+            if self.path==AVA_CUSTOMER:
+                return self.ava_customer_post()
+            if self.path==AVA_ADMIN:
                 try:
                     payload=self.ava_body()
-                    if self.path==AVA_CUSTOMER:
-                        if payload!={'action':'request'}:raise AvaFailure(400,'Invalid customer action')
-                        return self.ava_customer_request('request')
                     if not self.ava_service_admin(self.role()):raise AvaFailure(403,'Web admin over HTTPS required')
                     if not server_rows():raise AvaFailure(404,'Central panel required')
                     host=self.headers.get('Host','')
@@ -5664,6 +5690,8 @@ def server(host,port):
                         raise AvaFailure(403,'Same-origin request required')
                     action=payload.get('action')
                     if action=='issue':return self.send(200,ava_subscriptions.issue_batch(payload.get('offset',0),payload.get('username')))
+                    if action in BILLING_ACTIONS:
+                        return self.manager_json(lambda:ava_subscriptions.billing.manage(None,self.session()['name'],payload))
                     if action=='direct_rates' and set(payload)=={'action','gb','day'}:
                         return self.manager_json(lambda:ava_subscriptions.direct_pricing(payload))
                     ident=payload.get('id')

@@ -22,6 +22,21 @@ CENTRAL=module['secret']
 ORIGIN=module['origin']
 NOW=module['now']
 GIB=1024**3
+# Synthetic 2×1-pixel JPEG with metadata, not a real receipt.
+JPEG=(
+    '/9j/4AAQSkZJRgABAQAASABIAAD/4QBMRXhpZgAATU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABAAEAAKA'
+    'CAAQAAAABAAAAAqADAAQAAAABAAAAAQAAAAD/7QA4UGhvdG9zaG9wIDMuMAA4QklNBAQAAAAAAAA4QklNBCUAAAAAABDUHY'
+    'zZjwCyBOmACZjs+EJ+/8AAEQgAAQACAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQA'
+    'AIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5'
+    'OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8T'
+    'FxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EAL'
+    'URAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1N'
+    'jc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5'
+    'usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/bAEMAAgICAgICAwICAwUDAwMFBgUFBQUGCAYGBgYGCAo'
+    'ICAgICAgKCgoKCgoKCgwMDAwMDA4ODg4ODw8PDw8PDw8PD//bAEMBAgICBAQEBwQEBxALCQsQEBAQEBAQEBAQEBAQEBAQEB'
+    'AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEP/dAAQAAf/aAAwDAQACEQMRAD8A+mfhx/yTzwv/ANgqy/8ARCV2d'
+    'cZ8OP8Aknnhf/sFWX/ohK7OgD//2Q=='
+)
 KEYS={100:'pg_key_00000000-0000-4000-8000-000000000100',
       200:'pg_key_00000000-0000-4000-8000-000000000200',
       300:'pg_key_00000000-0000-4000-8000-000000000300'}
@@ -85,10 +100,11 @@ def main():
     ctx=ssl.create_default_context(cafile=str(base/'fullchain.pem'));ctx.check_hostname=False
     logs=io.StringIO()
     with contextlib.redirect_stderr(logs),fixture['running_panel'](https='0') as port:
-        def request(path,payload=None,session=None,csrf=ORIGIN,tls=True):
+        def request(path,payload=None,session=None,csrf=ORIGIN,tls=True,token=None):
             c=http.client.HTTPSConnection('127.0.0.1',port,context=ctx,timeout=10) if tls else http.client.HTTPConnection('127.0.0.1',port,timeout=10)
             hdr={'Host':'panel.test:8765','Origin':csrf,'Content-Type':'application/json','Connection':'close'}
             if session:hdr['Cookie']='tunnelmgr_session='+session
+            if token:hdr['Authorization']='Bearer '+token
             try:
                 c.request('POST' if payload is not None else 'GET',path,json.dumps(payload) if payload is not None else None,hdr)
                 r=c.getresponse()
@@ -284,6 +300,107 @@ def main():
         root_admin['role']['is_owner']=False
         assert catalog(direct_rate)[0]==409
         root_admin['role']['is_owner']=True
+        # Manual payment: set own card, freeze the quote, upload a private image,
+        # isolate by live ownership, use authoritative accounting, and show rejection.
+        def card(card,holder):
+            return {'action':'billing_card','card':card,'holder':holder}
+        assert catalog(card('1234567812345678','Direct fixture'))[0]==200
+        assert app(card('1234567812345678','Representative fixture'))[0]==200
+        assert app(card('a'*16,'invalid'))[0]==400
+        assert app(session=other)[1]['billing']=={'card':None,'holder':None,'requests':[]}
+        def token(ident):
+            result=catalog({'action':'reveal','id':ident})
+            assert result[0]==200
+            return result[1]['path'].split('/')[-1]
+        tokens={ident:token(ident) for ident in (1,7,8)}
+        def customer(ident,x=None):
+            return request(subs.CUSTOMER,x,token=tokens[ident])
+        assert customer(1)[1]['billing']=={'invoice':None}
+        quote_bill={'action':'invoice','days':1,'gb':1}
+        assert customer(8,quote_bill)[0]==409 # no configured retail price/card
+        assert request(subs.CUSTOMER,quote_bill)[0]==404
+        assert request(subs.CUSTOMER,quote_bill,token=tokens[1],tls=False)[0]==403
+        code,bill,_=customer(1,quote_bill)
+        assert code==200
+        invoice=bill['invoice']
+        assert invoice['total_toman']==22000 and invoice['status']=='awaiting_receipt'
+        assert invoice['card']=='1234567812345678'
+        assert customer(1,quote_bill)[1]==bill
+        assert customer(1,{**quote_bill,'days':2})[0]==409
+        receipt={'action':'receipt','id':invoice['id'],'image':JPEG}
+        assert customer(7,receipt)[0]==404
+        assert customer(1,{**receipt,'image':'PHN2Zy8+'})[0]==400
+        c=http.client.HTTPSConnection('127.0.0.1',port,context=ctx,timeout=10)
+        try:
+            c.putrequest('POST',subs.CUSTOMER)
+            c.putheader('Authorization','Bearer '+tokens[1])
+            c.putheader('Content-Type','application/json')
+            c.putheader('Content-Length','2900000')
+            c.endheaders()  # No image body is read when Content-Length exceeds the cap.
+            assert c.getresponse().status==400
+        finally:
+            c.close()
+        pending=customer(1,receipt)[1]['invoice']
+        assert pending['status']=='pending' and pending['card'] is None
+        assert customer(1,receipt)[1]['invoice']==pending
+        params={'action':'billing_receipt','id':invoice['id']}
+        assert app(params,other)[0]==404 and catalog(params)[0]==404
+        code,image,_=app(params)
+        import base64
+        assert code==200 and b'Exif' not in base64.b64decode(image['image'])
+        assert request(subs.MANAGER_PORTAL,params,session=manager,csrf='https://other.invalid')[0]==403
+        assert not catalog()[1]['billing']['requests']
+        listed=app()[1]['billing']['requests']
+        assert len(listed)==1 and listed[0]['receipt'] and listed[0]['status']=='pending'
+        assert listed[0]['charge_toman']==13000
+        assert all(r['username']!='user1' or r['status']!='pending' for r in app()[1]['renewals'])
+        with panel.db() as c:
+            linked=c.execute("SELECT renewal FROM ava_billing_invoices WHERE id=?",(invoice['id'],)).fetchone()[0]
+        assert app({'action':'reject','id':linked})[0]==409
+        assert catalog({'action':'reject','id':linked})[0]==409
+        assert app({**params,'action':'billing_reject','reason':'   '})[0]==400
+        # The previous representative can no longer view the upload, and the new one cannot inherit it.
+        users[1]['admin']={'id':200,'username':'admin200'}
+        assert app(params)[0] in (403,404) and app(params,other)[0]==404
+        moved=customer(1)[1]['billing']['invoice']
+        assert moved['status']=='review' and moved['review_reason'] and not moved['card']
+        users[1]['admin']={'id':100,'username':'admin100'}
+        assert app({**params,'action':'billing_reject','reason':'رسید با مبلغ فاکتور یکی نیست.'})[0]==200
+        rejected=customer(1)[1]['billing']['invoice']
+        assert rejected['status']=='rejected' and rejected['rejection_reason']=='رسید با مبلغ فاکتور یکی نیست.'
+        i2=customer(1,quote_bill)[1]['invoice']
+        assert i2['id']!=invoice['id']
+        assert customer(1,{**receipt,'id':i2['id']})[0]==200
+        # Lowering the tariff/sale floor after payment cannot modify the settled invoice’s frozen rates.
+        assert central({'action':'rates','gb':20000,'day':10000})[0]==200
+        a1={'action':'billing_accept','id':i2['id']}
+        balance_before=app()[1]['wallet']['balance']
+        code,done,_=app(a1)
+        assert code==200 and done['status']=='approved' and done['charged']==13000 and done['quoted']==22000
+        assert app(a1)[1]['status']=='approved'
+        assert app()[1]['wallet']['balance']==balance_before-13000
+        # Direct zero price needs no payment/card/receipt, but still must be approved by owner.
+        free=customer(7,{'action':'invoice','days':1,'gb':0})[1]['invoice']
+        assert free['status']=='pending' and free['total_toman']==0 and free['card'] is None
+        assert app({'action':'billing_accept','id':free['id']})[0]==404
+        direct_bill=catalog()[1]['billing']['requests'][0]
+        assert direct_bill['id']==free['id'] and not direct_bill['receipt']
+        assert catalog({'action':'billing_accept','id':free['id']})[1]['quoted']==0
+        assert customer(7)[1]['billing']['invoice']['status']=='approved'
+        payable=customer(7,{'action':'invoice','days':1,'gb':1})[1]['invoice']
+        assert payable['status']=='awaiting_receipt' and payable['total_toman']==13000
+        assert payable['holder']=='Direct fixture'
+        with panel.db() as c:
+            c.execute("UPDATE ava_billing_invoices SET expires=0 WHERE id=?",(payable['id'],))
+        assert customer(7)[1]['billing']['invoice']['status']=='expired'
+        assert customer(7,{**receipt,'id':payable['id']})[0]==409
+        payable=customer(7,{'action':'invoice','days':1,'gb':1})[1]['invoice']
+        assert customer(7,{**receipt,'id':payable['id']})[1]['invoice']['status']=='pending'
+        direct_params={'action':'billing_receipt','id':payable['id']}
+        assert app(direct_params)[0]==404 and catalog(direct_params)[0]==200
+        assert catalog({**direct_params,'action':'billing_reject','reason':'پرداخت پیدا نمی‌شود.'})[0]==200
+        assert customer(7)[1]['billing']['invoice']['rejection_reason']=='پرداخت پیدا نمی‌شود.'
+        assert all(b'1234567812345678' not in f.read_bytes() for f in base.glob('test.sqlite3*'))
         blocked.add(100)
         assert app()[0]==401
         assert app({'action':'reject','id':6})[0]==401

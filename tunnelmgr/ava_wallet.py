@@ -182,8 +182,8 @@ def credit(conn, provider, admin, amount, reference, actor):
     return balance(conn,provider,admin)
 
 
-def reserve(conn, renewal, provider, admin, days, gb, market, original, target, actor, expected=None):
-    charge,quote=pricing(conn,provider,admin,days,gb,market)
+def reserve(conn, renewal, provider, admin, days, gb, market, original, target, actor, expected=None, *, frozen=None):
+    charge,quote=pricing(conn,provider,admin,days,gb,market) if frozen is None else tuple(number(x) for x in frozen)
     if expected is not None and charge!=expected:
         raise WalletError("Base rate changed; request a fresh quote")
     if balance(conn,provider,admin)<charge:

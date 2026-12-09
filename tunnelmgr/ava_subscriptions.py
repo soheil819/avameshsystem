@@ -15,6 +15,7 @@ from urllib.parse import urlencode, urlsplit
 
 from ava_service import CredentialStore, _PinnedHttps
 import ava_wallet as wallet
+import ava_billing as billing
 import ava_adjustments as changes
 
 PUBLIC = "/ava/sub/"
@@ -97,6 +98,7 @@ def migrate(c):
         manager TEXT, target TEXT, days INTEGER)""")
     c.execute("""CREATE UNIQUE INDEX IF NOT EXISTS ava_renewal_open
         ON ava_renewals(sub_id) WHERE status IN ('pending','applying','review')""")
+    billing.migrate(c)
 
 
 def _https(url, method="GET", data=None, key=None, max_bytes=768 * 1024):
@@ -145,6 +147,7 @@ class AvaSubscriptions:
         self.link_store = CredentialStore(state_dir, "ava-link-private")
         self.slots = BoundedSemaphore(6)
         self.approve_lock = Lock()
+        self.billing = billing.Billing(self,state_dir)
         self.adjust_quote_key=secrets.token_bytes(32)
 
     def _api(self, path, method="GET", data=None, provider=None, connection=None):
@@ -315,7 +318,8 @@ class AvaSubscriptions:
             with self.db() as c:
                 rows=c.execute("""SELECT r.id AS renewal, r.status, r.requested_at, r.days, s.*
                     FROM ava_renewals r JOIN ava_subscriptions s ON s.id=r.sub_id
-                    WHERE s.provider=? AND r.id<? ORDER BY r.id DESC LIMIT 50""",(manager.provider,scan)).fetchall()
+                    WHERE s.provider=? AND r.id<? AND NOT EXISTS (SELECT 1 FROM ava_billing_invoices i WHERE i.renewal=r.id)
+                    ORDER BY r.id DESC LIMIT 50""",(manager.provider,scan)).fetchall()
             if not rows:
                 break
             ids=sorted({r["user_id"] for r in rows})
@@ -340,7 +344,8 @@ class AvaSubscriptions:
                 break
         with self.db() as c:
             value=wallet.summary(c,manager.provider,manager.admin_id)
-        return {"renewals":page[:25],"next_before":page[24]["id"] if len(page)>25 else None,"wallet":value}
+        return {"renewals":page[:25],"next_before":page[24]["id"] if len(page)>25 else None,
+                "wallet":value,"billing":self.billing.portal(manager)}
 
     def _user(self, row, connection=None):
         try:
@@ -410,12 +415,16 @@ class AvaSubscriptions:
     def sync_loop(self, is_central, *, wait=time.sleep):
         """Serial background sync, independent of browser sessions; slow down on failure."""
         delay = 0
+        next_billing_cleanup = 0
         while True:
             if delay:
                 wait(delay)
             try:
                 if self.credential.current_connection()[1] and is_central():
                     self.sync_users()
+                    if time.monotonic()>=next_billing_cleanup:
+                        self.billing.cleanup()
+                        next_billing_cleanup=time.monotonic()+3600
                 delay = SYNC_INTERVAL
             except (Failure, sqlite3.Error):
                 delay = min(max(delay, SYNC_INTERVAL) * 2, SYNC_MAX_BACKOFF)
@@ -569,7 +578,8 @@ class AvaSubscriptions:
 
     def customer(self, token, action):
         row = self._lookup(token)
-        info = self._metadata(self._user(row))
+        user=self._user(row)
+        info = self._metadata(user)
         with self.db() as c:
             if action == "request":
                 c.execute("BEGIN IMMEDIATE")
@@ -581,7 +591,9 @@ class AvaSubscriptions:
                     raise Failure(409,"This subscription requires manager review")
                 c.execute("INSERT OR IGNORE INTO ava_renewals(sub_id,status) VALUES(?,'pending')",(row["id"],))
             latest = c.execute("SELECT status FROM ava_renewals WHERE sub_id=? ORDER BY id DESC LIMIT 1",(row["id"],)).fetchone()
-        return {**info,"renewal":latest["status"] if latest else None}
+        details=self.billing.status(row,user)
+        return {**info,"renewal":latest["status"] if latest else None,
+                "billing":details}
 
     def admin_list(self, offset=0):
         with self.db() as c:
@@ -590,6 +602,7 @@ class AvaSubscriptions:
             priced=bool(provider and wallet.pricing_enabled(c,provider))
             requests=c.execute("""SELECT r.id,r.status,r.requested_at,r.days,s.username,s.provider,s.user_id,s.created_at
                 FROM ava_renewals r JOIN ava_subscriptions s ON s.id=r.sub_id
+                WHERE NOT EXISTS (SELECT 1 FROM ava_billing_invoices i WHERE i.renewal=r.id)
                 ORDER BY CASE r.status WHEN 'pending' THEN 0 WHEN 'review' THEN 1 ELSE 2 END,r.id DESC LIMIT 50""").fetchall()
             has_direct=bool(provider and c.execute(
                 "SELECT 1 FROM ava_direct_customer_rates WHERE provider=? LIMIT 1",(provider,)).fetchone())
@@ -613,7 +626,8 @@ class AvaSubscriptions:
                        "direct":r["provider"]==provider and (r["user_id"],r["username"],r["created_at"]) in direct_ids}
                       for r in requests]
         return {"subscriptions":[dict(row) for row in subs[:50]],"renewals":renewal_rows,
-                "paid_mode":priced,"next_offset":offset+50 if len(subs)>50 else None}
+                "paid_mode":priced,"next_offset":offset+50 if len(subs)>50 else None,
+                "billing":self.billing.portal(None)}
 
     def revoke(self, sub_id):
         with self.approve_lock,self.db() as c:
@@ -859,6 +873,8 @@ class AvaSubscriptions:
         raise Failure(400,"عملیات کیف پول نامعتبر است.")
 
     def manager_action(self, manager, payload):
+        if payload.get("action") in billing.ACTIONS:
+            return self.billing.manage(manager,manager.actor,payload)
         action=payload.get("action")
         if action=="quote_adjust" and set(payload)=={"action","id","days","gb","direction"}:
             return self.manager_adjust(manager,payload,False)
@@ -898,13 +914,41 @@ class AvaSubscriptions:
                                expected=wallet.number(payload["expected"]))
         raise Failure(400,"عملیات تمدید نامعتبر است.")
 
-    def decide(self, request_id, manager, days=None, *, scope=None, gb=0, market="retail", expected=None, direct=False, quote_only=False):
+    @staticmethod
+    def renewal_change(user,days,gb):
+        if type(days) is not int or not 0<=days<=366 or type(gb) is not int or not 0<=gb<=10000 or not (days or gb):
+            raise Failure(400,"Invalid renewal period")
+        if user.get("status") not in ("active","expired","limited"):
+            raise Failure(409,"This subscription requires manager review")
+        change,original={},{}
+        target_text=None
+        if days:
+            exp=_utc(user.get("expire"))
+            if not exp:
+                raise Failure(409,"حساب تاریخ انقضای قابل تمدید ندارد.")
+            original["expire"]=exp.isoformat()
+            target_text=(max(exp,datetime.now(timezone.utc))+timedelta(days=days)).replace(microsecond=0).isoformat()
+            change["expire"]=target_text
+        if gb:
+            limit=user.get("data_limit")
+            if type(limit) is not int or not 0<limit or limit+gb*wallet.GIB>2**53-1:
+                raise Failure(409,"برای حساب نامحدود یا سقف نامعتبر نمی‌شود حجم اضافه کرد.")
+            original["data_limit"]=limit
+            change["data_limit"]=limit+gb*wallet.GIB
+        return change,original,target_text
+
+    def decide(self, request_id, manager, days=None, *, scope=None, gb=0, market="retail", expected=None, direct=False, quote_only=False, billing=None):
         with self.approve_lock:
             if scope is not None:
                 self.verify_manager(scope)
             with self.db() as c:
                 row=c.execute("""SELECT s.*,r.status FROM ava_renewals r JOIN ava_subscriptions s
                     ON s.id=r.sub_id WHERE r.id=?""",(request_id,)).fetchone()
+                billed=c.execute("SELECT id,owner FROM ava_billing_invoices WHERE renewal=?",(request_id,)).fetchone()
+                if (billed is None)!=(billing is None):
+                    raise Failure(409,"این درخواست باید از بخش فاکتورها بررسی شود.")
+                if billing is not None and (billed["owner"]!=billing["owner"] or billing["renewal"]!=request_id):
+                    raise Failure(409,"فاکتور تغییر کرده است.")
                 paid_mode=bool(row and wallet.pricing_enabled(c,row["provider"]))
             if scope is not None:
                 if row is None:
@@ -932,29 +976,17 @@ class AvaSubscriptions:
             user=user or self._user(row)
             if direct_admin is not None and not self._owner(user,direct_admin["id"]):
                 raise Failure(404,"این درخواست متعلق به مشتری مستقیم مدیر کل نیست.")
-            if user.get("status") not in ("active","expired","limited"):
-                raise Failure(409,"This subscription requires manager review")
-            change,original={},{}
-            target_text=None
-            if days:
-                exp=_utc(user.get("expire"))
-                if not exp:
-                    raise Failure(409,"حساب تاریخ انقضای قابل تمدید ندارد.")
-                original["expire"]=exp.isoformat()
-                target_text=(max(exp,datetime.now(timezone.utc))+timedelta(days=days)).replace(microsecond=0).isoformat()
-                change["expire"]=target_text
-            if gb:
-                limit=user.get("data_limit")
-                if type(limit) is not int or not 0<limit or limit+gb*wallet.GIB>2**53-1:
-                    raise Failure(409,"برای حساب نامحدود یا سقف نامعتبر نمی‌شود حجم اضافه کرد.")
-                original["data_limit"]=limit
-                change["data_limit"]=limit+gb*wallet.GIB
+            if billing is not None and not self._owner(user,billing["owner"]):
+                raise Failure(404,"این درخواست دیگر متعلق به این مسئول نیست.")
+            change,original,target_text=self.renewal_change(user,days,gb)
             with self.db() as c:
                 c.execute("BEGIN IMMEDIATE")
                 direct_quote=None
                 if scope is None:
                     rate=self._direct_rates(c,row["provider"],user.get("admin"))
-                    if direct:
+                    if billing is not None:
+                        direct_quote=billing["total"]
+                    elif direct:
                         direct_quote=self._direct_total(rate,days,gb)
                         if quote_only:
                             return {"quote":direct_quote}
@@ -967,9 +999,11 @@ class AvaSubscriptions:
                     WHERE id=? AND status='pending'""",(manager,days,target_text,request_id)).rowcount:
                     raise Failure(409,"Request is not pending")
                 charge,quote=(None,None) if scope is None else wallet.reserve(
-                    c,request_id,scope.provider,scope.admin_id,days,gb,market,json.dumps(original),json.dumps(change),manager,expected)
+                    c,request_id,scope.provider,scope.admin_id,days,gb,market,json.dumps(original),json.dumps(change),manager,
+                    expected,frozen=(billing["charge"],billing["total"]) if billing is not None else None)
                 if scope is not None:
-                    effective=wallet.admin_rates(c,scope.provider,scope.admin_id) or wallet.rates(c,scope.provider)
+                    effective=({"gb":billing["rate_gb"],"day":billing["rate_day"]} if billing is not None else
+                               wallet.admin_rates(c,scope.provider,scope.admin_id) or wallet.rates(c,scope.provider))
                     used,life=changes.usage(user)
                     grants=[]
                     if gb:
