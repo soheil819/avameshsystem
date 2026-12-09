@@ -5300,7 +5300,6 @@ def server(host,port):
                     if large:
                         try:
                             ava_subscriptions.verify_manager(scope)
-                            ava_subscriptions.require_manager_wallet(scope)
                         except AvaFailure as error:
                             self.close_connection=True
                             raise error

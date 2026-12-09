@@ -71,6 +71,7 @@ class Topups:
         # The upload route verifies live access before reading a large body.
         if not verified:
             self.app.verify_manager(scope)
+        self.app.require_manager_wallet(scope)
         connection=self.app.credential.sync_connection()
         provider,owner=self.app._direct_admin(connection)
         if provider!=scope.provider:
