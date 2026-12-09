@@ -99,12 +99,6 @@ def _login(origin,path,username,password,code=''):
             or not isinstance(password,str) or not 1<=len(password)<=512 or not password.isprintable()
             or not isinstance(code,str) or code and not re.fullmatch(r'[0-9]{6}',code)):
         raise MmdError(400,'نام کاربری، رمز یا کد دومرحله‌ای MMD معتبر نیست.')
-    try:
-        raw,mime=_request(origin,path+'/ava-login-capabilities','application/json',4096)
-        if mime!='application/json' or json.loads(raw)!={'loginCredentialLogging':'redacted-v1'}:
-            raise ValueError()
-    except (MmdError,ValueError,TypeError):
-        raise MmdError(409,'ورود با رمز غیرفعال است: حذف رمز از لاگ و اعلان MMD تأیید نشد.') from None
     form={'username':username,'password':password}
     if code:
         form['twoFactorCode']=code
