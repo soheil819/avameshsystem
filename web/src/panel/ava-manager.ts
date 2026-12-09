@@ -1,9 +1,10 @@
 import {createManagerUsers} from './ava-manager-users';
 import {createManagerAppearance} from './ava-manager-appearance';
+import {createAvaBilling, type BillingSnapshot} from './ava-billing';
 type Api=<T>(path:string,opts?:RequestInit)=>Promise<T>;
 type Snapshot={
  wallet:{balance:number;held:number;rates:{gb:number;day:number}|null;sale:Record<string,number>|null;activity:{kind:string;amount:number;created:string}[]};
- renewals:{id:number;username:string;status:string;requested_at:string}[];next_before:number|null;
+ renewals:{id:number;username:string;status:string;requested_at:string}[];next_before:number|null;billing?:BillingSnapshot;
 };
 type Quote={charge:number;quote:number|null;balance:number};
 const managerPath='/api/v1/ava-service/manager';
@@ -28,12 +29,13 @@ export function createAvaManager(api:Api, logout:()=>void, reloadOnLogin?:()=>vo
  let back:(number|null)[]=[],cursor:number|null=null,following:number|null=null;
  let busy=false,version=0,epoch=0,active=false;
  const appearance=createManagerAppearance();
+ const billing=createAvaBilling(el('avaManagerBilling'),api,managerPath,()=>active,()=>void load());
  const users=createManagerUsers(api,()=>active,()=>void load());
  function resetLogin(){
   key.value='';keyForm.hidden=true;login.hidden=false;el('avaManagerLoginError').textContent='';
  }
  function close(){
-  active=false;++version;++epoch;users.close();appearance.close();view.hidden=true;rows.replaceChildren();resetLogin();sale.reset();
+  active=false;++version;++epoch;users.close();appearance.close();billing.close();view.hidden=true;rows.replaceChildren();resetLogin();sale.reset();
   for(const id of ['avaManagerName','avaManagerBalance','avaManagerHeld','avaManagerRates','avaManagerActivity','avaManagerNotice'])el(id).replaceChildren();
  }
  el('avaSwitchLogin').onclick=()=>{const p=login.querySelector<HTMLInputElement>('input[type=password]');if(p)p.value='';login.hidden=true;keyForm.hidden=false;key.focus();};
@@ -64,10 +66,11 @@ export function createAvaManager(api:Api, logout:()=>void, reloadOnLogin?:()=>vo
    if(!active||token!==version)return;
    render(data);notice.textContent='';
   }catch(error){
-   if(active&&token===version){rows.replaceChildren();notice.textContent=msg(error);}
+   if(active&&token===version){rows.replaceChildren();billing.close();notice.textContent=msg(error);}
   }
  }
  function render(data:Snapshot){
+  billing.render(data.billing);
   el('avaManagerBalance').textContent=toman(data.wallet.balance);
   el('avaManagerHeld').textContent=toman(data.wallet.held);
   const c=data.wallet.rates;

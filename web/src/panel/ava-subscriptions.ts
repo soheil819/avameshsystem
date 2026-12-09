@@ -1,7 +1,8 @@
 import {avaSubscriptionUrl,paintAvaSubscriptionQr} from './ava-subscription-qr';
+import {createAvaBilling, type BillingSnapshot} from './ava-billing';
 
 type Api=<T>(path:string, options?:RequestInit)=>Promise<T>;
-type Snapshot = {paid_mode?:boolean;renewals:{id:number;username:string;status:string;direct?:boolean}[]};
+type Snapshot = {billing?:BillingSnapshot;paid_mode?:boolean;renewals:{id:number;username:string;status:string;direct?:boolean}[]};
 const path='/api/v1/settings/ava-service/subscriptions';
 const toman=(n:number)=>new Intl.NumberFormat('fa-IR').format(n)+' تومان';
 const statusLabels:Record<string,string>={pending:'در انتظار تأیید',applying:'در حال اعمال',review:'نیازمند بررسی',approved:'تمدید شد',rejected:'رد شد'};
@@ -19,6 +20,7 @@ export function createAvaSubscriptions(api:Api, canView:()=>boolean) {
   const close=section.querySelector<HTMLButtonElement>('#avaQrClose')!;
   let pendingLink:AbortController|null=null;
   let generation=0, handlingRenewal=false;
+  const billing=createAvaBilling(section.querySelector<HTMLElement>('#avaOwnerBilling')!,api,path,canView,()=>void loadRenewals());
   const pricing=section.querySelector<HTMLDetailsElement>('#avaDirectPricing')!;
   const priceForm=section.querySelector<HTMLFormElement>('#avaDirectPricingForm')!;
   const priceStatus=section.querySelector<HTMLElement>('#avaDirectPricingStatus')!;
@@ -114,6 +116,7 @@ export function createAvaSubscriptions(api:Api, canView:()=>boolean) {
     try {
       const data=await api<Snapshot>(path);
       if(turn!==generation||!canView())return;
+      billing.render(data.billing);
       queue.replaceChildren();
       if(!data.renewals.length)queue.append(text('p','درخواست تمدیدی ثبت نشده.'));
       for(const item of data.renewals){
@@ -161,7 +164,7 @@ export function createAvaSubscriptions(api:Api, canView:()=>boolean) {
         }
         queue.append(row);
       }
-    } catch {if(turn===generation&&canView())queue.replaceChildren(text('p','درخواست‌های تمدید در دسترس نیست.'))}
+    } catch {if(turn===generation&&canView()){billing.close();queue.replaceChildren(text('p','درخواست‌های تمدید در دسترس نیست.'))}}
   }
   refresh.onclick=()=>void loadRenewals();
   return {

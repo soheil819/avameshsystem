@@ -6,7 +6,7 @@ function createSelfRouteControls(api2, enabled, knownSlave) {
   const form = document.querySelector("#selfRouteForm");
   const choice = document.querySelector("#selfRouteChoice");
   const submit = document.querySelector("#selfRouteSubmit");
-  const message = document.querySelector("#selfRouteMessage");
+  const message2 = document.querySelector("#selfRouteMessage");
   let saving = false, activeRead = null;
   let optionsKey = "", lastState = "";
   async function refreshSelfRoute2() {
@@ -16,14 +16,14 @@ function createSelfRouteControls(api2, enabled, knownSlave) {
       card.hidden = true;
       choice.disabled = submit.disabled = true;
       choice.replaceChildren();
-      message.textContent = "";
+      message2.textContent = "";
       optionsKey = lastState = "";
       return;
     }
     if (card.hidden && knownSlave()) {
       card.hidden = false;
       choice.disabled = submit.disabled = true;
-      message.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u0627\u062A\u0635\u0627\u0644\u2026";
+      message2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u0627\u062A\u0635\u0627\u0644\u2026";
     }
     if (activeRead || saving) return;
     const read = new AbortController();
@@ -51,7 +51,7 @@ function createSelfRouteControls(api2, enabled, knownSlave) {
       choice.disabled = submit.disabled = !offer || Boolean(data.pending);
       const stateKey = JSON.stringify([Boolean(offer), data.pending?.id, data.result?.id]);
       if (stateKey !== lastState) {
-        message.textContent = data.pending ? "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u062A\u0633\u062A \u0645\u0633\u06CC\u0631 \u062C\u062F\u06CC\u062F \u062A\u0648\u0633\u0637 \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC\u2026" : data.result?.message || (!offer ? "\u0647\u0646\u0648\u0632 \u06AF\u0632\u06CC\u0646\u0647\u200C\u0647\u0627\u06CC \u0645\u0633\u06CC\u0631 \u0627\u0632 \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC \u062F\u0631\u06CC\u0627\u0641\u062A \u0646\u0634\u062F\u0647\u200C\u0627\u0646\u062F." : "");
+        message2.textContent = data.pending ? "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u062A\u0633\u062A \u0645\u0633\u06CC\u0631 \u062C\u062F\u06CC\u062F \u062A\u0648\u0633\u0637 \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC\u2026" : data.result?.message || (!offer ? "\u0647\u0646\u0648\u0632 \u06AF\u0632\u06CC\u0646\u0647\u200C\u0647\u0627\u06CC \u0645\u0633\u06CC\u0631 \u0627\u0632 \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC \u062F\u0631\u06CC\u0627\u0641\u062A \u0646\u0634\u062F\u0647\u200C\u0627\u0646\u062F." : "");
         lastState = stateKey;
       }
     } catch {
@@ -59,7 +59,7 @@ function createSelfRouteControls(api2, enabled, knownSlave) {
       choice.disabled = submit.disabled = true;
       card.hidden = false;
       lastState = "";
-      message.textContent = "\u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u0627\u0631\u062A\u0628\u0627\u0637 \u0645\u0645\u06A9\u0646 \u0646\u0634\u062F\u061B \u062F\u0648\u0628\u0627\u0631\u0647 \u0628\u0631\u0631\u0633\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F.";
+      message2.textContent = "\u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u0627\u0631\u062A\u0628\u0627\u0637 \u0645\u0645\u06A9\u0646 \u0646\u0634\u062F\u061B \u062F\u0648\u0628\u0627\u0631\u0647 \u0628\u0631\u0631\u0633\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F.";
     } finally {
       clearTimeout(deadline);
       if (activeRead === read) activeRead = null;
@@ -73,9 +73,9 @@ function createSelfRouteControls(api2, enabled, knownSlave) {
     try {
       const result = await api2(path, { method: "POST", body: JSON.stringify({ route: choice.value }) });
       lastState = "";
-      message.textContent = result.pending ? "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062B\u0628\u062A \u0634\u062F\u061B \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC \u0645\u0633\u06CC\u0631 \u0631\u0627 \u062A\u0633\u062A \u0645\u06CC\u200C\u06A9\u0646\u062F." : "\u0648\u0636\u0639\u06CC\u062A \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0646\u0627\u0645\u0634\u062E\u0635 \u0627\u0633\u062A.";
+      message2.textContent = result.pending ? "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062B\u0628\u062A \u0634\u062F\u061B \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC \u0645\u0633\u06CC\u0631 \u0631\u0627 \u062A\u0633\u062A \u0645\u06CC\u200C\u06A9\u0646\u062F." : "\u0648\u0636\u0639\u06CC\u062A \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0646\u0627\u0645\u0634\u062E\u0635 \u0627\u0633\u062A.";
     } catch (error) {
-      message.textContent = error instanceof Error ? error.message : "\u062B\u0628\u062A \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.";
+      message2.textContent = error instanceof Error ? error.message : "\u062B\u0628\u062A \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.";
     } finally {
       saving = false;
       void refreshSelfRoute2();
@@ -121,11 +121,11 @@ function createPageNavigator(state2, actions) {
     const adminOnly = ["accounts", "service-users"];
     if (adminOnly.includes(name) && state2.role !== "admin") name = "overview";
     state2.page = name;
-    document.querySelectorAll("[data-page]").forEach((button2) => {
-      button2.hidden = ["mfa_setup", "mfa_verify"].includes(state2.role) && button2.dataset.page !== "settings" || adminOnly.includes(button2.dataset.page ?? "") && state2.role !== "admin";
-      button2.classList.toggle("active", button2.dataset.page === name);
-      if (button2.dataset.page === name) button2.setAttribute("aria-current", "page");
-      else button2.removeAttribute("aria-current");
+    document.querySelectorAll("[data-page]").forEach((button3) => {
+      button3.hidden = ["mfa_setup", "mfa_verify"].includes(state2.role) && button3.dataset.page !== "settings" || adminOnly.includes(button3.dataset.page ?? "") && state2.role !== "admin";
+      button3.classList.toggle("active", button3.dataset.page === name);
+      if (button3.dataset.page === name) button3.setAttribute("aria-current", "page");
+      else button3.removeAttribute("aria-current");
     });
     document.querySelectorAll("[data-page-view]").forEach((view) => {
       view.hidden = view.dataset.pageView !== name;
@@ -293,7 +293,7 @@ function info(user) {
   return (states[user.status] || "\u0646\u0627\u0645\u0634\u062E\u0635") + " \xB7 \u062D\u062C\u0645 \u0628\u0627\u0642\u06CC\u200C\u0645\u0627\u0646\u062F\u0647: " + volume + " \xB7 \u0627\u0646\u0642\u0636\u0627: " + date;
 }
 function createManagerUsers(api2, canView, onWalletChange) {
-  const rows = el("avaManagerUsers"), message = el("avaManagerUserStatus");
+  const rows = el("avaManagerUsers"), message2 = el("avaManagerUserStatus");
   const prev = el("avaManagerUsersPrev"), next = el("avaManagerUsersNext");
   const dialog = el("avaUserAdjustment"), form = el("avaUserAdjustmentForm");
   const submit = el("avaUserAdjustmentSubmit"), closeButton = el("avaUserAdjustmentClose");
@@ -306,7 +306,7 @@ function createManagerUsers(api2, canView, onWalletChange) {
     if (!canView()) return;
     const token = ++generation;
     prev.disabled = next.disabled = true;
-    message.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u06A9\u0627\u0631\u0628\u0631\u0627\u0646\u2026";
+    message2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u06A9\u0627\u0631\u0628\u0631\u0627\u0646\u2026";
     try {
       const data = await api2(path2 + "/users?offset=" + target);
       if (token !== generation || !canView()) return;
@@ -332,13 +332,13 @@ function createManagerUsers(api2, canView, onWalletChange) {
         row.append(name, desc, b);
         rows.append(row);
       }
-      message.textContent = data.items.length ? fmt.format(target + 1) + " \u062A\u0627 " + fmt.format(target + data.items.length) + " \u0627\u0632 " + fmt.format(data.total) : "\u06A9\u0627\u0631\u0628\u0631\u06CC \u062F\u0631 \u0627\u06CC\u0646 \u0635\u0641\u062D\u0647 \u0646\u06CC\u0633\u062A.";
+      message2.textContent = data.items.length ? fmt.format(target + 1) + " \u062A\u0627 " + fmt.format(target + data.items.length) + " \u0627\u0632 " + fmt.format(data.total) : "\u06A9\u0627\u0631\u0628\u0631\u06CC \u062F\u0631 \u0627\u06CC\u0646 \u0635\u0641\u062D\u0647 \u0646\u06CC\u0633\u062A.";
       prev.hidden = !trail.length;
       next.hidden = after === null;
     } catch (e) {
       if (token === generation && canView()) {
         rows.replaceChildren();
-        message.textContent = errorText(e);
+        message2.textContent = errorText(e);
       }
     } finally {
       if (token === generation) {
@@ -414,7 +414,7 @@ function createManagerUsers(api2, canView, onWalletChange) {
       if (!canView() || user !== subject) return;
       close();
       await load();
-      if (canView()) message.textContent = r.status === "applied" ? "\u062A\u063A\u06CC\u06CC\u0631 \u062B\u0628\u062A \u0634\u062F." : "\u0646\u062A\u06CC\u062C\u0647\u0654 \u0642\u0628\u0644\u06CC \u0628\u0631\u0631\u0633\u06CC \u0648 \u0628\u0631\u06AF\u0631\u062F\u0627\u0646\u062F\u0647 \u0634\u062F.";
+      if (canView()) message2.textContent = r.status === "applied" ? "\u062A\u063A\u06CC\u06CC\u0631 \u062B\u0628\u062A \u0634\u062F." : "\u0646\u062A\u06CC\u062C\u0647\u0654 \u0642\u0628\u0644\u06CC \u0628\u0631\u0631\u0633\u06CC \u0648 \u0628\u0631\u06AF\u0631\u062F\u0627\u0646\u062F\u0647 \u0634\u062F.";
       onWalletChange();
     } catch (e) {
       if (user === subject && canView()) {
@@ -435,7 +435,7 @@ function createManagerUsers(api2, canView, onWalletChange) {
   return { reload: () => void load(0, []), close() {
     close();
     rows.replaceChildren();
-    message.textContent = "";
+    message2.textContent = "";
     prev.hidden = next.hidden = true;
     offset = 0;
     trail = [];
@@ -520,11 +520,289 @@ function createManagerAppearance() {
   return { open, close };
 }
 
+// web/src/panel/ava-billing.ts
+var captions = { pending: "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u0628\u0631\u0631\u0633\u06CC", review: "\u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0628\u0631\u0631\u0633\u06CC \u0645\u062F\u06CC\u0631 \u06A9\u0644", applying: "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u0645\u0627\u0644", approved: "\u062A\u0623\u06CC\u06CC\u062F \u0634\u062F", rejected: "\u0631\u062F \u0634\u062F", expired: "\u0645\u0646\u0642\u0636\u06CC \u0634\u062F" };
+var number = new Intl.NumberFormat("fa-IR");
+var toman2 = (n) => number.format(n) + " \u062A\u0648\u0645\u0627\u0646";
+var make = (tag, copy) => {
+  const node = document.createElement(tag);
+  if (copy !== void 0) node.textContent = copy;
+  return node;
+};
+var button = (copy, action2, style = "ghost") => {
+  const node = make("button", copy);
+  node.type = "button";
+  node.className = style;
+  node.onclick = action2;
+  return node;
+};
+var cardDigits = (raw) => raw.replace(/[۰-۹]/g, (c) => String(c.charCodeAt(0) - 1776)).replace(/[٠-٩]/g, (c) => String(c.charCodeAt(0) - 1632)).replace(/[\s-]/g, "");
+var message = (error) => error instanceof Error ? error.message : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F.";
+var field = (name, input) => {
+  const label3 = make("label");
+  label3.className = "field";
+  label3.append(make("span", name), input);
+  return label3;
+};
+function createAvaBilling(host, api2, path4, canView, refresh) {
+  const disclosure = make("details");
+  disclosure.className = "card ava-renewals";
+  disclosure.append(make("summary", "\u062A\u0645\u062F\u06CC\u062F\u0647\u0627 \u0648 \u0631\u0633\u06CC\u062F\u0647\u0627\u06CC \u067E\u0631\u062F\u0627\u062E\u062A"));
+  const intro = make("p", "\u06A9\u0627\u0631\u0628\u0631 \u067E\u0633 \u0627\u0632 \u062F\u0631\u06CC\u0627\u0641\u062A \u0641\u0627\u06A9\u062A\u0648\u0631\u060C \u0645\u0628\u0644\u063A \u0631\u0627 \u062F\u0633\u062A\u06CC \u0648\u0627\u0631\u06CC\u0632 \u0645\u06CC\u200C\u06A9\u0646\u062F. \u0631\u0633\u06CC\u062F \u0648 \u0648\u0627\u0631\u06CC\u0632 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u061B \u0622\u0648\u0627\u0645\u0634 \u067E\u0631\u062F\u0627\u062E\u062A \u0631\u0627 \u062A\u0623\u06CC\u06CC\u062F \u0628\u0627\u0646\u06A9\u06CC \u0646\u0645\u06CC\u200C\u06A9\u0646\u062F.");
+  intro.className = "help";
+  const notice = make("p");
+  notice.className = "help";
+  notice.setAttribute("role", "status");
+  const card = make("input");
+  card.type = "text";
+  card.inputMode = "numeric";
+  card.autocomplete = "off";
+  card.maxLength = 21;
+  card.dir = "ltr";
+  card.required = true;
+  const holder = make("input");
+  holder.type = "text";
+  holder.autocomplete = "off";
+  holder.maxLength = 100;
+  holder.required = true;
+  const form = make("form");
+  form.className = "form";
+  const cardTitle = make("h3", "\u06A9\u0627\u0631\u062A \u062F\u0631\u06CC\u0627\u0641\u062A \u0648\u062C\u0647");
+  cardTitle.className = "wide";
+  const cardNotice = make("p", "\u0634\u0645\u0627\u0631\u0647 \u06A9\u0627\u0631\u062A \u0628\u0647 \u0645\u0634\u062A\u0631\u06CC\u0627\u0646 \u0647\u0645\u06CC\u0646 \u062D\u0633\u0627\u0628 \u0628\u0631\u0627\u06CC \u067E\u0631\u062F\u0627\u062E\u062A \u0641\u0627\u06A9\u062A\u0648\u0631 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F. \u0631\u0645\u0632\u060C CVV2 \u0648 \u062A\u0627\u0631\u06CC\u062E \u0627\u0646\u0642\u0636\u0627 \u0631\u0627 \u0648\u0627\u0631\u062F \u0646\u06A9\u0646.");
+  cardNotice.className = "wide help";
+  const save = make("button", "\u0630\u062E\u06CC\u0631\u0647\u0654 \u06A9\u0627\u0631\u062A");
+  save.type = "submit";
+  const actions = make("div");
+  actions.className = "wide actions";
+  actions.append(save);
+  form.append(cardTitle, cardNotice, field("\u0634\u0645\u0627\u0631\u0647 \u06A9\u0627\u0631\u062A (\u06F1\u06F6 \u0631\u0642\u0645)", card), field("\u0646\u0627\u0645 \u0635\u0627\u062D\u0628 \u06A9\u0627\u0631\u062A", holder), actions);
+  const list = make("div");
+  const refreshButton = button("\u062A\u0627\u0632\u0647\u200C\u0633\u0627\u0632\u06CC \u0631\u0633\u06CC\u062F\u0647\u0627", refresh);
+  disclosure.append(intro, notice, form, refreshButton, list);
+  const dialog = make("dialog");
+  dialog.className = "card ava-billing-dialog";
+  const title = make("h2", "\u0628\u0631\u0631\u0633\u06CC \u0631\u0633\u06CC\u062F \u062A\u0645\u062F\u06CC\u062F");
+  const head = make("div");
+  head.className = "row";
+  const dismiss = button("\u0628\u0633\u062A\u0646", () => clearDialog(true));
+  head.append(title, dismiss);
+  const details = make("p");
+  details.className = "help";
+  const image = make("img");
+  image.alt = "\u0639\u06A9\u0633 \u0631\u0633\u06CC\u062F \u067E\u0631\u062F\u0627\u062E\u062A";
+  image.hidden = true;
+  const receiptState = make("p");
+  receiptState.className = "help";
+  receiptState.setAttribute("role", "status");
+  const affordance = make("div");
+  affordance.className = "actions";
+  const accept = button("\u062A\u0623\u06CC\u06CC\u062F \u0648 \u0627\u0639\u0645\u0627\u0644 \u062A\u0645\u062F\u06CC\u062F", () => void approve(), "");
+  const reject = button("\u0646\u0648\u0634\u062A\u0646 \u062F\u0644\u06CC\u0644 \u0631\u062F", () => {
+    rejectForm.hidden = false;
+    reason.focus();
+  }, "ghost");
+  affordance.append(accept, reject);
+  const reason = make("textarea");
+  reason.rows = 3;
+  reason.maxLength = 500;
+  reason.required = true;
+  const rejectForm = make("form");
+  rejectForm.hidden = true;
+  const rejectSubmit = make("button", "\u062B\u0628\u062A \u0631\u062F \u0648 \u0627\u0631\u0633\u0627\u0644 \u062F\u0644\u06CC\u0644");
+  rejectSubmit.type = "submit";
+  rejectSubmit.className = "danger";
+  rejectForm.append(field("\u062F\u0644\u06CC\u0644 \u0631\u062F\u060C \u0642\u0627\u0628\u0644 \u0645\u0634\u0627\u0647\u062F\u0647 \u0628\u0631\u0627\u06CC \u0645\u0634\u062A\u0631\u06CC", reason), rejectSubmit);
+  dialog.append(head, details, receiptState, image, affordance, rejectForm);
+  host.append(disclosure, dialog);
+  host.hidden = true;
+  let active = null, url = "", epoch = 0, busy = false, receiptReady = false, receiptAbort = null;
+  let current, dirty = false, saving = false;
+  function post3(data, signal) {
+    return api2(path4, { method: "POST", body: JSON.stringify(data), signal });
+  }
+  function clearImage() {
+    image.hidden = true;
+    image.removeAttribute("src");
+    if (url) URL.revokeObjectURL(url);
+    url = "";
+    receiptReady = false;
+  }
+  function clearDialog(close2) {
+    ++epoch;
+    receiptAbort?.abort();
+    receiptAbort = null;
+    active = null;
+    busy = false;
+    clearImage();
+    details.textContent = "";
+    receiptState.textContent = "";
+    reason.value = "";
+    rejectForm.hidden = true;
+    if (close2 && dialog.open) dialog.close();
+  }
+  dialog.addEventListener("close", () => {
+    if (!dialog.open) clearDialog(false);
+  });
+  dialog.addEventListener("cancel", (e) => {
+    if (busy) e.preventDefault();
+  });
+  function setButtons() {
+    const pending = active?.status === "pending";
+    affordance.hidden = !pending;
+    accept.disabled = busy || !receiptReady && active?.total_toman !== 0;
+    reject.disabled = busy;
+    rejectSubmit.disabled = busy;
+    dismiss.disabled = busy;
+  }
+  async function view(row) {
+    if (!canView() || !current || busy) return;
+    clearDialog(false);
+    active = row;
+    const generation = epoch;
+    details.textContent = summary(row);
+    dialog.showModal();
+    setButtons();
+    if (!row.receipt) {
+      receiptState.textContent = row.total_toman === 0 ? "\u0641\u0627\u06A9\u062A\u0648\u0631 \u0631\u0627\u06CC\u06AF\u0627\u0646 \u0627\u0633\u062A \u0648 \u0631\u0633\u06CC\u062F \u0644\u0627\u0632\u0645 \u0646\u062F\u0627\u0631\u062F." : "\u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u0641\u0627\u06A9\u062A\u0648\u0631 \u062A\u0635\u0648\u06CC\u0631\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647.";
+      return;
+    }
+    receiptState.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u062A\u0635\u0648\u06CC\u0631\u2026";
+    const request = new AbortController();
+    receiptAbort = request;
+    try {
+      const { image: encoded } = await post3({ action: "billing_receipt", id: row.id }, request.signal);
+      if (!canView() || generation !== epoch || request.signal.aborted) return;
+      if (typeof encoded !== "string" || encoded.length > 2796204 || !/^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(encoded))
+        throw Error("\u0641\u0631\u0645\u062A \u0631\u0633\u06CC\u062F \u0645\u0639\u062A\u0628\u0631 \u0646\u06CC\u0633\u062A.");
+      const raw = atob(encoded);
+      if (raw.length > 2097152) throw Error("\u062A\u0635\u0648\u06CC\u0631 \u0631\u0633\u06CC\u062F \u0628\u06CC\u0634 \u0627\u0632 \u062D\u062F \u0628\u0632\u0631\u06AF \u0627\u0633\u062A.");
+      const bytes2 = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+      url = URL.createObjectURL(new Blob([bytes2], { type: "image/jpeg" }));
+      image.src = url;
+      await image.decode();
+      if (generation !== epoch || !canView()) return;
+      image.hidden = false;
+      receiptReady = true;
+      receiptState.textContent = "";
+      setButtons();
+    } catch (error) {
+      if (canView() && generation === epoch && !request.signal.aborted) {
+        clearImage();
+        receiptState.textContent = message(error);
+      }
+    }
+  }
+  function summary(row) {
+    const rates = typeof row.charge_toman === "number" ? " \xB7 \u06A9\u0633\u0631 \u0627\u0632 \u06A9\u06CC\u0641 \u067E\u0648\u0644: " + toman2(row.charge_toman) : "";
+    return row.username + " \xB7 " + number.format(row.days) + " \u0631\u0648\u0632\u060C " + number.format(row.gb) + " \u06AF\u06CC\u06AF \xB7 \u0645\u0628\u0644\u063A \u0641\u0627\u06A9\u062A\u0648\u0631: " + toman2(row.total_toman) + rates;
+  }
+  async function approve() {
+    if (!active || !receiptReady && active.total_toman !== 0 || busy || active.status !== "pending" || !canView()) return;
+    const question = active.total_toman === 0 ? "\u062A\u0645\u062F\u06CC\u062F \u0631\u0627\u06CC\u06AF\u0627\u0646 \u0628\u0631\u0627\u06CC \u0645\u0634\u062A\u0631\u06CC \u0627\u0639\u0645\u0627\u0644 \u0634\u0648\u062F\u061F" : "\u0648\u0627\u0631\u06CC\u0632 " + toman2(active.total_toman) + " \u0631\u0627 \u062C\u062F\u0627\u06AF\u0627\u0646\u0647 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0631\u062F\u06CC\u061F \u0628\u0627 \u062A\u0623\u06CC\u06CC\u062F\u060C \u062A\u0645\u062F\u06CC\u062F \u0627\u0639\u0645\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F.";
+    if (!window.confirm(question)) return;
+    await decide({ action: "billing_accept", id: active.id }, "\u062A\u0645\u062F\u06CC\u062F \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F.");
+  }
+  rejectForm.onsubmit = (ev) => {
+    ev.preventDefault();
+    if (!active || active.status !== "pending" || busy || !canView()) return;
+    const why = reason.value.trim();
+    if (!why) {
+      receiptState.textContent = "\u062F\u0644\u06CC\u0644 \u0631\u062F \u0631\u0627 \u0628\u0646\u0648\u06CC\u0633.";
+      reason.focus();
+      return;
+    }
+    void decide({ action: "billing_reject", id: active.id, reason: why }, "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0631\u062F \u0634\u062F \u0648 \u062F\u0644\u06CC\u0644 \u0628\u0631\u0627\u06CC \u0645\u0634\u062A\u0631\u06CC \u062B\u0628\u062A \u0634\u062F.");
+  };
+  async function decide(body, success) {
+    const generation = epoch;
+    busy = true;
+    setButtons();
+    try {
+      await post3(body);
+      if (canView() && generation === epoch) {
+        clearDialog(true);
+        notice.textContent = success;
+        refresh();
+      }
+    } catch (error) {
+      if (canView() && generation === epoch) receiptState.textContent = message(error);
+    } finally {
+      if (generation === epoch) {
+        busy = false;
+        setButtons();
+      }
+    }
+  }
+  form.oninput = () => {
+    dirty = true;
+  };
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    if (!canView() || !current || saving) return;
+    const digits = cardDigits(card.value), name = holder.value.trim();
+    if (!/^\d{16}$/.test(digits) || !name) {
+      notice.textContent = "\u0634\u0645\u0627\u0631\u0647\u0654 \u06F1\u06F6 \u0631\u0642\u0645\u06CC \u0648 \u0646\u0627\u0645 \u0635\u0627\u062D\u0628 \u06A9\u0627\u0631\u062A \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646.";
+      return;
+    }
+    if (!window.confirm("\u06A9\u0627\u0631\u062A \u0628\u0627 \u0686\u0647\u0627\u0631 \u0631\u0642\u0645 \u067E\u0627\u06CC\u0627\u0646\u06CC " + digits.slice(-4) + " \u0628\u0631\u0627\u06CC \u0641\u0627\u06A9\u062A\u0648\u0631\u0647\u0627\u06CC \u062C\u062F\u06CC\u062F \u0627\u06CC\u0646 \u062D\u0633\u0627\u0628 \u062B\u0628\u062A \u0634\u0648\u062F\u061F")) return;
+    saving = true;
+    save.disabled = true;
+    try {
+      await post3({ action: "billing_card", card: digits, holder: name });
+      if (canView() && current) {
+        dirty = false;
+        notice.textContent = "\u06A9\u0627\u0631\u062A \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F.";
+        refresh();
+      }
+    } catch (error) {
+      if (canView() && current) notice.textContent = message(error);
+    } finally {
+      saving = false;
+      save.disabled = false;
+    }
+  };
+  function render2(snapshot) {
+    if (!snapshot) {
+      close();
+      return;
+    }
+    current = snapshot;
+    host.hidden = false;
+    if (!dirty && !saving) {
+      card.value = snapshot.card || "";
+      holder.value = snapshot.holder || "";
+    }
+    list.replaceChildren();
+    if (!snapshot.requests.length) list.append(make("p", "\u0641\u0639\u0644\u0627\u064B \u0631\u0633\u06CC\u062F\u06CC \u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u062D\u0633\u0627\u0628 \u062B\u0628\u062A \u0646\u0634\u062F\u0647."));
+    for (const row of snapshot.requests) {
+      const item = make("div");
+      item.className = "ava-sub-row";
+      item.append(make("span", summary(row) + " \xB7 " + (captions[row.status] || "\u0646\u0627\u0645\u0634\u062E\u0635")));
+      if (row.rejection_reason) item.append(make("span", "\u062F\u0644\u06CC\u0644 \u0631\u062F: " + row.rejection_reason));
+      if (row.receipt || row.status === "pending") item.append(button("\u0628\u0631\u0631\u0633\u06CC \u0641\u0627\u06A9\u062A\u0648\u0631 \u0648 \u0631\u0633\u06CC\u062F", () => void view(row)));
+      list.append(item);
+    }
+    if (active && !snapshot.requests.some((r) => r.id === active?.id && r.status === active?.status)) clearDialog(true);
+  }
+  function close() {
+    clearDialog(true);
+    host.hidden = true;
+    disclosure.open = false;
+    notice.textContent = "";
+    list.replaceChildren();
+    form.reset();
+    dirty = false;
+    current = void 0;
+  }
+  return { render: render2, close };
+}
+
 // web/src/panel/ava-manager.ts
 var managerPath = "/api/v1/ava-service/manager";
 var rootPath = "/api/v1/settings/ava-service/wallets";
 var fmt2 = new Intl.NumberFormat("fa-IR");
-var toman2 = (n) => fmt2.format(n) + " \u062A\u0648\u0645\u0627\u0646";
+var toman3 = (n) => fmt2.format(n) + " \u062A\u0648\u0645\u0627\u0646";
 var el2 = (id) => document.getElementById(id);
 var post2 = (api2, path4, data) => api2(path4, { method: "POST", body: JSON.stringify(data) });
 var msg = (e) => e instanceof Error ? e.message : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F.";
@@ -534,7 +812,7 @@ var ts = (iso) => {
 };
 var states2 = { pending: "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631", applying: "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u0645\u0627\u0644", review: "\u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0628\u0631\u0631\u0633\u06CC \u0645\u062F\u06CC\u0631 \u06A9\u0644", approved: "\u062A\u0623\u06CC\u06CC\u062F \u0634\u062F", rejected: "\u0631\u062F \u0634\u062F" };
 var saleKeys = ["retail_gb", "retail_day"];
-function button(label3, fn) {
+function button2(label3, fn) {
   const e = document.createElement("button");
   e.type = "button";
   e.textContent = label3;
@@ -557,6 +835,7 @@ function createAvaManager(api2, logout, reloadOnLogin) {
   let back = [], cursor = null, following = null;
   let busy = false, version = 0, epoch = 0, active = false;
   const appearance = createManagerAppearance();
+  const billing = createAvaBilling(el2("avaManagerBilling"), api2, managerPath, () => active, () => void load());
   const users = createManagerUsers(api2, () => active, () => void load());
   function resetLogin() {
     key.value = "";
@@ -570,6 +849,7 @@ function createAvaManager(api2, logout, reloadOnLogin) {
     ++epoch;
     users.close();
     appearance.close();
+    billing.close();
     view.hidden = true;
     rows.replaceChildren();
     resetLogin();
@@ -630,15 +910,17 @@ function createAvaManager(api2, logout, reloadOnLogin) {
     } catch (error) {
       if (active && token === version) {
         rows.replaceChildren();
+        billing.close();
         notice.textContent = msg(error);
       }
     }
   }
   function render2(data) {
-    el2("avaManagerBalance").textContent = toman2(data.wallet.balance);
-    el2("avaManagerHeld").textContent = toman2(data.wallet.held);
+    billing.render(data.billing);
+    el2("avaManagerBalance").textContent = toman3(data.wallet.balance);
+    el2("avaManagerHeld").textContent = toman3(data.wallet.held);
     const c = data.wallet.rates;
-    el2("avaManagerRates").textContent = c ? "\u06AF\u06CC\u06AF: " + toman2(c.gb) + " | \u0631\u0648\u0632: " + toman2(c.day) : "\u0647\u0646\u0648\u0632 \u062A\u0646\u0638\u06CC\u0645 \u0646\u0634\u062F\u0647";
+    el2("avaManagerRates").textContent = c ? "\u06AF\u06CC\u06AF: " + toman3(c.gb) + " | \u0631\u0648\u0632: " + toman3(c.day) : "\u0647\u0646\u0648\u0632 \u062A\u0646\u0638\u06CC\u0645 \u0646\u0634\u062F\u0647";
     for (const name of saleKeys) {
       const f = sale.elements.namedItem(name);
       f.min = String((name === "retail_gb" ? c?.gb : c?.day) ?? 0);
@@ -651,7 +933,7 @@ function createAvaManager(api2, logout, reloadOnLogin) {
     for (const event of data.wallet.activity) {
       const li = document.createElement("li");
       const kind = { credit: "\u0634\u0627\u0631\u0698", reserve: "\u0631\u0632\u0631\u0648 \u062A\u0645\u062F\u06CC\u062F", refund: "\u0628\u0631\u06AF\u0634\u062A \u0648\u062C\u0647", adjustment: "\u0627\u0635\u0644\u0627\u062D \u0645\u0648\u062C\u0648\u062F\u06CC", entitlement_debit: "\u0647\u0632\u06CC\u0646\u0647\u0654 \u0627\u0641\u0632\u0627\u06CC\u0634 \u062D\u062C\u0645 \u06CC\u0627 \u0632\u0645\u0627\u0646", entitlement_refund: "\u0628\u0627\u0632\u067E\u0631\u062F\u0627\u062E\u062A \u06A9\u0627\u0647\u0634", entitlement_reversal: "\u0628\u0631\u06AF\u0634\u062A \u0647\u0632\u06CC\u0646\u0647\u0654 \u062A\u063A\u06CC\u06CC\u0631 \u0646\u0627\u0645\u0648\u0641\u0642" };
-      li.textContent = (kind[event.kind] || event.kind) + " \xB7 " + toman2(event.amount) + " \xB7 " + ts(event.created);
+      li.textContent = (kind[event.kind] || event.kind) + " \xB7 " + toman3(event.amount) + " \xB7 " + ts(event.created);
       activity.append(li);
     }
     rows.replaceChildren();
@@ -670,18 +952,18 @@ function createAvaManager(api2, logout, reloadOnLogin) {
           input.placeholder = text;
           input.setAttribute("aria-label", text);
         }
-        const reject = button("\u0631\u062F", () => void action2(row, async () => {
+        const reject = button2("\u0631\u062F", () => void action2(row, async () => {
           if (!window.confirm("\u0627\u06CC\u0646 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0631\u062F \u0634\u0648\u062F\u061F")) return false;
           await post2(api2, managerPath, { action: "reject", id: item.id });
           return true;
         }));
-        const approve = button("\u0628\u0631\u0631\u0633\u06CC \u0645\u0628\u0644\u063A \u0648 \u062A\u0623\u06CC\u06CC\u062F", () => void action2(row, async () => {
+        const approve = button2("\u0628\u0631\u0631\u0633\u06CC \u0645\u0628\u0644\u063A \u0648 \u062A\u0623\u06CC\u06CC\u062F", () => void action2(row, async () => {
           const authEpoch = epoch;
           const draft = { days: days.value === "" ? 0 : days.valueAsNumber, gb: gb.value === "" ? 0 : gb.valueAsNumber };
           if (!days.checkValidity() || !gb.checkValidity() || !draft.days && !draft.gb) throw Error("\u062A\u0639\u062F\u0627\u062F \u0631\u0648\u0632 \u06CC\u0627 \u062D\u062C\u0645 \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646.");
           const q = await post2(api2, managerPath, { action: "quote", id: item.id, ...draft });
-          if (q.balance < q.charge) throw Error("\u0645\u0648\u062C\u0648\u062F\u06CC \u06A9\u0627\u0641\u06CC \u0646\u06CC\u0633\u062A. \u0647\u0632\u06CC\u0646\u0647: " + toman2(q.charge));
-          if (!active || epoch !== authEpoch || !window.confirm(item.username + "\n\u06A9\u0633\u0631 \u0627\u0632 \u06A9\u06CC\u0641 \u067E\u0648\u0644: " + toman2(q.charge) + (q.quote !== null ? "\n\u0642\u06CC\u0645\u062A \u0641\u0631\u0648\u0634: " + toman2(q.quote) : ""))) return false;
+          if (q.balance < q.charge) throw Error("\u0645\u0648\u062C\u0648\u062F\u06CC \u06A9\u0627\u0641\u06CC \u0646\u06CC\u0633\u062A. \u0647\u0632\u06CC\u0646\u0647: " + toman3(q.charge));
+          if (!active || epoch !== authEpoch || !window.confirm(item.username + "\n\u06A9\u0633\u0631 \u0627\u0632 \u06A9\u06CC\u0641 \u067E\u0648\u0644: " + toman3(q.charge) + (q.quote !== null ? "\n\u0642\u06CC\u0645\u062A \u0641\u0631\u0648\u0634: " + toman3(q.quote) : ""))) return false;
           await post2(api2, managerPath, { action: "approve", id: item.id, expected: q.charge, ...draft });
           return true;
         }));
@@ -703,9 +985,9 @@ function createAvaManager(api2, logout, reloadOnLogin) {
       if (await fn() && active && epoch === authEpoch) await load();
     } catch (e) {
       if (active && epoch === authEpoch) {
-        const message = msg(e);
+        const message2 = msg(e);
         await load();
-        if (active && epoch === authEpoch) notice.textContent = message;
+        if (active && epoch === authEpoch) notice.textContent = message2;
       }
     } finally {
       busy = false;
@@ -756,9 +1038,9 @@ function createAvaWalletAdmin(api2, canView) {
       for (const row of r.holds) {
         const div = document.createElement("div");
         div.className = "ava-sub-row";
-        div.append(label2(row.username + " \xB7 " + toman2(row.charge) + " \xB7 " + (states2[row.status] || row.status)));
+        div.append(label2(row.username + " \xB7 " + toman3(row.charge) + " \xB7 " + (states2[row.status] || row.status)));
         for (const [action2, text] of [["capture", "\u062B\u0628\u062A \u062A\u0645\u062F\u06CC\u062F \u0627\u0646\u062C\u0627\u0645\u200C\u0634\u062F\u0647"], ["refund", "\u0628\u0631\u06AF\u0631\u062F\u0627\u0646\u062F\u0646 \u0648\u062C\u0647"]]) {
-          div.append(button(text, () => void run(div, async () => {
+          div.append(button2(text, () => void run(div, async () => {
             if (!window.confirm(text + " \u0628\u0631\u0627\u06CC " + row.username + "\u061F \u0641\u0642\u0637 \u062F\u0631 \u0635\u0648\u0631\u062A \u062A\u0637\u0628\u06CC\u0642 \u0628\u0627 \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u0627\u0639\u0645\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F.")) return "";
             await post2(api2, rootPath, { action: action2, id: row.renewal });
             return "\u0646\u062A\u06CC\u062C\u0647 \u062B\u0628\u062A \u0634\u062F.";
@@ -769,9 +1051,9 @@ function createAvaWalletAdmin(api2, canView) {
       for (const row of r.adjustments || []) {
         const div = document.createElement("div");
         div.className = "ava-sub-row";
-        div.append(label2(row.username + " \xB7 \u062A\u063A\u06CC\u06CC\u0631 \u062D\u062C\u0645 \u06CC\u0627 \u0632\u0645\u0627\u0646 \xB7 " + toman2(Math.abs(row.amount))));
+        div.append(label2(row.username + " \xB7 \u062A\u063A\u06CC\u06CC\u0631 \u062D\u062C\u0645 \u06CC\u0627 \u0632\u0645\u0627\u0646 \xB7 " + toman3(Math.abs(row.amount))));
         for (const [action2, text] of [["adjust_capture", "\u062A\u0623\u06CC\u06CC\u062F \u062A\u063A\u06CC\u06CC\u0631 \u0627\u0646\u062C\u0627\u0645\u200C\u0634\u062F\u0647"], ["adjust_reverse", "\u0628\u0631\u06AF\u0634\u062A \u062A\u063A\u06CC\u06CC\u0631 \u0646\u0627\u0645\u0648\u0641\u0642"]]) {
-          div.append(button(text, () => void run(div, async () => {
+          div.append(button2(text, () => void run(div, async () => {
             if (!window.confirm(text + " \u0628\u0631\u0627\u06CC " + row.username + "\u061F \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u0642\u0628\u0644 \u0627\u0632 \u062B\u0628\u062A \u0628\u0631\u0631\u0633\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F.")) return "";
             await post2(api2, rootPath, { action: action2, id: row.id });
             return "\u0646\u062A\u06CC\u062C\u0647 \u062B\u0628\u062A \u0634\u062F.";
@@ -813,11 +1095,11 @@ function createAvaWalletAdmin(api2, canView) {
     ev.preventDefault();
     void run(credit, async () => {
       const username = String(new FormData(credit).get("username") || "").trim(), amount2 = formNumber(credit, "amount");
-      if (!window.confirm("\u062B\u0628\u062A " + toman2(amount2) + " \u0628\u0631\u0627\u06CC \u0627\u062F\u0645\u06CC\u0646 " + username + "\u061F")) return "";
+      if (!window.confirm("\u062B\u0628\u062A " + toman3(amount2) + " \u0628\u0631\u0627\u06CC \u0627\u062F\u0645\u06CC\u0646 " + username + "\u061F")) return "";
       const reference = String(new FormData(credit).get("reference") || "").trim();
       const result = await post2(api2, rootPath, { action: "credit", username, amount: amount2, reference });
       credit.reset();
-      return "\u0634\u0627\u0631\u0698 \u062B\u0628\u062A \u0634\u062F. \u0645\u0648\u062C\u0648\u062F\u06CC: " + toman2(result.balance);
+      return "\u0634\u0627\u0631\u0698 \u062B\u0628\u062A \u0634\u062F. \u0645\u0648\u062C\u0648\u062F\u06CC: " + toman3(result.balance);
     });
   };
   return { close() {
@@ -831,10 +1113,10 @@ function createAvaWalletAdmin(api2, canView) {
 function createAdminWalletEditor(api2, canView, refresh) {
   const dialog = el2("avaAdminWalletEditor"), form = el2("avaAdminWalletForm");
   const submit = el2("avaAdminWalletSave"), notice = el2("avaAdminWalletStatus");
-  const field = (k) => form.elements.namedItem(k);
+  const field2 = (k) => form.elements.namedItem(k);
   let selected = null, busy = false, reference = null;
   function applyFields() {
-    field("gb").disabled = field("day").disabled = !field("custom").checked || busy;
+    field2("gb").disabled = field2("day").disabled = !field2("custom").checked || busy;
   }
   function close() {
     if (dialog.open) dialog.close();
@@ -857,7 +1139,7 @@ function createAdminWalletEditor(api2, canView, refresh) {
   el2("avaAdminWalletClose").onclick = () => {
     if (!busy) close();
   };
-  field("custom").onchange = applyFields;
+  field2("custom").onchange = applyFields;
   form.oninput = () => {
     if (!busy) reference = null;
   };
@@ -867,11 +1149,11 @@ function createAdminWalletEditor(api2, canView, refresh) {
     reference = null;
     notice.textContent = "";
     el2("avaAdminWalletTitle").textContent = "\u06A9\u06CC\u0641 \u067E\u0648\u0644 " + admin.username;
-    el2("avaAdminWalletInfo").textContent = "\u0645\u0648\u062C\u0648\u062F\u06CC: " + toman2(admin.wallet.balance) + " \xB7 \u0645\u0633\u062F\u0648\u062F: " + toman2(admin.wallet.held);
-    field("target").value = String(admin.wallet.balance);
-    field("custom").checked = admin.wallet.custom !== null;
-    field("gb").value = admin.wallet.rates === null ? "" : String(admin.wallet.rates.gb);
-    field("day").value = admin.wallet.rates === null ? "" : String(admin.wallet.rates.day);
+    el2("avaAdminWalletInfo").textContent = "\u0645\u0648\u062C\u0648\u062F\u06CC: " + toman3(admin.wallet.balance) + " \xB7 \u0645\u0633\u062F\u0648\u062F: " + toman3(admin.wallet.held);
+    field2("target").value = String(admin.wallet.balance);
+    field2("custom").checked = admin.wallet.custom !== null;
+    field2("gb").value = admin.wallet.rates === null ? "" : String(admin.wallet.rates.gb);
+    field2("day").value = admin.wallet.rates === null ? "" : String(admin.wallet.rates.day);
     applyFields();
     dialog.showModal();
   };
@@ -879,18 +1161,18 @@ function createAdminWalletEditor(api2, canView, refresh) {
     ev.preventDefault();
     const admin = selected;
     if (!admin || !canView() || busy) return;
-    const target = field("target").valueAsNumber;
-    const rates = field("custom").checked ? { gb: field("gb").valueAsNumber, day: field("day").valueAsNumber } : null;
+    const target = field2("target").valueAsNumber;
+    const rates = field2("custom").checked ? { gb: field2("gb").valueAsNumber, day: field2("day").valueAsNumber } : null;
     if (!Number.isSafeInteger(target) || target < 0 || rates && Object.values(rates).some((x) => !Number.isSafeInteger(x) || x < 0)) {
       notice.textContent = "\u0645\u0648\u062C\u0648\u062F\u06CC \u0648 \u0646\u0631\u062E\u200C\u0647\u0627 \u0628\u0627\u06CC\u062F \u0639\u062F\u062F \u0635\u062D\u06CC\u062D \u0635\u0641\u0631 \u06CC\u0627 \u0628\u06CC\u0634\u062A\u0631 \u0628\u0627\u0634\u0646.";
       return;
     }
-    if (!window.confirm("\u062B\u0628\u062A \u062A\u0646\u0638\u06CC\u0645\u0627\u062A " + admin.username + "\u061F\n\u0645\u0648\u062C\u0648\u062F\u06CC \u062C\u062F\u06CC\u062F: " + toman2(target) + (rates ? "\n\u062A\u0639\u0631\u0641\u0647\u0654 \u0627\u062E\u062A\u0635\u0627\u0635\u06CC: " + toman2(rates.gb) + " \u0628\u0631\u0627\u06CC \u0647\u0631 \u06AF\u06CC\u06AF\u060C " + toman2(rates.day) + " \u0628\u0631\u0627\u06CC \u0647\u0631 \u0631\u0648\u0632" : "\n\u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u0627\u0632 \u062A\u0639\u0631\u0641\u0647\u0654 \u067E\u06CC\u0634\u200C\u0641\u0631\u0636"))) return;
+    if (!window.confirm("\u062B\u0628\u062A \u062A\u0646\u0638\u06CC\u0645\u0627\u062A " + admin.username + "\u061F\n\u0645\u0648\u062C\u0648\u062F\u06CC \u062C\u062F\u06CC\u062F: " + toman3(target) + (rates ? "\n\u062A\u0639\u0631\u0641\u0647\u0654 \u0627\u062E\u062A\u0635\u0627\u0635\u06CC: " + toman3(rates.gb) + " \u0628\u0631\u0627\u06CC \u0647\u0631 \u06AF\u06CC\u06AF\u060C " + toman3(rates.day) + " \u0628\u0631\u0627\u06CC \u0647\u0631 \u0631\u0648\u0632" : "\n\u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u0627\u0632 \u062A\u0639\u0631\u0641\u0647\u0654 \u067E\u06CC\u0634\u200C\u0641\u0631\u0636"))) return;
     reference = reference ?? crypto.randomUUID();
     busy = true;
     submit.disabled = true;
     const fields = ["target", "custom"];
-    fields.forEach((k) => field(k).disabled = true);
+    fields.forEach((k) => field2(k).disabled = true);
     applyFields();
     notice.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062B\u0628\u062A\u2026";
     try {
@@ -914,7 +1196,7 @@ function createAdminWalletEditor(api2, canView, refresh) {
     } finally {
       busy = false;
       submit.disabled = false;
-      fields.forEach((k) => field(k).disabled = false);
+      fields.forEach((k) => field2(k).disabled = false);
       applyFields();
     }
   };
@@ -1007,41 +1289,41 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
     };
     state2.panelUpdateStatus = data;
     const pill = element("#githubUpdateState");
-    const message = element("#githubUpdateMessage");
-    const button2 = element("#githubUpdateButton");
+    const message2 = element("#githubUpdateMessage");
+    const button3 = element("#githubUpdateButton");
     const notice = element("#panelUpdateNotice");
     const noticeText = element("#panelUpdateNoticeText");
-    if (!pill || !message || !button2 || !notice || !noticeText) return;
-    button2.hidden = false;
-    button2.disabled = data.state === "installing";
-    button2.textContent = data.update_available ? "\u0646\u0635\u0628 \u0646\u0633\u062E\u0647\u0654 \u062C\u062F\u06CC\u062F \u0631\u0648\u06CC \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC" : "\u0628\u0631\u0631\u0633\u06CC \u0648 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC";
+    if (!pill || !message2 || !button3 || !notice || !noticeText) return;
+    button3.hidden = false;
+    button3.disabled = data.state === "installing";
+    button3.textContent = data.update_available ? "\u0646\u0635\u0628 \u0646\u0633\u062E\u0647\u0654 \u062C\u062F\u06CC\u062F \u0631\u0648\u06CC \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC" : "\u0628\u0631\u0631\u0633\u06CC \u0648 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC";
     if (data.state === "available") {
       pill.className = "pill warn";
       pill.textContent = "\u0646\u0633\u062E\u0647\u0654 \u062C\u062F\u06CC\u062F \u0645\u0648\u062C\u0648\u062F \u0627\u0633\u062A";
-      message.textContent = `\u0646\u0633\u062E\u0647\u0654 \u0641\u0639\u0644\u06CC ${data.current_version || ""} \xB7 \u0646\u0633\u062E\u0647\u0654 GitHub ${data.latest_version || ""}`;
+      message2.textContent = `\u0646\u0633\u062E\u0647\u0654 \u0641\u0639\u0644\u06CC ${data.current_version || ""} \xB7 \u0646\u0633\u062E\u0647\u0654 GitHub ${data.latest_version || ""}`;
     } else if (data.state === "installing") {
       pill.className = "pill warn";
       pill.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0646\u0635\u0628";
-      message.textContent = "\u067E\u0646\u0644 \u067E\u0633 \u0627\u0632 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u062F\u0648\u0628\u0627\u0631\u0647 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F.";
+      message2.textContent = "\u067E\u0646\u0644 \u067E\u0633 \u0627\u0632 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u062F\u0648\u0628\u0627\u0631\u0647 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F.";
     } else if (data.state === "error") {
       pill.className = "pill down";
       pill.textContent = "\u0628\u0631\u0631\u0633\u06CC \u0646\u0627\u0645\u0648\u0641\u0642";
-      message.textContent = data.error || "\u0627\u062A\u0635\u0627\u0644 \u0628\u0647 GitHub \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.";
+      message2.textContent = data.error || "\u0627\u062A\u0635\u0627\u0644 \u0628\u0647 GitHub \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.";
     } else if (data.state === "current" || data.state === "updated") {
       pill.className = data.backhaul_upgrade_skipped ? "pill warn" : "pill up";
       pill.textContent = data.backhaul_upgrade_skipped ? "\u067E\u0646\u0644 \u0628\u0647\u200C\u0631\u0648\u0632 \u0627\u0633\u062A" : "\u0628\u0647\u200C\u0631\u0648\u0632";
-      message.textContent = `\u0646\u0633\u062E\u0647\u0654 ${data.current_version || ""} \u0646\u0635\u0628 \u0627\u0633\u062A.`;
+      message2.textContent = `\u0646\u0633\u062E\u0647\u0654 ${data.current_version || ""} \u0646\u0635\u0628 \u0627\u0633\u062A.`;
     } else {
       pill.className = "pill";
       pill.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC";
-      message.textContent = "\u0628\u0631\u0631\u0633\u06CC \u0646\u0633\u062E\u0647\u0654 GitHub \u062F\u0631 \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647 \u0627\u0646\u062C\u0627\u0645 \u0645\u06CC\u200C\u0634\u0648\u062F.";
+      message2.textContent = "\u0628\u0631\u0631\u0633\u06CC \u0646\u0633\u062E\u0647\u0654 GitHub \u062F\u0631 \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647 \u0627\u0646\u062C\u0627\u0645 \u0645\u06CC\u200C\u0634\u0648\u062F.";
     }
     const available = state2.role === "admin" && data.update_available === true && data.state === "available";
     const showBackhaulNotice = state2.role === "admin" && data.backhaul_upgrade_skipped && data.state !== "installing";
     notice.hidden = !available && !showBackhaulNotice;
     const noticeButton = element("#panelUpdateNoticeButton");
     if (noticeButton) noticeButton.hidden = !available;
-    if (showBackhaulNotice) message.textContent += ` ${backhaulUpgradeNotice}`;
+    if (showBackhaulNotice) message2.textContent += ` ${backhaulUpgradeNotice}`;
     if (available) noticeText.textContent = `\u0646\u0633\u062E\u0647\u0654 ${data.latest_version} \u0627\u0632 GitHub \u0622\u0645\u0627\u062F\u0647 \u0627\u0633\u062A\u061B \u0646\u0633\u062E\u0647\u0654 \u0641\u0639\u0644\u06CC \u067E\u0646\u0644 ${data.current_version} \u0627\u0633\u062A.${showBackhaulNotice ? ` ${backhaulUpgradeNotice}` : ""}`;
     else if (showBackhaulNotice) noticeText.textContent = backhaulUpgradeNotice;
     if (state2.page === "servers" && data.state !== "checking" && data.state !== "installing") renderServers2();
@@ -1105,19 +1387,19 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
   }
   async function loadGithubSettings2() {
     const pill = element("#githubSettingsState");
-    const message = element("#githubSettingsMessage");
+    const message2 = element("#githubSettingsMessage");
     const disconnect = element("#githubSettingsDisconnect");
-    if (!pill || !message || !disconnect) return;
+    if (!pill || !message2 || !disconnect) return;
     try {
       const data = await api2("/api/v1/settings/github");
       pill.className = data.configured ? "pill up" : "pill warn";
       pill.textContent = data.configured ? "\u0645\u062A\u0635\u0644 \xB7 \u062A\u0648\u06A9\u0646 \u0631\u0645\u0632\u06AF\u0630\u0627\u0631\u06CC\u200C\u0634\u062F\u0647" : "\u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0627\u062A\u0635\u0627\u0644";
       disconnect.hidden = !data.configured;
-      message.textContent = data.configured ? "\u062A\u0648\u06A9\u0646 \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u0647 \u0648 \u062F\u0631 \u0645\u0631\u0648\u0631\u06AF\u0631 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0646\u0645\u06CC\u200C\u0634\u0648\u062F." : "\u062A\u0648\u06A9\u0646 Fine-grained \u0647\u0645\u06CC\u0646 \u0645\u062E\u0632\u0646 \u0631\u0627 \u0628\u0627 Metadata\u060C Contents \u0648 Issues \u0641\u0642\u0637\u200C\u062E\u0648\u0627\u0646\u062F\u0646\u06CC \u0648\u0627\u0631\u062F \u06A9\u0646.";
+      message2.textContent = data.configured ? "\u062A\u0648\u06A9\u0646 \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u0647 \u0648 \u062F\u0631 \u0645\u0631\u0648\u0631\u06AF\u0631 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0646\u0645\u06CC\u200C\u0634\u0648\u062F." : "\u062A\u0648\u06A9\u0646 Fine-grained \u0647\u0645\u06CC\u0646 \u0645\u062E\u0632\u0646 \u0631\u0627 \u0628\u0627 Metadata\u060C Contents \u0648 Issues \u0641\u0642\u0637\u200C\u062E\u0648\u0627\u0646\u062F\u0646\u06CC \u0648\u0627\u0631\u062F \u06A9\u0646.";
     } catch (error) {
       pill.className = "pill down";
       pill.textContent = "\u0648\u0636\u0639\u06CC\u062A \u0646\u0627\u0645\u0634\u062E\u0635";
-      message.textContent = messageFrom2(error);
+      message2.textContent = messageFrom2(error);
     }
   }
   async function checkPanelGithubUpdate2() {
@@ -1142,11 +1424,11 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
     const buttons = () => [
       element("#githubUpdateButton"),
       ...document.querySelectorAll('[data-panel-action="update"]')
-    ].filter((button2) => button2 !== null);
+    ].filter((button3) => button3 !== null);
     let installing = false;
-    buttons().forEach((button2) => {
-      button2.disabled = true;
-      button2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC GitHub\u2026";
+    buttons().forEach((button3) => {
+      button3.disabled = true;
+      button3.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC GitHub\u2026";
     });
     try {
       renderGithubUpdate2({ state: "checking", current_version: panelVersion2(), update_available: false });
@@ -1197,14 +1479,14 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
       }
       if (installing) throw new Error("\u0646\u0635\u0628 \u0647\u0646\u0648\u0632 \u062F\u0631 \u062D\u0627\u0644 \u0627\u062C\u0631\u0627\u0633\u062A\u061B \u0648\u0636\u0639\u06CC\u062A \u0631\u0627 \u06A9\u0645\u06CC \u0628\u0639\u062F \u062F\u0648\u0628\u0627\u0631\u0647 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646.");
     } catch (error) {
-      const message = messageFrom2(error);
-      renderGithubUpdate2({ state: "error", current_version: panelVersion2(), update_available: false, error: message });
+      const message2 = messageFrom2(error);
+      renderGithubUpdate2({ state: "error", current_version: panelVersion2(), update_available: false, error: message2 });
       const output = element("#globalError");
-      if (output) output.textContent = state2.panelUpdateStatus?.backhaul_upgrade_skipped ? `${message} ${backhaulUpgradeNotice}` : message;
+      if (output) output.textContent = state2.panelUpdateStatus?.backhaul_upgrade_skipped ? `${message2} ${backhaulUpgradeNotice}` : message2;
     } finally {
-      buttons().forEach((button2) => {
-        button2.disabled = installing;
-        if (!installing) button2.textContent = state2.panelUpdateStatus?.update_available ? `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644 \u0628\u0647 ${state2.panelUpdateStatus.latest_version}` : "\u0628\u0631\u0631\u0633\u06CC \u0648 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644";
+      buttons().forEach((button3) => {
+        button3.disabled = installing;
+        if (!installing) button3.textContent = state2.panelUpdateStatus?.update_available ? `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644 \u0628\u0647 ${state2.panelUpdateStatus.latest_version}` : "\u0628\u0631\u0631\u0633\u06CC \u0648 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644";
       });
     }
   }
@@ -1223,69 +1505,69 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
     event.preventDefault();
     const form = event.currentTarget;
     const token = String(new FormData(form).get("token") || "").trim();
-    const button2 = element("#githubSettingsSave");
-    const message = element("#githubSettingsMessage");
+    const button3 = element("#githubSettingsSave");
+    const message2 = element("#githubSettingsMessage");
     const pill = element("#githubSettingsState");
     const disconnect = element("#githubSettingsDisconnect");
-    if (!button2 || !message || !pill || !disconnect) return;
+    if (!button3 || !message2 || !pill || !disconnect) return;
     if (!token) {
-      message.textContent = "\u062A\u0648\u06A9\u0646 \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646.";
+      message2.textContent = "\u062A\u0648\u06A9\u0646 \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646.";
       return;
     }
-    button2.disabled = true;
-    button2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC\u2026";
-    message.textContent = "\u062F\u0633\u062A\u0631\u0633\u06CC read-only \u0645\u062E\u0632\u0646 \u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC \u0627\u0633\u062A\u2026";
+    button3.disabled = true;
+    button3.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC\u2026";
+    message2.textContent = "\u062F\u0633\u062A\u0631\u0633\u06CC read-only \u0645\u062E\u0632\u0646 \u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC \u0627\u0633\u062A\u2026";
     try {
       const result = await api2("/api/v1/settings/github", { method: "POST", body: JSON.stringify({ action: "connect", token }) });
       form.elements.namedItem("token").value = "";
       pill.className = "pill up";
       pill.textContent = "\u0645\u062A\u0635\u0644 \xB7 \u062A\u0648\u06A9\u0646 \u0631\u0645\u0632\u06AF\u0630\u0627\u0631\u06CC\u200C\u0634\u062F\u0647";
       disconnect.hidden = false;
-      message.textContent = "GitHub \u0648\u0635\u0644 \u0634\u062F\u061B \u0633\u062A\u0627\u0631\u0647\u200C\u0647\u0627 \u0648 Goal\u0647\u0627\u06CC \u0628\u0627\u0632 \u062F\u0631 \u067E\u0627\u06CC\u06CC\u0646 \u0645\u0646\u0648 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.";
+      message2.textContent = "GitHub \u0648\u0635\u0644 \u0634\u062F\u061B \u0633\u062A\u0627\u0631\u0647\u200C\u0647\u0627 \u0648 Goal\u0647\u0627\u06CC \u0628\u0627\u0632 \u062F\u0631 \u067E\u0627\u06CC\u06CC\u0646 \u0645\u0646\u0648 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.";
       renderGithubSidebar(result);
     } catch (error) {
       pill.className = "pill down";
       pill.textContent = "\u0627\u062A\u0635\u0627\u0644 \u0646\u0627\u0645\u0648\u0641\u0642";
-      message.textContent = messageFrom2(error);
+      message2.textContent = messageFrom2(error);
     } finally {
-      button2.disabled = false;
-      button2.textContent = "\u0627\u062A\u0635\u0627\u0644 \u0648 \u0630\u062E\u06CC\u0631\u0647\u0654 \u0627\u0645\u0646";
+      button3.disabled = false;
+      button3.textContent = "\u0627\u062A\u0635\u0627\u0644 \u0648 \u0630\u062E\u06CC\u0631\u0647\u0654 \u0627\u0645\u0646";
     }
   });
   element("#githubSettingsDisconnect")?.addEventListener("click", async () => {
-    const button2 = element("#githubSettingsDisconnect");
+    const button3 = element("#githubSettingsDisconnect");
     const pill = element("#githubSettingsState");
-    const message = element("#githubSettingsMessage");
+    const message2 = element("#githubSettingsMessage");
     const form = element("#githubSettingsForm");
-    if (!button2 || !pill || !message || !form) return;
-    button2.disabled = true;
+    if (!button3 || !pill || !message2 || !form) return;
+    button3.disabled = true;
     try {
       const result = await api2("/api/v1/settings/github", { method: "POST", body: JSON.stringify({ action: "disconnect" }) });
       pill.className = "pill warn";
       pill.textContent = "\u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0627\u062A\u0635\u0627\u0644";
-      message.textContent = "\u062A\u0648\u06A9\u0646 \u0627\u0632 \u067E\u0646\u0644 \u062D\u0630\u0641 \u0634\u062F.";
-      button2.hidden = true;
+      message2.textContent = "\u062A\u0648\u06A9\u0646 \u0627\u0632 \u067E\u0646\u0644 \u062D\u0630\u0641 \u0634\u062F.";
+      button3.hidden = true;
       renderGithubSidebar(result);
       form.elements.namedItem("token").value = "";
     } catch (error) {
-      message.textContent = messageFrom2(error);
+      message2.textContent = messageFrom2(error);
     } finally {
-      button2.disabled = false;
+      button3.disabled = false;
     }
   });
   element("#githubUpdateButton")?.addEventListener("click", () => void runPanelUpdate2());
   element("#panelUpdateNoticeButton")?.addEventListener("click", () => void runPanelUpdate2());
   element("#githubCheckButton")?.addEventListener("click", async (event) => {
-    const button2 = event.currentTarget;
-    button2.disabled = true;
-    button2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC\u2026";
+    const button3 = event.currentTarget;
+    button3.disabled = true;
+    button3.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC\u2026";
     try {
       await checkPanelGithubUpdate2();
     } catch (error) {
       renderGithubUpdate2({ state: "error", current_version: panelVersion2(), update_available: false, error: messageFrom2(error) });
     } finally {
-      button2.disabled = false;
-      button2.textContent = "\u0628\u0631\u0631\u0633\u06CC \u0627\u06A9\u0646\u0648\u0646";
+      button3.disabled = false;
+      button3.textContent = "\u0628\u0631\u0631\u0633\u06CC \u0627\u06A9\u0646\u0648\u0646";
     }
   });
   return { renderGithubUpdate: renderGithubUpdate2, loadGithubUpdate: loadGithubUpdate2, loadGithubSidebar: loadGithubSidebar2, loadGithubSettings: loadGithubSettings2, checkPanelGithubUpdate: checkPanelGithubUpdate2, runPanelUpdate: runPanelUpdate2 };
@@ -1341,8 +1623,8 @@ function createTelegramSettings(api2) {
         pill.className = "pill down";
         pill.textContent = "\u0648\u0636\u0639\u06CC\u062A \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A";
       }
-      const message = element2("#telegramSettingsMessage");
-      if (message) message.textContent = messageFrom3(error);
+      const message2 = element2("#telegramSettingsMessage");
+      if (message2) message2.textContent = messageFrom3(error);
     }
   }
   async function waitUntilReady(requestedAt) {
@@ -1352,8 +1634,8 @@ function createTelegramSettings(api2) {
         const status = await api2("/api/v1/settings/telegram");
         renderStatus(status);
         if (status.bot_state === "ready" && Number(status.bot_updated_at) >= requestedAt) {
-          const message3 = element2("#telegramSettingsMessage");
-          if (message3) message3.textContent = "\u0631\u0628\u0627\u062A \u0628\u0627 \u0645\u0648\u0641\u0642\u06CC\u062A \u0628\u0647 \u062A\u0644\u06AF\u0631\u0627\u0645 \u0648\u0635\u0644 \u0634\u062F \u0648 \u0622\u0645\u0627\u062F\u0647\u0654 \u067E\u0627\u0633\u062E\u200C\u06AF\u0648\u06CC\u06CC \u0627\u0633\u062A.";
+          const message4 = element2("#telegramSettingsMessage");
+          if (message4) message4.textContent = "\u0631\u0628\u0627\u062A \u0628\u0627 \u0645\u0648\u0641\u0642\u06CC\u062A \u0628\u0647 \u062A\u0644\u06AF\u0631\u0627\u0645 \u0648\u0635\u0644 \u0634\u062F \u0648 \u0622\u0645\u0627\u062F\u0647\u0654 \u067E\u0627\u0633\u062E\u200C\u06AF\u0648\u06CC\u06CC \u0627\u0633\u062A.";
           return;
         }
         if (status.bot_state === "ready") {
@@ -1364,38 +1646,38 @@ function createTelegramSettings(api2) {
           }
         }
         if (status.bot_state === "retrying") {
-          const message3 = element2("#telegramSettingsMessage");
+          const message4 = element2("#telegramSettingsMessage");
           const reason = status.bot_error ? ` (${status.bot_error})` : "";
-          if (message3) message3.textContent = `\u0631\u0628\u0627\u062A \u0628\u0647 \u062A\u0644\u06AF\u0631\u0627\u0645 \u0648\u0635\u0644 \u0646\u0634\u062F \u0648 \u062F\u0631 \u062D\u0627\u0644 \u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647 \u0627\u0633\u062A${reason}\u061B \u0648\u0636\u0639\u06CC\u062A \u0628\u0627\u0644\u0627 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646.`;
+          if (message4) message4.textContent = `\u0631\u0628\u0627\u062A \u0628\u0647 \u062A\u0644\u06AF\u0631\u0627\u0645 \u0648\u0635\u0644 \u0646\u0634\u062F \u0648 \u062F\u0631 \u062D\u0627\u0644 \u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647 \u0627\u0633\u062A${reason}\u061B \u0648\u0636\u0639\u06CC\u062A \u0628\u0627\u0644\u0627 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646.`;
           return;
         }
-        const message2 = element2("#telegramSettingsMessage");
-        if (message2) message2.textContent = "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u061B \u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u0627\u062A\u0635\u0627\u0644 \u0631\u0628\u0627\u062A \u0628\u0647 \u062A\u0644\u06AF\u0631\u0627\u0645\u2026";
+        const message3 = element2("#telegramSettingsMessage");
+        if (message3) message3.textContent = "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u061B \u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u0627\u062A\u0635\u0627\u0644 \u0631\u0628\u0627\u062A \u0628\u0647 \u062A\u0644\u06AF\u0631\u0627\u0645\u2026";
       } catch (error) {
-        const message2 = element2("#telegramSettingsMessage");
-        if (message2) message2.textContent = `\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u060C \u0627\u0645\u0627 \u062F\u0631\u06CC\u0627\u0641\u062A \u0648\u0636\u0639\u06CC\u062A \u0631\u0628\u0627\u062A \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F: ${messageFrom3(error)}`;
+        const message3 = element2("#telegramSettingsMessage");
+        if (message3) message3.textContent = `\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u060C \u0627\u0645\u0627 \u062F\u0631\u06CC\u0627\u0641\u062A \u0648\u0636\u0639\u06CC\u062A \u0631\u0628\u0627\u062A \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F: ${messageFrom3(error)}`;
         return;
       }
     }
-    const message = element2("#telegramSettingsMessage");
-    if (message) message.textContent = "\u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0628\u06CC\u0634 \u0627\u0632 \u06F2\u06F0 \u062B\u0627\u0646\u06CC\u0647 \u0637\u0648\u0644 \u06A9\u0634\u06CC\u062F\u061B \u0648\u0636\u0639\u06CC\u062A \u0641\u0639\u0644\u06CC \u062F\u0631 \u0646\u0634\u0627\u0646\u06AF\u0631 \u0628\u0627\u0644\u0627\u06CC \u0627\u06CC\u0646 \u0628\u062E\u0634 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.";
+    const message2 = element2("#telegramSettingsMessage");
+    if (message2) message2.textContent = "\u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0628\u06CC\u0634 \u0627\u0632 \u06F2\u06F0 \u062B\u0627\u0646\u06CC\u0647 \u0637\u0648\u0644 \u06A9\u0634\u06CC\u062F\u061B \u0648\u0636\u0639\u06CC\u062A \u0641\u0639\u0644\u06CC \u062F\u0631 \u0646\u0634\u0627\u0646\u06AF\u0631 \u0628\u0627\u0644\u0627\u06CC \u0627\u06CC\u0646 \u0628\u062E\u0634 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.";
   }
   element2("#telegramSettingsForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
-    const button2 = element2("#telegramSettingsSubmit");
-    const message = element2("#telegramSettingsMessage");
+    const button3 = element2("#telegramSettingsSubmit");
+    const message2 = element2("#telegramSettingsMessage");
     const pill = element2("#telegramSettingsState");
-    if (!button2 || !message || !pill) return;
+    if (!button3 || !message2 || !pill) return;
     const ids = String(data.get("admin_ids") || "").split(",").map((value) => Number(value.trim()));
     if (!ids.length || ids.some((value) => !Number.isSafeInteger(value) || value <= 0)) {
-      message.textContent = "\u0634\u0646\u0627\u0633\u0647\u0654 \u0639\u062F\u062F\u06CC \u0645\u0639\u062A\u0628\u0631 \u0648\u0627\u0631\u062F \u06A9\u0646\u061B \u0686\u0646\u062F \u0634\u0646\u0627\u0633\u0647 \u0631\u0627 \u0628\u0627 \u0648\u06CC\u0631\u06AF\u0648\u0644 \u062C\u062F\u0627 \u06A9\u0646.";
+      message2.textContent = "\u0634\u0646\u0627\u0633\u0647\u0654 \u0639\u062F\u062F\u06CC \u0645\u0639\u062A\u0628\u0631 \u0648\u0627\u0631\u062F \u06A9\u0646\u061B \u0686\u0646\u062F \u0634\u0646\u0627\u0633\u0647 \u0631\u0627 \u0628\u0627 \u0648\u06CC\u0631\u06AF\u0648\u0644 \u062C\u062F\u0627 \u06A9\u0646.";
       return;
     }
-    button2.disabled = true;
-    button2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0630\u062E\u06CC\u0631\u0647\u2026";
-    message.textContent = "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0627\u0645\u0646 \u0630\u062E\u06CC\u0631\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F\u2026";
+    button3.disabled = true;
+    button3.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0630\u062E\u06CC\u0631\u0647\u2026";
+    message2.textContent = "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0627\u0645\u0646 \u0630\u062E\u06CC\u0631\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F\u2026";
     try {
       const result = await api2("/api/v1/settings/telegram", {
         method: "POST",
@@ -1405,15 +1687,15 @@ function createTelegramSettings(api2) {
       form.elements.namedItem("admin_ids").value = (result.admin_ids || []).join(", ");
       pill.className = "pill warn";
       pill.textContent = "\u0631\u0628\u0627\u062A \u062F\u0631 \u062D\u0627\u0644 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC";
-      message.textContent = "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u061B \u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u0627\u062A\u0635\u0627\u0644 \u0631\u0628\u0627\u062A \u0628\u0647 \u062A\u0644\u06AF\u0631\u0627\u0645\u2026";
+      message2.textContent = "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u061B \u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u0627\u062A\u0635\u0627\u0644 \u0631\u0628\u0627\u062A \u0628\u0647 \u062A\u0644\u06AF\u0631\u0627\u0645\u2026";
       await waitUntilReady(Number(result.restart_requested_at) || Date.now() / 1e3);
     } catch (error) {
       pill.className = "pill down";
       pill.textContent = "\u0630\u062E\u06CC\u0631\u0647 \u0646\u0627\u0645\u0648\u0641\u0642";
-      message.textContent = messageFrom3(error);
+      message2.textContent = messageFrom3(error);
     } finally {
-      button2.disabled = false;
-      button2.textContent = "\u0630\u062E\u06CC\u0631\u0647 \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0631\u0628\u0627\u062A";
+      button3.disabled = false;
+      button3.textContent = "\u0630\u062E\u06CC\u0631\u0647 \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0631\u0628\u0627\u062A";
     }
   });
   return { loadTelegramSettings: loadTelegramSettings2 };
@@ -1441,14 +1723,14 @@ function createPanelTlsSettings(api2) {
   function render2(data) {
     const pill = element3("#panelTlsState");
     const form = element3("#panelTlsForm");
-    const message = element3("#panelTlsMessage");
+    const message2 = element3("#panelTlsMessage");
     const progress = element3("#panelTlsProgress");
     const progressText = element3("#panelTlsProgressText");
     const policy = element3("#panelTlsPolicy");
     if (policy && typeof data.require_https === "boolean") {
       policy.textContent = data.require_https ? "\u0628\u0631\u0627\u06CC \u0627\u062A\u0635\u0627\u0644 \u0645\u0633\u062A\u0642\u06CC\u0645 \u0627\u0632 \u0634\u0628\u06A9\u0647\u060C HTTPS \u0627\u062C\u0628\u0627\u0631\u06CC \u0627\u0633\u062A." : "HTTPS \u0627\u062E\u062A\u06CC\u0627\u0631\u06CC \u0627\u0633\u062A. \u0627\u062A\u0635\u0627\u0644 HTTP \u0631\u0645\u0632\u0646\u06AF\u0627\u0631\u06CC \u0646\u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0641\u0642\u0637 \u062F\u0631 \u0634\u0628\u06A9\u0647\u0654 \u0645\u0648\u0631\u062F \u0627\u0639\u062A\u0645\u0627\u062F \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646.";
     }
-    if (!pill || !form || !message || !progress || !progressText) return;
+    if (!pill || !form || !message2 || !progress || !progressText) return;
     const domain = form.elements.namedItem("domain");
     const email = form.elements.namedItem("email");
     const port = form.elements.namedItem("port");
@@ -1458,7 +1740,7 @@ function createPanelTlsSettings(api2) {
     if (data.state === "ready") {
       pill.className = "pill up";
       pill.textContent = `HTTPS \u0641\u0639\u0627\u0644 \xB7 ${data.certificate_expires || ""}`;
-      message.textContent = data.message || "\u06AF\u0648\u0627\u0647\u06CC \u0646\u0635\u0628 \u0648 \u062A\u0645\u062F\u06CC\u062F \u062E\u0648\u062F\u06A9\u0627\u0631 \u0641\u0639\u0627\u0644 \u0627\u0633\u062A.";
+      message2.textContent = data.message || "\u06AF\u0648\u0627\u0647\u06CC \u0646\u0635\u0628 \u0648 \u062A\u0645\u062F\u06CC\u062F \u062E\u0648\u062F\u06A9\u0627\u0631 \u0641\u0639\u0627\u0644 \u0627\u0633\u062A.";
       progress.hidden = true;
       renderLinks(data);
     } else if (data.state === "working") {
@@ -1470,11 +1752,11 @@ function createPanelTlsSettings(api2) {
       pill.className = "pill down";
       pill.textContent = "\u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0646\u0627\u0645\u0648\u0641\u0642";
       progress.hidden = true;
-      message.textContent = data.message || "\u0635\u062F\u0648\u0631 \u06AF\u0648\u0627\u0647\u06CC \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.";
+      message2.textContent = data.message || "\u0635\u062F\u0648\u0631 \u06AF\u0648\u0627\u0647\u06CC \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.";
     } else {
       pill.className = "pill up";
       pill.textContent = "HTTPS \u0641\u0639\u0627\u0644 \xB7 \u06AF\u0648\u0627\u0647\u06CC \u062F\u0627\u0645\u0646\u0647 \u062A\u0646\u0638\u06CC\u0645 \u0646\u0634\u062F\u0647";
-      message.textContent = "HTTPS \u0628\u0627 \u06AF\u0648\u0627\u0647\u06CC \u062E\u0648\u062F\u0627\u0645\u0636\u0627 \u0641\u0639\u0627\u0644 \u0627\u0633\u062A\u061B \u0628\u0631\u0627\u06CC \u062D\u0630\u0641 \u0647\u0634\u062F\u0627\u0631 \u0645\u0631\u0648\u0631\u06AF\u0631\u060C \u06AF\u0648\u0627\u0647\u06CC \u0645\u0639\u062A\u0628\u0631 \u062F\u0627\u0645\u0646\u0647 \u0646\u0635\u0628 \u06A9\u0646.";
+      message2.textContent = "HTTPS \u0628\u0627 \u06AF\u0648\u0627\u0647\u06CC \u062E\u0648\u062F\u0627\u0645\u0636\u0627 \u0641\u0639\u0627\u0644 \u0627\u0633\u062A\u061B \u0628\u0631\u0627\u06CC \u062D\u0630\u0641 \u0647\u0634\u062F\u0627\u0631 \u0645\u0631\u0648\u0631\u06AF\u0631\u060C \u06AF\u0648\u0627\u0647\u06CC \u0645\u0639\u062A\u0628\u0631 \u062F\u0627\u0645\u0646\u0647 \u0646\u0635\u0628 \u06A9\u0646.";
       progress.hidden = true;
       port.value = String(data.port || 8765);
     }
@@ -1484,12 +1766,12 @@ function createPanelTlsSettings(api2) {
       render2(await api2("/api/v1/settings/panel-tls"));
     } catch {
       const pill = element3("#panelTlsState");
-      const message = element3("#panelTlsMessage");
+      const message2 = element3("#panelTlsMessage");
       if (pill) {
         pill.className = "pill down";
         pill.textContent = "\u0648\u0636\u0639\u06CC\u062A \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A";
       }
-      if (message) message.textContent = "\u0648\u0636\u0639\u06CC\u062A TLS \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A.";
+      if (message2) message2.textContent = "\u0648\u0636\u0639\u06CC\u062A TLS \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A.";
     }
   }
   async function waitUntilComplete() {
@@ -1498,21 +1780,21 @@ function createPanelTlsSettings(api2) {
       try {
         const data = await api2("/api/v1/settings/panel-tls");
         render2(data);
-        const button3 = element3("#panelTlsSubmit");
-        const message2 = element3("#panelTlsMessage");
+        const button4 = element3("#panelTlsSubmit");
+        const message3 = element3("#panelTlsMessage");
         if (data.state === "ready") {
-          if (button3) {
-            button3.disabled = false;
-            button3.textContent = "\u0630\u062E\u06CC\u0631\u0647 \u0648 \u062A\u0645\u062F\u06CC\u062F \u06AF\u0648\u0627\u0647\u06CC";
+          if (button4) {
+            button4.disabled = false;
+            button4.textContent = "\u0630\u062E\u06CC\u0631\u0647 \u0648 \u062A\u0645\u062F\u06CC\u062F \u06AF\u0648\u0627\u0647\u06CC";
           }
           return;
         }
         if (data.state === "error" || data.state === "unconfigured") {
-          if (button3) {
-            button3.disabled = false;
-            button3.textContent = "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647";
+          if (button4) {
+            button4.disabled = false;
+            button4.textContent = "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647";
           }
-          if (data.state === "unconfigured" && message2) message2.textContent = "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062B\u0628\u062A \u0634\u062F\u060C \u0627\u0645\u0627 \u0633\u0631\u0648\u06CC\u0633 \u0635\u062F\u0648\u0631 \u06AF\u0648\u0627\u0647\u06CC \u0634\u0631\u0648\u0639 \u0646\u0634\u062F. \u0648\u0636\u0639\u06CC\u062A \u0633\u0631\u0648\u0631 \u0631\u0627 \u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC \u06A9\u0646.";
+          if (data.state === "unconfigured" && message3) message3.textContent = "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062B\u0628\u062A \u0634\u062F\u060C \u0627\u0645\u0627 \u0633\u0631\u0648\u06CC\u0633 \u0635\u062F\u0648\u0631 \u06AF\u0648\u0627\u0647\u06CC \u0634\u0631\u0648\u0639 \u0646\u0634\u062F. \u0648\u0636\u0639\u06CC\u062A \u0633\u0631\u0648\u0631 \u0631\u0627 \u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC \u06A9\u0646.";
           return;
         }
       } catch {
@@ -1520,42 +1802,42 @@ function createPanelTlsSettings(api2) {
         if (progressText) progressText.textContent = "\u0633\u0631\u0648\u06CC\u0633 \u067E\u0646\u0644 \u062F\u0631 \u062D\u0627\u0644 \u0627\u0646\u062A\u0642\u0627\u0644 \u0628\u0647 \u067E\u0648\u0631\u062A \u0627\u0646\u062A\u062E\u0627\u0628\u06CC \u0627\u0633\u062A\u061B \u0628\u0631\u0627\u06CC \u0627\u062A\u0635\u0627\u0644 \u062F\u0648\u0628\u0627\u0631\u0647 \u0627\u0632 \u067E\u06CC\u0648\u0646\u062F\u0647\u0627\u06CC \u0628\u0627\u0644\u0627 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646.";
       }
     }
-    const button2 = element3("#panelTlsSubmit");
-    const message = element3("#panelTlsMessage");
-    if (button2) button2.disabled = false;
-    if (message) message.textContent = "\u0639\u0645\u0644\u06CC\u0627\u062A \u0647\u0646\u0648\u0632 \u062F\u0631 \u062D\u0627\u0644 \u0627\u062C\u0631\u0627\u0633\u062A\u061B \u0686\u0646\u062F \u0644\u062D\u0638\u0647\u0654 \u062F\u06CC\u06AF\u0631 \u0648\u0636\u0639\u06CC\u062A \u0631\u0627 \u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC \u06A9\u0646.";
+    const button3 = element3("#panelTlsSubmit");
+    const message2 = element3("#panelTlsMessage");
+    if (button3) button3.disabled = false;
+    if (message2) message2.textContent = "\u0639\u0645\u0644\u06CC\u0627\u062A \u0647\u0646\u0648\u0632 \u062F\u0631 \u062D\u0627\u0644 \u0627\u062C\u0631\u0627\u0633\u062A\u061B \u0686\u0646\u062F \u0644\u062D\u0638\u0647\u0654 \u062F\u06CC\u06AF\u0631 \u0648\u0636\u0639\u06CC\u062A \u0631\u0627 \u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC \u06A9\u0646.";
   }
   element3("#panelTlsForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const fields = new FormData(form);
-    const button2 = element3("#panelTlsSubmit");
-    const message = element3("#panelTlsMessage");
+    const button3 = element3("#panelTlsSubmit");
+    const message2 = element3("#panelTlsMessage");
     const progress = element3("#panelTlsProgress");
     const progressText = element3("#panelTlsProgressText");
     const links = element3("#panelTlsLinks");
-    if (!button2 || !message || !progress || !progressText || !links) return;
+    if (!button3 || !message2 || !progress || !progressText || !links) return;
     const body = {
       domain: String(fields.get("domain") || "").trim(),
       email: String(fields.get("email") || "").trim(),
       port: Number(fields.get("port"))
     };
-    button2.disabled = true;
-    button2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0634\u0631\u0648\u0639\u2026";
-    message.textContent = "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0628\u0647 \u0633\u0631\u0648\u06CC\u0633 \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647 \u0641\u0631\u0633\u062A\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F\u2026";
+    button3.disabled = true;
+    button3.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0634\u0631\u0648\u0639\u2026";
+    message2.textContent = "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0628\u0647 \u0633\u0631\u0648\u06CC\u0633 \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647 \u0641\u0631\u0633\u062A\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F\u2026";
     progress.hidden = false;
     progressText.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0622\u0645\u0627\u062F\u0647\u200C\u0633\u0627\u0632\u06CC \u0635\u062F\u0648\u0631 \u06AF\u0648\u0627\u0647\u06CC\u2026";
     links.hidden = true;
     try {
       const queued = await api2("/api/v1/settings/panel-tls", { method: "POST", body: JSON.stringify(body) });
       render2(queued);
-      button2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0635\u062F\u0648\u0631 \u06AF\u0648\u0627\u0647\u06CC\u2026";
+      button3.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0635\u062F\u0648\u0631 \u06AF\u0648\u0627\u0647\u06CC\u2026";
       await waitUntilComplete();
     } catch (error) {
-      button2.disabled = false;
-      button2.textContent = "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647";
+      button3.disabled = false;
+      button3.textContent = "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647";
       progress.hidden = true;
-      message.textContent = messageFrom4(error);
+      message2.textContent = messageFrom4(error);
     }
   });
   return { loadPanelTls: loadPanelTls2 };
@@ -1579,7 +1861,7 @@ function createAvaService(api2) {
   const form = document.querySelector("#avaServiceForm");
   const address = document.querySelector("#pasarGuardPanelUrl");
   const input = document.querySelector("#pasarGuardApiKey");
-  const message = document.querySelector("#avaServiceStatus");
+  const message2 = document.querySelector("#avaServiceStatus");
   const checkedAt = document.querySelector("#avaServiceCheckedAt");
   const clear = document.querySelector("#avaServiceClear");
   const check = document.querySelector("#avaServiceCheck");
@@ -1593,8 +1875,8 @@ function createAvaService(api2) {
     address.disabled = input.disabled = submit.disabled = busy;
   }
   function setBadge(tone, label3, checked = null) {
-    message.className = tone ? "pill " + tone : "pill";
-    message.textContent = label3;
+    message2.className = tone ? "pill " + tone : "pill";
+    message2.textContent = label3;
     if (checkedAt) checkedAt.textContent = checked ? "\u0622\u062E\u0631\u06CC\u0646 \u0628\u0631\u0631\u0633\u06CC: " + new Date(checked).toLocaleString("fa-IR") : "";
   }
   function render2(status) {
@@ -1697,8 +1979,8 @@ function createMfaSecurity({ state: state2, api: api2, page: page2, refreshAll: 
   element4("#mfaTlsSettingsButton")?.addEventListener("click", () => page2("settings"));
   element4("#mfaBeginForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const message = element4("#mfaActionMessage");
-    if (message) message.textContent = "";
+    const message2 = element4("#mfaActionMessage");
+    if (message2) message2.textContent = "";
     try {
       const password = element4("#mfaCurrentPassword")?.value || "";
       const result = await api2("/api/v1/auth/mfa", { method: "POST", body: JSON.stringify({ action: "begin", current_password: password }) });
@@ -1711,7 +1993,7 @@ function createMfaSecurity({ state: state2, api: api2, page: page2, refreshAll: 
       if (form) form.hidden = true;
       if (enrollment) enrollment.hidden = false;
     } catch (error) {
-      if (message) message.textContent = messageFrom5(error);
+      if (message2) message2.textContent = messageFrom5(error);
     }
   });
   element4("#mfaConfirmForm")?.addEventListener("submit", async (event) => {
@@ -1723,13 +2005,13 @@ function createMfaSecurity({ state: state2, api: api2, page: page2, refreshAll: 
       showRecoveryCodes(result.recovery_codes);
       const enrollment = element4("#mfaEnrollment");
       const enabled = element4("#mfaEnabledActions");
-      const message = element4("#mfaActionMessage");
+      const message2 = element4("#mfaActionMessage");
       if (enrollment) enrollment.hidden = true;
       if (enabled) enabled.hidden = true;
-      if (message) message.textContent = "\u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u0641\u0639\u0627\u0644 \u0634\u062F.";
+      if (message2) message2.textContent = "\u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u0641\u0639\u0627\u0644 \u0634\u062F.";
     } catch (error) {
-      const message = element4("#mfaEnrollMessage");
-      if (message) message.textContent = messageFrom5(error);
+      const message2 = element4("#mfaEnrollMessage");
+      if (message2) message2.textContent = messageFrom5(error);
     }
   });
   element4("#mfaVerifySessionForm")?.addEventListener("submit", async (event) => {
@@ -1742,8 +2024,8 @@ function createMfaSecurity({ state: state2, api: api2, page: page2, refreshAll: 
       page2("overview");
       await refreshAll2();
     } catch (error) {
-      const message = element4("#mfaVerifyMessage");
-      if (message) message.textContent = messageFrom5(error);
+      const message2 = element4("#mfaVerifyMessage");
+      if (message2) message2.textContent = messageFrom5(error);
     }
   });
   element4("#mfaRotateForm")?.addEventListener("submit", async (event) => {
@@ -1754,8 +2036,8 @@ function createMfaSecurity({ state: state2, api: api2, page: page2, refreshAll: 
       showRecoveryCodes(result.recovery_codes);
       form.reset();
     } catch (error) {
-      const message = element4("#mfaActionMessage");
-      if (message) message.textContent = messageFrom5(error);
+      const message2 = element4("#mfaActionMessage");
+      if (message2) message2.textContent = messageFrom5(error);
     }
   });
   element4("#mfaDisableForm")?.addEventListener("submit", async (event) => {
@@ -1765,12 +2047,12 @@ function createMfaSecurity({ state: state2, api: api2, page: page2, refreshAll: 
     try {
       const values = Object.fromEntries(new FormData(form));
       await api2("/api/v1/auth/mfa", { method: "POST", body: JSON.stringify({ action: "disable", ...values }) });
-      const message = element4("#mfaActionMessage");
-      if (message) message.textContent = "\u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u0634\u062F.";
+      const message2 = element4("#mfaActionMessage");
+      if (message2) message2.textContent = "\u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u0634\u062F.";
       await loadMfaSecurity2();
     } catch (error) {
-      const message = element4("#mfaActionMessage");
-      if (message) message.textContent = messageFrom5(error);
+      const message2 = element4("#mfaActionMessage");
+      if (message2) message2.textContent = messageFrom5(error);
     }
   });
   element4("#mfaRecoveryDone")?.addEventListener("click", () => {
@@ -1975,10 +2257,10 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
     form.elements.namedItem("id").readOnly = false;
     const submit = element5("#forwardSubmit");
     const cancel = element5("#forwardCancel");
-    const message = element5("#forwardMessage");
+    const message2 = element5("#forwardMessage");
     if (submit) submit.textContent = "\u0633\u0627\u062E\u062A \u0648 \u0641\u0639\u0627\u0644\u200C\u0633\u0627\u0632\u06CC";
     if (cancel) cancel.hidden = true;
-    if (message) message.textContent = "";
+    if (message2) message2.textContent = "";
     renderForwards2();
     renderProxyLines2();
   }
@@ -1992,8 +2274,8 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
     server.disabled = true;
     renderForwards2();
     const setValue = (name, value) => {
-      const field = form.elements.namedItem(name);
-      if (field) field.value = value;
+      const field2 = form.elements.namedItem(name);
+      if (field2) field2.value = value;
     };
     setValue("id", rule.id);
     form.elements.namedItem("id").readOnly = true;
@@ -2027,10 +2309,10 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
     }
     const submit = element5("#forwardSubmit");
     const cancel = element5("#forwardCancel");
-    const message = element5("#forwardMessage");
+    const message2 = element5("#forwardMessage");
     if (submit) submit.textContent = "\u0630\u062E\u06CC\u0631\u0647 \u0648 \u0627\u0639\u0645\u0627\u0644";
     if (cancel) cancel.hidden = false;
-    if (message) message.textContent = "";
+    if (message2) message2.textContent = "";
     form.scrollIntoView({ behavior: "smooth", block: "center" });
   }
   element5("#forwardForm")?.addEventListener("submit", async (event) => {
@@ -2058,12 +2340,12 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
       };
     });
     const backends = [...tunnelBackends, ...meshBackends];
-    const message = element5("#forwardMessage");
-    const button2 = element5("#forwardSubmit");
-    if (!message || !button2) return;
+    const message2 = element5("#forwardMessage");
+    const button3 = element5("#forwardSubmit");
+    if (!message2 || !button3) return;
     if ((element5("#forwardServer")?.value || "local") === state2.forwardStatusServer && (state2.forwardReadOnly || state2.forwardStatusError)) return;
     if (!backends.length) {
-      message.textContent = "\u062D\u062F\u0627\u0642\u0644 \u06CC\u06A9 \u0645\u0633\u06CC\u0631 \u062A\u0648\u0646\u0644\u06CC \u06CC\u0627 Mesh \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646.";
+      message2.textContent = "\u062D\u062F\u0627\u0642\u0644 \u06CC\u06A9 \u0645\u0633\u06CC\u0631 \u062A\u0648\u0646\u0644\u06CC \u06CC\u0627 Mesh \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646.";
       return;
     }
     const server = element5("#forwardServer");
@@ -2080,8 +2362,8 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
       shutdown_sessions: formData.get("shutdown_sessions") === "true",
       backends
     };
-    button2.disabled = true;
-    message.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC \u0648 \u0627\u0639\u0645\u0627\u0644 HAProxy \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647\u2026";
+    button3.disabled = true;
+    message2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC \u0648 \u0627\u0639\u0645\u0627\u0644 HAProxy \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647\u2026";
     try {
       const saved = await api2("/api/v1/forwards", { method: "POST", body: JSON.stringify(data) });
       resetForwardForm();
@@ -2089,10 +2371,10 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
       const skipped = saved.ha_apply?.skipped_ipx_backends || [];
       if (skipped.length) {
         const routes = skipped.map((item) => `${item.rule_id}/${item.tunnel_id}`).join("\u060C ");
-        message.textContent = `\u062A\u063A\u06CC\u06CC\u0631 \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u061B ${skipped.length} \u0645\u0633\u06CC\u0631 IPX \u0628\u062F\u0648\u0646 route \u0627\u0645\u0646 \u062F\u0631 HAProxy \u0641\u0639\u0627\u0644 \u0646\u0634\u062F (${routes}). \u067E\u0633 \u0627\u0632 \u0627\u0635\u0644\u0627\u062D route \u0648 \u0630\u062E\u06CC\u0631\u0647\u0654 \u062F\u0648\u0628\u0627\u0631\u0647 \u0641\u0639\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F.`;
+        message2.textContent = `\u062A\u063A\u06CC\u06CC\u0631 \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u061B ${skipped.length} \u0645\u0633\u06CC\u0631 IPX \u0628\u062F\u0648\u0646 route \u0627\u0645\u0646 \u062F\u0631 HAProxy \u0641\u0639\u0627\u0644 \u0646\u0634\u062F (${routes}). \u067E\u0633 \u0627\u0632 \u0627\u0635\u0644\u0627\u062D route \u0648 \u0630\u062E\u06CC\u0631\u0647\u0654 \u062F\u0648\u0628\u0627\u0631\u0647 \u0641\u0639\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F.`;
       }
     } catch (error) {
-      message.textContent = messageFrom6(error);
+      message2.textContent = messageFrom6(error);
     } finally {
       renderForwards2();
     }
@@ -2100,8 +2382,8 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
   element5("#forwardForm [name=algorithm]")?.addEventListener("change", renderForwards2);
   element5("#forwardCancel")?.addEventListener("click", resetForwardForm);
   element5("#forwardCreateJump")?.addEventListener("click", () => {
-    const field = element5("#forwardForm [name=id]");
-    if (field && !field.readOnly) field.focus();
+    const field2 = element5("#forwardForm [name=id]");
+    if (field2 && !field2.readOnly) field2.focus();
   });
   element5("#forwardRefresh")?.addEventListener("click", () => {
     void refreshAll2();
@@ -2157,14 +2439,14 @@ function createAccountsFeature(api2, state2) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = Object.fromEntries(new FormData(form));
-    const message = element6("#accountMessage");
+    const message2 = element6("#accountMessage");
     try {
       await api2("/api/v1/admin/accounts", { method: "POST", body: JSON.stringify({ ...data, action: "create" }) });
-      if (message) message.textContent = "\u06A9\u0627\u0631\u0628\u0631 \u0633\u0627\u062E\u062A\u0647 \u0634\u062F.";
+      if (message2) message2.textContent = "\u06A9\u0627\u0631\u0628\u0631 \u0633\u0627\u062E\u062A\u0647 \u0634\u062F.";
       form.reset();
       await loadAccounts2();
     } catch (error) {
-      if (message) message.textContent = messageFrom7(error);
+      if (message2) message2.textContent = messageFrom7(error);
     }
   });
   element6("#accountRows")?.addEventListener("click", async (event) => {
@@ -3862,7 +4144,7 @@ function paintAvaSubscriptionQr(value, origin, canvas) {
 
 // web/src/panel/ava-subscriptions.ts
 var path3 = "/api/v1/settings/ava-service/subscriptions";
-var toman3 = (n) => new Intl.NumberFormat("fa-IR").format(n) + " \u062A\u0648\u0645\u0627\u0646";
+var toman4 = (n) => new Intl.NumberFormat("fa-IR").format(n) + " \u062A\u0648\u0645\u0627\u0646";
 var statusLabels = { pending: "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u062A\u0623\u06CC\u06CC\u062F", applying: "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u0645\u0627\u0644", review: "\u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0628\u0631\u0631\u0633\u06CC", approved: "\u062A\u0645\u062F\u06CC\u062F \u0634\u062F", rejected: "\u0631\u062F \u0634\u062F" };
 function createAvaSubscriptions(api2, canView) {
   const section = document.querySelector("#pasarGuardDirectory-users");
@@ -3870,13 +4152,14 @@ function createAvaSubscriptions(api2, canView) {
   const queue = section.querySelector("#avaRenewalList");
   const refresh = section.querySelector("#avaRefreshRequests");
   const dialog = section.querySelector("#avaQrDialog");
-  const field = section.querySelector("#avaRowLink");
+  const field2 = section.querySelector("#avaRowLink");
   const canvas = section.querySelector("#avaQrCanvas");
   const copy = section.querySelector("#avaQrCopy");
   const download = section.querySelector("#avaQrDownload");
   const close = section.querySelector("#avaQrClose");
   let pendingLink = null;
   let generation = 0, handlingRenewal = false;
+  const billing = createAvaBilling(section.querySelector("#avaOwnerBilling"), api2, path3, canView, () => void loadRenewals());
   const pricing = section.querySelector("#avaDirectPricing");
   const priceForm = section.querySelector("#avaDirectPricingForm");
   const priceStatus = section.querySelector("#avaDirectPricingStatus");
@@ -3906,7 +4189,7 @@ function createAvaSubscriptions(api2, canView) {
     if (!canView() || savePrice.disabled || savingPrice) return;
     const gb = priceField("gb").valueAsNumber, day = priceField("day").valueAsNumber;
     if (![gb, day].every((n) => Number.isSafeInteger(n) && n >= 0 && n <= 1e12)) return;
-    if (!window.confirm("\u062A\u0639\u0631\u0641\u0647\u0654 \u0645\u0634\u062A\u0631\u06CC\u0627\u0646 \u0645\u0633\u062A\u0642\u06CC\u0645 \u0630\u062E\u06CC\u0631\u0647 \u0634\u0648\u062F\u061F \u0647\u0631 \u06AF\u06CC\u06AF " + toman3(gb) + "\u061B \u0647\u0631 \u0631\u0648\u0632 " + toman3(day))) return;
+    if (!window.confirm("\u062A\u0639\u0631\u0641\u0647\u0654 \u0645\u0634\u062A\u0631\u06CC\u0627\u0646 \u0645\u0633\u062A\u0642\u06CC\u0645 \u0630\u062E\u06CC\u0631\u0647 \u0634\u0648\u062F\u061F \u0647\u0631 \u06AF\u06CC\u06AF " + toman4(gb) + "\u061B \u0647\u0631 \u0631\u0648\u0632 " + toman4(day))) return;
     const turn = pricingVersion;
     savingPrice = true;
     savePrice.disabled = true;
@@ -3930,7 +4213,7 @@ function createAvaSubscriptions(api2, canView) {
     node.textContent = value;
     return node;
   }
-  function button2(label3, handler) {
+  function button3(label3, handler) {
     const b = document.createElement("button");
     b.type = "button";
     b.textContent = label3;
@@ -3938,7 +4221,7 @@ function createAvaSubscriptions(api2, canView) {
     return b;
   }
   function clearDialog() {
-    field.value = "";
+    field2.value = "";
     canvas.width = canvas.height = 1;
   }
   dialog.addEventListener("close", () => {
@@ -3949,12 +4232,12 @@ function createAvaSubscriptions(api2, canView) {
     clearDialog();
   };
   dialog.addEventListener("cancel", clearDialog);
-  field.addEventListener("focus", () => field.select());
+  field2.addEventListener("focus", () => field2.select());
   copy.onclick = () => {
-    if (dialog.open && field.value) void writeClipboard(field.value);
+    if (dialog.open && field2.value) void writeClipboard(field2.value);
   };
   download.onclick = () => {
-    if (!dialog.open || !field.value || canvas.width <= 1) return;
+    if (!dialog.open || !field2.value || canvas.width <= 1) return;
     const a = document.createElement("a");
     a.download = "ava-subscription-qr.png";
     a.href = canvas.toDataURL("image/png");
@@ -3989,7 +4272,7 @@ function createAvaSubscriptions(api2, canView) {
         return;
       }
       if (!paintAvaSubscriptionQr(url, location.origin, canvas)) throw new Error();
-      field.value = url;
+      field2.value = url;
       dialog.showModal();
       notice.textContent = "";
     } catch (error) {
@@ -4007,6 +4290,7 @@ function createAvaSubscriptions(api2, canView) {
     try {
       const data = await api2(path3);
       if (turn !== generation || !canView()) return;
+      billing.render(data.billing);
       queue.replaceChildren();
       if (!data.renewals.length) queue.append(text("p", "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062A\u0645\u062F\u06CC\u062F\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647."));
       for (const item of data.renewals) {
@@ -4048,7 +4332,7 @@ function createAvaSubscriptions(api2, canView) {
             gb.step = "1";
             gb.placeholder = "\u06AF\u06CC\u06AF";
             gb.setAttribute("aria-label", "\u06AF\u06CC\u06AF \u062D\u062C\u0645 \u0627\u0641\u0632\u0648\u062F\u0647");
-            row.append(text("span", "\u0645\u0634\u062A\u0631\u06CC \u0645\u0633\u062A\u0642\u06CC\u0645"), days, gb, button2("\u0645\u062D\u0627\u0633\u0628\u0647 \u0648 \u062A\u0623\u06CC\u06CC\u062F \u062A\u0645\u062F\u06CC\u062F", () => void (async () => {
+            row.append(text("span", "\u0645\u0634\u062A\u0631\u06CC \u0645\u0633\u062A\u0642\u06CC\u0645"), days, gb, button3("\u0645\u062D\u0627\u0633\u0628\u0647 \u0648 \u062A\u0623\u06CC\u06CC\u062F \u062A\u0645\u062F\u06CC\u062F", () => void (async () => {
               if (handlingRenewal || !canView()) return;
               const period = Number(days.value), volume = Number(gb.value);
               if (!Number.isInteger(period) || period < 0 || period > 366 || !Number.isInteger(volume) || volume < 0 || volume > 1e4 || !(period || volume)) {
@@ -4060,10 +4344,10 @@ function createAvaSubscriptions(api2, canView) {
               try {
                 const { quote } = await post3({ action: "direct_quote", ...draft });
                 if (!canView() || generation !== turn2) return;
-                if (!window.confirm("\u062A\u0645\u062F\u06CC\u062F " + item.username + ": " + period + " \u0631\u0648\u0632 \u0648 " + volume + " \u06AF\u06CC\u06AF\n\u0642\u06CC\u0645\u062A \u0641\u0631\u0648\u0634: " + toman3(quote) + "\n\u067E\u0631\u062F\u0627\u062E\u062A\u06CC \u062F\u0631 \u0622\u0648\u0627\u0645\u0634 \u0627\u0646\u062C\u0627\u0645 \u0646\u0645\u06CC\u200C\u0634\u0648\u062F. \u062A\u0645\u062F\u06CC\u062F \u0627\u0639\u0645\u0627\u0644 \u0634\u0648\u062F\u061F")) return;
+                if (!window.confirm("\u062A\u0645\u062F\u06CC\u062F " + item.username + ": " + period + " \u0631\u0648\u0632 \u0648 " + volume + " \u06AF\u06CC\u06AF\n\u0642\u06CC\u0645\u062A \u0641\u0631\u0648\u0634: " + toman4(quote) + "\n\u067E\u0631\u062F\u0627\u062E\u062A\u06CC \u062F\u0631 \u0622\u0648\u0627\u0645\u0634 \u0627\u0646\u062C\u0627\u0645 \u0646\u0645\u06CC\u200C\u0634\u0648\u062F. \u062A\u0645\u062F\u06CC\u062F \u0627\u0639\u0645\u0627\u0644 \u0634\u0648\u062F\u061F")) return;
                 await post3({ action: "direct_approve", ...draft, expected: quote });
                 if (canView() && generation === turn2) {
-                  notice.textContent = "\u062A\u0645\u062F\u06CC\u062F \u0627\u0646\u062C\u0627\u0645 \u0634\u062F. \u0642\u06CC\u0645\u062A \u0641\u0631\u0648\u0634: " + toman3(quote);
+                  notice.textContent = "\u062A\u0645\u062F\u06CC\u062F \u0627\u0646\u062C\u0627\u0645 \u0634\u062F. \u0642\u06CC\u0645\u062A \u0641\u0631\u0648\u0634: " + toman4(quote);
                   await loadRenewals();
                 }
               } catch (error) {
@@ -4073,13 +4357,16 @@ function createAvaSubscriptions(api2, canView) {
               }
             })()));
           } else if (data.paid_mode) row.append(text("span", "\u062A\u0623\u06CC\u06CC\u062F \u0627\u0632 \u062D\u0633\u0627\u0628 \u0627\u062F\u0645\u06CC\u0646 \u0645\u0633\u0626\u0648\u0644 \u0648 \u06A9\u06CC\u0641 \u067E\u0648\u0644 \u0627\u0648 \u0627\u0646\u062C\u0627\u0645 \u0645\u06CC\u200C\u0634\u0648\u062F."));
-          else row.append(days, button2("\u062A\u0623\u06CC\u06CC\u062F \u062A\u0645\u062F\u06CC\u062F", () => void apply("approve")));
-          row.append(button2("\u0631\u062F \u062F\u0631\u062E\u0648\u0627\u0633\u062A", () => void apply("reject")));
+          else row.append(days, button3("\u062A\u0623\u06CC\u06CC\u062F \u062A\u0645\u062F\u06CC\u062F", () => void apply("approve")));
+          row.append(button3("\u0631\u062F \u062F\u0631\u062E\u0648\u0627\u0633\u062A", () => void apply("reject")));
         }
         queue.append(row);
       }
     } catch {
-      if (turn === generation && canView()) queue.replaceChildren(text("p", "\u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627\u06CC \u062A\u0645\u062F\u06CC\u062F \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A."));
+      if (turn === generation && canView()) {
+        billing.close();
+        queue.replaceChildren(text("p", "\u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627\u06CC \u062A\u0645\u062F\u06CC\u062F \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A."));
+      }
     }
   }
   refresh.onclick = () => void loadRenewals();
@@ -4165,13 +4452,13 @@ function icon(name) {
   return svg;
 }
 function action(name, label3, handler) {
-  const button2 = element7("button", "ava-user-action");
-  button2.type = "button";
-  button2.title = label3;
-  button2.setAttribute("aria-label", label3);
-  button2.append(icon(name));
-  button2.addEventListener("click", handler);
-  return button2;
+  const button3 = element7("button", "ava-user-action");
+  button3.type = "button";
+  button3.title = label3;
+  button3.setAttribute("aria-label", label3);
+  button3.append(icon(name));
+  button3.addEventListener("click", handler);
+  return button3;
 }
 function num(value) {
   return Number.isSafeInteger(value) && value >= 0;
@@ -4306,7 +4593,7 @@ function createPasarGuardDirectory(api2, canView, openLink, editWallet) {
   for (const kind of ["users", "admins"]) {
     const section = document.querySelector("#pasarGuardDirectory-" + kind);
     if (!section) continue;
-    const message = section.querySelector('[role="status"]');
+    const message2 = section.querySelector('[role="status"]');
     const list = section.querySelector("ul");
     list.hidden = true;
     const actions = section.querySelector(".directory-pagination");
@@ -4320,14 +4607,14 @@ function createPasarGuardDirectory(api2, canView, openLink, editWallet) {
     const renderSort = () => {
       const t = document.documentElement.lang.startsWith("en") ? sortCopy.en : sortCopy.fa;
       sortGroup?.setAttribute("aria-label", t.group);
-      for (const button2 of sortButtons) {
-        const key = sortKeys.find((value) => value === button2.dataset.directorySort);
+      for (const button3 of sortButtons) {
+        const key = sortKeys.find((value) => value === button3.dataset.directorySort);
         if (!key) continue;
         const selected = key === sort;
-        button2.setAttribute("aria-pressed", String(selected));
-        button2.setAttribute("aria-label", selected ? `${t[key]} \xB7 ${t[direction]}` : t[key]);
-        button2.querySelector("span").textContent = t[key];
-        button2.querySelector("i").textContent = !selected ? "\u2195" : direction === "asc" ? "\u2191" : "\u2193";
+        button3.setAttribute("aria-pressed", String(selected));
+        button3.setAttribute("aria-label", selected ? `${t[key]} \xB7 ${t[direction]}` : t[key]);
+        button3.querySelector("span").textContent = t[key];
+        button3.querySelector("i").textContent = !selected ? "\u2195" : direction === "asc" ? "\u2191" : "\u2193";
       }
     };
     let trail = [];
@@ -4352,7 +4639,7 @@ function createPasarGuardDirectory(api2, canView, openLink, editWallet) {
     const clear = () => {
       stop();
       resetRows();
-      message.textContent = "";
+      message2.textContent = "";
     };
     clearers.push(clear);
     const load = async (target, history, automatic = false) => {
@@ -4362,7 +4649,7 @@ function createPasarGuardDirectory(api2, canView, openLink, editWallet) {
         return;
       }
       renderSort();
-      if (!automatic) message.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0641\u0647\u0631\u0633\u062A \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F\u2026";
+      if (!automatic) message2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0641\u0647\u0631\u0633\u062A \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F\u2026";
       const request = new AbortController();
       pending = request;
       retry.disabled = true;
@@ -4381,12 +4668,12 @@ function createPasarGuardDirectory(api2, canView, openLink, editWallet) {
         trail = history;
         if (response.state === "unconfigured") {
           resetRows();
-          message.textContent = "\u0627\u0628\u062A\u062F\u0627 \u0622\u062F\u0631\u0633 \u067E\u0646\u0644 \u0648 \u06A9\u0644\u06CC\u062F \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u0631\u0627 \u062F\u0631 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0633\u0631\u0648\u06CC\u0633 \u0622\u0648\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F.";
+          message2.textContent = "\u0627\u0628\u062A\u062F\u0627 \u0622\u062F\u0631\u0633 \u067E\u0646\u0644 \u0648 \u06A9\u0644\u06CC\u062F \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u0631\u0627 \u062F\u0631 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0633\u0631\u0648\u06CC\u0633 \u0622\u0648\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F.";
           return;
         }
         if (response.state === "forbidden") {
           resetRows();
-          message.textContent = kind === "admins" ? "\u06A9\u0644\u06CC\u062F \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A \u06CC\u0627 \u0645\u062C\u0648\u0632 \u062E\u0648\u0627\u0646\u062F\u0646 \u0645\u062F\u06CC\u0631\u0627\u0646 \u0631\u0627 \u0646\u062F\u0627\u0631\u062F." : "\u06A9\u0644\u06CC\u062F \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A \u06CC\u0627 \u0645\u062C\u0648\u0632 \u062E\u0648\u0627\u0646\u062F\u0646 \u06A9\u0627\u0631\u0628\u0631\u0627\u0646 \u0631\u0627 \u0646\u062F\u0627\u0631\u062F.";
+          message2.textContent = kind === "admins" ? "\u06A9\u0644\u06CC\u062F \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A \u06CC\u0627 \u0645\u062C\u0648\u0632 \u062E\u0648\u0627\u0646\u062F\u0646 \u0645\u062F\u06CC\u0631\u0627\u0646 \u0631\u0627 \u0646\u062F\u0627\u0631\u062F." : "\u06A9\u0644\u06CC\u062F \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u0627\u0633\u062A \u06CC\u0627 \u0645\u062C\u0648\u0632 \u062E\u0648\u0627\u0646\u062F\u0646 \u06A9\u0627\u0631\u0628\u0631\u0627\u0646 \u0631\u0627 \u0646\u062F\u0627\u0631\u062F.";
           return;
         }
         if (response.state !== "connected" || !Array.isArray(response.items)) throw new Error("Invalid directory");
@@ -4413,8 +4700,8 @@ function createPasarGuardDirectory(api2, canView, openLink, editWallet) {
             row.className = "ava-admin-wallet-row";
             const amount2 = document.createElement("span");
             amount2.className = "help";
-            const toman4 = (n) => new Intl.NumberFormat("fa-IR").format(n) + " \u062A\u0648\u0645\u0627\u0646";
-            amount2.textContent = "\u0645\u0648\u062C\u0648\u062F\u06CC: " + toman4(metadata.balance) + " \xB7 " + (metadata.rates ? (metadata.custom ? "\u062A\u0639\u0631\u0641\u0647\u0654 \u0627\u062E\u062A\u0635\u0627\u0635\u06CC" : "\u062A\u0639\u0631\u0641\u0647\u0654 \u067E\u06CC\u0634\u200C\u0641\u0631\u0636") + ": \u06AF\u06CC\u06AF " + toman4(metadata.rates.gb) + " / \u0631\u0648\u0632 " + toman4(metadata.rates.day) : "\u062A\u0639\u0631\u0641\u0647 \u062A\u0639\u06CC\u06CC\u0646 \u0646\u0634\u062F\u0647");
+            const toman5 = (n) => new Intl.NumberFormat("fa-IR").format(n) + " \u062A\u0648\u0645\u0627\u0646";
+            amount2.textContent = "\u0645\u0648\u062C\u0648\u062F\u06CC: " + toman5(metadata.balance) + " \xB7 " + (metadata.rates ? (metadata.custom ? "\u062A\u0639\u0631\u0641\u0647\u0654 \u0627\u062E\u062A\u0635\u0627\u0635\u06CC" : "\u062A\u0639\u0631\u0641\u0647\u0654 \u067E\u06CC\u0634\u200C\u0641\u0631\u0636") + ": \u06AF\u06CC\u06AF " + toman5(metadata.rates.gb) + " / \u0631\u0648\u0632 " + toman5(metadata.rates.day) : "\u062A\u0639\u0631\u0641\u0647 \u062A\u0639\u06CC\u06CC\u0646 \u0646\u0634\u062F\u0647");
             const edit = document.createElement("button");
             edit.type = "button";
             edit.className = "ghost";
@@ -4431,13 +4718,13 @@ function createPasarGuardDirectory(api2, canView, openLink, editWallet) {
         if (html !== list.innerHTML) list.replaceChildren(rows);
         list.inert = false;
         list.hidden = response.items.length === 0;
-        message.textContent = response.items.length ? `${target + 1} \u062A\u0627 ${target + response.items.length} \u0627\u0632 ${response.total}` : "\u062D\u0633\u0627\u0628\u06CC \u0628\u0631\u0627\u06CC \u0646\u0645\u0627\u06CC\u0634 \u062F\u0631 \u0627\u06CC\u0646 \u0635\u0641\u062D\u0647 \u0646\u06CC\u0633\u062A.";
+        message2.textContent = response.items.length ? `${target + 1} \u062A\u0627 ${target + response.items.length} \u0627\u0632 ${response.total}` : "\u062D\u0633\u0627\u0628\u06CC \u0628\u0631\u0627\u06CC \u0646\u0645\u0627\u06CC\u0634 \u062F\u0631 \u0627\u06CC\u0646 \u0635\u0641\u062D\u0647 \u0646\u06CC\u0633\u062A.";
         prev.disabled = history.length === 0;
         next.disabled = nextOffset === null;
         actions.hidden = prev.disabled && next.disabled;
       } catch {
         if (pending === request && canView(kind)) {
-          message.textContent = list.hidden ? "\u0641\u0647\u0631\u0633\u062A \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A \u06CC\u0627 \u0627\u06CC\u0646 \u0628\u062E\u0634 \u0641\u0642\u0637 \u0631\u0648\u06CC \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC \u0641\u0639\u0627\u0644 \u0627\u0633\u062A." : "\u062F\u0631\u06CC\u0627\u0641\u062A \u0627\u0637\u0644\u0627\u0639\u0627\u062A \u062C\u062F\u06CC\u062F \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F\u061B \u0641\u0647\u0631\u0633\u062A \u0642\u0628\u0644\u06CC \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.";
+          message2.textContent = list.hidden ? "\u0641\u0647\u0631\u0633\u062A \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A \u06CC\u0627 \u0627\u06CC\u0646 \u0628\u062E\u0634 \u0641\u0642\u0637 \u0631\u0648\u06CC \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC \u0641\u0639\u0627\u0644 \u0627\u0633\u062A." : "\u062F\u0631\u06CC\u0627\u0641\u062A \u0627\u0637\u0644\u0627\u0639\u0627\u062A \u062C\u062F\u06CC\u062F \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F\u061B \u0641\u0647\u0631\u0633\u062A \u0642\u0628\u0644\u06CC \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.";
           if (!list.hidden) {
             list.inert = true;
           }
@@ -4457,10 +4744,10 @@ function createPasarGuardDirectory(api2, canView, openLink, editWallet) {
         }
       }
     };
-    for (const button2 of sortButtons) {
-      button2.addEventListener("click", () => {
+    for (const button3 of sortButtons) {
+      button3.addEventListener("click", () => {
         if (!canView(kind)) return;
-        const key = sortKeys.find((value) => value === button2.dataset.directorySort);
+        const key = sortKeys.find((value) => value === button3.dataset.directorySort);
         if (!key) return;
         direction = key === sort ? direction === "asc" ? "desc" : "asc" : key === "usage" ? "desc" : "asc";
         sort = key;
@@ -4525,31 +4812,31 @@ function createProxyFeatures(api2, refreshAll2) {
     const form = event.currentTarget;
     const id = String(form.elements.namedItem("id").value).trim();
     const link = String(form.elements.namedItem("link").value).trim();
-    const button2 = element8("#proxyLineSubmit");
-    const message = element8("#proxyLineMessage");
-    if (!link || !button2 || !message || button2.dataset.readOnly === "true") return;
-    button2.dataset.busy = "true";
-    button2.disabled = true;
+    const button3 = element8("#proxyLineSubmit");
+    const message2 = element8("#proxyLineMessage");
+    if (!link || !button3 || !message2 || button3.dataset.readOnly === "true") return;
+    button3.dataset.busy = "true";
+    button3.disabled = true;
     form.elements.namedItem("link").value = "";
-    message.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC \u0644\u06CC\u0646\u06A9 \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC Xray \u0645\u0631\u06A9\u0632\u06CC\u2026";
+    message2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC \u0644\u06CC\u0646\u06A9 \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC Xray \u0645\u0631\u06A9\u0632\u06CC\u2026";
     try {
       await api2("/api/v1/proxy-lines", { method: "POST", body: JSON.stringify({ action: "create", id, link }) });
       form.reset();
-      message.textContent = "\u062E\u0637 \u0633\u0627\u062E\u062A\u0647 \u0634\u062F \u0648 Xray \u0645\u0631\u06A9\u0632\u06CC \u0641\u0639\u0627\u0644 \u0627\u0633\u062A.";
+      message2.textContent = "\u062E\u0637 \u0633\u0627\u062E\u062A\u0647 \u0634\u062F \u0648 Xray \u0645\u0631\u06A9\u0632\u06CC \u0641\u0639\u0627\u0644 \u0627\u0633\u062A.";
       await refreshAll2();
     } catch (error) {
-      message.textContent = messageFrom8(error);
+      message2.textContent = messageFrom8(error);
       await refreshAll2();
     } finally {
-      delete button2.dataset.busy;
-      button2.disabled = button2.dataset.readOnly === "true";
+      delete button3.dataset.busy;
+      button3.disabled = button3.dataset.readOnly === "true";
     }
   });
   element8("#proxyLineRows")?.addEventListener("click", async (event) => {
     const target = event.target instanceof Element ? event.target : null;
-    const button2 = target?.closest("[data-proxy-line-delete]");
-    if (!button2) return;
-    const id = button2.dataset.proxyLineDelete || "";
+    const button3 = target?.closest("[data-proxy-line-delete]");
+    if (!button3) return;
+    const id = button3.dataset.proxyLineDelete || "";
     if (!window.confirm(`\u062E\u0637 ${id} \u062D\u0630\u0641 \u0634\u0648\u062F\u061F`)) return;
     try {
       await api2("/api/v1/proxy-lines", { method: "POST", body: JSON.stringify({ action: "delete", id }) });
@@ -4563,24 +4850,24 @@ function createProxyFeatures(api2, refreshAll2) {
     const form = event.currentTarget;
     const data = Object.fromEntries(new FormData(form));
     const payload = { ...data, action: "create", listen_port: Number(data.listen_port), target_port: Number(data.target_port) };
-    const button2 = element8("#proxyForwardSubmit");
-    const message = element8("#proxyForwardMessage");
-    if (!button2 || !message || button2.dataset.readOnly === "true") return;
-    button2.dataset.busy = "true";
-    button2.disabled = true;
-    message.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC \u0648 \u0627\u0639\u0645\u0627\u0644 Xray \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0634\u0646\u0648\u062F\u2026";
+    const button3 = element8("#proxyForwardSubmit");
+    const message2 = element8("#proxyForwardMessage");
+    if (!button3 || !message2 || button3.dataset.readOnly === "true") return;
+    button3.dataset.busy = "true";
+    button3.disabled = true;
+    message2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC \u0648 \u0627\u0639\u0645\u0627\u0644 Xray \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0634\u0646\u0648\u062F\u2026";
     try {
       await api2("/api/v1/proxy-forwards", { method: "POST", body: JSON.stringify(payload) });
       form.reset();
       form.elements.namedItem("listen_ip").value = "0.0.0.0";
-      message.textContent = "\u0641\u0648\u0631\u0648\u0627\u0631\u062F \u0633\u0627\u062E\u062A\u0647 \u0648 Xray \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0627\u0646\u062A\u062E\u0627\u0628\u06CC \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0634\u062F.";
+      message2.textContent = "\u0641\u0648\u0631\u0648\u0627\u0631\u062F \u0633\u0627\u062E\u062A\u0647 \u0648 Xray \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0627\u0646\u062A\u062E\u0627\u0628\u06CC \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0634\u062F.";
       await refreshAll2();
     } catch (error) {
-      message.textContent = messageFrom8(error);
+      message2.textContent = messageFrom8(error);
       await refreshAll2();
     } finally {
-      delete button2.dataset.busy;
-      button2.disabled = button2.dataset.readOnly === "true";
+      delete button3.dataset.busy;
+      button3.disabled = button3.dataset.readOnly === "true";
     }
   });
   for (const form of [element8("#serverForm"), element8("#serverEditForm")]) {
@@ -4596,10 +4883,10 @@ function createProxyFeatures(api2, refreshAll2) {
   }
   element8("#proxyForwardRows")?.addEventListener("click", async (event) => {
     const target = event.target instanceof Element ? event.target : null;
-    const button2 = target?.closest("[data-proxy-forward-delete]");
-    if (!button2) return;
-    const id = button2.dataset.proxyForwardDelete || "";
-    const serverId = button2.dataset.server || "";
+    const button3 = target?.closest("[data-proxy-forward-delete]");
+    if (!button3) return;
+    const id = button3.dataset.proxyForwardDelete || "";
+    const serverId = button3.dataset.server || "";
     if (!window.confirm(`\u0641\u0648\u0631\u0648\u0627\u0631\u062F ${id} \u062D\u0630\u0641 \u0634\u0648\u062F\u061F`)) return;
     try {
       await api2("/api/v1/proxy-forwards", { method: "POST", body: JSON.stringify({ action: "delete", id, server_id: serverId }) });
@@ -4618,15 +4905,15 @@ function messageFrom9(error) {
   return error instanceof Error ? error.message : String(error);
 }
 function createServerUpdates({ state: state2, api: api2, panelVersion: panelVersion2, refreshAll: refreshAll2 }) {
-  async function runServerUpdate2(id, button2) {
+  async function runServerUpdate2(id, button3) {
     const desired = panelVersion2();
-    const idleLabel = button2.dataset.idleLabel || `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0628\u0647 ${desired}`;
+    const idleLabel = button3.dataset.idleLabel || `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0628\u0647 ${desired}`;
     state2.serverUpdateProgress[id] = { label: "\u062F\u0631 \u062D\u0627\u0644 \u0646\u0635\u0628 \u0648 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0627\u0633\u0644\u06CC\u0648\u2026", idleLabel, phase: "running" };
     const selector = `#serverRows [data-server-action="install"][data-id="${CSS.escape(id)}"]`;
     const findButton = () => element9(selector);
     const paintProgress = (text, done = false) => {
       state2.serverUpdateProgress[id] = { label: text, idleLabel, phase: done ? "done" : "running", succeeded: done ? text === "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u06A9\u0627\u0645\u0644 \u0634\u062F" : void 0 };
-      const current = findButton() || button2;
+      const current = findButton() || button3;
       current.disabled = true;
       current.classList.toggle("is-running", !done);
       const fill = current.querySelector(".server-install-fill");
@@ -4660,7 +4947,7 @@ function createServerUpdates({ state: state2, api: api2, panelVersion: panelVers
     const succeeded = !error && result?.ok === true && verifiedVersion === desired && upToDate;
     const details = error || result?.output || "";
     paintProgress(succeeded ? "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u06A9\u0627\u0645\u0644 \u0634\u062F" : "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F", true);
-    const finalButton = findButton() || button2;
+    const finalButton = findButton() || button3;
     const finalFill = finalButton.querySelector(".server-install-fill");
     if (finalFill) finalFill.style.background = succeeded ? "linear-gradient(90deg,#087f78,#20b89f)" : "linear-gradient(90deg,#a83d44,#e35c64)";
     await new Promise((resolve) => setTimeout(resolve, 450));
@@ -4672,7 +4959,7 @@ function createServerUpdates({ state: state2, api: api2, panelVersion: panelVers
     } else {
       showServerUpdateDialog2({ title: "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F", subtitle: `${id} \xB7 \u0646\u0633\u062E\u0647\u0654 \u0641\u0639\u0644\u06CC ${installed}`, body: "\u0646\u0635\u0628\u200C\u06A9\u0646\u0646\u062F\u0647 \u067E\u0627\u06CC\u0627\u0646 \u06CC\u0627\u0641\u062A\u060C \u0627\u0645\u0627 \u0646\u0633\u062E\u0647\u0654 \u0645\u0648\u0631\u062F \u0627\u0646\u062A\u0638\u0627\u0631 \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F. \u0627\u062A\u0635\u0627\u0644 SSH \u0648 \u0633\u0631\u0648\u06CC\u0633 \u067E\u0646\u0644 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646 \u0648 \u0633\u067E\u0633 \u062F\u0648\u0628\u0627\u0631\u0647 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0631\u0627 \u0628\u0632\u0646.", details, retryId: id });
     }
-    const resetButton = findButton() || button2;
+    const resetButton = findButton() || button3;
     delete state2.serverUpdateProgress[id];
     const resetFill = resetButton.querySelector(".server-install-fill");
     const resetLabel = resetButton.querySelector(".server-install-label");
@@ -4703,8 +4990,8 @@ function createServerUpdates({ state: state2, api: api2, panelVersion: panelVers
     retry.onclick = () => {
       const id = retryId;
       dialog.close();
-      const button2 = element9(`#serverRows [data-server-action="install"][data-id="${CSS.escape(id)}"]`);
-      if (button2) void runServerUpdate2(id, button2);
+      const button3 = element9(`#serverRows [data-server-action="install"][data-id="${CSS.escape(id)}"]`);
+      if (button3) void runServerUpdate2(id, button3);
     };
     if (!dialog.open) dialog.showModal();
   }
@@ -4795,16 +5082,16 @@ ${messageFrom10(result.reason)}`).join("\n");
   }
   document.querySelector("#tunnelRows")?.addEventListener("click", async (event) => {
     const target = event.target instanceof Element ? event.target : null;
-    const button2 = target?.closest("[data-tunnel-speedtest]");
-    if (!button2) return;
-    const id = button2.dataset.tunnelSpeedtest || "";
+    const button3 = target?.closest("[data-tunnel-speedtest]");
+    if (!button3) return;
+    const id = button3.dataset.tunnelSpeedtest || "";
     const endpoints = uniqueEndpoints(state2.tunnels, id);
     if (endpoints.length !== 2) {
       window.alert("\u0628\u0631\u0627\u06CC \u062A\u0633\u062A \u0633\u0631\u0639\u062A \u0628\u0627\u06CC\u062F \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A \u062A\u0648\u0646\u0644 \u062F\u0631 \u067E\u0646\u0644 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0628\u0627\u0634\u0646\u062F.");
       return;
     }
-    button2.disabled = true;
-    button2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062A\u0633\u062A\u2026";
+    button3.disabled = true;
+    button3.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062A\u0633\u062A\u2026";
     try {
       const result = await runSpeedtest(id, String(endpoints[0].server_id || "local"), String(endpoints[1].server_id || "local"));
       await refreshAll2();
@@ -4813,9 +5100,9 @@ ${messageFrom10(result.reason)}`).join("\n");
     } catch (error) {
       window.alert(`\u062A\u0633\u062A \u0633\u0631\u0639\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F: ${messageFrom10(error)}`);
     } finally {
-      if (button2.isConnected) {
-        button2.disabled = false;
-        button2.textContent = "\u062A\u0633\u062A \u062F\u0633\u062A\u06CC";
+      if (button3.isConnected) {
+        button3.disabled = false;
+        button3.textContent = "\u062A\u0633\u062A \u062F\u0633\u062A\u06CC";
       }
     }
   });
@@ -4902,8 +5189,8 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
     const dialog = element10("#serverEditDialog");
     if (!server || !form || !dialog) return;
     const setValue = (name, value) => {
-      const field = form.elements.namedItem(name);
-      if (field) field.value = value;
+      const field2 = form.elements.namedItem(name);
+      if (field2) field2.value = value;
     };
     setValue("id", id);
     setValue("id_view", id);
@@ -4919,8 +5206,8 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
     const lines = form.elements.namedItem("proxy_line_id");
     lines.innerHTML = '<option value="">\u0628\u062F\u0648\u0646 \u062E\u0637 \u067E\u0631\u0648\u06A9\u0633\u06CC</option>' + state2.proxyLines.filter((line) => !line.runtime_only && line.private_ready !== false).map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} \xB7 ${escapeHtml(line.protocol)} \xB7 ${escapeHtml(line.address)}:${escapeHtml(line.port)}</option>`).join("");
     lines.value = server.proxy_line_id || "";
-    const message = element10("#serverEditMessage");
-    if (message) message.textContent = "";
+    const message2 = element10("#serverEditMessage");
+    if (message2) message2.textContent = "";
     dialog.showModal();
   }
   function closeServerEdit() {
@@ -4944,9 +5231,9 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
     const proxyServerId = String(fields.get("proxy_server_id") || "");
     const proxyLineId = String(fields.get("proxy_line_id") || "");
     const password = String(fields.get("ssh_password") || "");
-    const button2 = element10("#serverEditSubmit");
-    const message = element10("#serverEditMessage");
-    if (!button2 || !message) return;
+    const button3 = element10("#serverEditSubmit");
+    const message2 = element10("#serverEditMessage");
+    if (!button3 || !message2) return;
     const status = state2.serverStatus.find((item) => item.id === id);
     const tunnelCount = (/* @__PURE__ */ new Set([
       ...state2.tunnels.filter((tunnel) => String(tunnel.server_id || "local") === id).map((tunnel) => tunnel.id),
@@ -4954,28 +5241,28 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
     ])).size;
     if (old && host !== old.host && tunnelCount && !window.confirm(`IP \u0633\u0631\u0648\u0631 \u0639\u0648\u0636 \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u062A\u0646\u0638\u06CC\u0645\u0627\u062A ${tunnelCount} \u062A\u0648\u0646\u0644 \u0645\u0631\u062A\u0628\u0637 \u062F\u0631 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A \u0627\u0639\u0645\u0627\u0644 \u0648 endpoint\u0647\u0627\u06CC\u0634\u0627\u0646 restart \u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u0627\u062F\u0627\u0645\u0647 \u0645\u06CC\u200C\u062F\u0647\u06CC\u061F`)) return;
     const connectionChanged = Boolean(old && (host !== old.host || user !== old.user || proxyServerId !== (old.proxy_server_id || "") || proxyLineId !== (old.proxy_line_id || "") || password));
-    button2.disabled = true;
-    message.textContent = connectionChanged ? "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC SSH \u0648 \u0627\u0639\u0645\u0627\u0644 \u062A\u063A\u06CC\u06CC\u0631 \u0627\u062A\u0635\u0627\u0644\u2026" : "\u062F\u0631 \u062D\u0627\u0644 \u0630\u062E\u06CC\u0631\u0647\u0654 \u0645\u0648\u0642\u0639\u06CC\u062A \u0633\u0631\u0648\u0631 \u0628\u0631\u0627\u06CC \u0646\u0642\u0634\u0647\u2026";
+    button3.disabled = true;
+    message2.textContent = connectionChanged ? "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC SSH \u0648 \u0627\u0639\u0645\u0627\u0644 \u062A\u063A\u06CC\u06CC\u0631 \u0627\u062A\u0635\u0627\u0644\u2026" : "\u062F\u0631 \u062D\u0627\u0644 \u0630\u062E\u06CC\u0631\u0647\u0654 \u0645\u0648\u0642\u0639\u06CC\u062A \u0633\u0631\u0648\u0631 \u0628\u0631\u0627\u06CC \u0646\u0642\u0634\u0647\u2026";
     const request = api2("/api/v1/servers", { method: "POST", body: JSON.stringify({ action: "update-connection", id, host, user, location: location2, auto_geoip: autoGeoIp, proxy_server_id: proxyServerId, proxy_line_id: proxyLineId, ssh_password: password }) });
     form.elements.namedItem("ssh_password").value = "";
     try {
       const result = await request;
       const geo = result.geoip ? ` GeoIP: ${result.geoip.country_name || ""} \xB7 ${result.geoip.country_code || ""}.` : result.geoip_error ? ` GeoIP \u062A\u0634\u062E\u06CC\u0635 \u0646\u062F\u0627\u062F: ${result.geoip_error}` : "";
       if (result.rewrite_state === "pending") {
-        message.textContent = `IP \u062C\u062F\u06CC\u062F \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u060C \u0627\u0645\u0627 \u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC \u062A\u0648\u0646\u0644/\u0641\u0648\u0631\u0648\u0627\u0631\u062F/Mesh \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F \u0648 \u0648\u0636\u0639\u06CC\u062A \u0633\u0631\u0648\u06CC\u0633 \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F\u0647 \u0627\u0633\u062A. \u062E\u0637\u0627: ${result.error || "\u0646\u0627\u0645\u0634\u062E\u0635"} \xB7 \u0627\u0632 \u0631\u062F\u06CC\u0641 \u0633\u0631\u0648\u0631 \xAB\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647\xBB \u0631\u0627 \u0628\u0632\u0646.${geo}`;
+        message2.textContent = `IP \u062C\u062F\u06CC\u062F \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F\u060C \u0627\u0645\u0627 \u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC \u062A\u0648\u0646\u0644/\u0641\u0648\u0631\u0648\u0627\u0631\u062F/Mesh \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F \u0648 \u0648\u0636\u0639\u06CC\u062A \u0633\u0631\u0648\u06CC\u0633 \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F\u0647 \u0627\u0633\u062A. \u062E\u0637\u0627: ${result.error || "\u0646\u0627\u0645\u0634\u062E\u0635"} \xB7 \u0627\u0632 \u0631\u062F\u06CC\u0641 \u0633\u0631\u0648\u0631 \xAB\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647\xBB \u0631\u0627 \u0628\u0632\u0646.${geo}`;
         await refreshAll2();
         return;
       }
-      message.textContent = `\u0627\u062A\u0635\u0627\u0644 \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F. ${result.updated_tunnels || 0} \u062A\u0648\u0646\u0644 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0648 ${result.restarted_endpoints || 0} \u0633\u0645\u062A \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0634\u062F.${geo}`;
+      message2.textContent = `\u0627\u062A\u0635\u0627\u0644 \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F. ${result.updated_tunnels || 0} \u062A\u0648\u0646\u0644 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0648 ${result.restarted_endpoints || 0} \u0633\u0645\u062A \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0634\u062F.${geo}`;
       await refreshAll2();
       setTimeout(() => {
         if (element10("#serverEditDialog")?.open) closeServerEdit();
       }, 1200);
     } catch (error) {
-      message.textContent = messageFrom11(error);
+      message2.textContent = messageFrom11(error);
       await refreshAll2();
     } finally {
-      button2.disabled = false;
+      button3.disabled = false;
     }
   });
   const installPanel = element10("#serverForm [name=install]");
@@ -5001,9 +5288,9 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
     data.install = shouldInstall;
     data.auto_geoip = form.elements.namedItem("auto_geoip").checked;
     const password = form.elements.namedItem("ssh_password");
-    const message = element10("#serverMessage");
-    if (!message) return;
-    message.textContent = shouldInstall ? "\u062F\u0631 \u062D\u0627\u0644 \u062B\u0628\u062A \u0633\u0631\u0648\u0631 \u0648 \u0646\u0635\u0628 \u067E\u0646\u0644 \u0627\u0632 \u0637\u0631\u06CC\u0642 SSH\u2026" : "\u062F\u0631 \u062D\u0627\u0644 \u062B\u0628\u062A \u0633\u0631\u0648\u0631\u2026";
+    const message2 = element10("#serverMessage");
+    if (!message2) return;
+    message2.textContent = shouldInstall ? "\u062F\u0631 \u062D\u0627\u0644 \u062B\u0628\u062A \u0633\u0631\u0648\u0631 \u0648 \u0646\u0635\u0628 \u067E\u0646\u0644 \u0627\u0632 \u0637\u0631\u06CC\u0642 SSH\u2026" : "\u062F\u0631 \u062D\u0627\u0644 \u062B\u0628\u062A \u0633\u0631\u0648\u0631\u2026";
     const payload = JSON.stringify(data);
     password.value = "";
     try {
@@ -5012,10 +5299,10 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
       form.reset();
       form.elements.namedItem("user").value = "root";
       renderRegisterAction();
-      message.textContent = `${shouldInstall ? "\u0633\u0631\u0648\u0631 \u062B\u0628\u062A \u0634\u062F \u0648 \u0646\u0635\u0628 / \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644 \u0627\u0646\u062C\u0627\u0645 \u0634\u062F." : "\u0633\u0631\u0648\u0631 \u062B\u0628\u062A \u0634\u062F\u061B \u067E\u0646\u0644 \u0646\u0635\u0628 \u06CC\u0627 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0646\u0634\u062F."}${geo}`;
+      message2.textContent = `${shouldInstall ? "\u0633\u0631\u0648\u0631 \u062B\u0628\u062A \u0634\u062F \u0648 \u0646\u0635\u0628 / \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644 \u0627\u0646\u062C\u0627\u0645 \u0634\u062F." : "\u0633\u0631\u0648\u0631 \u062B\u0628\u062A \u0634\u062F\u061B \u067E\u0646\u0644 \u0646\u0635\u0628 \u06CC\u0627 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0646\u0634\u062F."}${geo}`;
       await refreshAll2();
     } catch (error) {
-      message.textContent = messageFrom11(error);
+      message2.textContent = messageFrom11(error);
       await refreshAll2();
     }
   });
@@ -5031,20 +5318,20 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
       openResourceReportDialog2(report.dataset.resourceConfig || "");
       return;
     }
-    const button2 = target.closest("[data-server-action]");
-    if (!button2) return;
-    const id = button2.dataset.id || "";
-    const action2 = button2.dataset.serverAction || "";
+    const button3 = target.closest("[data-server-action]");
+    if (!button3) return;
+    const id = button3.dataset.id || "";
+    const action2 = button3.dataset.serverAction || "";
     if (action2 === "edit") {
       openServerEdit(id);
       return;
     }
     if (action2 === "delete" && !window.confirm(`\u0633\u0631\u0648\u0631 ${id} \u0627\u0632 \u0641\u0647\u0631\u0633\u062A \u062D\u0630\u0641 \u0634\u0648\u062F\u061F`)) return;
     if (action2 === "install") {
-      await runServerUpdate2(id, button2);
+      await runServerUpdate2(id, button3);
       return;
     }
-    button2.disabled = true;
+    button3.disabled = true;
     try {
       if (action2 === "host-rewrite-retry") {
         const result = await api2(`/api/v1/servers/${encodeURIComponent(id)}/host-rewrite/retry`, { method: "POST", body: "{}" });
@@ -5078,7 +5365,7 @@ ${result.cleanup_warnings.join("\n")}`);
         window.alert(messageFrom11(error));
       }
     } finally {
-      button2.disabled = false;
+      button3.disabled = false;
     }
   });
   element10("#serverRefresh")?.addEventListener("click", () => {
@@ -5216,8 +5503,8 @@ function createResourceReport({ getSettings, api: api2, refreshAll: refreshAll2 
     form.querySelectorAll('input[name="metric"]').forEach((input) => {
       input.checked = selected.has(input.value);
     });
-    const message = element12("#resourceReportMessage");
-    if (message) message.textContent = "";
+    const message2 = element12("#resourceReportMessage");
+    if (message2) message2.textContent = "";
     dialog.showModal();
   }
   element12("#resourceReportCancel")?.addEventListener("click", () => {
@@ -5232,11 +5519,11 @@ function createResourceReport({ getSettings, api: api2, refreshAll: refreshAll2 
     const serverId = form.elements.namedItem("server_id")?.value || "";
     const enabled = form.elements.namedItem("enabled")?.checked ?? true;
     const metrics = [...form.querySelectorAll('input[name="metric"]:checked')].map((input) => input.value);
-    const button2 = element12("#resourceReportSubmit");
-    const message = element12("#resourceReportMessage");
-    if (!button2 || !message) return;
-    button2.disabled = true;
-    message.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0630\u062E\u06CC\u0631\u0647 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A\u2026";
+    const button3 = element12("#resourceReportSubmit");
+    const message2 = element12("#resourceReportMessage");
+    if (!button3 || !message2) return;
+    button3.disabled = true;
+    message2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0630\u062E\u06CC\u0631\u0647 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A\u2026";
     try {
       await api2("/api/v1/servers/resources", {
         method: "POST",
@@ -5245,9 +5532,9 @@ function createResourceReport({ getSettings, api: api2, refreshAll: refreshAll2 
       element12("#resourceReportDialog")?.close();
       await refreshAll2();
     } catch (error) {
-      message.textContent = messageFrom12(error);
+      message2.textContent = messageFrom12(error);
     } finally {
-      button2.disabled = false;
+      button3.disabled = false;
     }
   });
   return { openResourceReportDialog: openResourceReportDialog2 };
@@ -5446,15 +5733,15 @@ function createOverviewGlobe(state2) {
     if (count) count.textContent = `${nodes.length} \u0633\u0631\u0648\u0631 \xB7 ${overviewGlobeLinks.length} \u0645\u0633\u06CC\u0631`;
     const serverList = $2("#overviewGlobeServers");
     if (serverList) serverList.innerHTML = nodes.map((n) => `<span class="globe-server-chip ${n.online ? "" : "offline"}"><i></i><span>${escapeHtml(n.name)}</span><small>${escapeHtml([n.city, n.country].filter(Boolean).join(" \xB7 ") || "\u0645\u06A9\u0627\u0646 GeoIP")}</small></span>`).join("") || "";
-    const missing = state2.servers.length + 1 - nodes.length, message = $2("#overviewGlobeMessage");
-    if (!message) return;
+    const missing = state2.servers.length + 1 - nodes.length, message2 = $2("#overviewGlobeMessage");
+    if (!message2) return;
     if (document.documentElement.dataset.layoutTheme !== "atlas" && overviewGlobeWebGL?.error) {
-      message.textContent = "\u0628\u0627\u0641\u062A \u0646\u0642\u0634\u0647 \u0631\u0648\u06CC \u0627\u06CC\u0646 \u0645\u0631\u0648\u0631\u06AF\u0631 \u0628\u0627\u0631\u06AF\u0630\u0627\u0631\u06CC \u0646\u0634\u062F.";
-      message.hidden = false;
+      message2.textContent = "\u0628\u0627\u0641\u062A \u0646\u0642\u0634\u0647 \u0631\u0648\u06CC \u0627\u06CC\u0646 \u0645\u0631\u0648\u0631\u06AF\u0631 \u0628\u0627\u0631\u06AF\u0630\u0627\u0631\u06CC \u0646\u0634\u062F.";
+      message2.hidden = false;
     } else if (missing) {
-      message.textContent = `\u0645\u06A9\u0627\u0646 GeoIP \u0628\u0631\u0627\u06CC ${missing} \u0633\u0631\u0648\u0631 \u0647\u0646\u0648\u0632 \u0645\u0634\u062E\u0635 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A\u061B \u0627\u06AF\u0631 \u062A\u0627\u0632\u0647 \u062B\u0628\u062A \u0634\u062F\u0647\u060C \u0686\u0646\u062F \u0644\u062D\u0638\u0647 \u0628\u0639\u062F \u062F\u0648\u0628\u0627\u0631\u0647 \u0628\u0631\u0631\u0633\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F.`;
-      message.hidden = false;
-    } else message.hidden = true;
+      message2.textContent = `\u0645\u06A9\u0627\u0646 GeoIP \u0628\u0631\u0627\u06CC ${missing} \u0633\u0631\u0648\u0631 \u0647\u0646\u0648\u0632 \u0645\u0634\u062E\u0635 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A\u061B \u0627\u06AF\u0631 \u062A\u0627\u0632\u0647 \u062B\u0628\u062A \u0634\u062F\u0647\u060C \u0686\u0646\u062F \u0644\u062D\u0638\u0647 \u0628\u0639\u062F \u062F\u0648\u0628\u0627\u0631\u0647 \u0628\u0631\u0631\u0633\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F.`;
+      message2.hidden = false;
+    } else message2.hidden = true;
     if (!overviewGlobeObserver) {
       overviewGlobeObserver = new ResizeObserver(() => {
         if (state2.page === "overview" && !($2("#app")?.hidden ?? true) && !overviewGlobeFrame) overviewGlobeFrame = requestAnimationFrame(drawOverviewGlobe);
@@ -5843,10 +6130,10 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
       "\u0627\u0639\u0645\u0627\u0644 Mesh \u0631\u0648\u06CC \u0647\u0645\u0647\u0654 \u0633\u0631\u0648\u0631\u0647\u0627\u06CC \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 IPsec \u0648 BGP \u0631\u0627 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0645\u06CC\u200C\u06A9\u0646\u062F \u0648 \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u0641\u0639\u0644\u06CC \u0644\u062D\u0638\u0647\u200C\u0627\u06CC \u062C\u0627\u0628\u0647\u200C\u062C\u0627 \u0634\u0648\u0646\u062F. \u0627\u062F\u0627\u0645\u0647 \u0628\u062F\u0647\u0645\u061F"
     )) return;
     const controls = [applyButton, deleteButton, planButton].filter(
-      (button2) => Boolean(button2)
+      (button3) => Boolean(button3)
     );
-    controls.forEach((button2) => {
-      button2.disabled = true;
+    controls.forEach((button3) => {
+      button3.disabled = true;
     });
     output.className = "mesh-routed-result";
     output.textContent = t("mesh.apply.started");
@@ -5893,8 +6180,8 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
       output.className = "mesh-routed-result is-error";
       output.textContent = `\u0627\u0639\u0645\u0627\u0644 Mesh \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F: ${error instanceof Error ? error.message : String(error)}`;
     } finally {
-      controls.forEach((button2) => {
-        button2.disabled = false;
+      controls.forEach((button3) => {
+        button3.disabled = false;
       });
     }
   });
@@ -6220,7 +6507,7 @@ function pendingTunnelDesiredLabel(tunnels) {
   const ids = update.servers?.length ? update.servers : Object.keys(update.desired_by_server);
   return ids.map((id) => {
     const config = update.desired_by_server?.[id] || {};
-    const addresses = [...new Set(fields.map((field) => config[field]).filter(Boolean).map(String))];
+    const addresses = [...new Set(fields.map((field2) => config[field2]).filter(Boolean).map(String))];
     return addresses.length ? `${id}: ${addresses.join(" / ")}` : "";
   }).filter(Boolean).join(" \u21C4 ");
 }
@@ -6382,8 +6669,8 @@ var { loadPanelTls } = createPanelTlsSettings(api);
 var { loadAvaService } = createAvaService(api);
 var { runServerUpdate, showServerUpdateDialog } = createServerUpdates({ state, api, panelVersion: () => panelVersion(), refreshAll: () => refreshAll() });
 var { loadMfaSecurity } = createMfaSecurity({ state, api, page, refreshAll: () => refreshAll() });
-function showTunnelProgress(message) {
-  $("#tunnelProgressLabel").textContent = message;
+function showTunnelProgress(message2) {
+  $("#tunnelProgressLabel").textContent = message2;
   $("#tunnelProgress").hidden = false;
 }
 function hideTunnelProgress() {
@@ -6442,8 +6729,8 @@ var meshLegendItem = document.createElement("span");
 meshLegendItem.innerHTML = '<i class="legend-line routed-mesh-key"></i> \u0644\u06CC\u0646\u06A9 IPsec/BGP Mesh';
 document.querySelector(".mesh-redesign .mesh-legend")?.prepend(meshLegendItem);
 $("#meshRoutedPlan").onclick = async () => {
-  const button2 = $("#meshRoutedPlan"), output = $("#meshRoutedPlanResult");
-  button2.disabled = true;
+  const button3 = $("#meshRoutedPlan"), output = $("#meshRoutedPlanResult");
+  button3.disabled = true;
   output.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \u0648 \u0634\u0628\u06A9\u0647\u200C\u0647\u0627\u06CC \u0633\u0631\u0648\u0631\u0647\u0627\u2026";
   try {
     const plan = await readRoutedMeshPlan(api, (phase) => {
@@ -6456,7 +6743,7 @@ $("#meshRoutedPlan").onclick = async () => {
   } catch (error) {
     output.textContent = `\u0633\u0627\u062E\u062A \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F: ${errorMessage(error)}`;
   } finally {
-    button2.disabled = false;
+    button3.disabled = false;
   }
 };
 function meshStatusPhaseLabel(phase) {
@@ -6556,9 +6843,9 @@ async function refreshRoutedMeshStatus(verifiedStatus, live = true) {
     return;
   }
   if (state.routedMeshBusy) return;
-  const button2 = $("#meshRoutedStatus"), output = $("#meshRoutedPlanResult");
+  const button3 = $("#meshRoutedStatus"), output = $("#meshRoutedPlanResult");
   state.routedMeshBusy = true;
-  if (button2) button2.disabled = true;
+  if (button3) button3.disabled = true;
   if (!verifiedStatus && output && !meshMaintenance.isDeleting()) output.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062A\u0627\u0632\u0647\u200C\u0633\u0627\u0632\u06CC cache Mesh \u0627\u0632 \u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC\u2026";
   try {
     if (verifiedStatus) {
@@ -6595,7 +6882,7 @@ async function refreshRoutedMeshStatus(verifiedStatus, live = true) {
     if (state.page === "forwards") renderForwards();
   } finally {
     state.routedMeshBusy = false;
-    if (button2) button2.disabled = false;
+    if (button3) button3.disabled = false;
   }
 }
 var meshMaintenance = createMeshMaintenance({ api, getRole: () => state.role, refreshStatus: (status) => refreshRoutedMeshStatus(status), t: (key, values) => window.avatunLanguage?.t(key, values) || key });
@@ -6792,9 +7079,9 @@ function renderProxyLines() {
   serverSelect.value = [...serverSelect.options].some((option) => option.value === selectedServer) ? selectedServer : "local";
   const localLocked = Boolean(state.proxyReadOnly || state.proxyStatusError);
   const setReadOnly = (selector, readOnly) => {
-    const button2 = $(selector);
-    button2.dataset.readOnly = String(readOnly);
-    button2.disabled = readOnly || button2.dataset.busy === "true";
+    const button3 = $(selector);
+    button3.dataset.readOnly = String(readOnly);
+    button3.disabled = readOnly || button3.dataset.busy === "true";
   };
   setReadOnly("#proxyLineSubmit", localLocked);
   setReadOnly("#proxyForwardSubmit", serverSelect.value === "local" && localLocked);
@@ -6859,11 +7146,11 @@ var mesh3d = (() => {
   }
 })();
 function applyMesh3d() {
-  const canvas = $(".mesh-canvas"), button2 = $("#mesh3dToggle");
+  const canvas = $(".mesh-canvas"), button3 = $("#mesh3dToggle");
   canvas?.classList.toggle("is-3d", mesh3d);
-  if (button2) {
-    button2.textContent = mesh3d ? "\u062D\u0627\u0644\u062A \u062F\u0648\u0628\u0639\u062F\u06CC" : "\u062D\u0627\u0644\u062A \u0633\u0647\u200C\u0628\u0639\u062F\u06CC";
-    button2.setAttribute("aria-pressed", String(mesh3d));
+  if (button3) {
+    button3.textContent = mesh3d ? "\u062D\u0627\u0644\u062A \u062F\u0648\u0628\u0639\u062F\u06CC" : "\u062D\u0627\u0644\u062A \u0633\u0647\u200C\u0628\u0639\u062F\u06CC";
+    button3.setAttribute("aria-pressed", String(mesh3d));
   }
 }
 var meshPositions = (() => {
@@ -7139,14 +7426,14 @@ function renderMeshInspector() {
     return;
   }
   if (!["admin", "operator"].includes(state.role)) return;
-  const button2 = document.createElement("button");
-  button2.className = "ghost mesh-connect" + (wireSource ? " connect-active" : "");
-  button2.textContent = wireSource ? "\u0644\u063A\u0648 \u0633\u06CC\u0645\u200C\u06A9\u0634\u06CC" : "\u0633\u06CC\u0645\u200C\u06A9\u0634\u06CC \u0627\u0632 \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631";
-  button2.onclick = () => {
+  const button3 = document.createElement("button");
+  button3.className = "ghost mesh-connect" + (wireSource ? " connect-active" : "");
+  button3.textContent = wireSource ? "\u0644\u063A\u0648 \u0633\u06CC\u0645\u200C\u06A9\u0634\u06CC" : "\u0633\u06CC\u0645\u200C\u06A9\u0634\u06CC \u0627\u0632 \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631";
+  button3.onclick = () => {
     wireSource = wireSource ? null : selectedMeshNode;
     renderMeshInspector();
   };
-  if (selectedMeshNode) box.append(button2);
+  if (selectedMeshNode) box.append(button3);
   if (wireSource) {
     const note = document.createElement("span");
     note.className = "mesh-wire-note";
@@ -7164,10 +7451,10 @@ function selectMeshPair(key) {
 function setMeshView(view) {
   if (!["map", "matrix", "list"].includes(view)) return;
   meshView = view;
-  document.querySelectorAll("[data-mesh-view]").forEach((button2) => {
-    const active = button2.dataset.meshView === view;
-    button2.classList.toggle("active", active);
-    button2.setAttribute("aria-selected", String(active));
+  document.querySelectorAll("[data-mesh-view]").forEach((button3) => {
+    const active = button3.dataset.meshView === view;
+    button3.classList.toggle("active", active);
+    button3.setAttribute("aria-selected", String(active));
   });
   $("#meshMapView").hidden = view !== "map";
   $("#meshMatrixView").hidden = view !== "matrix";
@@ -7344,8 +7631,8 @@ async function measureAndApplyTunnelMtu(id, endpoints) {
   return { ...measured, mtu };
 }
 async function measureAllTunnelMtus() {
-  const button2 = $("#measureAllMtu"), message = $("#mtuBatchMessage");
-  if (!button2 || button2.disabled) return;
+  const button3 = $("#measureAllMtu"), message2 = $("#mtuBatchMessage");
+  if (!button3 || button3.disabled) return;
   const groups = /* @__PURE__ */ new Map();
   for (const t of state.tunnels) {
     const list = groups.get(t.id) || [];
@@ -7353,28 +7640,28 @@ async function measureAllTunnelMtus() {
     groups.set(t.id, list);
   }
   if (!groups.size) {
-    message.textContent = "\u062A\u0648\u0646\u0644\u06CC \u0628\u0631\u0627\u06CC \u0633\u0646\u062C\u0634 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F.";
+    message2.textContent = "\u062A\u0648\u0646\u0644\u06CC \u0628\u0631\u0627\u06CC \u0633\u0646\u062C\u0634 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F.";
     return;
   }
-  button2.disabled = true;
+  button3.disabled = true;
   const results = [];
   let index = 0;
   try {
     for (const [id, endpoints] of groups) {
       index++;
-      message.textContent = `\u062F\u0631 \u062D\u0627\u0644 \u0633\u0646\u062C\u0634 \u0645\u0633\u06CC\u0631 \u0648 \u0627\u0639\u0645\u0627\u0644 MTU \u062A\u0648\u0646\u0644 ${id} \xB7 ${index} \u0627\u0632 ${groups.size} \xB7 \u0633\u0642\u0641 \u06F1\u06F4\u06F0\u06F0`;
+      message2.textContent = `\u062F\u0631 \u062D\u0627\u0644 \u0633\u0646\u062C\u0634 \u0645\u0633\u06CC\u0631 \u0648 \u0627\u0639\u0645\u0627\u0644 MTU \u062A\u0648\u0646\u0644 ${id} \xB7 ${index} \u0627\u0632 ${groups.size} \xB7 \u0633\u0642\u0641 \u06F1\u06F4\u06F0\u06F0`;
       try {
         const result = await measureAndApplyTunnelMtu(id, endpoints);
         results.push({ id, ok: true, mtu: result.mtu });
       } catch (error) {
         results.push({ id, ok: false, error: errorMessage(error) || "\u062E\u0637\u0627\u06CC \u0646\u0627\u0645\u0634\u062E\u0635" });
       }
-      message.textContent = `\u062F\u0631 \u062D\u0627\u0644 \u0633\u0646\u062C\u0634 \u0645\u0633\u06CC\u0631 \u0648 \u0627\u0639\u0645\u0627\u0644 MTU \u062A\u0648\u0646\u0644 ${id} \xB7 ${index} \u0627\u0632 ${groups.size}
+      message2.textContent = `\u062F\u0631 \u062D\u0627\u0644 \u0633\u0646\u062C\u0634 \u0645\u0633\u06CC\u0631 \u0648 \u0627\u0639\u0645\u0627\u0644 MTU \u062A\u0648\u0646\u0644 ${id} \xB7 ${index} \u0627\u0632 ${groups.size}
 ${results.filter((x) => x.ok).length} \u0645\u0648\u0641\u0642 \xB7 ${results.filter((x) => !x.ok).length} \u0646\u0627\u0645\u0648\u0641\u0642`;
     }
   } finally {
-    button2.disabled = false;
-    message.textContent = `\u067E\u0627\u06CC\u0627\u0646 \u0633\u0646\u062C\u0634 MTU \u0647\u0645\u0647\u0654 \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \xB7 ${results.filter((x) => x.ok).length} \u0645\u0648\u0641\u0642 \xB7 ${results.filter((x) => !x.ok).length} \u0646\u0627\u0645\u0648\u0641\u0642
+    button3.disabled = false;
+    message2.textContent = `\u067E\u0627\u06CC\u0627\u0646 \u0633\u0646\u062C\u0634 MTU \u0647\u0645\u0647\u0654 \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \xB7 ${results.filter((x) => x.ok).length} \u0645\u0648\u0641\u0642 \xB7 ${results.filter((x) => !x.ok).length} \u0646\u0627\u0645\u0648\u0641\u0642
 ${results.map((x) => x.ok ? `\u2713 ${x.id}: MTU ${x.mtu} \u0631\u0648\u06CC \u062F\u0648 \u0633\u0645\u062A \u0627\u0639\u0645\u0627\u0644 \u0634\u062F` : `\u2717 ${x.id}: ${x.error}`).join("\n")}`;
     await refreshAll();
   }
@@ -7495,7 +7782,7 @@ var { openResourceReportDialog } = createResourceReport({
   api,
   refreshAll: () => refreshAll()
 });
-createServerManagement({ state, api, refreshAll: () => refreshAll(), runPanelUpdate: () => runPanelUpdate(), runServerUpdate: (id, button2) => runServerUpdate(id, button2), showServerUpdateDialog, openResourceReportDialog });
+createServerManagement({ state, api, refreshAll: () => refreshAll(), runPanelUpdate: () => runPanelUpdate(), runServerUpdate: (id, button3) => runServerUpdate(id, button3), showServerUpdateDialog, openResourceReportDialog });
 function setTunnelDialogMode(edit) {
   $("#tunnelDialogTitle").textContent = edit ? "\u0648\u06CC\u0631\u0627\u06CC\u0634 \u062A\u0648\u0646\u0644" : "\u0633\u0627\u062E\u062A \u062A\u0648\u0646\u0644";
   $("#tunnelDialogHelp").textContent = edit ? "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0627\u06CC\u0646 \u062A\u0648\u0646\u0644 \u0631\u0648\u06CC \u0647\u0631 \u062F\u0648 \u0633\u0631\u0648\u0631 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F." : "\u0646\u0648\u0639\u060C \u062C\u0647\u062A \u0627\u062A\u0635\u0627\u0644 \u0648 \u0645\u0634\u062E\u0635\u0627\u062A \u062F\u0648 \u0633\u0631 \u062A\u0648\u0646\u0644 \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F.";
@@ -7569,8 +7856,8 @@ async function openTunnelEdit(id, source, target) {
     updateTunnelOuterDefaults();
     for (const [name, value] of Object.entries(primary)) {
       const fields = transport === "backhaul" ? $("#backhaulFields") : transport === "pango" ? $("#pangoFields") : $("#nativeFields");
-      const field = Array.from(fields.querySelectorAll("[name]")).find((input) => input.name === name);
-      if (field && value !== null && value !== void 0 && ["id", "transport", "mode", "kind", "server_id"].indexOf(name) < 0) field.value = String(value);
+      const field2 = Array.from(fields.querySelectorAll("[name]")).find((input) => input.name === name);
+      if (field2 && value !== null && value !== void 0 && ["id", "transport", "mode", "kind", "server_id"].indexOf(name) < 0) field2.value = String(value);
     }
     if (transport === "pango") {
       const serverCfg = configs.find((c) => c.mode === "server") || primary;
@@ -7663,8 +7950,8 @@ function speedtestNotice(result) {
   return result?.state === "unsupported" ? "" : result?.state === "complete" ? ` \xB7 \u0633\u0631\u0639\u062A \u062A\u0642\u0631\u06CC\u0628\u06CC A\u2192B ${Number(result.a_to_b_mbps).toFixed(2)} \u0648 B\u2192A ${Number(result.b_to_a_mbps).toFixed(2)} Mbps` : result?.error ? ` \xB7 \u062A\u0633\u062A \u0633\u0631\u0639\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F: ${result.error}` : "";
 }
 function updatePanelHostVisibility() {
-  const required = $("#serverASelect").value === "local" || $("#serverBSelect").value === "local", field = $("#panelHostField"), input = $("#panelHost");
-  if (field) field.hidden = !required;
+  const required = $("#serverASelect").value === "local" || $("#serverBSelect").value === "local", field2 = $("#panelHostField"), input = $("#panelHost");
+  if (field2) field2.hidden = !required;
   if (input) input.required = required;
 }
 function updateTunnelOuterDefaults() {
