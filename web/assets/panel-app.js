@@ -2969,7 +2969,7 @@ async function tryCopyText(value, field3, isCurrent = () => true) {
   }
 }
 
-// ../../ava-release27.cezttG/release/node_modules/qrcode-generator/dist/qrcode.mjs
+// node_modules/qrcode-generator/dist/qrcode.mjs
 var qrcode = function(typeNumber, errorCorrectionLevel) {
   const PAD0 = 236;
   const PAD1 = 17;
