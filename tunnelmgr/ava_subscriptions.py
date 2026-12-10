@@ -10,7 +10,7 @@ import re
 import secrets
 import sqlite3
 import time
-from threading import BoundedSemaphore, RLock
+from threading import BoundedSemaphore, Event, RLock
 from urllib.parse import urlencode, urlsplit
 
 from ava_service import CredentialStore, _PinnedHttps
@@ -100,6 +100,13 @@ def migrate(c):
         manager TEXT, target TEXT, days INTEGER)""")
     c.execute("""CREATE UNIQUE INDEX IF NOT EXISTS ava_renewal_open
         ON ava_renewals(sub_id) WHERE status IN ('pending','applying','review')""")
+    c.execute("""CREATE TABLE IF NOT EXISTS ava_directory_snapshots(
+        scope TEXT PRIMARY KEY, updated_at TEXT, problem TEXT)""")
+    c.execute("""CREATE TABLE IF NOT EXISTS ava_directory_users(
+        scope TEXT NOT NULL, user_id INTEGER NOT NULL, username TEXT NOT NULL, state_rank INTEGER,
+        expiration TEXT, used INTEGER, metadata TEXT NOT NULL, PRIMARY KEY(scope,user_id))""")
+    for field in ('username','state_rank','expiration','used'):
+        c.execute(f'CREATE INDEX IF NOT EXISTS ava_directory_users_{field} ON ava_directory_users(scope,{field},user_id)')
     billing.migrate(c)
     topups.migrate(c)
     external.migrate(c)
@@ -150,6 +157,7 @@ class AvaSubscriptions:
         self.credential = credential
         self.link_store = CredentialStore(state_dir, "ava-link-private")
         self.slots = BoundedSemaphore(6)
+        self.sync_wake = Event()
         self.approve_lock = RLock()
         self.external = external.External(self)
         self.billing = billing.Billing(self,state_dir)
@@ -177,93 +185,103 @@ class AvaSubscriptions:
             raise Failure(502, "Invalid provider list")
         return batch
 
-    def _directory_by_status(self, offset, direction, connection):
-        # PasarGuard can filter but cannot order by status. Walk its five
-        # known status buckets, asking only for the slice overlapping this page.
-        # This keeps position/count global without downloading the full list.
-        statuses = DIRECTORY_STATUSES if direction == "asc" else reversed(DIRECTORY_STATUSES)
-        rows, seen, total = [], set(), 0
-        for status in statuses:
-            remaining = DIRECTORY_PAGE_SIZE - len(rows)
-            relative = max(0, offset - total) if remaining else 0
-            limit = remaining or 1
-            batch = self._directory_batch("users", {"offset": relative,
-                "limit": limit, "sort": "username", "status": status}, connection)
-            if (any(not isinstance(row, dict) or type(row.get("id")) is not int or row.get("status") != status
-                    for row in batch["users"])
-                    or len(batch["users"]) != min(limit, max(0, batch["total"] - relative))):
-                raise Failure(502, "Invalid provider status page")
-            total += batch["total"]
-            if remaining:
-                for row in batch["users"]:
-                    if row["id"] in seen:
-                        raise Failure(502, "Provider status changed while reading the directory")
-                    seen.add(row["id"])
-                    rows.append(row)
-        return {"users": rows, "total": total}
+    @staticmethod
+    def _directory_scope(connection):
+        # Keep a snapshot tied to the exact credential, not just its host. No API key is stored.
+        return sha256(("ava-directory-v1\0"+connection[0]+"\0"+connection[1]).encode()).hexdigest()
+
+    @staticmethod
+    def _directory_name(row):
+        username = row.get("username") if isinstance(row, dict) else None
+        if not isinstance(username,str) or not 1<=len(username)<=255 or any(ord(char)<32 for char in username):
+            raise Failure(502,"Invalid provider account")
+        return username
+
+    def _directory_user(self,row):
+        item={"username":self._directory_name(row)}
+        status=row.get("status")
+        item["status"]=status if status in DIRECTORY_STATUSES else None
+        owner=row.get("admin")
+        item["operator"]=self._directory_name(owner) if isinstance(owner,dict) and owner.get("username") else None
+        for key,source in (("id","id"),("used_bytes","used_traffic"),("limit_bytes","data_limit"),("total_bytes","lifetime_used_traffic")):
+            value=row.get(source)
+            if type(value) is int and (1 if key=="id" else 0)<=value<=2**53-1:
+                item[key]=value
+        if "id" not in item:
+            raise Failure(502,"Invalid provider account identity")
+        if "data_limit" in row and row["data_limit"] is None:
+            item["limit_bytes"]=0
+        for key,source in (("expires_at","expire"),("last_activity","online_at")):
+            value=_utc(row.get(source))
+            if value is not None:item[key]=value.isoformat()
+        return item
+
+    def _cached_users(self,connection,offset,sort,direction):
+        empty={"items":[],"next_offset":None}
+        if not all(connection[:2]):
+            return {"state":"unconfigured",**empty}
+        scope=self._directory_scope(connection)
+        with self.credential.guard_sync_connection(connection) as current:
+            if not current:
+                return {"state":"syncing",**empty}
+            with self.db() as c:
+                c.execute("BEGIN")
+                metadata=c.execute("SELECT updated_at,problem FROM ava_directory_snapshots WHERE scope=?",(scope,)).fetchone()
+                if metadata is not None and metadata["problem"]=="forbidden":
+                    return {"state":"forbidden",**empty}
+                if metadata is None or metadata["updated_at"] is None:
+                    state="unavailable" if metadata is not None and metadata["problem"] else "syncing"
+                    return {"state":state,**empty}
+                column={"username":"username","expire":"expiration","usage":"used","status":"state_rank"}[sort]
+                order="DESC" if direction=="desc" else "ASC"
+                tie=",username ASC,user_id ASC" if sort=="status" else ",user_id "+order
+                rows=c.execute(f"""SELECT metadata FROM ava_directory_users WHERE scope=?
+                    ORDER BY {column} IS NULL,{column} {order}{tie} LIMIT ? OFFSET ?""",
+                    (scope,DIRECTORY_PAGE_SIZE,offset)).fetchall()
+                total=c.execute("SELECT COUNT(*) FROM ava_directory_users WHERE scope=?",(scope,)).fetchone()[0]
+        items=[json.loads(row["metadata"]) for row in rows]
+        synced=_utc(metadata["updated_at"])
+        stale=metadata["problem"] is not None or not synced or (datetime.now(timezone.utc)-synced).total_seconds()>3*SYNC_INTERVAL
+        return {"state":"connected","items":items,"total":total,"synced_at":metadata["updated_at"],
+                "stale":stale,
+                "next_offset":offset+len(items) if items and offset+len(items)<total else None}
 
     def directory(self, kind, offset, sort="username", direction="asc"):
-        if (kind not in ("users", "admins") or type(offset) is not int or not 0 <= offset <= 999999
-                or not isinstance(sort, str) or sort not in (*DIRECTORY_SORTS, "status")
-                or direction not in ("asc", "desc") or kind == "admins" and (sort, direction) != ("username", "asc")):
-            raise Failure(400, "Invalid directory query")
+        if (kind not in ("users","admins") or type(offset) is not int or not 0<=offset<=999999
+                or not isinstance(sort,str) or sort not in (*DIRECTORY_SORTS,"status")
+                or direction not in ("asc","desc") or kind=="admins" and (sort,direction)!=("username","asc")):
+            raise Failure(400,"Invalid directory query")
+        connection=self.credential.sync_connection()
+        if kind=="users":
+            return self._cached_users(connection,offset,sort,direction)
+        if not all(connection[:2]):
+            return {"state":"unconfigured","items":[],"next_offset":None}
         if not self.slots.acquire(blocking=False):
-            raise Failure(503, "Service busy")
+            raise Failure(503,"Service busy")
         try:
-            connection = self.credential.sync_connection()
-            if sort == "status":
-                batch = self._directory_by_status(offset, direction, connection)
-            else:
-                upstream_sort = ("-" if direction == "desc" else "") + DIRECTORY_SORTS[sort]
-                query = {"offset": offset, "limit": DIRECTORY_PAGE_SIZE, "sort": upstream_sort}
-                batch = self._directory_batch(kind, query, connection)
+            batch=self._directory_batch("admins",{"offset":offset,"limit":DIRECTORY_PAGE_SIZE,"sort":"username"},connection)
         except Failure as exc:
-            if exc.upstream_status in (401, 403):
-                return {"state": "forbidden", "items": [], "next_offset": None}
-            if exc.status == 503 and not self.credential.current_connection()[1]:
-                return {"state": "unconfigured", "items": [], "next_offset": None}
+            if exc.upstream_status in (401,403):
+                return {"state":"forbidden","items":[],"next_offset":None}
             raise
         finally:
             self.slots.release()
-
-        def name(row):
-            username = row.get("username") if isinstance(row, dict) else None
-            if (not isinstance(username, str) or not 1 <= len(username) <= 255
-                    or any(ord(char) < 32 for char in username)):
-                raise Failure(502, "Invalid provider account")
-            return username
-
-        items = []
-        for row in batch[kind]:
-            item = {"username": name(row)}
-            status = row.get("status")
-            item["status"] = status if status in DIRECTORY_STATUSES else None
-            if kind == "users":
-                owner = row.get("admin")
-                item["operator"] = name(owner) if isinstance(owner, dict) and owner.get("username") else None
-                for key, source in (("id", "id"), ("used_bytes", "used_traffic"),
-                                    ("limit_bytes", "data_limit"), ("total_bytes", "lifetime_used_traffic")):
-                    value = row.get(source)
-                    if type(value) is int and (1 if key == "id" else 0) <= value <= 2**53 - 1:
-                        item[key] = value
-                if "data_limit" in row and row["data_limit"] is None:
-                    item["limit_bytes"] = 0  # explicit null is an unlimited account in PasarGuard
-                for key, source in (("expires_at", "expire"), ("last_activity", "online_at")):
-                    stamp = _utc(row.get(source))
-                    if stamp is not None:
-                        item[key] = stamp.isoformat()
-            elif type(row.get("id")) is int and 0<row["id"]<2**53:
+        items=[]
+        for row in batch["admins"]:
+            status=row.get("status") if isinstance(row,dict) else None
+            item={"username":self._directory_name(row),"status":status if status in DIRECTORY_STATUSES else None}
+            if type(row.get("id")) is int and 0<row["id"]<2**53:
                 item["id"]=row["id"]
             items.append(item)
-        if kind=="admins" and any("id" in item for item in items):
+        if any("id" in item for item in items):
             with self.db() as conn:
                 for item in items:
                     if "id" in item:
                         item["wallet"]={**wallet.wallet_view(conn,connection[0],item["id"]),
                                         "mode":external.mode(conn,connection[0],item["id"])}
-        following = offset + len(items)
-        return {"state": "connected", "items": items, "total": batch["total"],
-                "next_offset": following if items and following < batch["total"] and following <= 999999 else None}
+        following=offset+len(items)
+        return {"state":"connected","items":items,"total":batch["total"],
+                "next_offset":following if items and following<batch["total"] and following<=999999 else None}
 
     def _manager_identity(self, connection):
         try:
@@ -414,32 +432,76 @@ class AvaSubscriptions:
         return {"path": PUBLIC + token}
 
     def sync_users(self):
-        """One read-only provider sweep; persist stable Ava links only for new identities."""
-        connection = self.credential.sync_connection()
-        if not connection[0] or not connection[1]:
+        """Refresh links and replace the persisted directory only after a complete provider sweep."""
+        connection=self.credential.sync_connection()
+        if not all(connection[:2]):
             return
-        offset = 0
-        while offset is not None:
-            if self.credential.sync_connection() != connection:
-                return
-            # Reserve at most one slot for background work; leave the other slots for requests.
-            if not self.slots.acquire(blocking=False):
-                raise Failure(503, "Service busy")
-            try:
-                page = self.issue_batch(offset, include_paths=False, sync_connection=connection)
-            finally:
-                self.slots.release()
-            offset = page["next_offset"]
-            if offset is not None:
-                time.sleep(0.1)
+        scope=self._directory_scope(connection)
+        offset=0
+        projected={}
+        expected=None
+        try:
+            while offset is not None:
+                if self.credential.sync_connection()!=connection:
+                    return
+                if not self.slots.acquire(blocking=False):
+                    raise Failure(503,"Service busy")
+                try:
+                    page=self.issue_batch(offset,include_paths=False,sync_connection=connection,capture_directory=True)
+                finally:
+                    self.slots.release()
+                if expected is None:expected=page["total"]
+                if page["total"]!=expected or expected>50000:
+                    raise Failure(502,"Provider directory changed within one sweep")
+                for row in page["directory"]:
+                    if row["id"] in projected:
+                        raise Failure(502,"Duplicate provider account in directory")
+                    projected[row["id"]]=row
+                offset=page["next_offset"]
+                if offset is not None:time.sleep(0.1)
+            if expected!=len(projected):
+                raise Failure(502,"Provider directory sweep incomplete")
+            with self.credential.guard_sync_connection(connection) as current:
+                if not current:return
+                with self.db() as c:
+                    c.execute("BEGIN IMMEDIATE")
+                    c.execute("DELETE FROM ava_directory_users WHERE scope!=?",(scope,))
+                    c.execute("DELETE FROM ava_directory_snapshots WHERE scope!=?",(scope,))
+                    existing={r[0] for r in c.execute("SELECT user_id FROM ava_directory_users WHERE scope=?",(scope,))}
+                    c.executemany("DELETE FROM ava_directory_users WHERE scope=? AND user_id=?",
+                                  ((scope,i) for i in existing-projected.keys()))
+                    c.executemany("""INSERT INTO ava_directory_users VALUES(?,?,?,?,?,?,?)
+                        ON CONFLICT(scope,user_id) DO UPDATE SET username=excluded.username,state_rank=excluded.state_rank,
+                        expiration=excluded.expiration,used=excluded.used,metadata=excluded.metadata
+                        WHERE ava_directory_users.metadata!=excluded.metadata""",
+                        ((scope,i,row["username"],DIRECTORY_STATUSES.index(row["status"]) if row["status"] else None,
+                          row.get("expires_at"),row.get("used_bytes"),json.dumps(row,ensure_ascii=False))
+                         for i,row in projected.items()))
+                    c.execute("""INSERT INTO ava_directory_snapshots VALUES(?,?,NULL)
+                        ON CONFLICT(scope) DO UPDATE SET updated_at=excluded.updated_at,problem=NULL""",
+                        (scope,datetime.now(timezone.utc).isoformat(timespec="seconds")))
+        except (Failure,sqlite3.Error) as exc:
+            problem="forbidden" if getattr(exc,"upstream_status",None) in (401,403) else "unavailable"
+            with self.credential.guard_sync_connection(connection) as current:
+                if current:
+                    with self.db() as c:
+                        c.execute("""INSERT INTO ava_directory_snapshots(scope,problem) VALUES(?,?)
+                            ON CONFLICT(scope) DO UPDATE SET problem=CASE
+                            WHEN ava_directory_snapshots.problem='forbidden' THEN 'forbidden' ELSE excluded.problem END""",
+                            (scope,problem))
+            raise
 
-    def sync_loop(self, is_central, *, wait=time.sleep):
+    def sync_loop(self, is_central, *, wait=None):
         """Serial background sync, independent of browser sessions; slow down on failure."""
         delay = 0
         next_billing_cleanup = 0
         while True:
             if delay:
-                wait(delay)
+                if wait is None:
+                    self.sync_wake.wait(delay)
+                    self.sync_wake.clear()
+                else:
+                    wait(delay)
             try:
                 if self.credential.current_connection()[1] and is_central():
                     self.sync_users()
@@ -451,7 +513,7 @@ class AvaSubscriptions:
             except (Failure, sqlite3.Error):
                 delay = min(max(delay, SYNC_INTERVAL) * 2, SYNC_MAX_BACKOFF)
 
-    def issue_batch(self, offset, username=None, *, include_paths=True, sync_connection=None):
+    def issue_batch(self, offset, username=None, *, include_paths=True, sync_connection=None, capture_directory=False):
         if type(offset) is not int or not 0 <= offset <= 1000000:
             raise Failure(400, "Invalid page")
         if username is not None and (not isinstance(username,str) or not re.fullmatch(r"[A-Za-z0-9._@+-]{1,128}",username)):
@@ -462,7 +524,14 @@ class AvaSubscriptions:
         origin, batch = self._api("/api/users?"+urlencode(query), connection=sync_connection)
         if not isinstance(batch, dict) or not isinstance(batch.get("users"), list) or len(batch["users"]) > 25:
             raise Failure(502, "Invalid provider list")
-        identities = [_identity(user) for user in batch["users"]]
+        directory=[self._directory_user(user) for user in batch["users"]] if capture_directory else None
+        if capture_directory:
+            identities=[]
+            for user in batch["users"]:
+                try:identities.append(_identity(user))
+                except Failure:pass  # Show the user; require a verified creation time before issuing a link.
+        else:
+            identities = [_identity(user) for user in batch["users"]]
         if username is not None:
             identities=[item for item in identities if item[1]==username]
             if len(identities)!=1:
@@ -472,7 +541,8 @@ class AvaSubscriptions:
             if not include_paths:
                 raise Failure(502, "Invalid provider pagination")
             total = offset + len(identities)
-        if not include_paths and not identities and offset < total:
+        page_size=len(batch["users"])
+        if not include_paths and page_size != min(25,max(0,total-offset)):
             raise Failure(502, "Provider returned an incomplete import page")
         issued = []
         imported = 0
@@ -509,8 +579,10 @@ class AvaSubscriptions:
                         issued.append({"id":row.lastrowid,"username":account_name,"path":PUBLIC+token})
                 if missing:
                     c.commit()
-        following = offset + len(identities)
-        next_offset = following if username is None and identities and following < total else None
+        following = offset + page_size
+        next_offset = following if username is None and page_size and following < total else None
+        if capture_directory:
+            return {"created":imported,"processed":page_size,"next_offset":next_offset,"directory":directory,"total":total}
         return ({"issued":issued,"next_offset":next_offset} if include_paths else
                 {"created":imported,"processed":len(identities),"next_offset":next_offset})
 

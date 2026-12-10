@@ -31,6 +31,7 @@ users={i:{"id":i,"username":f"user{i}","created_at":now.isoformat(),
           "admin":{"id":100,"username":"remote-owner","discord_webhook":"synthetic-private-webhook"}} for i in (1,2)}
 applied=[]
 blocked=set()
+directory_reads=[]
 
 def upstream(url,method='GET',data=None,key=None,max_bytes=0):
     if url.startswith(provider):
@@ -47,6 +48,11 @@ def upstream(url,method='GET',data=None,key=None,max_bytes=0):
         return json.dumps({'admins':admins[offset:offset+25],'total':len(admins)}).encode()
     if url.startswith(provider+'/api/users?'):
         assert method=='GET'
+        directory_reads.append(url)
+        if 'users_unavailable' in blocked:
+            raise subs.Failure(502, "Provider unavailable")
+        if 'users_incomplete' in blocked and 'offset=25' in url:
+            return b'{"users":[],"total":28}'
         if 'users' in blocked:
             raise subs.Failure(502, "Provider rejected the request", upstream_status=401)
         query=parse_qs(urlsplit(url).query)
@@ -141,15 +147,9 @@ def main():
                 assert request(directory(kind),session=user,tls=False)[0]==403
                 assert request(directory(kind)+'?offset=2&offset=8',session=user)[0]==400
             assert request('/api/v1/settings/ava-service/pasarguard',{'action':'set','panel_url':provider,'key':secret},session=user)[0]==200
-            code, listing=request(directory('users'),session=user)
-            assert code==200 and listing=={'state':'connected','items':[
-                {'username':'user1','status':'active','operator':'remote-owner','id':1,
-                 'used_bytes':12,'limit_bytes':100,'total_bytes':24,'last_activity':now.isoformat(),
-                 'expires_at':(now+timedelta(days=10)).isoformat()},
-                {'username':'user2','status':'active','operator':'remote-owner','id':2,
-                 'used_bytes':12,'limit_bytes':100,'total_bytes':24,'last_activity':now.isoformat(),
-                 'expires_at':(now+timedelta(days=10)).isoformat()},
-            ],'total':2,'next_offset':None}
+            attempts=len(directory_reads)
+            assert request(directory('users'),session=user)==(200,{'state':'syncing','items':[],'next_offset':None})
+            assert len(directory_reads)==attempts
             code, listing=request(directory('admins'),session=user)
             assert code==200 and len(listing['items'])==25 and listing['next_offset']==25
             assert listing['items'][0]=={'username':'remote-admin-0','status':'active'}
@@ -157,7 +157,7 @@ def main():
                 'items':[{'username':'remote-admin-25','status':'active'}],'total':26,'next_offset':None})
             with panel.db() as c:
                 assert [row['name'] for row in c.execute('SELECT name FROM accounts ORDER BY name')]==['admin','viewer']
-            for kind in ('users','admins'):
+            for kind in ('admins',):
                 blocked.add(kind)
                 assert request(directory(kind),session=user)==(200,{'state':'forbidden','items':[],'next_offset':None})
                 blocked.remove(kind)
@@ -174,6 +174,19 @@ def main():
             a,b=[row['path'].rsplit('/',1)[1] for row in (first,other)]
             assert a!=b
             assert request(subs.ADMIN,{'action':'issue'},session=user)[1]['issued']==[]
+            background_cycle(subs.SYNC_INTERVAL)
+            attempts=len(directory_reads)
+            code, listing=request(directory('users'),session=user)
+            assert listing.pop('stale') is False and listing.pop('synced_at')
+            assert code==200 and listing=={'state':'connected','items':[
+                {'username':'user1','status':'active','operator':'remote-owner','id':1,
+                 'used_bytes':12,'limit_bytes':100,'total_bytes':24,'last_activity':now.isoformat(),
+                 'expires_at':(now+timedelta(days=10)).isoformat()},
+                {'username':'user2','status':'active','operator':'remote-owner','id':2,
+                 'used_bytes':12,'limit_bytes':100,'total_bytes':24,'last_activity':now.isoformat(),
+                 'expires_at':(now+timedelta(days=10)).isoformat()},
+            ],'total':2,'next_offset':None}
+            assert len(directory_reads)==attempts
             assert request(first['path'],tls=False)[0]==403
             assert request(first['path'])[1]==b'vless://fixture-for-1@example.com:443#test'
             assert request(subs.CUSTOMER)[0]==404
@@ -223,14 +236,26 @@ def main():
             assert code==200 and set(item)=={'path'}
             imported_token=item['path'].rsplit('/',1)[1]
             assert request(subs.ADMIN,action,session=user)==(200,item)
-            # Provider changes are reflected in the live directory/customer metadata.
+            # The cache is atomic; only the customer account API needs a live read.
             updated_expire=(now+timedelta(days=20)).isoformat()
             users[5].update(used_traffic=78,data_limit=150,expire=updated_expire)
             del users[6]
             users[29]={**users[5],'id':29,'username':'user29'}
             added={'action':'reveal','id':29}
             assert request(subs.ADMIN,added,session=user)[0]==404
+            previous=request(directory('users'),session=user)[1]
+            assert 6 in {row['id'] for row in previous['items']}
+            for issue,delay in (('users_unavailable',120),('users_incomplete',240)):
+                blocked.add(issue)
+                try:
+                    background_cycle(delay)
+                    cached=request(directory('users'),session=user)[1]
+                    assert cached['stale'] and cached['items']==previous['items'] and cached['synced_at']==previous['synced_at']
+                finally:blocked.remove(issue)
+            background_cycle(subs.SYNC_INTERVAL)
+            attempts=len(directory_reads)
             changed=request(directory('users'),session=user)[1]
+            assert len(directory_reads)==attempts and not changed['stale']
             assert changed['total']==28 and 6 not in {row['id'] for row in changed['items']}
             row=next(row for row in changed['items'] if row['id']==5)
             assert (row['used_bytes'],row['limit_bytes'],row['expires_at'])==(78,150,updated_expire)
@@ -239,7 +264,7 @@ def main():
             blocked.add('users')
             try:
                 background_cycle(subs.SYNC_INTERVAL*2)
-                assert request(subs.ADMIN,added,session=user)[0]==404
+                assert request(directory('users'),session=user)[1]['state']=='forbidden'
             finally:
                 blocked.remove('users')
             background_cycle(subs.SYNC_INTERVAL)
@@ -263,7 +288,9 @@ def main():
                 entry.update(used_traffic=(index*13)%len(sort_base),
                              expire=(now+timedelta(days=(index*17)%len(sort_base))).isoformat(),
                              status=subs.DIRECTORY_STATUSES[(index*7)%len(subs.DIRECTORY_STATUSES)])
-            # Nontrivial cross-group boundaries exercise bounded offset translation.
+            background_cycle(subs.SYNC_INTERVAL)
+            attempts=len(directory_reads)
+            # Sorting and pagination are local even when a provider disappears.
             keys={'username':'username','expire':'expire','usage':'used_traffic'}
             for sort in (*keys,'status'):
                 for direction in ('asc','desc'):
@@ -282,6 +309,13 @@ def main():
                     assert code==200 and second_page['next_offset'] is None
                     assert [row['id'] for row in first_page['items']+second_page['items']]==expected
                     assert request(url+'&offset=28',session=user)[1]['items']==[]
+            assert len(directory_reads)==attempts
+            reopened_credential=ava_service.PasarGuardCredential(base)
+            reopened=subs.AvaSubscriptions(panel.db,reopened_credential,base)
+            assert reopened.directory('users',0)['total']==len(sort_base)
+            assert len(directory_reads)==attempts
+            with patch.object(reopened_credential,'sync_connection',return_value=(provider,'different-synthetic-key',99)):
+                assert reopened.directory('users',0)['state']=='syncing'
             for bad_query in ('?sort=other','?sort=used_traffic','?sort=username&sort=status','?direction=sideways',
                               '?direction=asc&direction=desc','?sort=','?sort=status&limit=1'):
                 assert request(directory('users')+bad_query,session=user)[0]==400
@@ -291,7 +325,7 @@ def main():
         assert all(item not in logs.getvalue() for item in (a,b,secret,imported_token))
         for f in base.glob('test.sqlite3*'):
             assert all(item.encode() not in f.read_bytes() for item in (a,b,secret,imported_token))
-    print('Ava links and directory: HTTPS, projected lists, permissions, globally sorted pagination, live account changes, automatic link sync/recovery, role isolation, proxy, approvals, revocation and log redaction passed')
+    print('Ava links and directory: HTTPS, projected lists, permissions, globally sorted pagination, persisted atomic snapshots, automatic link sync/recovery, role isolation, proxy, approvals, revocation and log redaction passed')
 
 if __name__=='__main__':
     main()

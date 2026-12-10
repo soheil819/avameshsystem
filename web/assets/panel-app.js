@@ -4964,7 +4964,7 @@ var labels3 = {
   limited: "\u0645\u062A\u0635\u0644 \u0646\u0634\u062F\u061B \u0645\u062D\u062F\u0648\u062F\u06CC\u062A \u062A\u0639\u062F\u0627\u062F \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627",
   unavailable: "\u0645\u062A\u0635\u0644 \u0646\u0634\u062F\u061B \u067E\u0627\u0633\u062E \u0645\u0639\u062A\u0628\u0631 \u0627\u0632 API \u0646\u0631\u0633\u06CC\u062F"
 };
-function createAvaService(api2, canViewMmdUsers, openUsersPage) {
+function createAvaService(api2, canViewMmdUsers, openUsersPage, onCredentialsChanged) {
   const mmdProvider = createMmdProvider(api2, canViewMmdUsers, openUsersPage);
   const path4 = "/api/v1/settings/ava-service/pasarguard";
   const card = document.querySelector("#avaServiceCard");
@@ -5021,10 +5021,12 @@ function createAvaService(api2, canViewMmdUsers, openUsersPage) {
     controls();
     if (action3 !== "clear") setBadge("warn", labels3.checking);
     try {
-      render2(await api2(path4, {
+      const status2 = await api2(path4, {
         method: "POST",
         body: JSON.stringify(action3 === "set" ? { action: action3, key, panel_url } : { action: action3 })
-      }));
+      });
+      render2(status2);
+      if (action3 !== "check" && !status2.save_error) onCredentialsChanged?.();
     } catch {
       setBadge("down", action3 === "set" ? "\u06A9\u0644\u06CC\u062F \u062B\u0628\u062A \u0646\u0634\u062F. \u0622\u062F\u0631\u0633 HTTPS\u060C \u0642\u0627\u0644\u0628 \u06A9\u0644\u06CC\u062F \u0648 \u0627\u0645\u06A9\u0627\u0646 \u0630\u062E\u06CC\u0631\u0647 \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F." : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F");
     } finally {
@@ -6065,6 +6067,8 @@ function createPasarGuardDirectory(api2, canView, openLink, editWallet) {
     let trail = [];
     let nextOffset = null;
     let offset = 0;
+    let loadedOnce = false;
+    let awaitingFirstSync = false;
     let pending = null;
     let timer = null;
     const stop = () => {
@@ -6084,6 +6088,10 @@ function createPasarGuardDirectory(api2, canView, openLink, editWallet) {
     const clear = () => {
       stop();
       resetRows();
+      loadedOnce = false;
+      awaitingFirstSync = false;
+      offset = 0;
+      trail = [];
       message2.textContent = "";
     };
     clearers.push(clear);
@@ -6094,7 +6102,7 @@ function createPasarGuardDirectory(api2, canView, openLink, editWallet) {
         return;
       }
       renderSort();
-      if (!automatic) message2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0641\u0647\u0631\u0633\u062A \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F\u2026";
+      if (!automatic && list.hidden) message2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u0641\u0647\u0631\u0633\u062A \u0627\u0632 \u0622\u0648\u0627\u0645\u0634\u2026";
       const request = new AbortController();
       pending = request;
       retry.disabled = true;
@@ -6111,6 +6119,13 @@ function createPasarGuardDirectory(api2, canView, openLink, editWallet) {
         if (pending !== request || !canView(kind)) return;
         offset = target;
         trail = history;
+        loadedOnce = true;
+        awaitingFirstSync = response.state === "syncing";
+        if (response.state === "syncing" || response.state === "unavailable") {
+          resetRows();
+          message2.textContent = response.state === "syncing" ? "\u0622\u0648\u0627\u0645\u0634 \u062F\u0631 \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647 \u0627\u0648\u0644\u06CC\u0646 \u0641\u0647\u0631\u0633\u062A \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u0631\u0627 \u0622\u0645\u0627\u062F\u0647 \u0645\u06CC\u200C\u06A9\u0646\u062F." : "\u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u0628\u0648\u062F \u0648 \u0647\u0646\u0648\u0632 \u0641\u0647\u0631\u0633\u062A\u06CC \u0630\u062E\u06CC\u0631\u0647 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A. \u0622\u0648\u0627\u0645\u0634 \u062F\u0648\u0628\u0627\u0631\u0647 \u0627\u0645\u062A\u062D\u0627\u0646 \u0645\u06CC\u200C\u06A9\u0646\u062F.";
+          return;
+        }
         if (response.state === "unconfigured") {
           resetRows();
           message2.textContent = "\u0627\u0628\u062A\u062F\u0627 \u0622\u062F\u0631\u0633 \u067E\u0646\u0644 \u0648 \u06A9\u0644\u06CC\u062F \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u0631\u0627 \u062F\u0631 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0633\u0631\u0648\u06CC\u0633 \u0622\u0648\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F.";
@@ -6164,6 +6179,10 @@ function createPasarGuardDirectory(api2, canView, openLink, editWallet) {
         list.inert = false;
         list.hidden = response.items.length === 0;
         message2.textContent = response.items.length ? `${target + 1} \u062A\u0627 ${target + response.items.length} \u0627\u0632 ${response.total}` : "\u062D\u0633\u0627\u0628\u06CC \u0628\u0631\u0627\u06CC \u0646\u0645\u0627\u06CC\u0634 \u062F\u0631 \u0627\u06CC\u0646 \u0635\u0641\u062D\u0647 \u0646\u06CC\u0633\u062A.";
+        if (kind === "users" && response.stale) {
+          message2.textContent += " \xB7 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F\u061B \u0622\u062E\u0631\u06CC\u0646 \u0641\u0647\u0631\u0633\u062A \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.";
+          list.inert = true;
+        }
         prev.disabled = history.length === 0;
         next.disabled = nextOffset === null;
         actions.hidden = prev.disabled && next.disabled;
@@ -6185,7 +6204,7 @@ function createPasarGuardDirectory(api2, canView, openLink, editWallet) {
               return;
             }
             void load(offset, trail, true);
-          }, 3e4);
+          }, awaitingFirstSync ? 5e3 : 3e4);
         }
       }
     };
@@ -6212,6 +6231,11 @@ function createPasarGuardDirectory(api2, canView, openLink, editWallet) {
       void load(offset, trail);
     });
     loaders.set(kind, () => {
+      if (!canView(kind)) {
+        clear();
+        return;
+      }
+      if (kind === "users" && (loadedOnce || pending)) return;
       clear();
       void load(0, []);
     });
@@ -7998,7 +8022,6 @@ var page = createPageNavigator(state, {
     renderPageVisuals();
     if (state.page !== "accounts") adminWalletEditor.close();
     loadPasarGuardDirectory("admins");
-    loadPasarGuardDirectory("users");
     syncMmdView();
     if (canViewAvaUsers()) avaSubscriptions.open();
     else avaSubscriptions.close();
@@ -8121,7 +8144,15 @@ function api(path4, options = {}) {
 var { renderGithubUpdate, loadGithubUpdate, loadGithubSidebar, loadGithubSettings, checkPanelGithubUpdate, runPanelUpdate } = createGithubFeatures({ state, api, page, panelVersion: () => panelVersion(), refreshAll: () => refreshAll(), renderServers: () => renderServers() });
 var { loadTelegramSettings } = createTelegramSettings(api);
 var { loadPanelTls } = createPanelTlsSettings(api);
-var { loadAvaService, syncMmdView, closeMmdView } = createAvaService(api, () => !$("#app").hidden && state.role === "admin" && state.page === "service-users", () => page("service-users"));
+var { loadAvaService, syncMmdView, closeMmdView } = createAvaService(
+  api,
+  () => !$("#app").hidden && state.role === "admin" && state.page === "service-users",
+  () => page("service-users"),
+  () => {
+    clearPasarGuardDirectory();
+    loadPasarGuardDirectory("users");
+  }
+);
 var { runServerUpdate, showServerUpdateDialog } = createServerUpdates({ state, api, panelVersion: () => panelVersion(), refreshAll: () => refreshAll() });
 var { loadMfaSecurity } = createMfaSecurity({ state, api, page, refreshAll: () => refreshAll() });
 function showTunnelProgress(message2) {
@@ -8144,7 +8175,10 @@ var { showLogin, signed, finishAuthentication } = createAuthentication({
   checkPanelGithubUpdate,
   renderGithubUpdate,
   panelVersion,
-  onSigned: startLiveEvents,
+  onSigned: () => {
+    startLiveEvents();
+    loadPasarGuardDirectory("users");
+  },
   onLogout: () => {
     closeMmdView();
     clearPasarGuardDirectory();
@@ -9929,7 +9963,7 @@ var avaManager = createAvaManager(api, () => {
 var adminWalletEditor = createAdminWalletEditor(api, () => panelVisible() && state.role === "admin" && state.page === "accounts", () => loadPasarGuardDirectory("admins"));
 var { loadPasarGuardDirectory, clearPasarGuardDirectory } = createPasarGuardDirectory(
   api,
-  (kind) => !$("#app").hidden && state.role === "admin" && state.page === (kind === "admins" ? "accounts" : "service-users"),
+  (kind) => !$("#app").hidden && state.role === "admin" && (kind === "users" || state.page === "accounts"),
   (id, action3) => {
     void avaSubscriptions.reveal(id, action3);
   },

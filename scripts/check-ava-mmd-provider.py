@@ -164,7 +164,7 @@ def main():
             c.execute('DROP TABLE ava_mmd_billing_settings')
             c.execute('PRAGMA user_version=13')
         with panel.db() as c:
-            assert c.execute('PRAGMA user_version').fetchone()[0]==14
+            assert c.execute('PRAGMA user_version').fetchone()[0]==15
             assert c.execute('SELECT count(*) FROM accounts').fetchone()[0]==2
             assert c.execute('SELECT count(*) FROM ava_mmd_invoices').fetchone()[0]==0
         admin=panel._new_session('admin','admin')

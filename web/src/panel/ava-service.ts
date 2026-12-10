@@ -16,7 +16,7 @@ const labels: Record<Connection, string> = {
   unavailable: 'متصل نشد؛ پاسخ معتبر از API نرسید',
 };
 
-export function createAvaService(api: Api, canViewMmdUsers:()=>boolean,openUsersPage:()=>void) {
+export function createAvaService(api: Api, canViewMmdUsers:()=>boolean,openUsersPage:()=>void,onCredentialsChanged?:()=>void) {
   const mmdProvider = createMmdProvider(api,canViewMmdUsers,openUsersPage);
   const path = '/api/v1/settings/ava-service/pasarguard';
   const card = document.querySelector<HTMLElement>('#avaServiceCard')!;
@@ -79,10 +79,12 @@ export function createAvaService(api: Api, canViewMmdUsers:()=>boolean,openUsers
     controls();
     if (action !== 'clear') setBadge('warn', labels.checking);
     try {
-      render(await api<CredentialStatus>(path, {
+      const status = await api<CredentialStatus>(path, {
         method: 'POST',
         body: JSON.stringify(action === 'set' ? {action, key, panel_url} : {action}),
-      }));
+      });
+      render(status);
+      if (action !== 'check' && !status.save_error) onCredentialsChanged?.();
     } catch {
       setBadge('down', action === 'set'
         ? 'کلید ثبت نشد. آدرس HTTPS، قالب کلید و امکان ذخیره روی سرور را بررسی کنید.'

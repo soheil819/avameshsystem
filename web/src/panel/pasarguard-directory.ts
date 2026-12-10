@@ -3,10 +3,12 @@ import type { AdminWalletView } from './ava-manager';
 
 type Kind = 'users' | 'admins';
 type Directory = {
-  state: 'connected' | 'unconfigured' | 'forbidden';
+  state: 'connected' | 'unconfigured' | 'forbidden' | 'syncing' | 'unavailable';
   items: (DirectoryUser & {wallet?:AdminWalletView})[];
   next_offset: number | null;
   total?: number;
+  synced_at?: string;
+  stale?: boolean;
 };
 
 const sortKeys = ['username', 'status', 'expire', 'usage'] as const;
@@ -61,6 +63,8 @@ export function createPasarGuardDirectory(
     let trail: number[] = [];
     let nextOffset: number | null = null;
     let offset = 0;
+    let loadedOnce = false;
+    let awaitingFirstSync = false;
     let pending: AbortController | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const stop = () => {
@@ -80,6 +84,10 @@ export function createPasarGuardDirectory(
     const clear = () => {
       stop();
       resetRows();
+      loadedOnce = false;
+      awaitingFirstSync = false;
+      offset = 0;
+      trail = [];
       message.textContent = '';
     };
     clearers.push(clear);
@@ -87,7 +95,7 @@ export function createPasarGuardDirectory(
       stop();
       if (!canView(kind)) { clear(); return; }
       renderSort();
-      if (!automatic) message.textContent = 'در حال دریافت فهرست پاسارگارد…';
+      if (!automatic && list.hidden) message.textContent = 'در حال خواندن فهرست از آوامش…';
       const request = new AbortController();
       pending = request;
       retry.disabled = true;
@@ -99,6 +107,15 @@ export function createPasarGuardDirectory(
         if (pending !== request || !canView(kind)) return;
         offset = target;
         trail = history;
+        loadedOnce = true;
+        awaitingFirstSync = response.state === 'syncing';
+        if (response.state === 'syncing' || response.state === 'unavailable') {
+          resetRows();
+          message.textContent = response.state === 'syncing'
+            ? 'آوامش در پس‌زمینه اولین فهرست پاسارگارد را آماده می‌کند.'
+            : 'پاسارگارد در دسترس نبود و هنوز فهرستی ذخیره نشده است. آوامش دوباره امتحان می‌کند.';
+          return;
+        }
         if (response.state === 'unconfigured') {
           resetRows();
           message.textContent = 'ابتدا آدرس پنل و کلید پاسارگارد را در تنظیمات سرویس آوا وارد کنید.';
@@ -153,6 +170,10 @@ export function createPasarGuardDirectory(
         message.textContent = response.items.length
           ? `${target + 1} تا ${target + response.items.length} از ${response.total}`
           : 'حسابی برای نمایش در این صفحه نیست.';
+        if (kind === 'users' && response.stale) {
+          message.textContent += ' · همگام‌سازی ناموفق بود؛ آخرین فهرست ذخیره‌شده نمایش داده می‌شود.';
+          list.inert = true;
+        }
         prev.disabled = history.length === 0;
         next.disabled = nextOffset === null;
         actions.hidden = prev.disabled && next.disabled;
@@ -177,7 +198,7 @@ export function createPasarGuardDirectory(
               return;
             }
             void load(offset, trail, true);
-          }, 30000);
+          }, awaitingFirstSync ? 5000 : 30000);
         }
       }
     };
@@ -197,7 +218,13 @@ export function createPasarGuardDirectory(
     next.addEventListener('click', () => { if (nextOffset !== null) void load(nextOffset, [...trail, offset]); });
     prev.addEventListener('click', () => { if (trail.length) void load(trail[trail.length - 1], trail.slice(0, -1)); });
     retry.addEventListener('click', () => { void load(offset, trail); });
-    loaders.set(kind, () => { clear(); void load(0, []); });
+    loaders.set(kind, () => {
+      if (!canView(kind)) { clear(); return; }
+      // Users are preloaded at login and retained between tabs; admins stay page-scoped.
+      if (kind === 'users' && (loadedOnce || pending)) return;
+      clear();
+      void load(0, []);
+    });
   }
   return {
     loadPasarGuardDirectory: (kind: Kind) => loaders.get(kind)?.(),

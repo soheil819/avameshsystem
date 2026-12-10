@@ -90,7 +90,6 @@ const page = createPageNavigator(state, {
   renderPageVisuals();
   if(state.page!=='accounts')adminWalletEditor.close();
   loadPasarGuardDirectory('admins');
-  loadPasarGuardDirectory('users');
   syncMmdView();
   if(canViewAvaUsers()) avaSubscriptions.open(); else avaSubscriptions.close();
   if(canViewAvaBilling()) {
@@ -162,7 +161,8 @@ function api<T = Record<string, any>>(path:string, options:RequestInit = {}):Pro
 const { renderGithubUpdate, loadGithubUpdate, loadGithubSidebar, loadGithubSettings, checkPanelGithubUpdate, runPanelUpdate } = createGithubFeatures({state,api,page,panelVersion:()=>panelVersion(),refreshAll:()=>refreshAll(),renderServers:()=>renderServers()});
 const { loadTelegramSettings } = createTelegramSettings(api);
 const { loadPanelTls } = createPanelTlsSettings(api);
-const { loadAvaService,syncMmdView,closeMmdView } = createAvaService(api,()=>!$('#app').hidden&&state.role==='admin'&&state.page==='service-users',()=>page('service-users'));
+const { loadAvaService,syncMmdView,closeMmdView } = createAvaService(api,()=>!$('#app').hidden&&state.role==='admin'&&state.page==='service-users',()=>page('service-users'),
+ ()=>{clearPasarGuardDirectory();loadPasarGuardDirectory('users')});
 const { runServerUpdate, showServerUpdateDialog } = createServerUpdates({state,api,panelVersion:()=>panelVersion(),refreshAll:()=>refreshAll()});
 const { loadMfaSecurity } = createMfaSecurity({state,api,page,refreshAll:()=>refreshAll()});
 function showTunnelProgress(message:string):void{$('#tunnelProgressLabel').textContent=message;$('#tunnelProgress').hidden=false}
@@ -178,7 +178,7 @@ const { showLogin, signed, finishAuthentication } = createAuthentication({
  checkPanelGithubUpdate,
  renderGithubUpdate,
  panelVersion,
- onSigned:startLiveEvents,
+ onSigned:()=>{startLiveEvents();loadPasarGuardDirectory('users')},
  onLogout:()=>{closeMmdView();clearPasarGuardDirectory();avaSubscriptions.close();avaBillingPage.close();mmdOwnerSection.hidden=true;mmdOwnerBilling.close();avaWalletAdmin.close();adminWalletEditor.close();avaManager.close();stopLiveEvents()},
 });
 tunnelLiveStatus=createTunnelLiveStatus(applyTunnelLiveSnapshot,showLogin,(connected)=>{
@@ -818,7 +818,7 @@ const avaWalletAdmin=createAvaWalletAdmin(api,canViewAvaAdmins,()=>void loadPasa
 const avaManager=createAvaManager(api,()=>{void api('/api/v1/auth/logout',{method:'POST',body:'{}'}).finally(showLogin);},()=>location.reload());
 const adminWalletEditor=createAdminWalletEditor(api,()=>panelVisible()&&state.role==='admin'&&state.page==='accounts',()=>loadPasarGuardDirectory('admins'));
 const { loadPasarGuardDirectory, clearPasarGuardDirectory } = createPasarGuardDirectory(api, (kind)=>
- !$('#app').hidden && state.role==='admin' && state.page===(kind==='admins'?'accounts':'service-users'),
+ !$('#app').hidden && state.role==='admin' && (kind==='users'||state.page==='accounts'),
  (id,action)=>{void avaSubscriptions.reveal(id,action)},admin=>adminWalletEditor.open(admin));
 showLogin();
 void loadPanelVersion();

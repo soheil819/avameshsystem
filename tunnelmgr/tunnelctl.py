@@ -163,7 +163,7 @@ ROUTED_MESH_STATUS_LOCK_WAIT_SECONDS=240
 MESH_EVENT_COORDINATOR=None
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
 
-DB_SCHEMA_VERSION=14
+DB_SCHEMA_VERSION=15
 
 class LatestEventFrame:
     def __init__(self,event):
@@ -6079,7 +6079,10 @@ def server(host,port):
                 if not host or origin not in ('https://'+host,'https://'+host.removesuffix(':443')) or self.headers.get_content_type()!='application/json':
                     return self.send(403,{'error':'Same-origin JSON required'})
                 try:
+                    revision=pasarguard_credential.sync_connection()[2]
                     status=pasarguard_credential.update(json.loads(raw))
+                    if pasarguard_credential.sync_connection()[2]!=revision:
+                        ava_subscriptions.sync_wake.set()
                 except CredentialStorageError:
                     return self.send(503,{'error':'Credential storage unavailable'})
                 except (ValueError,TypeError):
