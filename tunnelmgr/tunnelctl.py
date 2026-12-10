@@ -163,7 +163,7 @@ ROUTED_MESH_STATUS_LOCK_WAIT_SECONDS=240
 MESH_EVENT_COORDINATOR=None
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
 
-DB_SCHEMA_VERSION=13
+DB_SCHEMA_VERSION=14
 
 class LatestEventFrame:
     def __init__(self,event):
@@ -208,6 +208,8 @@ def _migrate_db(c):
     migrate_ava_subscriptions(c)
     from ava_mmd_provider import migrate as migrate_mmd_provider
     migrate_mmd_provider(c)
+    from ava_mmd_billing import migrate as migrate_mmd_billing
+    migrate_mmd_billing(c)
     c.execute("CREATE TABLE IF NOT EXISTS tunnels(id TEXT PRIMARY KEY,kind TEXT NOT NULL,mode TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,metadata TEXT NOT NULL DEFAULT '{}')")
     legacy=c.execute("SELECT id,metadata FROM tunnels WHERE kind LIKE 'backhaul-%'").fetchall()
     for row in legacy:
@@ -5021,6 +5023,8 @@ def server(host,port):
     from ava_mmd import MmdError, MmdInventory, ROUTE as MMD_ROUTE
     from ava_mmd_provider import MmdProvider, PUBLIC as MMD_PUBLIC, ROUTE as MMD_PROVIDER
     from ava_mmd_representative import COOKIE as MMD_REP_COOKIE, LIFETIME as MMD_REP_LIFETIME, ROOT as MMD_REP, RepresentativeAuth
+    from ava_mmd_billing import ADMIN as MMD_BILLING_ADMIN, CUSTOMER as MMD_BILLING_CUSTOMER, MmdBilling
+    from ava_mmd_renewal_apply import apply as mmd_apply_renewal
     from ava_subscriptions import ADMIN as AVA_ADMIN, CUSTOMER as AVA_CUSTOMER, DIRECTORY as AVA_DIRECTORY, PUBLIC as AVA_PUBLIC, AvaSubscriptions, Failure as AvaFailure
     from ava_subscriptions import MANAGER_LOGIN, MANAGER_PORTAL, MANAGER_ROLE, MANAGER_USERS, MANAGER_WALLETS
     from ava_billing import ACTIONS as BILLING_ACTIONS, MAX_BODY as BILLING_MAX_BODY
@@ -5047,6 +5051,13 @@ def server(host,port):
     ava_mmd=MmdInventory(BASE)
     mmd_provider=MmdProvider(db,BASE)
     mmd_representatives=RepresentativeAuth(mmd_provider)
+    mmd_billing=MmdBilling(mmd_provider,BASE,applier=mmd_apply_renewal)
+    def run_mmd_billing_cleanup():
+        while True:
+            try:mmd_billing.cleanup()
+            except sqlite3.Error:pass
+            time.sleep(3600)
+    threading.Thread(target=run_mmd_billing_cleanup,daemon=True,name='mmd-billing-cleanup').start()
     resource_event=LatestEventFrame('resources')
     tunnel_event=LatestEventFrame('tunnels')
     class H(BaseHTTPRequestHandler):
@@ -5369,6 +5380,48 @@ def server(host,port):
             except AvaFailure as error:return self.ava_error(error)
             except MmdError as error:return self.send(error.status,{'error':str(error)})
             except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
+        def mmd_billing_request(self,route,*,post=False,query=''):
+            if not self.is_secure() or (post and not self.same_origin_ava() and route!=MMD_BILLING_CUSTOMER):
+                if post:return self.reject_ava_customer_post(403,'HTTPS required')
+                return self.send(403,{'error':'HTTPS required'})
+            if not server_rows():
+                if post:return self.reject_ava_customer_post(404,'Central panel required')
+                return self.send(404,{'error':'Central panel required'})
+            if not mmd_provider.downloads.acquire(blocking=False):
+                if post:return self.reject_ava_customer_post(503,'Service busy')
+                return self.send(503,{'error':'Service busy'})
+            try:
+                if route==MMD_BILLING_CUSTOMER:
+                    header=self.headers.get('Authorization','')
+                    token=header[7:] if header.startswith('Bearer ') else ''
+                    if post:
+                        try:mmd_provider.customer_status(token)
+                        except MmdError as error:
+                            return self.reject_ava_customer_post(error.status,str(error))
+                        self.close_connection=True
+                        return self.send(200,mmd_billing.order(token,self.ava_body(BILLING_MAX_BODY)))
+                    before=None
+                    if query:
+                        match=re.fullmatch(r'history_before=([1-9][0-9]{0,18})',query)
+                        if not match:raise MmdError(404,'Subscription not found')
+                        before=match[1]
+                    return self.send(200,mmd_billing.status(token,before))
+                if query:raise MmdError(400,'درخواست نامعتبر است.')
+                if route==MMD_BILLING_ADMIN:
+                    if not self.ava_service_admin(self.role()):
+                        if post:return self.reject_ava_customer_post(403,'Web admin required')
+                        return self.send(403,{'error':'Web admin required'})
+                    person=None
+                else:
+                    try:person=mmd_representatives.verify(self.mmd_rep_token())
+                    except MmdError as error:
+                        if post:return self.reject_ava_customer_post(error.status,str(error))
+                        raise
+                if post:return self.send(200,mmd_billing.manage(person,self.ava_body()))
+                return self.send(200,mmd_billing.portal(person))
+            except (MmdError,AvaFailure) as error:return self.send(error.status,{'error':str(error)})
+            except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
+            finally:mmd_provider.downloads.release()
         def do_GET(self):
             from urllib.parse import urlsplit, parse_qs
             request=urlsplit(self.path)
@@ -5384,21 +5437,8 @@ def server(host,port):
                 except MmdError as error:return self.send(error.status,{'error':str(error)})
                 except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
                 finally:mmd_provider.downloads.release()
-            if route=='/api/v1/ava-service/mmd/customer':
-                if not self.is_secure() or request.query or not server_rows():
-                    return self.send(404,{'error':'Subscription not found'})
-                credential=self.headers.get('Authorization','')
-                token=credential[7:] if credential.startswith('Bearer ') else ''
-                if not mmd_provider.downloads.acquire(blocking=False):
-                    return self.send(503,{'error':'Subscription temporarily busy'})
-                try:
-                    return self.send(200,mmd_provider.customer_status(token))
-                except MmdError as error:
-                    return self.send(error.status,{'error':'Subscription not found'})
-                except sqlite3.Error:
-                    return self.send(503,{'error':'Subscription temporarily unavailable'})
-                finally:
-                    mmd_provider.downloads.release()
+            if route in (MMD_BILLING_CUSTOMER,MMD_BILLING_ADMIN,MMD_REP+'/billing'):
+                return self.mmd_billing_request(route,query=request.query)
             if route.startswith(MMD_PUBLIC):
                 host=self.headers.get('Host','')
                 if (not self.is_secure() or not server_rows()
@@ -5835,6 +5875,8 @@ def server(host,port):
                 except Exception as e:return self.send(502,{"error":str(e)})
             return self.send(404,{"error":"not found"})
         def do_POST(self):
+            if self.path in (MMD_BILLING_CUSTOMER,MMD_BILLING_ADMIN,MMD_REP+'/billing'):
+                return self.mmd_billing_request(self.path,post=True)
             if self.path in (MMD_REP+'/login',MMD_REP+'/logout'):
                 return self.mmd_rep_auth_post()
             if self.path==MANAGER_PORTAL:

@@ -1,18 +1,486 @@
+// web/src/shared/api.ts
+var ApiNetworkError = class extends Error {
+  constructor(cause) {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    super(detail || "Network request failed");
+    this.name = "ApiNetworkError";
+  }
+};
+async function requestJson(path4, options = {}, onHttpError) {
+  const headers = new Headers({ "Content-Type": "application/json" });
+  new Headers(options.headers).forEach((value, key) => headers.set(key, value));
+  let response;
+  try {
+    response = await fetch(path4, {
+      credentials: "same-origin",
+      cache: "no-store",
+      ...options,
+      headers
+    });
+  } catch (error) {
+    throw new ApiNetworkError(error);
+  }
+  let data = {};
+  try {
+    data = await response.json();
+  } catch {
+  }
+  if (!response.ok) {
+    const payload = typeof data === "object" && data !== null ? data : {};
+    onHttpError?.(path4, response.status, payload);
+    throw new Error(payload.error || `\u062E\u0637\u0627\u06CC ${response.status}`);
+  }
+  return data;
+}
+
+// web/src/panel/ava-mmd-billing.ts
+var repRoot = "/api/v1/ava-service/mmd/representative";
+var ownerPath = "/api/v1/settings/ava-service/mmd-billing";
+var viaMmd = () => location.hash === "#mmd-representative";
+var fa = new Intl.NumberFormat("fa-IR");
+var tomans = (v) => fa.format(v) + " \u062A\u0648\u0645\u0627\u0646";
+function mmdExpiryTarget(milliseconds) {
+  if (milliseconds >= 0) {
+    const date = new Date(milliseconds);
+    return "\u062A\u0627\u0631\u06CC\u062E \u0627\u0646\u0642\u0636\u0627: " + date.toLocaleString("fa-IR") + " \xB7 " + date.toISOString();
+  }
+  let left = -milliseconds;
+  const units = [[864e5, "\u0631\u0648\u0632"], [36e5, "\u0633\u0627\u0639\u062A"], [6e4, "\u062F\u0642\u06CC\u0642\u0647"], [1e3, "\u062B\u0627\u0646\u06CC\u0647"], [1, "\u0645\u06CC\u0644\u06CC\u200C\u062B\u0627\u0646\u06CC\u0647"]];
+  const parts = [];
+  for (const [factor, label3] of units) {
+    const count = Math.floor(left / factor);
+    if (count) {
+      parts.push(fa.format(count) + " " + label3);
+      left %= factor;
+    }
+  }
+  return "\u0645\u0647\u0644\u062A \u067E\u0633 \u0627\u0632 \u0627\u0648\u0644\u06CC\u0646 \u0627\u0633\u062A\u0641\u0627\u062F\u0647: " + parts.join(" \u0648 ");
+}
+var elem = (id) => document.getElementById(id);
+var digits = (s) => s.replace(/[۰-۹٠-٩]/g, (d) => String(d.charCodeAt(0) - (d > "\u0669" ? 1776 : 1632)));
+var maxPrice = 1e12;
+var maxReceiptBytes = 2 * 1024 * 1024;
+var names = { pending: "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u0628\u0631\u0631\u0633\u06CC", applying: "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u0645\u0627\u0644 \u0631\u0648\u06CC MMD", review: "\u0646\u062A\u06CC\u062C\u0647 \u0646\u0627\u0645\u0634\u062E\u0635\u061B \u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0628\u0631\u0631\u0633\u06CC \u062F\u0633\u062A\u06CC", approved: "\u062A\u0623\u06CC\u06CC\u062F \u0634\u062F", rejected: "\u0631\u062F \u0634\u062F" };
+var msg = (e) => e instanceof Error ? e.message : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F.";
+function node(tag, text = "", cls = "") {
+  const e = document.createElement(tag);
+  e.className = cls;
+  e.textContent = text;
+  return e;
+}
+function button(label3, action3, cls = "ghost") {
+  const b = node("button", label3, cls);
+  b.type = "button";
+  b.onclick = action3;
+  return b;
+}
+function normalizeAmount(s) {
+  const v = digits(s.trim()).replace(/[٬,\s]/g, "");
+  if (!/^\d+$/.test(v) || !Number.isSafeInteger(Number(v)) || Number(v) > maxPrice) throw new Error("\u062A\u0639\u0631\u0641\u0647 \u0631\u0627 \u0628\u0647 \u0635\u0648\u0631\u062A \u0639\u062F\u062F \u0635\u062D\u06CC\u062D \u0648 \u0628\u0647 \u062A\u0648\u0645\u0627\u0646 \u0648\u0627\u0631\u062F \u06A9\u0646.");
+  return Number(v);
+}
+function receiptBlob(raw) {
+  if (typeof raw !== "string") throw new Error("\u062A\u0635\u0648\u06CC\u0631 \u0631\u0633\u06CC\u062F \u0645\u0639\u062A\u0628\u0631 \u0646\u06CC\u0633\u062A.");
+  const base = raw.replace(/^data:image\/jpeg;base64,/, "");
+  if (base.length > Math.ceil(maxReceiptBytes / 3) * 4 || !/^[a-zA-Z0-9+/]+={0,2}$/.test(base)) throw new Error("\u062A\u0635\u0648\u06CC\u0631 \u0631\u0633\u06CC\u062F \u0645\u0639\u062A\u0628\u0631 \u0646\u06CC\u0633\u062A.");
+  const bytes3 = Uint8Array.from(atob(base), (ch) => ch.charCodeAt(0));
+  if (bytes3.length > maxReceiptBytes || bytes3[0] !== 255 || bytes3[1] !== 216 || bytes3[2] !== 255) throw new Error("\u062A\u0635\u0648\u06CC\u0631 \u0631\u0633\u06CC\u062F \u0645\u0639\u062A\u0628\u0631 \u0646\u06CC\u0633\u062A.");
+  return new Blob([bytes3], { type: "image/jpeg" });
+}
+function createMmdBilling(host, kind, onExpired) {
+  const path4 = kind === "rep" ? repRoot + "/billing" : ownerPath;
+  const heading = node("h2", kind === "rep" ? "\u062A\u0645\u062F\u06CC\u062F \u06A9\u0627\u0631\u0628\u0631\u0627\u0646 MMD" : "\u062A\u0645\u062F\u06CC\u062F \u06A9\u0627\u0631\u0628\u0631\u0627\u0646 \u0645\u0633\u062A\u0642\u06CC\u0645 MMD");
+  const availability = node("p", "", "help");
+  availability.setAttribute("role", "status");
+  const info2 = node("p", kind === "rep" ? "\u062D\u0633\u0627\u0628 \u0646\u0645\u0627\u06CC\u0646\u062F\u06AF\u06CC: \u0641\u0642\u0637 \u062A\u0639\u0631\u0641\u0647\u060C \u0631\u0633\u06CC\u062F \u0648 \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627\u06CC \u06A9\u0627\u0631\u0628\u0631\u0627\u0646 \u062E\u0648\u062F\u062A." : "\u062D\u0633\u0627\u0628 \u0645\u062F\u06CC\u0631 \u06A9\u0644: \u0641\u0642\u0637 \u062A\u0639\u0631\u0641\u0647\u060C \u0631\u0633\u06CC\u062F \u0648 \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627\u06CC \u06A9\u0627\u0631\u0628\u0631\u0627\u0646 \u0645\u0633\u062A\u0642\u06CC\u0645.", "help");
+  const reload = button("\u062A\u0627\u0632\u0647\u200C\u0633\u0627\u0632\u06CC", () => void load());
+  const head = node("header", "", "row");
+  head.append(heading, reload);
+  const toolbar = node("div", "", "card");
+  toolbar.append(head, info2, availability);
+  const settings = node("div", "", "card");
+  const queue = node("div", "", "card");
+  const status2 = node("p", "", "help");
+  status2.setAttribute("role", "status");
+  const dialog = node("dialog", "", "ava-qr-dialog ava-mmd-link-dialog");
+  const title = node("h3", "\u0631\u0633\u06CC\u062F \u062A\u0645\u062F\u06CC\u062F MMD");
+  title.id = "avaMmdReceiptTitle-" + kind;
+  dialog.setAttribute("aria-labelledby", title.id);
+  const detail = node("p");
+  const picture = node("img");
+  picture.alt = "\u0631\u0633\u06CC\u062F \u067E\u0631\u062F\u0627\u062E\u062A MMD";
+  picture.style.cssText = "max-width:100%;max-height:55vh;object-fit:contain;display:block;margin:auto";
+  const popupStatus = node("p", "", "help");
+  popupStatus.setAttribute("role", "status");
+  const actions = node("div", "", "actions");
+  const exit = button("\u0628\u0633\u062A\u0646", () => dialog.close());
+  dialog.append(title, detail, picture, popupStatus, actions);
+  host.append(toolbar, settings, queue, status2, dialog);
+  let active = false, epoch = 0, url = "", busy = false, read;
+  let latest;
+  let selection;
+  function resetDialog() {
+    selection = void 0;
+    picture.removeAttribute("src");
+    picture.hidden = true;
+    picture.onload = null;
+    picture.onerror = null;
+    if (url) {
+      URL.revokeObjectURL(url);
+      url = "";
+    }
+    actions.replaceChildren();
+    popupStatus.textContent = "";
+    detail.textContent = "";
+  }
+  dialog.addEventListener("close", () => {
+    if (!dialog.open) resetDialog();
+  });
+  function close() {
+    active = false;
+    ++epoch;
+    read?.abort();
+    latest = void 0;
+    if (dialog.open) dialog.close();
+    resetDialog();
+    settings.replaceChildren();
+    queue.replaceChildren();
+    status2.textContent = "";
+    availability.textContent = "";
+    host.hidden = true;
+  }
+  function api2(opts = {}) {
+    return requestJson(path4, opts, (_path, code) => {
+      if (kind === "rep" && active && (code === 401 || code === 403)) onExpired?.();
+    });
+  }
+  function post3(body) {
+    return api2({ method: "POST", body: JSON.stringify(body) });
+  }
+  async function load(keepMessage = false) {
+    if (!active) return;
+    read?.abort();
+    read = new AbortController();
+    const turn = ++epoch;
+    if (!keepMessage) status2.textContent = "";
+    availability.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u0633\u0637\u062D \u062F\u0633\u062A\u0631\u0633\u06CC \u0648 \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627\u2026";
+    reload.disabled = true;
+    try {
+      const data = await api2({ signal: read.signal });
+      if (!active || turn !== epoch) return;
+      latest = data;
+      availability.textContent = kind === "rep" ? "\u062F\u0633\u062A\u0631\u0633\u06CC \u0646\u0645\u0627\u06CC\u0646\u062F\u06AF\u06CC \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F." : "\u062F\u0633\u062A\u0631\u0633\u06CC \u0645\u062F\u06CC\u0631\u06CC\u062A \u062A\u0645\u062F\u06CC\u062F \u06A9\u0627\u0631\u0628\u0631\u0627\u0646 \u0645\u0633\u062A\u0642\u06CC\u0645 \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F.";
+      render2(data);
+    } catch (e) {
+      if (active && turn === epoch) {
+        latest = void 0;
+        settings.replaceChildren();
+        queue.replaceChildren();
+        availability.textContent = "\u062F\u0633\u062A\u0631\u0633\u06CC \u06CC\u0627 \u0627\u0631\u062A\u0628\u0627\u0637 \u0628\u0627 MMD \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F.";
+        status2.textContent = msg(e);
+      }
+    } finally {
+      if (turn === epoch) reload.disabled = busy;
+    }
+  }
+  function render2(data) {
+    const form = node("form", "", "form");
+    form.autocomplete = "off";
+    const fields = [
+      ["card", "\u0634\u0645\u0627\u0631\u0647 \u06A9\u0627\u0631\u062A \u062F\u0631\u06CC\u0627\u0641\u062A \u0648\u062C\u0647", data.card ?? "", 30],
+      ["holder", "\u0646\u0627\u0645 \u062F\u0627\u0631\u0646\u062F\u0647\u0654 \u06A9\u0627\u0631\u062A", data.holder ?? "", 120],
+      ["day", "\u0642\u06CC\u0645\u062A \u0647\u0631 \u0631\u0648\u0632 (\u062A\u0648\u0645\u0627\u0646)", data.day == null ? "" : String(data.day), 24],
+      ["gb", "\u0642\u06CC\u0645\u062A \u0647\u0631 \u06AF\u06CC\u06AF\u0627\u0628\u0627\u06CC\u062A (\u062A\u0648\u0645\u0627\u0646)", data.gb == null ? "" : String(data.gb), 24]
+    ];
+    const inputs = {};
+    const submit = node("button", "\u0630\u062E\u06CC\u0631\u0647\u0654 \u062A\u0639\u0631\u0641\u0647 \u0648 \u06A9\u0627\u0631\u062A");
+    for (const [key, label3, value, limit] of fields) {
+      const f = node("label", "", "field"), i = node("input");
+      i.maxLength = limit;
+      i.value = value;
+      if (key !== "holder") {
+        i.dir = "ltr";
+        i.inputMode = "numeric";
+      }
+      if (key === "day" || key === "gb") i.required = true;
+      i.disabled = busy;
+      inputs[key] = i;
+      f.append(node("span", label3), i);
+      form.append(f);
+    }
+    submit.disabled = busy;
+    const submitRow = node("div", "", "wide actions");
+    submitRow.append(submit);
+    form.append(submitRow);
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      const card = digits(inputs.card.value).replace(/[\s-]/g, ""), holder = inputs.holder.value.trim();
+      try {
+        if ((card || holder) && (!/^\d{16}$/.test(card) || /^0{16}$/.test(card) || !holder)) throw new Error("\u0634\u0645\u0627\u0631\u0647 \u06A9\u0627\u0631\u062A \u06F1\u06F6 \u0631\u0642\u0645\u06CC \u0648 \u0646\u0627\u0645 \u062F\u0627\u0631\u0646\u062F\u0647 \u0631\u0627 \u0628\u0627 \u0647\u0645 \u0648\u0627\u0631\u062F \u06A9\u0646\u061B \u0628\u0631\u0627\u06CC \u067E\u0627\u06A9 \u06A9\u0631\u062F\u0646\u060C \u0647\u0631 \u062F\u0648 \u0631\u0627 \u062E\u0627\u0644\u06CC \u0628\u06AF\u0630\u0627\u0631.");
+        void mutate({ action: "settings", card, holder, day: normalizeAmount(inputs.day.value), gb: normalizeAmount(inputs.gb.value) }, "\u062A\u0639\u0631\u0641\u0647 \u0648 \u06A9\u0627\u0631\u062A MMD \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F.");
+      } catch (e) {
+        status2.textContent = msg(e);
+      }
+    };
+    settings.replaceChildren(node("h3", "\u062A\u0639\u0631\u0641\u0647 \u0648 \u06A9\u0627\u0631\u062A MMD"), node("p", "\u062A\u0639\u0631\u0641\u0647\u200C\u0647\u0627 \u0628\u0631 \u062D\u0633\u0628 \u062A\u0648\u0645\u0627\u0646 \u0647\u0633\u062A\u0646\u062F \u0648 \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u0646\u062F \u0635\u0641\u0631 \u0628\u0627\u0634\u0646\u062F. \u067E\u0631\u062F\u0627\u062E\u062A \u062F\u0633\u062A\u06CC \u0627\u0646\u062C\u0627\u0645 \u0645\u06CC\u200C\u0634\u0648\u062F \u0648 \u0627\u06CC\u0646 \u067E\u0646\u0644 \u062A\u0631\u0627\u06A9\u0646\u0634 \u0628\u0627\u0646\u06A9\u06CC \u0627\u062C\u0631\u0627 \u0646\u0645\u06CC\u200C\u06A9\u0646\u062F.", "help"), form);
+    const items = Array.isArray(data.requests) ? data.requests : [];
+    queue.replaceChildren(node("h3", "\u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627\u06CC \u062A\u0645\u062F\u06CC\u062F MMD"));
+    if (!items.length) {
+      queue.append(node("p", "\u062F\u0631\u062E\u0648\u0627\u0633\u062A\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.", "empty"));
+      return;
+    }
+    const list = node("ul", "", "ava-billing-list");
+    list.style.cssText = "list-style:none;padding-inline-start:0";
+    for (const row of items) {
+      const li = node("li", "", "card");
+      const label3 = node("b", row.username);
+      label3.dir = "auto";
+      const mark = node("span", names[row.status] ?? "\u0648\u0636\u0639\u06CC\u062A \u0646\u0627\u0645\u0634\u062E\u0635", "pill " + (row.status === "approved" ? "up" : row.status === "rejected" ? "down" : ""));
+      const caption = node("div", "", "row");
+      caption.append(label3, mark);
+      const itemActions = node("div", "", "actions");
+      const manual = (row.status === "review" || row.status === "applying") && row.manual_plan;
+      if (row.receipt === true || row.status === "pending" || manual) itemActions.append(button(
+        row.status === "pending" ? "\u0628\u0631\u0631\u0633\u06CC \u062F\u0631\u062E\u0648\u0627\u0633\u062A" : manual ? "\u0628\u0631\u0631\u0633\u06CC \u0648\u0636\u0639\u06CC\u062A \u062B\u0628\u062A \u062F\u0631 MMD" : "\u0645\u0634\u0627\u0647\u062F\u0647\u0654 \u0631\u0633\u06CC\u062F",
+        () => review(row)
+      ));
+      if (row.status === "review") li.append(caption, node("p", "\u0646\u062A\u06CC\u062C\u0647\u0654 \u0627\u0639\u0645\u0627\u0644 \u0631\u0648\u06CC MMD \u0642\u0637\u0639\u06CC \u0646\u06CC\u0633\u062A. \u0642\u0628\u0644 \u0627\u0632 \u0647\u0631 \u0627\u0642\u062F\u0627\u0645\u060C \u0648\u0636\u0639\u06CC\u062A \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0631\u0627 \u062F\u0631 \u062E\u0648\u062F MMD \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u061B \u0627\u0631\u0633\u0627\u0644 \u062F\u0648\u0628\u0627\u0631\u0647 \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u062A\u0645\u062F\u06CC\u062F \u0631\u0627 \u062A\u06A9\u0631\u0627\u0631 \u06A9\u0646\u062F.", "help"));
+      else li.append(caption);
+      li.append(node("p", fa.format(row.days) + " \u0631\u0648\u0632 \xB7 " + fa.format(row.gb) + " \u06AF\u06CC\u06AF\u0627\u0628\u0627\u06CC\u062A \xB7 " + tomans(row.total_toman), "help"));
+      if (row.review_reason) li.append(node("p", row.review_reason, "help"));
+      if (row.rejection_reason) li.append(node("p", "\u062F\u0644\u06CC\u0644 \u0631\u062F: " + row.rejection_reason, "help"));
+      li.append(itemActions);
+      list.append(li);
+    }
+    queue.append(list);
+  }
+  async function mutate(payload, success) {
+    if (!active || !latest || busy) return;
+    const turn = epoch;
+    busy = true;
+    reload.disabled = true;
+    host.querySelectorAll("input,button,textarea").forEach((e) => e.disabled = true);
+    status2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062B\u0628\u062A\u2026";
+    try {
+      const result = await post3(payload);
+      if (active && turn === epoch) {
+        status2.textContent = result.status === "review" ? "\u0646\u062A\u06CC\u062C\u0647 \u0642\u0637\u0639\u06CC \u0646\u06CC\u0633\u062A\u061B \u0628\u062F\u0648\u0646 \u0628\u0631\u0631\u0633\u06CC \u062F\u0633\u062A\u06CC \u0631\u0648\u06CC MMD \u0627\u0642\u062F\u0627\u0645 \u0631\u0627 \u062A\u06A9\u0631\u0627\u0631 \u0646\u06A9\u0646." : result.status === "applying" ? "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u0645\u0627\u0644 \u0631\u0648\u06CC MMD\u061B \u0648\u0636\u0639\u06CC\u062A \u0631\u0627 \u062A\u0627\u0632\u0647\u200C\u0633\u0627\u0632\u06CC \u06A9\u0646." : success;
+        if (dialog.open) dialog.close();
+        resetDialog();
+        busy = false;
+        await load(true);
+      }
+    } catch (e) {
+      if (active && turn === epoch) {
+        if (payload.action === "approve") {
+          status2.textContent = "\u062A\u0623\u06CC\u06CC\u062F \u0642\u0637\u0639\u06CC \u0646\u0634\u062F. \u0627\u0628\u062A\u062F\u0627 \u0648\u0636\u0639\u06CC\u062A \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0648 MMD \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646.";
+          if (dialog.open) dialog.close();
+          resetDialog();
+          busy = false;
+          await load(true);
+        } else {
+          status2.textContent = msg(e);
+          popupStatus.textContent = msg(e);
+          reload.disabled = false;
+          settings.querySelectorAll("button,input").forEach((el3) => el3.disabled = false);
+          queue.querySelectorAll("button").forEach((el3) => el3.disabled = false);
+          if (dialog.open) actions.querySelectorAll("button,textarea").forEach((el3) => el3.disabled = false);
+          if (dialog.open && selection?.status === "pending") {
+            const approve = actions.querySelector("[data-mmd-approve]");
+            if (approve) approve.disabled = selection.total_toman > 0 && (!picture.complete || !picture.naturalWidth);
+          }
+        }
+      }
+    } finally {
+      if (turn === epoch) busy = false;
+    }
+  }
+  function review(row) {
+    if (!active || busy || dialog.open) return;
+    resetDialog();
+    selection = row;
+    let ready = !row.receipt && row.total_toman === 0;
+    detail.textContent = row.username + " \xB7 " + tomans(row.total_toman);
+    actions.append(exit);
+    const plan = row.manual_plan;
+    if ((row.status === "review" || row.status === "applying") && plan) {
+      const expiry = typeof plan.expiry_after_ms === "number" && Number.isSafeInteger(plan.expiry_after_ms) ? plan.expiry_after_ms : null;
+      const quota = typeof plan.quota_after_bytes === "number" && Number.isSafeInteger(plan.quota_after_bytes) ? plan.quota_after_bytes : null;
+      if (expiry !== null || quota !== null) {
+        const target = node("div", "", "notice");
+        target.append(node("strong", "\u0645\u0642\u0627\u062F\u06CC\u0631 \u0646\u0647\u0627\u06CC\u06CC \u06A9\u0647 \u0628\u0627\u06CC\u062F \u062F\u0631 MMD \u062B\u0628\u062A \u0634\u062F\u0647 \u0628\u0627\u0634\u0646\u062F"));
+        if (expiry !== null && Math.abs(expiry) <= 864e13) target.append(node("p", mmdExpiryTarget(expiry)));
+        if (quota !== null) target.append(node("p", "\u062D\u062C\u0645 \u06A9\u0644: " + fa.format(quota / 1073741824) + " \u06AF\u06CC\u06AF\u0627\u0628\u0627\u06CC\u062A (" + fa.format(quota) + " \u0628\u0627\u06CC\u062A)"));
+        target.append(node("p", "\u0627\u0648\u0644 \u0645\u0642\u062F\u0627\u0631\u0647\u0627\u06CC \u0641\u0639\u0644\u06CC \u0631\u0627 \u062F\u0631 MMD \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646. \u0627\u06AF\u0631 \u0647\u0646\u0648\u0632 \u0627\u0639\u0645\u0627\u0644 \u0646\u0634\u062F\u0647\u060C \u0622\u0646\u200C\u0647\u0627 \u0631\u0627 \u062F\u0631 MMD \u062B\u0628\u062A \u06A9\u0646. \u0627\u06CC\u0646 \u062F\u06A9\u0645\u0647 \u0641\u0642\u0637 \u0645\u0642\u062F\u0627\u0631\u0647\u0627\u06CC \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u0645\u06CC\u200C\u06A9\u0646\u062F \u0648 \u062F\u0648\u0628\u0627\u0631\u0647 \u062A\u0645\u062F\u06CC\u062F \u0646\u0645\u06CC\u200C\u0641\u0631\u0633\u062A\u062F.", "help"));
+        detail.append(target);
+        actions.append(button("\u0628\u0631\u0631\u0633\u06CC \u0648 \u062B\u0628\u062A \u062A\u0623\u06CC\u06CC\u062F \u062F\u0633\u062A\u06CC", () => {
+          if (confirm("\u0645\u0642\u062F\u0627\u0631\u0647\u0627\u06CC \u0646\u0647\u0627\u06CC\u06CC \u0631\u0627 \u062F\u0631 \u062E\u0648\u062F \u067E\u0646\u0644 MMD \u0628\u0631\u0631\u0633\u06CC \u06A9\u0631\u062F\u0647\u200C\u0627\u06CC\u061F")) void mutate({ action: "confirm_manual", id: row.id }, "\u0645\u0642\u0627\u062F\u06CC\u0631 \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u062F\u0631 MMD \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F.");
+        }, ""));
+      }
+    }
+    if (row.status === "pending") {
+      const approve = button("\u062A\u0623\u06CC\u06CC\u062F \u067E\u0631\u062F\u0627\u062E\u062A \u0648 \u062A\u0645\u062F\u06CC\u062F", () => {
+        if (ready && confirm(row.total_toman === 0 ? "\u062A\u0645\u062F\u06CC\u062F \u0631\u0627\u06CC\u06AF\u0627\u0646 \u0631\u0627 \u062A\u0623\u06CC\u06CC\u062F \u0645\u06CC\u200C\u06A9\u0646\u06CC\u061F" : "\u0648\u0627\u0631\u06CC\u0632 \u0631\u0627 \u062F\u0631 \u062D\u0633\u0627\u0628 \u0628\u0627\u0646\u06A9\u06CC \u0628\u0631\u0631\u0633\u06CC \u06A9\u0631\u062F\u06CC \u0648 \u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u06CC \u067E\u0631\u062F\u0627\u062E\u062A \u0631\u0627 \u062A\u0623\u06CC\u06CC\u062F \u06A9\u0646\u06CC\u061F")) void mutate({ action: "approve", id: row.id }, "\u062A\u0645\u062F\u06CC\u062F \u062F\u0631 MMD \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F.");
+      }, "");
+      approve.dataset.mmdApprove = "";
+      approve.disabled = !ready;
+      const rejectForm = node("form", "", "form");
+      const reason = node("textarea");
+      reason.maxLength = 500;
+      reason.rows = 2;
+      reason.required = true;
+      const l = node("label", "", "field");
+      l.append(node("span", "\u062F\u0644\u06CC\u0644 \u0631\u062F \u0628\u0631\u0627\u06CC \u06A9\u0627\u0631\u0628\u0631"), reason);
+      const reject = node("button", "\u0631\u062F \u062F\u0631\u062E\u0648\u0627\u0633\u062A", "danger");
+      rejectForm.append(l, reject);
+      rejectForm.onsubmit = (event) => {
+        event.preventDefault();
+        const r = reason.value.trim();
+        if (r) void mutate({ action: "reject", id: row.id, reason: r }, "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0631\u062F \u0634\u062F.");
+        else popupStatus.textContent = "\u062F\u0644\u06CC\u0644 \u0631\u062F \u0631\u0627 \u0628\u0646\u0648\u06CC\u0633.";
+      };
+      actions.append(approve, rejectForm);
+      picture.onload = () => {
+        if (selection === row && dialog.open) {
+          ready = true;
+          approve.disabled = false;
+          popupStatus.textContent = "\u062A\u0635\u0648\u06CC\u0631 \u0631\u0633\u06CC\u062F \u0631\u0627 \u0628\u0627 \u0648\u0627\u0631\u06CC\u0632 \u0628\u0627\u0646\u06A9\u06CC \u062A\u0637\u0628\u06CC\u0642 \u0628\u062F\u0647.";
+        }
+      };
+    } else picture.onload = () => {
+      if (selection === row && dialog.open) popupStatus.textContent = "";
+    };
+    picture.onerror = () => {
+      if (selection === row) popupStatus.textContent = "\u0646\u0645\u0627\u06CC\u0634 \u062A\u0635\u0648\u06CC\u0631 \u0631\u0633\u06CC\u062F \u0645\u0645\u06A9\u0646 \u0646\u06CC\u0633\u062A.";
+    };
+    dialog.showModal();
+    if (!row.receipt) {
+      popupStatus.textContent = row.total_toman === 0 ? "\u062A\u0645\u062F\u06CC\u062F \u0631\u0627\u06CC\u06AF\u0627\u0646 \u0627\u0633\u062A \u0648 \u0631\u0633\u06CC\u062F \u0628\u0627\u0646\u06A9\u06CC \u0646\u062F\u0627\u0631\u062F." : "\u062A\u0635\u0648\u06CC\u0631 \u0631\u0633\u06CC\u062F \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A.";
+      return;
+    }
+    popupStatus.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u0631\u0633\u06CC\u062F\u2026";
+    void post3({ action: "receipt", id: row.id }).then((result) => {
+      if (selection !== row || !dialog.open) return;
+      url = URL.createObjectURL(receiptBlob(result.image));
+      picture.src = url;
+      picture.hidden = false;
+    }).catch((e) => {
+      if (selection === row && dialog.open) popupStatus.textContent = msg(e);
+    });
+  }
+  return { open: () => {
+    if (!active) {
+      active = true;
+      busy = false;
+      host.hidden = false;
+      void load();
+    }
+  }, close };
+}
+function createMmdRepresentative() {
+  const login = elem("avaMmdLoginView"), portal = elem("avaMmdRepView");
+  const form = elem("avaMmdLoginForm"), fieldset = elem("avaMmdCredentials");
+  const name = elem("avaMmdRepUsername"), password = elem("avaMmdRepPassword"), code = elem("avaMmdRepCode");
+  const message2 = elem("avaMmdLoginMessage");
+  const notice = (text) => {
+    message2.textContent = text;
+  };
+  function showForm(text) {
+    portal.hidden = true;
+    billing.close();
+    elem("avaMmdRepName").textContent = "";
+    login.hidden = false;
+    fieldset.disabled = location.protocol !== "https:";
+    notice(text);
+  }
+  const billing = createMmdBilling(elem("avaMmdRepBilling"), "rep", () => showForm("\u0646\u0634\u0633\u062A \u0646\u0645\u0627\u06CC\u0646\u062F\u06AF\u06CC \u067E\u0627\u06CC\u0627\u0646 \u06CC\u0627\u0641\u062A\u0647 \u06CC\u0627 \u062F\u0633\u062A\u0631\u0633\u06CC \u062A\u063A\u06CC\u06CC\u0631 \u06A9\u0631\u062F\u0647\u061B \u062F\u0648\u0628\u0627\u0631\u0647 \u0648\u0627\u0631\u062F \u0634\u0648."));
+  function signed2(username) {
+    form.reset();
+    login.hidden = true;
+    portal.hidden = false;
+    elem("avaMmdRepName").textContent = username;
+    elem("avaMmdRepTitle").focus();
+    billing.open();
+  }
+  function api2(action3, body) {
+    return requestJson(repRoot + action3, body ? { method: "POST", body: JSON.stringify(body) } : {});
+  }
+  let starting = false;
+  function start() {
+    if (!viaMmd() || starting) return;
+    starting = true;
+    elem("loginView").hidden = true;
+    elem("app").hidden = true;
+    showForm("\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC \u0646\u0634\u0633\u062A \u0646\u0645\u0627\u06CC\u0646\u062F\u06AF\u06CC\u2026");
+    fieldset.disabled = true;
+    if (location.protocol !== "https:") {
+      notice("\u0628\u0631\u0627\u06CC \u0648\u0631\u0648\u062F \u0646\u0645\u0627\u06CC\u0646\u062F\u0647 \u0627\u0632 \u0646\u0634\u0627\u0646\u06CC HTTPS \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646.");
+      return;
+    }
+    void api2("/session").then((user) => {
+      if (user.role === "mmd_representative") signed2(user.username);
+    }).catch(() => showForm("\u0628\u0627 \u062D\u0633\u0627\u0628 \u0646\u0645\u0627\u06CC\u0646\u062F\u06AF\u06CC \u062E\u0648\u062F\u0650 MMD \u0648\u0627\u0631\u062F \u0634\u0648."));
+  }
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    if (fieldset.disabled) return;
+    const value = digits(code.value.trim());
+    if (value && !/^\d{6}$/.test(value)) {
+      notice("\u06A9\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u0628\u0627\u06CC\u062F \u0634\u0634 \u0631\u0642\u0645 \u0628\u0627\u0634\u062F.");
+      return;
+    }
+    const username = name.value.trim(), secret = password.value;
+    password.value = "";
+    code.value = "";
+    fieldset.disabled = true;
+    notice("\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC \u0648\u0631\u0648\u062F MMD\u2026");
+    try {
+      const user = await api2("/login", { username, password: secret, ...value ? { code: value } : {} });
+      if (user.role !== "mmd_representative") throw new Error("\u0646\u0634\u0633\u062A \u0646\u0645\u0627\u06CC\u0646\u062F\u06AF\u06CC \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F.");
+      signed2(user.username);
+    } catch (e) {
+      showForm(msg(e));
+      password.focus();
+    }
+  };
+  const logout = elem("avaMmdRepLogout");
+  logout.onclick = async () => {
+    logout.disabled = true;
+    try {
+      await api2("/logout", {});
+      showForm("\u0627\u0632 \u062D\u0633\u0627\u0628 \u0646\u0645\u0627\u06CC\u0646\u062F\u06AF\u06CC MMD \u062E\u0627\u0631\u062C \u0634\u062F\u06CC.");
+    } catch {
+      showForm("\u062E\u0631\u0648\u062C \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F. \u0628\u0631\u0627\u06CC \u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647 \u0635\u0641\u062D\u0647 \u0631\u0627 \u062A\u0627\u0632\u0647\u200C\u0633\u0627\u0632\u06CC \u06A9\u0646.");
+    } finally {
+      logout.disabled = false;
+    }
+  };
+  for (const id of ["avaMmdLoginLink", "avaMmdBackLogin", "avaMmdBackPanel"]) elem(id).addEventListener("click", (event) => {
+    event.preventDefault();
+    location.hash = id === "avaMmdLoginLink" ? "mmd-representative" : "";
+    location.reload();
+  });
+  window.addEventListener("hashchange", () => {
+    if (viaMmd() !== starting) location.reload();
+  });
+  return { start, isRoute: viaMmd };
+}
+
 // web/src/panel/ava-billing.ts
 var captions = { pending: "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u0628\u0631\u0631\u0633\u06CC", review: "\u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0628\u0631\u0631\u0633\u06CC \u0645\u062F\u06CC\u0631 \u06A9\u0644", applying: "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u0645\u0627\u0644", approved: "\u062A\u0623\u06CC\u06CC\u062F \u0634\u062F", rejected: "\u0631\u062F \u0634\u062F", expired: "\u0645\u0646\u0642\u0636\u06CC \u0634\u062F" };
 var number = new Intl.NumberFormat("fa-IR");
 var toman = (n) => number.format(n) + " \u062A\u0648\u0645\u0627\u0646";
 var make = (tag, copy) => {
-  const node = document.createElement(tag);
-  if (copy !== void 0) node.textContent = copy;
-  return node;
+  const node2 = document.createElement(tag);
+  if (copy !== void 0) node2.textContent = copy;
+  return node2;
 };
-var button = (copy, action3, style = "ghost") => {
-  const node = make("button", copy);
-  node.type = "button";
-  node.className = style;
-  node.onclick = action3;
-  return node;
+var button2 = (copy, action3, style = "ghost") => {
+  const node2 = make("button", copy);
+  node2.type = "button";
+  node2.className = style;
+  node2.onclick = action3;
+  return node2;
 };
 var cardDigits = (raw) => raw.replace(/[۰-۹]/g, (c) => String(c.charCodeAt(0) - 1776)).replace(/[٠-٩]/g, (c) => String(c.charCodeAt(0) - 1632)).replace(/[\s-]/g, "");
 var message = (error) => error instanceof Error ? error.message : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F.";
@@ -56,7 +524,7 @@ function createAvaBilling(host, api2, path4, canView, refresh, standalone = fals
   actions.append(save);
   form.append(cardTitle, cardNotice, field("\u0634\u0645\u0627\u0631\u0647 \u06A9\u0627\u0631\u062A (\u06F1\u06F6 \u0631\u0642\u0645)", card), field("\u0646\u0627\u0645 \u0635\u0627\u062D\u0628 \u06A9\u0627\u0631\u062A", holder), actions);
   const list = make("div");
-  const refreshButton = button("\u062A\u0627\u0632\u0647\u200C\u0633\u0627\u0632\u06CC \u0631\u0633\u06CC\u062F\u0647\u0627", refresh);
+  const refreshButton = button2("\u062A\u0627\u0632\u0647\u200C\u0633\u0627\u0632\u06CC \u0631\u0633\u06CC\u062F\u0647\u0627", refresh);
   const filter = make("select");
   for (const [key, copy] of [["all", "\u0647\u0645\u0647\u0654 \u0648\u0636\u0639\u06CC\u062A\u200C\u0647\u0627"], ["pending", "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u0628\u0631\u0631\u0633\u06CC"], ["approved", "\u062A\u0623\u06CC\u06CC\u062F\u0634\u062F\u0647"], ["rejected", "\u0631\u062F\u0634\u062F\u0647"]])
     filter.add(new Option(copy, key));
@@ -70,7 +538,7 @@ function createAvaBilling(host, api2, path4, canView, refresh, standalone = fals
   const title = make("h2", "\u0628\u0631\u0631\u0633\u06CC \u0631\u0633\u06CC\u062F \u062A\u0645\u062F\u06CC\u062F");
   const head = make("div");
   head.className = "row";
-  const dismiss = button("\u0628\u0633\u062A\u0646", () => clearDialog(true));
+  const dismiss = button2("\u0628\u0633\u062A\u0646", () => clearDialog(true));
   head.append(title, dismiss);
   const details = make("p");
   details.className = "help";
@@ -82,8 +550,8 @@ function createAvaBilling(host, api2, path4, canView, refresh, standalone = fals
   receiptState.setAttribute("role", "status");
   const affordance = make("div");
   affordance.className = "actions";
-  const accept = button("\u062A\u0623\u06CC\u06CC\u062F \u0648 \u0627\u0639\u0645\u0627\u0644 \u062A\u0645\u062F\u06CC\u062F", () => void approve(), "");
-  const reject = button("\u0646\u0648\u0634\u062A\u0646 \u062F\u0644\u06CC\u0644 \u0631\u062F", () => {
+  const accept = button2("\u062A\u0623\u06CC\u06CC\u062F \u0648 \u0627\u0639\u0645\u0627\u0644 \u062A\u0645\u062F\u06CC\u062F", () => void approve(), "");
+  const reject = button2("\u0646\u0648\u0634\u062A\u0646 \u062F\u0644\u06CC\u0644 \u0631\u062F", () => {
     rejectForm.hidden = false;
     reason.focus();
   }, "ghost");
@@ -225,16 +693,16 @@ function createAvaBilling(host, api2, path4, canView, refresh, standalone = fals
   form.onsubmit = async (ev) => {
     ev.preventDefault();
     if (!canView() || !current || saving) return;
-    const digits = cardDigits(card.value), name = holder.value.trim();
-    if (!/^\d{16}$/.test(digits) || !name) {
+    const digits2 = cardDigits(card.value), name = holder.value.trim();
+    if (!/^\d{16}$/.test(digits2) || !name) {
       notice.textContent = "\u0634\u0645\u0627\u0631\u0647\u0654 \u06F1\u06F6 \u0631\u0642\u0645\u06CC \u0648 \u0646\u0627\u0645 \u0635\u0627\u062D\u0628 \u06A9\u0627\u0631\u062A \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646.";
       return;
     }
-    if (!window.confirm("\u06A9\u0627\u0631\u062A \u0628\u0627 \u0686\u0647\u0627\u0631 \u0631\u0642\u0645 \u067E\u0627\u06CC\u0627\u0646\u06CC " + digits.slice(-4) + " \u0628\u0631\u0627\u06CC \u0641\u0627\u06A9\u062A\u0648\u0631\u0647\u0627\u06CC \u062C\u062F\u06CC\u062F \u0627\u06CC\u0646 \u062D\u0633\u0627\u0628 \u062B\u0628\u062A \u0634\u0648\u062F\u061F")) return;
+    if (!window.confirm("\u06A9\u0627\u0631\u062A \u0628\u0627 \u0686\u0647\u0627\u0631 \u0631\u0642\u0645 \u067E\u0627\u06CC\u0627\u0646\u06CC " + digits2.slice(-4) + " \u0628\u0631\u0627\u06CC \u0641\u0627\u06A9\u062A\u0648\u0631\u0647\u0627\u06CC \u062C\u062F\u06CC\u062F \u0627\u06CC\u0646 \u062D\u0633\u0627\u0628 \u062B\u0628\u062A \u0634\u0648\u062F\u061F")) return;
     saving = true;
     save.disabled = true;
     try {
-      await post3({ action: "billing_card", card: digits, holder: name });
+      await post3({ action: "billing_card", card: digits2, holder: name });
       if (canView() && current) {
         dirty = false;
         notice.textContent = "\u06A9\u0627\u0631\u062A \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F.";
@@ -277,7 +745,7 @@ function createAvaBilling(host, api2, path4, canView, refresh, standalone = fals
       copy.append(badge, make("span", summary(row)));
       if (row.rejection_reason) copy.append(make("span", "\u062F\u0644\u06CC\u0644 \u0631\u062F: " + row.rejection_reason));
       item.append(copy);
-      if (row.receipt || row.status === "pending") item.append(button("\u0628\u0631\u0631\u0633\u06CC \u0641\u0627\u06A9\u062A\u0648\u0631 \u0648 \u0631\u0633\u06CC\u062F", () => void view(row)));
+      if (row.receipt || row.status === "pending") item.append(button2("\u0628\u0631\u0631\u0633\u06CC \u0641\u0627\u06A9\u062A\u0648\u0631 \u0648 \u0631\u0633\u06CC\u062F", () => void view(row)));
       list.append(item);
     }
   }
@@ -297,7 +765,7 @@ function createAvaBilling(host, api2, path4, canView, refresh, standalone = fals
 function createAvaBillingPage(host, status2, api2, canView) {
   const path4 = "/api/v1/settings/ava-service/subscriptions";
   const billing = createAvaBilling(host, api2, path4, canView, () => void open(), true);
-  const retry = button("\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647", () => void open());
+  const retry = button2("\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647", () => void open());
   retry.hidden = true;
   status2.after(retry);
   let generation = 0, request = null;
@@ -457,11 +925,11 @@ function createPageNavigator(state2, actions) {
     const adminOnly = ["accounts", "service-users", "service-billing"];
     if (adminOnly.includes(name) && state2.role !== "admin") name = "overview";
     state2.page = name;
-    document.querySelectorAll("[data-page]").forEach((button4) => {
-      button4.hidden = ["mfa_setup", "mfa_verify"].includes(state2.role) && button4.dataset.page !== "settings" || adminOnly.includes(button4.dataset.page ?? "") && state2.role !== "admin";
-      button4.classList.toggle("active", button4.dataset.page === name);
-      if (button4.dataset.page === name) button4.setAttribute("aria-current", "page");
-      else button4.removeAttribute("aria-current");
+    document.querySelectorAll("[data-page]").forEach((button5) => {
+      button5.hidden = ["mfa_setup", "mfa_verify"].includes(state2.role) && button5.dataset.page !== "settings" || adminOnly.includes(button5.dataset.page ?? "") && state2.role !== "admin";
+      button5.classList.toggle("active", button5.dataset.page === name);
+      if (button5.dataset.page === name) button5.setAttribute("aria-current", "page");
+      else button5.removeAttribute("aria-current");
     });
     document.querySelectorAll("[data-page-view]").forEach((view) => {
       view.hidden = view.dataset.pageView !== name;
@@ -879,26 +1347,26 @@ var fmt2 = new Intl.NumberFormat("fa-IR");
 var amountText = (n) => fmt2.format(n) + " \u062A\u0648\u0645\u0627\u0646";
 var labels2 = { pending: "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u0628\u0631\u0631\u0633\u06CC", approved: "\u062A\u0623\u06CC\u06CC\u062F \u0634\u062F", rejected: "\u0631\u062F \u0634\u062F" };
 var element = (tag, text) => {
-  const node = document.createElement(tag);
-  if (text !== void 0) node.textContent = text;
-  return node;
+  const node2 = document.createElement(tag);
+  if (text !== void 0) node2.textContent = text;
+  return node2;
 };
-var button2 = (text, fn, style = "ghost") => {
-  const node = element("button", text);
-  node.type = "button";
-  node.className = style;
-  node.onclick = fn;
-  return node;
+var button3 = (text, fn, style = "ghost") => {
+  const node2 = element("button", text);
+  node2.type = "button";
+  node2.className = style;
+  node2.onclick = fn;
+  return node2;
 };
 var help = (text = "") => {
-  const node = element("p", text);
-  node.className = "help";
-  return node;
+  const node2 = element("p", text);
+  node2.className = "help";
+  return node2;
 };
 var status = () => {
-  const node = help();
-  node.setAttribute("role", "status");
-  return node;
+  const node2 = help();
+  node2.setAttribute("role", "status");
+  return node2;
 };
 var field2 = (name, input) => {
   const label3 = element("label");
@@ -960,7 +1428,7 @@ function asBase64(blob) {
     reader.readAsDataURL(blob);
   });
 }
-function receiptBlob(encoded) {
+function receiptBlob2(encoded) {
   if (typeof encoded !== "string" || encoded.length > 2796204 || !/^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(encoded))
     throw Error("\u0641\u0631\u0645\u062A \u0631\u0633\u06CC\u062F \u0645\u0639\u062A\u0628\u0631 \u0646\u06CC\u0633\u062A.");
   const raw = atob(encoded);
@@ -974,7 +1442,7 @@ function createAvaTopups(host, api2, path4, canView, owner, onChanged) {
   const heading = element("summary", owner ? "\u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627\u06CC \u0634\u0627\u0631\u0698 \u0646\u0645\u0627\u06CC\u0646\u062F\u06AF\u0627\u0646" : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0634\u0627\u0631\u0698 \u06A9\u06CC\u0641 \u067E\u0648\u0644");
   const note = help(owner ? "\u0631\u0633\u06CC\u062F \u0631\u0627 \u0628\u0627 \u0648\u0627\u0631\u06CC\u0632 \u0628\u0627\u0646\u06A9\u06CC \u062A\u0637\u0628\u06CC\u0642 \u0628\u062F\u0647. \u062A\u0623\u06CC\u06CC\u062F\u060C \u0645\u0628\u0644\u063A \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u0631\u0627 \u0628\u0647 \u06A9\u06CC\u0641 \u067E\u0648\u0644 \u0647\u0645\u0627\u0646 \u0646\u0645\u0627\u06CC\u0646\u062F\u0647 \u0627\u0636\u0627\u0641\u0647 \u0645\u06CC\u200C\u06A9\u0646\u062F." : "\u0645\u0628\u0644\u063A \u0648\u0627\u0631\u06CC\u0632 \u062F\u0633\u062A\u06CC \u0631\u0627 \u0628\u0647 \u062A\u0648\u0645\u0627\u0646 \u0648\u0627\u0631\u062F \u06A9\u0646 \u0648 \u0639\u06A9\u0633 \u0631\u0633\u06CC\u062F \u0631\u0627 \u0628\u0641\u0631\u0633\u062A. \u06A9\u06CC\u0641 \u067E\u0648\u0644 \u0641\u0642\u0637 \u0628\u0639\u062F \u0627\u0632 \u062A\u0623\u06CC\u06CC\u062F \u0645\u062F\u06CC\u0631 \u06A9\u0644 \u0634\u0627\u0631\u0698 \u0645\u06CC\u200C\u0634\u0648\u062F.");
   const notice = status(), cardInfo = help(), list = element("div");
-  const refresh = button2("\u062A\u0627\u0632\u0647\u200C\u0633\u0627\u0632\u06CC \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627", () => void load());
+  const refresh = button3("\u062A\u0627\u0632\u0647\u200C\u0633\u0627\u0632\u06CC \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627", () => void load());
   const amount2 = element("input");
   amount2.type = "text";
   amount2.inputMode = "numeric";
@@ -1008,14 +1476,14 @@ function createAvaTopups(host, api2, path4, canView, owner, onChanged) {
   const title = element("h2", "\u0631\u0633\u06CC\u062F \u0634\u0627\u0631\u0698 \u0646\u0645\u0627\u06CC\u0646\u062F\u0647");
   const header = element("div");
   header.className = "row";
-  const dismiss = button2("\u0628\u0633\u062A\u0646", () => clearReview(true));
+  const dismiss = button3("\u0628\u0633\u062A\u0646", () => clearReview(true));
   header.append(title, dismiss);
   const detail = help(), reviewNotice = status(), proof = element("img");
   proof.alt = "\u0631\u0633\u06CC\u062F \u0648\u0627\u0631\u06CC\u0632 \u0646\u0645\u0627\u06CC\u0646\u062F\u0647";
   proof.hidden = true;
   const reviewActions = element("div");
   reviewActions.className = "actions";
-  const accept = button2("\u062A\u0623\u06CC\u06CC\u062F \u0648 \u0634\u0627\u0631\u0698 \u06A9\u06CC\u0641 \u067E\u0648\u0644", () => void decide(true), "");
+  const accept = button3("\u062A\u0623\u06CC\u06CC\u062F \u0648 \u0634\u0627\u0631\u0698 \u06A9\u06CC\u0641 \u067E\u0648\u0644", () => void decide(true), "");
   accept.disabled = true;
   const reason = element("textarea");
   reason.rows = 3;
@@ -1023,7 +1491,7 @@ function createAvaTopups(host, api2, path4, canView, owner, onChanged) {
   reason.required = true;
   const rejectForm = element("form");
   rejectForm.hidden = true;
-  const reject = button2("\u0631\u062F \u062F\u0631\u062E\u0648\u0627\u0633\u062A", () => {
+  const reject = button3("\u0631\u062F \u062F\u0631\u062E\u0648\u0627\u0633\u062A", () => {
     rejectForm.hidden = false;
     reason.focus();
   });
@@ -1116,9 +1584,9 @@ function createAvaTopups(host, api2, path4, canView, owner, onChanged) {
       ready = true;
       setButtons();
       if (!owner) {
-        const digits = topups.card;
-        if (digits && /^[0-9]{16}$/.test(digits)) {
-          const number2 = element("bdi", digits.replace(/(.{4})(?!$)/g, "$1 "));
+        const digits2 = topups.card;
+        if (digits2 && /^[0-9]{16}$/.test(digits2)) {
+          const number2 = element("bdi", digits2.replace(/(.{4})(?!$)/g, "$1 "));
           number2.dir = "ltr";
           cardInfo.replaceChildren("\u06A9\u0627\u0631\u062A \u062F\u0631\u06CC\u0627\u0641\u062A \u0648\u062C\u0647 \u0645\u062F\u06CC\u0631 \u06A9\u0644: ", number2, topups.holder ? " \xB7 " + topups.holder : "");
         } else cardInfo.textContent = "\u06A9\u0627\u0631\u062A \u0645\u062F\u06CC\u0631 \u06A9\u0644 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0646\u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u067E\u06CC\u0634 \u0627\u0632 \u0648\u0627\u0631\u06CC\u0632 \u0627\u0637\u0644\u0627\u0639\u0627\u062A \u067E\u0631\u062F\u0627\u062E\u062A \u0631\u0627 \u0627\u0632 \u0645\u062F\u06CC\u0631 \u06A9\u0644 \u0628\u06AF\u06CC\u0631.";
@@ -1149,7 +1617,7 @@ function createAvaTopups(host, api2, path4, canView, owner, onChanged) {
       copy.append(element("p", details.join(" \xB7 ")), badge);
       if (row.reason) copy.append(help(row.reason));
       item.append(copy);
-      if (owner && row.has_receipt) item.append(button2(row.status === "pending" ? "\u0628\u0631\u0631\u0633\u06CC \u0631\u0633\u06CC\u062F" : "\u0645\u0634\u0627\u0647\u062F\u0647\u0654 \u0631\u0633\u06CC\u062F", () => void inspect(row)));
+      if (owner && row.has_receipt) item.append(button3(row.status === "pending" ? "\u0628\u0631\u0631\u0633\u06CC \u0631\u0633\u06CC\u062F" : "\u0645\u0634\u0627\u0647\u062F\u0647\u0654 \u0631\u0633\u06CC\u062F", () => void inspect(row)));
       list.append(item);
     }
   }
@@ -1228,7 +1696,7 @@ function createAvaTopups(host, api2, path4, canView, owner, onChanged) {
     try {
       const { image } = await post3({ action: "topup_receipt", id: row.id }, req.signal);
       if (!live(turn) || req.signal.aborted || selected !== row) return;
-      reviewUrl = URL.createObjectURL(receiptBlob(image));
+      reviewUrl = URL.createObjectURL(receiptBlob2(image));
       proof.src = reviewUrl;
       await proof.decode();
       if (!live(turn) || req.signal.aborted || selected !== row) return;
@@ -1362,14 +1830,14 @@ var fmt4 = new Intl.NumberFormat("fa-IR");
 var toman3 = (n) => fmt4.format(n) + " \u062A\u0648\u0645\u0627\u0646";
 var el2 = (id) => document.getElementById(id);
 var post2 = (api2, path4, data) => api2(path4, { method: "POST", body: JSON.stringify(data) });
-var msg = (e) => e instanceof Error ? e.message : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F.";
+var msg2 = (e) => e instanceof Error ? e.message : "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F.";
 var ts = (iso) => {
   const d = /* @__PURE__ */ new Date(iso.replace(" ", "T") + (iso.includes("T") ? "" : "Z"));
   return Number.isNaN(+d) ? "" : d.toLocaleString("fa-IR");
 };
 var states3 = { pending: "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631", applying: "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u0645\u0627\u0644", review: "\u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0628\u0631\u0631\u0633\u06CC \u0645\u062F\u06CC\u0631 \u06A9\u0644", approved: "\u062A\u0623\u06CC\u06CC\u062F \u0634\u062F", rejected: "\u0631\u062F \u0634\u062F" };
 var saleKeys = ["retail_gb", "retail_day"];
-function button3(label3, fn) {
+function button4(label3, fn) {
   const e = document.createElement("button");
   e.type = "button";
   e.textContent = label3;
@@ -1489,7 +1957,7 @@ function createAvaManager(api2, logout, reloadOnLogin) {
       if (reloadOnLogin) reloadOnLogin();
       else open(data.username);
     } catch (error) {
-      out.textContent = msg(error);
+      out.textContent = msg2(error);
     } finally {
       submit.disabled = false;
     }
@@ -1524,7 +1992,7 @@ function createAvaManager(api2, logout, reloadOnLogin) {
       if (active && token === version) {
         rows.replaceChildren();
         billing.close();
-        notice.textContent = msg(error);
+        notice.textContent = msg2(error);
       }
     }
   }
@@ -1573,12 +2041,12 @@ function createAvaManager(api2, logout, reloadOnLogin) {
           input.placeholder = text;
           input.setAttribute("aria-label", text);
         }
-        const reject = button3("\u0631\u062F", () => void action3(row, async () => {
+        const reject = button4("\u0631\u062F", () => void action3(row, async () => {
           if (!window.confirm("\u0627\u06CC\u0646 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0631\u062F \u0634\u0648\u062F\u061F")) return false;
           await post2(api2, managerPath, { action: "reject", id: item.id });
           return true;
         }));
-        const approve = button3("\u0628\u0631\u0631\u0633\u06CC \u0645\u0628\u0644\u063A \u0648 \u062A\u0623\u06CC\u06CC\u062F", () => void action3(row, async () => {
+        const approve = button4("\u0628\u0631\u0631\u0633\u06CC \u0645\u0628\u0644\u063A \u0648 \u062A\u0623\u06CC\u06CC\u062F", () => void action3(row, async () => {
           const authEpoch = epoch;
           const draft = { days: days.value === "" ? 0 : days.valueAsNumber, gb: gb.value === "" ? 0 : gb.valueAsNumber };
           if (!days.checkValidity() || !gb.checkValidity() || !draft.days && !draft.gb) throw Error("\u062A\u0639\u062F\u0627\u062F \u0631\u0648\u0632 \u06CC\u0627 \u062D\u062C\u0645 \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646.");
@@ -1606,7 +2074,7 @@ function createAvaManager(api2, logout, reloadOnLogin) {
       if (await fn() && active && epoch === authEpoch) await load();
     } catch (e) {
       if (active && epoch === authEpoch) {
-        const message2 = msg(e);
+        const message2 = msg2(e);
         await load();
         if (active && epoch === authEpoch) notice.textContent = message2;
       }
@@ -1672,7 +2140,7 @@ function createAvaWalletAdmin(api2, canView, refreshAdmins) {
         div.className = "ava-sub-row";
         div.append(label2(row.username + " \xB7 " + toman3(row.charge) + " \xB7 " + (states3[row.status] || row.status)));
         for (const [action3, text] of [["capture", "\u062B\u0628\u062A \u062A\u0645\u062F\u06CC\u062F \u0627\u0646\u062C\u0627\u0645\u200C\u0634\u062F\u0647"], ["refund", "\u0628\u0631\u06AF\u0631\u062F\u0627\u0646\u062F\u0646 \u0648\u062C\u0647"]]) {
-          div.append(button3(text, () => void run(div, async () => {
+          div.append(button4(text, () => void run(div, async () => {
             if (!window.confirm(text + " \u0628\u0631\u0627\u06CC " + row.username + "\u061F \u0641\u0642\u0637 \u062F\u0631 \u0635\u0648\u0631\u062A \u062A\u0637\u0628\u06CC\u0642 \u0628\u0627 \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u0627\u0639\u0645\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F.")) return "";
             await post2(api2, rootPath, { action: action3, id: row.renewal });
             return "\u0646\u062A\u06CC\u062C\u0647 \u062B\u0628\u062A \u0634\u062F.";
@@ -1685,7 +2153,7 @@ function createAvaWalletAdmin(api2, canView, refreshAdmins) {
         div.className = "ava-sub-row";
         div.append(label2(row.username + " \xB7 \u062A\u063A\u06CC\u06CC\u0631 \u062D\u062C\u0645 \u06CC\u0627 \u0632\u0645\u0627\u0646 \xB7 " + toman3(Math.abs(row.amount))));
         for (const [action3, text] of [["adjust_capture", "\u062A\u0623\u06CC\u06CC\u062F \u062A\u063A\u06CC\u06CC\u0631 \u0627\u0646\u062C\u0627\u0645\u200C\u0634\u062F\u0647"], ["adjust_reverse", "\u0628\u0631\u06AF\u0634\u062A \u062A\u063A\u06CC\u06CC\u0631 \u0646\u0627\u0645\u0648\u0641\u0642"]]) {
-          div.append(button3(text, () => void run(div, async () => {
+          div.append(button4(text, () => void run(div, async () => {
             if (!window.confirm(text + " \u0628\u0631\u0627\u06CC " + row.username + "\u061F \u067E\u0627\u0633\u0627\u0631\u06AF\u0627\u0631\u062F \u0642\u0628\u0644 \u0627\u0632 \u062B\u0628\u062A \u0628\u0631\u0631\u0633\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F.")) return "";
             await post2(api2, rootPath, { action: action3, id: row.id });
             return "\u0646\u062A\u06CC\u062C\u0647 \u062B\u0628\u062A \u0634\u062F.";
@@ -1694,13 +2162,13 @@ function createAvaWalletAdmin(api2, canView, refreshAdmins) {
         holds.append(div);
       }
     } catch (e) {
-      if (canView()) notice.textContent = msg(e);
+      if (canView()) notice.textContent = msg2(e);
     }
   }
-  async function run(node, fn) {
+  async function run(node2, fn) {
     if (!canView() || busy) return;
     busy = true;
-    const buttons = Array.from(node.querySelectorAll("button"));
+    const buttons = Array.from(node2.querySelectorAll("button"));
     buttons.forEach((b) => b.disabled = true);
     try {
       const result = await fn();
@@ -1709,7 +2177,7 @@ function createAvaWalletAdmin(api2, canView, refreshAdmins) {
         notice.textContent = result;
       }
     } catch (e) {
-      if (canView()) notice.textContent = msg(e);
+      if (canView()) notice.textContent = msg2(e);
     } finally {
       busy = false;
       buttons.forEach((b) => b.disabled = false);
@@ -1821,7 +2289,7 @@ function createAdminWalletEditor(api2, canView, refresh) {
           refresh();
         }
       } catch (e) {
-        if (selected === admin && canView()) notice.textContent = msg(e);
+        if (selected === admin && canView()) notice.textContent = msg2(e);
       } finally {
         busy = false;
         submit.disabled = false;
@@ -1861,7 +2329,7 @@ function createAdminWalletEditor(api2, canView, refresh) {
       close();
       refresh();
     } catch (e) {
-      if (selected === admin && canView()) notice.textContent = msg(e);
+      if (selected === admin && canView()) notice.textContent = msg2(e);
     } finally {
       busy = false;
       submit.disabled = false;
@@ -1882,41 +2350,6 @@ var htmlEntities = {
 };
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (character) => htmlEntities[character]);
-}
-
-// web/src/shared/api.ts
-var ApiNetworkError = class extends Error {
-  constructor(cause) {
-    const detail = cause instanceof Error ? cause.message : String(cause);
-    super(detail || "Network request failed");
-    this.name = "ApiNetworkError";
-  }
-};
-async function requestJson(path4, options = {}, onHttpError) {
-  const headers = new Headers({ "Content-Type": "application/json" });
-  new Headers(options.headers).forEach((value, key) => headers.set(key, value));
-  let response;
-  try {
-    response = await fetch(path4, {
-      credentials: "same-origin",
-      cache: "no-store",
-      ...options,
-      headers
-    });
-  } catch (error) {
-    throw new ApiNetworkError(error);
-  }
-  let data = {};
-  try {
-    data = await response.json();
-  } catch {
-  }
-  if (!response.ok) {
-    const payload = typeof data === "object" && data !== null ? data : {};
-    onHttpError?.(path4, response.status, payload);
-    throw new Error(payload.error || `\u062E\u0637\u0627\u06CC ${response.status}`);
-  }
-  return data;
 }
 
 // web/src/panel/github.ts
@@ -1959,13 +2392,13 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
     state2.panelUpdateStatus = data;
     const pill = element2("#githubUpdateState");
     const message2 = element2("#githubUpdateMessage");
-    const button4 = element2("#githubUpdateButton");
+    const button5 = element2("#githubUpdateButton");
     const notice = element2("#panelUpdateNotice");
     const noticeText = element2("#panelUpdateNoticeText");
-    if (!pill || !message2 || !button4 || !notice || !noticeText) return;
-    button4.hidden = false;
-    button4.disabled = data.state === "installing";
-    button4.textContent = data.update_available ? "\u0646\u0635\u0628 \u0646\u0633\u062E\u0647\u0654 \u062C\u062F\u06CC\u062F \u0631\u0648\u06CC \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC" : "\u0628\u0631\u0631\u0633\u06CC \u0648 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC";
+    if (!pill || !message2 || !button5 || !notice || !noticeText) return;
+    button5.hidden = false;
+    button5.disabled = data.state === "installing";
+    button5.textContent = data.update_available ? "\u0646\u0635\u0628 \u0646\u0633\u062E\u0647\u0654 \u062C\u062F\u06CC\u062F \u0631\u0648\u06CC \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC" : "\u0628\u0631\u0631\u0633\u06CC \u0648 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644 \u0645\u0631\u06A9\u0632\u06CC";
     if (data.state === "available") {
       pill.className = "pill warn";
       pill.textContent = "\u0646\u0633\u062E\u0647\u0654 \u062C\u062F\u06CC\u062F \u0645\u0648\u062C\u0648\u062F \u0627\u0633\u062A";
@@ -2093,11 +2526,11 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
     const buttons = () => [
       element2("#githubUpdateButton"),
       ...document.querySelectorAll('[data-panel-action="update"]')
-    ].filter((button4) => button4 !== null);
+    ].filter((button5) => button5 !== null);
     let installing = false;
-    buttons().forEach((button4) => {
-      button4.disabled = true;
-      button4.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC GitHub\u2026";
+    buttons().forEach((button5) => {
+      button5.disabled = true;
+      button5.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC GitHub\u2026";
     });
     try {
       renderGithubUpdate2({ state: "checking", current_version: panelVersion2(), update_available: false });
@@ -2153,9 +2586,9 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
       const output = element2("#globalError");
       if (output) output.textContent = state2.panelUpdateStatus?.backhaul_upgrade_skipped ? `${message2} ${backhaulUpgradeNotice}` : message2;
     } finally {
-      buttons().forEach((button4) => {
-        button4.disabled = installing;
-        if (!installing) button4.textContent = state2.panelUpdateStatus?.update_available ? `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644 \u0628\u0647 ${state2.panelUpdateStatus.latest_version}` : "\u0628\u0631\u0631\u0633\u06CC \u0648 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644";
+      buttons().forEach((button5) => {
+        button5.disabled = installing;
+        if (!installing) button5.textContent = state2.panelUpdateStatus?.update_available ? `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644 \u0628\u0647 ${state2.panelUpdateStatus.latest_version}` : "\u0628\u0631\u0631\u0633\u06CC \u0648 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u067E\u0646\u0644";
       });
     }
   }
@@ -2174,17 +2607,17 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
     event.preventDefault();
     const form = event.currentTarget;
     const token = String(new FormData(form).get("token") || "").trim();
-    const button4 = element2("#githubSettingsSave");
+    const button5 = element2("#githubSettingsSave");
     const message2 = element2("#githubSettingsMessage");
     const pill = element2("#githubSettingsState");
     const disconnect = element2("#githubSettingsDisconnect");
-    if (!button4 || !message2 || !pill || !disconnect) return;
+    if (!button5 || !message2 || !pill || !disconnect) return;
     if (!token) {
       message2.textContent = "\u062A\u0648\u06A9\u0646 \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646.";
       return;
     }
-    button4.disabled = true;
-    button4.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC\u2026";
+    button5.disabled = true;
+    button5.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC\u2026";
     message2.textContent = "\u062F\u0633\u062A\u0631\u0633\u06CC read-only \u0645\u062E\u0632\u0646 \u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC \u0627\u0633\u062A\u2026";
     try {
       const result = await api2("/api/v1/settings/github", { method: "POST", body: JSON.stringify({ action: "connect", token }) });
@@ -2199,44 +2632,44 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
       pill.textContent = "\u0627\u062A\u0635\u0627\u0644 \u0646\u0627\u0645\u0648\u0641\u0642";
       message2.textContent = messageFrom2(error);
     } finally {
-      button4.disabled = false;
-      button4.textContent = "\u0627\u062A\u0635\u0627\u0644 \u0648 \u0630\u062E\u06CC\u0631\u0647\u0654 \u0627\u0645\u0646";
+      button5.disabled = false;
+      button5.textContent = "\u0627\u062A\u0635\u0627\u0644 \u0648 \u0630\u062E\u06CC\u0631\u0647\u0654 \u0627\u0645\u0646";
     }
   });
   element2("#githubSettingsDisconnect")?.addEventListener("click", async () => {
-    const button4 = element2("#githubSettingsDisconnect");
+    const button5 = element2("#githubSettingsDisconnect");
     const pill = element2("#githubSettingsState");
     const message2 = element2("#githubSettingsMessage");
     const form = element2("#githubSettingsForm");
-    if (!button4 || !pill || !message2 || !form) return;
-    button4.disabled = true;
+    if (!button5 || !pill || !message2 || !form) return;
+    button5.disabled = true;
     try {
       const result = await api2("/api/v1/settings/github", { method: "POST", body: JSON.stringify({ action: "disconnect" }) });
       pill.className = "pill warn";
       pill.textContent = "\u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0627\u062A\u0635\u0627\u0644";
       message2.textContent = "\u062A\u0648\u06A9\u0646 \u0627\u0632 \u067E\u0646\u0644 \u062D\u0630\u0641 \u0634\u062F.";
-      button4.hidden = true;
+      button5.hidden = true;
       renderGithubSidebar(result);
       form.elements.namedItem("token").value = "";
     } catch (error) {
       message2.textContent = messageFrom2(error);
     } finally {
-      button4.disabled = false;
+      button5.disabled = false;
     }
   });
   element2("#githubUpdateButton")?.addEventListener("click", () => void runPanelUpdate2());
   element2("#panelUpdateNoticeButton")?.addEventListener("click", () => void runPanelUpdate2());
   element2("#githubCheckButton")?.addEventListener("click", async (event) => {
-    const button4 = event.currentTarget;
-    button4.disabled = true;
-    button4.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC\u2026";
+    const button5 = event.currentTarget;
+    button5.disabled = true;
+    button5.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC\u2026";
     try {
       await checkPanelGithubUpdate2();
     } catch (error) {
       renderGithubUpdate2({ state: "error", current_version: panelVersion2(), update_available: false, error: messageFrom2(error) });
     } finally {
-      button4.disabled = false;
-      button4.textContent = "\u0628\u0631\u0631\u0633\u06CC \u0627\u06A9\u0646\u0648\u0646";
+      button5.disabled = false;
+      button5.textContent = "\u0628\u0631\u0631\u0633\u06CC \u0627\u06A9\u0646\u0648\u0646";
     }
   });
   return { renderGithubUpdate: renderGithubUpdate2, loadGithubUpdate: loadGithubUpdate2, loadGithubSidebar: loadGithubSidebar2, loadGithubSettings: loadGithubSettings2, checkPanelGithubUpdate: checkPanelGithubUpdate2, runPanelUpdate: runPanelUpdate2 };
@@ -2335,17 +2768,17 @@ function createTelegramSettings(api2) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
-    const button4 = element3("#telegramSettingsSubmit");
+    const button5 = element3("#telegramSettingsSubmit");
     const message2 = element3("#telegramSettingsMessage");
     const pill = element3("#telegramSettingsState");
-    if (!button4 || !message2 || !pill) return;
+    if (!button5 || !message2 || !pill) return;
     const ids = String(data.get("admin_ids") || "").split(",").map((value) => Number(value.trim()));
     if (!ids.length || ids.some((value) => !Number.isSafeInteger(value) || value <= 0)) {
       message2.textContent = "\u0634\u0646\u0627\u0633\u0647\u0654 \u0639\u062F\u062F\u06CC \u0645\u0639\u062A\u0628\u0631 \u0648\u0627\u0631\u062F \u06A9\u0646\u061B \u0686\u0646\u062F \u0634\u0646\u0627\u0633\u0647 \u0631\u0627 \u0628\u0627 \u0648\u06CC\u0631\u06AF\u0648\u0644 \u062C\u062F\u0627 \u06A9\u0646.";
       return;
     }
-    button4.disabled = true;
-    button4.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0630\u062E\u06CC\u0631\u0647\u2026";
+    button5.disabled = true;
+    button5.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0630\u062E\u06CC\u0631\u0647\u2026";
     message2.textContent = "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0627\u0645\u0646 \u0630\u062E\u06CC\u0631\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F\u2026";
     try {
       const result = await api2("/api/v1/settings/telegram", {
@@ -2363,8 +2796,8 @@ function createTelegramSettings(api2) {
       pill.textContent = "\u0630\u062E\u06CC\u0631\u0647 \u0646\u0627\u0645\u0648\u0641\u0642";
       message2.textContent = messageFrom3(error);
     } finally {
-      button4.disabled = false;
-      button4.textContent = "\u0630\u062E\u06CC\u0631\u0647 \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0631\u0628\u0627\u062A";
+      button5.disabled = false;
+      button5.textContent = "\u0630\u062E\u06CC\u0631\u0647 \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0631\u0628\u0627\u062A";
     }
   });
   return { loadTelegramSettings: loadTelegramSettings2 };
@@ -2449,19 +2882,19 @@ function createPanelTlsSettings(api2) {
       try {
         const data = await api2("/api/v1/settings/panel-tls");
         render2(data);
-        const button5 = element4("#panelTlsSubmit");
+        const button6 = element4("#panelTlsSubmit");
         const message3 = element4("#panelTlsMessage");
         if (data.state === "ready") {
-          if (button5) {
-            button5.disabled = false;
-            button5.textContent = "\u0630\u062E\u06CC\u0631\u0647 \u0648 \u062A\u0645\u062F\u06CC\u062F \u06AF\u0648\u0627\u0647\u06CC";
+          if (button6) {
+            button6.disabled = false;
+            button6.textContent = "\u0630\u062E\u06CC\u0631\u0647 \u0648 \u062A\u0645\u062F\u06CC\u062F \u06AF\u0648\u0627\u0647\u06CC";
           }
           return;
         }
         if (data.state === "error" || data.state === "unconfigured") {
-          if (button5) {
-            button5.disabled = false;
-            button5.textContent = "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647";
+          if (button6) {
+            button6.disabled = false;
+            button6.textContent = "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647";
           }
           if (data.state === "unconfigured" && message3) message3.textContent = "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062B\u0628\u062A \u0634\u062F\u060C \u0627\u0645\u0627 \u0633\u0631\u0648\u06CC\u0633 \u0635\u062F\u0648\u0631 \u06AF\u0648\u0627\u0647\u06CC \u0634\u0631\u0648\u0639 \u0646\u0634\u062F. \u0648\u0636\u0639\u06CC\u062A \u0633\u0631\u0648\u0631 \u0631\u0627 \u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC \u06A9\u0646.";
           return;
@@ -2471,28 +2904,28 @@ function createPanelTlsSettings(api2) {
         if (progressText) progressText.textContent = "\u0633\u0631\u0648\u06CC\u0633 \u067E\u0646\u0644 \u062F\u0631 \u062D\u0627\u0644 \u0627\u0646\u062A\u0642\u0627\u0644 \u0628\u0647 \u067E\u0648\u0631\u062A \u0627\u0646\u062A\u062E\u0627\u0628\u06CC \u0627\u0633\u062A\u061B \u0628\u0631\u0627\u06CC \u0627\u062A\u0635\u0627\u0644 \u062F\u0648\u0628\u0627\u0631\u0647 \u0627\u0632 \u067E\u06CC\u0648\u0646\u062F\u0647\u0627\u06CC \u0628\u0627\u0644\u0627 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646.";
       }
     }
-    const button4 = element4("#panelTlsSubmit");
+    const button5 = element4("#panelTlsSubmit");
     const message2 = element4("#panelTlsMessage");
-    if (button4) button4.disabled = false;
+    if (button5) button5.disabled = false;
     if (message2) message2.textContent = "\u0639\u0645\u0644\u06CC\u0627\u062A \u0647\u0646\u0648\u0632 \u062F\u0631 \u062D\u0627\u0644 \u0627\u062C\u0631\u0627\u0633\u062A\u061B \u0686\u0646\u062F \u0644\u062D\u0638\u0647\u0654 \u062F\u06CC\u06AF\u0631 \u0648\u0636\u0639\u06CC\u062A \u0631\u0627 \u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC \u06A9\u0646.";
   }
   element4("#panelTlsForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const fields = new FormData(form);
-    const button4 = element4("#panelTlsSubmit");
+    const button5 = element4("#panelTlsSubmit");
     const message2 = element4("#panelTlsMessage");
     const progress = element4("#panelTlsProgress");
     const progressText = element4("#panelTlsProgressText");
     const links = element4("#panelTlsLinks");
-    if (!button4 || !message2 || !progress || !progressText || !links) return;
+    if (!button5 || !message2 || !progress || !progressText || !links) return;
     const body = {
       domain: String(fields.get("domain") || "").trim(),
       email: String(fields.get("email") || "").trim(),
       port: Number(fields.get("port"))
     };
-    button4.disabled = true;
-    button4.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0634\u0631\u0648\u0639\u2026";
+    button5.disabled = true;
+    button5.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0634\u0631\u0648\u0639\u2026";
     message2.textContent = "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0628\u0647 \u0633\u0631\u0648\u06CC\u0633 \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647 \u0641\u0631\u0633\u062A\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F\u2026";
     progress.hidden = false;
     progressText.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0622\u0645\u0627\u062F\u0647\u200C\u0633\u0627\u0632\u06CC \u0635\u062F\u0648\u0631 \u06AF\u0648\u0627\u0647\u06CC\u2026";
@@ -2500,11 +2933,11 @@ function createPanelTlsSettings(api2) {
     try {
       const queued = await api2("/api/v1/settings/panel-tls", { method: "POST", body: JSON.stringify(body) });
       render2(queued);
-      button4.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0635\u062F\u0648\u0631 \u06AF\u0648\u0627\u0647\u06CC\u2026";
+      button5.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0635\u062F\u0648\u0631 \u06AF\u0648\u0627\u0647\u06CC\u2026";
       await waitUntilComplete();
     } catch (error) {
-      button4.disabled = false;
-      button4.textContent = "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647";
+      button5.disabled = false;
+      button5.textContent = "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647";
       progress.hidden = true;
       message2.textContent = messageFrom4(error);
     }
@@ -4198,12 +4631,12 @@ function element5(id) {
   return document.querySelector("#" + id);
 }
 function action(title, fn) {
-  const button4 = document.createElement("button");
-  button4.type = "button";
-  button4.className = "ghost";
-  button4.textContent = title;
-  button4.onclick = fn;
-  return button4;
+  const button5 = document.createElement("button");
+  button5.type = "button";
+  button5.className = "ghost";
+  button5.textContent = title;
+  button5.onclick = fn;
+  return button5;
 }
 function createMmdProvider(api2, canViewUsers, openUsersPage) {
   const card = element5("avaMmdProvider"), form = element5("avaMmdProviderForm");
@@ -4638,8 +5071,8 @@ function createMfaSecurity({ state: state2, api: api2, page: page2, refreshAll: 
       if (info2) info2.textContent = data.required ? "\u0628\u0631\u0627\u06CC \u0645\u062F\u06CC\u0631\u0647\u0627 \u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u0627\u062C\u0628\u0627\u0631\u06CC \u0627\u0633\u062A." : "\u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC \u0648\u0631\u0648\u062F \u062F\u0648\u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC \u0631\u0627 \u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u062D\u0633\u0627\u0628 \u0641\u0639\u0627\u0644 \u06A9\u0646\u06CC.";
       const secure = location.protocol === "https:";
       const setHidden2 = (selector, hidden) => {
-        const node = element6(selector);
-        if (node) node.hidden = hidden;
+        const node2 = element6(selector);
+        if (node2) node2.hidden = hidden;
       };
       setHidden2("#mfaHttpsNotice", secure);
       setHidden2("#mfaTlsAction", secure || state2.role === "mfa_verify");
@@ -4884,10 +5317,10 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
         const peer = model.peerAddress(tunnel, serverId);
         return `<label class="path-option"><input type="checkbox" name="forward_tunnels" value="${id}" ${selectedTunnels.has(tunnel.id) ? "checked" : ""}><b>${id}</b><span class="pill path-type">${escapeHtml(tunnelType2(tunnel))}</span><span class="path-distribution"><span class="path-priority" ${failover ? "" : "hidden"}>\u0646\u0642\u0634 <select data-forward-role="${id}"><option value="primary" ${role !== "backup" ? "selected" : ""}>\u0627\u0635\u0644\u06CC</option><option value="backup" ${role === "backup" ? "selected" : ""}>\u067E\u0634\u062A\u06CC\u0628\u0627\u0646</option></select></span><span class="path-weight-control" ${failover ? "hidden" : ""}>\u0648\u0632\u0646 <input type="number" min="1" max="256" value="${escapeHtml(weights.get(tunnel.id) || "1")}" data-forward-weight="${id}"></span></span><span class="pill path-health ${tunnel.health?.state === "up" ? "up" : tunnel.health?.state === "down" ? "down" : ""}">${escapeHtml(tunnel.health?.state || "\u0646\u0627\u0645\u0634\u062E\u0635")}</span><code>${escapeHtml(peer || "IP \u0645\u0642\u0635\u062F \u0645\u0633\u06CC\u0631 \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646")}</code><input class="path-target" type="text" dir="ltr" placeholder="${model.isIpx(tunnel) ? "IP \u0645\u0642\u0635\u062F \u0627\u0632 \u0645\u0633\u06CC\u0631 \u0631\u0627\u0628\u0637 TUN/IPX" : "IP \u0645\u0642\u0635\u062F \u0645\u0633\u06CC\u0631 (\u0627\u062E\u062A\u06CC\u0627\u0631\u06CC)"}" value="${escapeHtml(addresses.get(tunnel.id) || peer)}" data-forward-address="${id}"></label>`;
       }).join("");
-      const meshHtml = (state2.routedMesh?.nodes || []).filter((node) => node.id !== serverId).map((node) => {
-        const key = `mesh_${node.id}`;
+      const meshHtml = (state2.routedMesh?.nodes || []).filter((node2) => node2.id !== serverId).map((node2) => {
+        const key = `mesh_${node2.id}`;
         const role = roles.get(key);
-        return `<label class="path-option"><input type="checkbox" name="forward_mesh_nodes" value="${escapeHtml(node.id)}" ${selectedMesh.has(node.id) ? "checked" : ""}><b>${escapeHtml(node.id)}</b><span class="pill path-type">Mesh</span><span class="path-distribution"><span class="path-priority" ${failover ? "" : "hidden"}>\u0646\u0642\u0634 <select data-forward-role="${escapeHtml(key)}"><option value="primary" ${role !== "backup" ? "selected" : ""}>\u0627\u0635\u0644\u06CC</option><option value="backup" ${role === "backup" ? "selected" : ""}>\u067E\u0634\u062A\u06CC\u0628\u0627\u0646</option></select></span><span class="path-weight-control" ${failover ? "hidden" : ""}>\u0648\u0632\u0646 <input type="number" min="1" max="256" value="${escapeHtml(weights.get(key) || "1")}" data-forward-weight="${escapeHtml(key)}"></span></span><span class="pill path-health ${node.active ? "up" : "down"}">${node.active ? "route \u0641\u0639\u0627\u0644" : "route \u063A\u06CC\u0631\u0641\u0639\u0627\u0644"}</span><code>${escapeHtml(node.mesh_ip || "")}</code></label>`;
+        return `<label class="path-option"><input type="checkbox" name="forward_mesh_nodes" value="${escapeHtml(node2.id)}" ${selectedMesh.has(node2.id) ? "checked" : ""}><b>${escapeHtml(node2.id)}</b><span class="pill path-type">Mesh</span><span class="path-distribution"><span class="path-priority" ${failover ? "" : "hidden"}>\u0646\u0642\u0634 <select data-forward-role="${escapeHtml(key)}"><option value="primary" ${role !== "backup" ? "selected" : ""}>\u0627\u0635\u0644\u06CC</option><option value="backup" ${role === "backup" ? "selected" : ""}>\u067E\u0634\u062A\u06CC\u0628\u0627\u0646</option></select></span><span class="path-weight-control" ${failover ? "hidden" : ""}>\u0648\u0632\u0646 <input type="number" min="1" max="256" value="${escapeHtml(weights.get(key) || "1")}" data-forward-weight="${escapeHtml(key)}"></span></span><span class="pill path-health ${node2.active ? "up" : "down"}">${node2.active ? "route \u0641\u0639\u0627\u0644" : "route \u063A\u06CC\u0631\u0641\u0639\u0627\u0644"}</span><code>${escapeHtml(node2.mesh_ip || "")}</code></label>`;
       }).join("");
       choices.innerHTML = tunnelHtml || meshHtml ? tunnelHtml + meshHtml : '<div class="empty">\u062A\u0648\u0646\u0644 \u06CC\u0627 \u06AF\u0631\u0647 Mesh \u062F\u06CC\u06AF\u0631\u06CC \u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F.</div>';
     }
@@ -5008,19 +5441,19 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
     });
     const meshBackends = checkedValues("forward_mesh_nodes").map((input) => {
       const key = `mesh_${input.value}`;
-      const node = state2.routedMesh?.nodes?.find((item) => item.id === input.value);
+      const node2 = state2.routedMesh?.nodes?.find((item) => item.id === input.value);
       return {
         target_type: "mesh",
         node_id: input.value,
-        address: node?.mesh_ip,
+        address: node2?.mesh_ip,
         weight: Number(element7(`[data-forward-weight="${CSS.escape(key)}"]`)?.value) || 1,
         role: element7(`[data-forward-role="${CSS.escape(key)}"]`)?.value || "primary"
       };
     });
     const backends = [...tunnelBackends, ...meshBackends];
     const message2 = element7("#forwardMessage");
-    const button4 = element7("#forwardSubmit");
-    if (!message2 || !button4) return;
+    const button5 = element7("#forwardSubmit");
+    if (!message2 || !button5) return;
     if ((element7("#forwardServer")?.value || "local") === state2.forwardStatusServer && (state2.forwardReadOnly || state2.forwardStatusError)) return;
     if (!backends.length) {
       message2.textContent = "\u062D\u062F\u0627\u0642\u0644 \u06CC\u06A9 \u0645\u0633\u06CC\u0631 \u062A\u0648\u0646\u0644\u06CC \u06CC\u0627 Mesh \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646.";
@@ -5040,7 +5473,7 @@ function createForwardFeature({ state: state2, api: api2, refreshAll: refreshAll
       shutdown_sessions: formData.get("shutdown_sessions") === "true",
       backends
     };
-    button4.disabled = true;
+    button5.disabled = true;
     message2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC \u0648 \u0627\u0639\u0645\u0627\u0644 HAProxy \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647\u2026";
     try {
       const saved = await api2("/api/v1/forwards", { method: "POST", body: JSON.stringify(data) });
@@ -5223,11 +5656,11 @@ function createAvaSubscriptions(api2, canView) {
   };
   const post3 = (body, sig) => api2(path3, { method: "POST", body: JSON.stringify(body), signal: sig });
   function text(kind, value) {
-    const node = document.createElement(kind);
-    node.textContent = value;
-    return node;
+    const node2 = document.createElement(kind);
+    node2.textContent = value;
+    return node2;
   }
-  function button4(label3, handler) {
+  function button5(label3, handler) {
     const b = document.createElement("button");
     b.type = "button";
     b.textContent = label3;
@@ -5345,7 +5778,7 @@ function createAvaSubscriptions(api2, canView) {
             gb.step = "1";
             gb.placeholder = "\u06AF\u06CC\u06AF";
             gb.setAttribute("aria-label", "\u06AF\u06CC\u06AF \u062D\u062C\u0645 \u0627\u0641\u0632\u0648\u062F\u0647");
-            row.append(text("span", "\u0645\u0634\u062A\u0631\u06CC \u0645\u0633\u062A\u0642\u06CC\u0645"), days, gb, button4("\u0645\u062D\u0627\u0633\u0628\u0647 \u0648 \u062A\u0623\u06CC\u06CC\u062F \u062A\u0645\u062F\u06CC\u062F", () => void (async () => {
+            row.append(text("span", "\u0645\u0634\u062A\u0631\u06CC \u0645\u0633\u062A\u0642\u06CC\u0645"), days, gb, button5("\u0645\u062D\u0627\u0633\u0628\u0647 \u0648 \u062A\u0623\u06CC\u06CC\u062F \u062A\u0645\u062F\u06CC\u062F", () => void (async () => {
               if (handlingRenewal || !canView()) return;
               const period = Number(days.value), volume = Number(gb.value);
               if (!Number.isInteger(period) || period < 0 || period > 366 || !Number.isInteger(volume) || volume < 0 || volume > 1e4 || !(period || volume)) {
@@ -5370,8 +5803,8 @@ function createAvaSubscriptions(api2, canView) {
               }
             })()));
           } else if (data.paid_mode) row.append(text("span", "\u062A\u0623\u06CC\u06CC\u062F \u0627\u0632 \u062D\u0633\u0627\u0628 \u0627\u062F\u0645\u06CC\u0646 \u0645\u0633\u0626\u0648\u0644 \u0648 \u06A9\u06CC\u0641 \u067E\u0648\u0644 \u0627\u0648 \u0627\u0646\u062C\u0627\u0645 \u0645\u06CC\u200C\u0634\u0648\u062F."));
-          else row.append(days, button4("\u062A\u0623\u06CC\u06CC\u062F \u062A\u0645\u062F\u06CC\u062F", () => void apply("approve")));
-          row.append(button4("\u0631\u062F \u062F\u0631\u062E\u0648\u0627\u0633\u062A", () => void apply("reject")));
+          else row.append(days, button5("\u062A\u0623\u06CC\u06CC\u062F \u062A\u0645\u062F\u06CC\u062F", () => void apply("approve")));
+          row.append(button5("\u0631\u062F \u062F\u0631\u062E\u0648\u0627\u0633\u062A", () => void apply("reject")));
         }
         queue.append(row);
       }
@@ -5448,10 +5881,10 @@ var paths2 = {
   clock: "M22 12a10 10 0 1 0-20 0 10 10 0 0 0 20 0 M12 6v6l4 2"
 };
 function element9(kind, name, value) {
-  const node = document.createElement(kind);
-  if (name) node.className = name;
-  if (value !== void 0) node.textContent = value;
-  return node;
+  const node2 = document.createElement(kind);
+  if (name) node2.className = name;
+  if (value !== void 0) node2.textContent = value;
+  return node2;
 }
 function icon(name) {
   const ns = "http://www.w3.org/2000/svg";
@@ -5464,13 +5897,13 @@ function icon(name) {
   return svg;
 }
 function action2(name, label3, handler) {
-  const button4 = element9("button", "ava-user-action");
-  button4.type = "button";
-  button4.title = label3;
-  button4.setAttribute("aria-label", label3);
-  button4.append(icon(name));
-  button4.addEventListener("click", handler);
-  return button4;
+  const button5 = element9("button", "ava-user-action");
+  button5.type = "button";
+  button5.title = label3;
+  button5.setAttribute("aria-label", label3);
+  button5.append(icon(name));
+  button5.addEventListener("click", handler);
+  return button5;
 }
 function num(value) {
   return Number.isSafeInteger(value) && value >= 0;
@@ -5619,14 +6052,14 @@ function createPasarGuardDirectory(api2, canView, openLink, editWallet) {
     const renderSort = () => {
       const t = document.documentElement.lang.startsWith("en") ? sortCopy.en : sortCopy.fa;
       sortGroup?.setAttribute("aria-label", t.group);
-      for (const button4 of sortButtons) {
-        const key = sortKeys.find((value) => value === button4.dataset.directorySort);
+      for (const button5 of sortButtons) {
+        const key = sortKeys.find((value) => value === button5.dataset.directorySort);
         if (!key) continue;
         const selected = key === sort;
-        button4.setAttribute("aria-pressed", String(selected));
-        button4.setAttribute("aria-label", selected ? `${t[key]} \xB7 ${t[direction]}` : t[key]);
-        button4.querySelector("span").textContent = t[key];
-        button4.querySelector("i").textContent = !selected ? "\u2195" : direction === "asc" ? "\u2191" : "\u2193";
+        button5.setAttribute("aria-pressed", String(selected));
+        button5.setAttribute("aria-label", selected ? `${t[key]} \xB7 ${t[direction]}` : t[key]);
+        button5.querySelector("span").textContent = t[key];
+        button5.querySelector("i").textContent = !selected ? "\u2195" : direction === "asc" ? "\u2191" : "\u2193";
       }
     };
     let trail = [];
@@ -5756,10 +6189,10 @@ function createPasarGuardDirectory(api2, canView, openLink, editWallet) {
         }
       }
     };
-    for (const button4 of sortButtons) {
-      button4.addEventListener("click", () => {
+    for (const button5 of sortButtons) {
+      button5.addEventListener("click", () => {
         if (!canView(kind)) return;
-        const key = sortKeys.find((value) => value === button4.dataset.directorySort);
+        const key = sortKeys.find((value) => value === button5.dataset.directorySort);
         if (!key) return;
         direction = key === sort ? direction === "asc" ? "desc" : "asc" : key === "usage" ? "desc" : "asc";
         sort = key;
@@ -5824,11 +6257,11 @@ function createProxyFeatures(api2, refreshAll2) {
     const form = event.currentTarget;
     const id = String(form.elements.namedItem("id").value).trim();
     const link = String(form.elements.namedItem("link").value).trim();
-    const button4 = element10("#proxyLineSubmit");
+    const button5 = element10("#proxyLineSubmit");
     const message2 = element10("#proxyLineMessage");
-    if (!link || !button4 || !message2 || button4.dataset.readOnly === "true") return;
-    button4.dataset.busy = "true";
-    button4.disabled = true;
+    if (!link || !button5 || !message2 || button5.dataset.readOnly === "true") return;
+    button5.dataset.busy = "true";
+    button5.disabled = true;
     form.elements.namedItem("link").value = "";
     message2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC \u0644\u06CC\u0646\u06A9 \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC Xray \u0645\u0631\u06A9\u0632\u06CC\u2026";
     try {
@@ -5840,15 +6273,15 @@ function createProxyFeatures(api2, refreshAll2) {
       message2.textContent = messageFrom8(error);
       await refreshAll2();
     } finally {
-      delete button4.dataset.busy;
-      button4.disabled = button4.dataset.readOnly === "true";
+      delete button5.dataset.busy;
+      button5.disabled = button5.dataset.readOnly === "true";
     }
   });
   element10("#proxyLineRows")?.addEventListener("click", async (event) => {
     const target = event.target instanceof Element ? event.target : null;
-    const button4 = target?.closest("[data-proxy-line-delete]");
-    if (!button4) return;
-    const id = button4.dataset.proxyLineDelete || "";
+    const button5 = target?.closest("[data-proxy-line-delete]");
+    if (!button5) return;
+    const id = button5.dataset.proxyLineDelete || "";
     if (!window.confirm(`\u062E\u0637 ${id} \u062D\u0630\u0641 \u0634\u0648\u062F\u061F`)) return;
     try {
       await api2("/api/v1/proxy-lines", { method: "POST", body: JSON.stringify({ action: "delete", id }) });
@@ -5862,11 +6295,11 @@ function createProxyFeatures(api2, refreshAll2) {
     const form = event.currentTarget;
     const data = Object.fromEntries(new FormData(form));
     const payload = { ...data, action: "create", listen_port: Number(data.listen_port), target_port: Number(data.target_port) };
-    const button4 = element10("#proxyForwardSubmit");
+    const button5 = element10("#proxyForwardSubmit");
     const message2 = element10("#proxyForwardMessage");
-    if (!button4 || !message2 || button4.dataset.readOnly === "true") return;
-    button4.dataset.busy = "true";
-    button4.disabled = true;
+    if (!button5 || !message2 || button5.dataset.readOnly === "true") return;
+    button5.dataset.busy = "true";
+    button5.disabled = true;
     message2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC \u0648 \u0627\u0639\u0645\u0627\u0644 Xray \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0634\u0646\u0648\u062F\u2026";
     try {
       await api2("/api/v1/proxy-forwards", { method: "POST", body: JSON.stringify(payload) });
@@ -5878,8 +6311,8 @@ function createProxyFeatures(api2, refreshAll2) {
       message2.textContent = messageFrom8(error);
       await refreshAll2();
     } finally {
-      delete button4.dataset.busy;
-      button4.disabled = button4.dataset.readOnly === "true";
+      delete button5.dataset.busy;
+      button5.disabled = button5.dataset.readOnly === "true";
     }
   });
   for (const form of [element10("#serverForm"), element10("#serverEditForm")]) {
@@ -5895,10 +6328,10 @@ function createProxyFeatures(api2, refreshAll2) {
   }
   element10("#proxyForwardRows")?.addEventListener("click", async (event) => {
     const target = event.target instanceof Element ? event.target : null;
-    const button4 = target?.closest("[data-proxy-forward-delete]");
-    if (!button4) return;
-    const id = button4.dataset.proxyForwardDelete || "";
-    const serverId = button4.dataset.server || "";
+    const button5 = target?.closest("[data-proxy-forward-delete]");
+    if (!button5) return;
+    const id = button5.dataset.proxyForwardDelete || "";
+    const serverId = button5.dataset.server || "";
     if (!window.confirm(`\u0641\u0648\u0631\u0648\u0627\u0631\u062F ${id} \u062D\u0630\u0641 \u0634\u0648\u062F\u061F`)) return;
     try {
       await api2("/api/v1/proxy-forwards", { method: "POST", body: JSON.stringify({ action: "delete", id, server_id: serverId }) });
@@ -5917,15 +6350,15 @@ function messageFrom9(error) {
   return error instanceof Error ? error.message : String(error);
 }
 function createServerUpdates({ state: state2, api: api2, panelVersion: panelVersion2, refreshAll: refreshAll2 }) {
-  async function runServerUpdate2(id, button4) {
+  async function runServerUpdate2(id, button5) {
     const desired = panelVersion2();
-    const idleLabel = button4.dataset.idleLabel || `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0628\u0647 ${desired}`;
+    const idleLabel = button5.dataset.idleLabel || `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0628\u0647 ${desired}`;
     state2.serverUpdateProgress[id] = { label: "\u062F\u0631 \u062D\u0627\u0644 \u0646\u0635\u0628 \u0648 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u0627\u0633\u0644\u06CC\u0648\u2026", idleLabel, phase: "running" };
     const selector = `#serverRows [data-server-action="install"][data-id="${CSS.escape(id)}"]`;
     const findButton = () => element11(selector);
     const paintProgress = (text, done = false) => {
       state2.serverUpdateProgress[id] = { label: text, idleLabel, phase: done ? "done" : "running", succeeded: done ? text === "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u06A9\u0627\u0645\u0644 \u0634\u062F" : void 0 };
-      const current = findButton() || button4;
+      const current = findButton() || button5;
       current.disabled = true;
       current.classList.toggle("is-running", !done);
       const fill = current.querySelector(".server-install-fill");
@@ -5959,7 +6392,7 @@ function createServerUpdates({ state: state2, api: api2, panelVersion: panelVers
     const succeeded = !error && result?.ok === true && verifiedVersion === desired && upToDate;
     const details = error || result?.output || "";
     paintProgress(succeeded ? "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u06A9\u0627\u0645\u0644 \u0634\u062F" : "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F", true);
-    const finalButton = findButton() || button4;
+    const finalButton = findButton() || button5;
     const finalFill = finalButton.querySelector(".server-install-fill");
     if (finalFill) finalFill.style.background = succeeded ? "linear-gradient(90deg,#087f78,#20b89f)" : "linear-gradient(90deg,#a83d44,#e35c64)";
     await new Promise((resolve) => setTimeout(resolve, 450));
@@ -5971,7 +6404,7 @@ function createServerUpdates({ state: state2, api: api2, panelVersion: panelVers
     } else {
       showServerUpdateDialog2({ title: "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F", subtitle: `${id} \xB7 \u0646\u0633\u062E\u0647\u0654 \u0641\u0639\u0644\u06CC ${installed}`, body: "\u0646\u0635\u0628\u200C\u06A9\u0646\u0646\u062F\u0647 \u067E\u0627\u06CC\u0627\u0646 \u06CC\u0627\u0641\u062A\u060C \u0627\u0645\u0627 \u0646\u0633\u062E\u0647\u0654 \u0645\u0648\u0631\u062F \u0627\u0646\u062A\u0638\u0627\u0631 \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F. \u0627\u062A\u0635\u0627\u0644 SSH \u0648 \u0633\u0631\u0648\u06CC\u0633 \u067E\u0646\u0644 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646 \u0648 \u0633\u067E\u0633 \u062F\u0648\u0628\u0627\u0631\u0647 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0631\u0627 \u0628\u0632\u0646.", details, retryId: id });
     }
-    const resetButton = findButton() || button4;
+    const resetButton = findButton() || button5;
     delete state2.serverUpdateProgress[id];
     const resetFill = resetButton.querySelector(".server-install-fill");
     const resetLabel = resetButton.querySelector(".server-install-label");
@@ -6002,8 +6435,8 @@ function createServerUpdates({ state: state2, api: api2, panelVersion: panelVers
     retry.onclick = () => {
       const id = retryId;
       dialog.close();
-      const button4 = element11(`#serverRows [data-server-action="install"][data-id="${CSS.escape(id)}"]`);
-      if (button4) void runServerUpdate2(id, button4);
+      const button5 = element11(`#serverRows [data-server-action="install"][data-id="${CSS.escape(id)}"]`);
+      if (button5) void runServerUpdate2(id, button5);
     };
     if (!dialog.open) dialog.showModal();
   }
@@ -6094,16 +6527,16 @@ ${messageFrom10(result.reason)}`).join("\n");
   }
   document.querySelector("#tunnelRows")?.addEventListener("click", async (event) => {
     const target = event.target instanceof Element ? event.target : null;
-    const button4 = target?.closest("[data-tunnel-speedtest]");
-    if (!button4) return;
-    const id = button4.dataset.tunnelSpeedtest || "";
+    const button5 = target?.closest("[data-tunnel-speedtest]");
+    if (!button5) return;
+    const id = button5.dataset.tunnelSpeedtest || "";
     const endpoints = uniqueEndpoints(state2.tunnels, id);
     if (endpoints.length !== 2) {
       window.alert("\u0628\u0631\u0627\u06CC \u062A\u0633\u062A \u0633\u0631\u0639\u062A \u0628\u0627\u06CC\u062F \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A \u062A\u0648\u0646\u0644 \u062F\u0631 \u067E\u0646\u0644 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0628\u0627\u0634\u0646\u062F.");
       return;
     }
-    button4.disabled = true;
-    button4.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062A\u0633\u062A\u2026";
+    button5.disabled = true;
+    button5.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062A\u0633\u062A\u2026";
     try {
       const result = await runSpeedtest(id, String(endpoints[0].server_id || "local"), String(endpoints[1].server_id || "local"));
       await refreshAll2();
@@ -6112,9 +6545,9 @@ ${messageFrom10(result.reason)}`).join("\n");
     } catch (error) {
       window.alert(`\u062A\u0633\u062A \u0633\u0631\u0639\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F: ${messageFrom10(error)}`);
     } finally {
-      if (button4.isConnected) {
-        button4.disabled = false;
-        button4.textContent = "\u062A\u0633\u062A \u062F\u0633\u062A\u06CC";
+      if (button5.isConnected) {
+        button5.disabled = false;
+        button5.textContent = "\u062A\u0633\u062A \u062F\u0633\u062A\u06CC";
       }
     }
   });
@@ -6243,9 +6676,9 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
     const proxyServerId = String(fields.get("proxy_server_id") || "");
     const proxyLineId = String(fields.get("proxy_line_id") || "");
     const password = String(fields.get("ssh_password") || "");
-    const button4 = element12("#serverEditSubmit");
+    const button5 = element12("#serverEditSubmit");
     const message2 = element12("#serverEditMessage");
-    if (!button4 || !message2) return;
+    if (!button5 || !message2) return;
     const status2 = state2.serverStatus.find((item) => item.id === id);
     const tunnelCount = (/* @__PURE__ */ new Set([
       ...state2.tunnels.filter((tunnel) => String(tunnel.server_id || "local") === id).map((tunnel) => tunnel.id),
@@ -6253,7 +6686,7 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
     ])).size;
     if (old && host !== old.host && tunnelCount && !window.confirm(`IP \u0633\u0631\u0648\u0631 \u0639\u0648\u0636 \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u062A\u0646\u0638\u06CC\u0645\u0627\u062A ${tunnelCount} \u062A\u0648\u0646\u0644 \u0645\u0631\u062A\u0628\u0637 \u062F\u0631 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A \u0627\u0639\u0645\u0627\u0644 \u0648 endpoint\u0647\u0627\u06CC\u0634\u0627\u0646 restart \u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u0627\u062F\u0627\u0645\u0647 \u0645\u06CC\u200C\u062F\u0647\u06CC\u061F`)) return;
     const connectionChanged = Boolean(old && (host !== old.host || user !== old.user || proxyServerId !== (old.proxy_server_id || "") || proxyLineId !== (old.proxy_line_id || "") || password));
-    button4.disabled = true;
+    button5.disabled = true;
     message2.textContent = connectionChanged ? "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC SSH \u0648 \u0627\u0639\u0645\u0627\u0644 \u062A\u063A\u06CC\u06CC\u0631 \u0627\u062A\u0635\u0627\u0644\u2026" : "\u062F\u0631 \u062D\u0627\u0644 \u0630\u062E\u06CC\u0631\u0647\u0654 \u0645\u0648\u0642\u0639\u06CC\u062A \u0633\u0631\u0648\u0631 \u0628\u0631\u0627\u06CC \u0646\u0642\u0634\u0647\u2026";
     const request = api2("/api/v1/servers", { method: "POST", body: JSON.stringify({ action: "update-connection", id, host, user, location: location2, auto_geoip: autoGeoIp, proxy_server_id: proxyServerId, proxy_line_id: proxyLineId, ssh_password: password }) });
     form.elements.namedItem("ssh_password").value = "";
@@ -6274,7 +6707,7 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
       message2.textContent = messageFrom11(error);
       await refreshAll2();
     } finally {
-      button4.disabled = false;
+      button5.disabled = false;
     }
   });
   const installPanel = element12("#serverForm [name=install]");
@@ -6330,20 +6763,20 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
       openResourceReportDialog2(report.dataset.resourceConfig || "");
       return;
     }
-    const button4 = target.closest("[data-server-action]");
-    if (!button4) return;
-    const id = button4.dataset.id || "";
-    const action3 = button4.dataset.serverAction || "";
+    const button5 = target.closest("[data-server-action]");
+    if (!button5) return;
+    const id = button5.dataset.id || "";
+    const action3 = button5.dataset.serverAction || "";
     if (action3 === "edit") {
       openServerEdit(id);
       return;
     }
     if (action3 === "delete" && !window.confirm(`\u0633\u0631\u0648\u0631 ${id} \u0627\u0632 \u0641\u0647\u0631\u0633\u062A \u062D\u0630\u0641 \u0634\u0648\u062F\u061F`)) return;
     if (action3 === "install") {
-      await runServerUpdate2(id, button4);
+      await runServerUpdate2(id, button5);
       return;
     }
-    button4.disabled = true;
+    button5.disabled = true;
     try {
       if (action3 === "host-rewrite-retry") {
         const result = await api2(`/api/v1/servers/${encodeURIComponent(id)}/host-rewrite/retry`, { method: "POST", body: "{}" });
@@ -6377,7 +6810,7 @@ ${result.cleanup_warnings.join("\n")}`);
         window.alert(messageFrom11(error));
       }
     } finally {
-      button4.disabled = false;
+      button5.disabled = false;
     }
   });
   element12("#serverRefresh")?.addEventListener("click", () => {
@@ -6404,19 +6837,19 @@ function rewritePhaseLabel(phase) {
   return phase ? labels5[phase] || `\u0645\u0631\u062D\u0644\u0647\u0654 \u06AF\u0632\u0627\u0631\u0634\u200C\u0634\u062F\u0647: ${phase}` : "\u0645\u0631\u062D\u0644\u0647 \u0627\u0632 \u0633\u0631\u0648\u0631 \u06AF\u0632\u0627\u0631\u0634 \u0646\u0634\u062F\u0647";
 }
 function renderSharedServerRows(view) {
-  const listed = new Map((view.nodes || []).map((node) => [node.id, node]));
+  const listed = new Map((view.nodes || []).map((node2) => [node2.id, node2]));
   const counts = /* @__PURE__ */ new Map();
   for (const tunnel of view.tunnels || []) {
     const id = String(tunnel.server_id || "local");
     counts.set(id, (counts.get(id) || 0) + 1);
   }
   const pill = (value, positive, negative) => value === true ? `<span class="pill up">${positive}</span>` : value === false ? `<span class="pill warn">${negative}</span>` : "\u0646\u0627\u0645\u0634\u062E\u0635";
-  return [...listed.values()].map((node) => {
-    const central = node.id === "local";
-    const local = !central && node.id === view.recipient_id;
+  return [...listed.values()].map((node2) => {
+    const central = node2.id === "local";
+    const local = !central && node2.id === view.recipient_id;
     const marker = local ? '<br><small class="pill">\u0627\u06CC\u0646 \u0633\u0631\u0648\u0631</small>' : "";
-    const count = node.tunnel_count === void 0 && (central || node.reachable === true) ? counts.get(node.id) ?? 0 : Number.isInteger(node.tunnel_count) ? node.tunnel_count : "\u2014";
-    return `<tr><td>${escapeHtml(central ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : node.name || node.id)}${marker}</td><td class="code">${escapeHtml(node.host || "\u2014")}</td><td>${central ? "\u2014" : pill(node.reachable, "SSH \u0645\u062A\u0635\u0644", "\u062F\u0631\u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A")}</td><td>${pill(node.panel_active, "\u0641\u0639\u0627\u0644", "\u0628\u0631\u0631\u0633\u06CC \u0634\u0648\u062F")}</td><td>${count}</td><td><span class="pill">${escapeHtml(node.app_version || "\u0646\u0627\u0645\u0634\u062E\u0635")}</span></td><td>\u2014</td><td>\u0641\u0642\u0637 \u0645\u0634\u0627\u0647\u062F\u0647</td></tr>`;
+    const count = node2.tunnel_count === void 0 && (central || node2.reachable === true) ? counts.get(node2.id) ?? 0 : Number.isInteger(node2.tunnel_count) ? node2.tunnel_count : "\u2014";
+    return `<tr><td>${escapeHtml(central ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : node2.name || node2.id)}${marker}</td><td class="code">${escapeHtml(node2.host || "\u2014")}</td><td>${central ? "\u2014" : pill(node2.reachable, "SSH \u0645\u062A\u0635\u0644", "\u062F\u0631\u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A")}</td><td>${pill(node2.panel_active, "\u0641\u0639\u0627\u0644", "\u0628\u0631\u0631\u0633\u06CC \u0634\u0648\u062F")}</td><td>${count}</td><td><span class="pill">${escapeHtml(node2.app_version || "\u0646\u0627\u0645\u0634\u062E\u0635")}</span></td><td>\u2014</td><td>\u0641\u0642\u0637 \u0645\u0634\u0627\u0647\u062F\u0647</td></tr>`;
   }).join("") || '<tr><td colspan="8" class="empty">\u0647\u0646\u0648\u0632 \u0641\u0647\u0631\u0633\u062A\u06CC \u0627\u0632 \u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC \u062F\u0631\u06CC\u0627\u0641\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</td></tr>';
 }
 function createServerRenderer(state2, panelVersion2) {
@@ -6531,10 +6964,10 @@ function createResourceReport({ getSettings, api: api2, refreshAll: refreshAll2 
     const serverId = form.elements.namedItem("server_id")?.value || "";
     const enabled = form.elements.namedItem("enabled")?.checked ?? true;
     const metrics = [...form.querySelectorAll('input[name="metric"]:checked')].map((input) => input.value);
-    const button4 = element14("#resourceReportSubmit");
+    const button5 = element14("#resourceReportSubmit");
     const message2 = element14("#resourceReportMessage");
-    if (!button4 || !message2) return;
-    button4.disabled = true;
+    if (!button5 || !message2) return;
+    button5.disabled = true;
     message2.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0630\u062E\u06CC\u0631\u0647 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A\u2026";
     try {
       await api2("/api/v1/servers/resources", {
@@ -6546,7 +6979,7 @@ function createResourceReport({ getSettings, api: api2, refreshAll: refreshAll2 
     } catch (error) {
       message2.textContent = messageFrom12(error);
     } finally {
-      button4.disabled = false;
+      button5.disabled = false;
     }
   });
   return { openResourceReportDialog: openResourceReportDialog2 };
@@ -6845,22 +7278,22 @@ function createOverviewGlobe(state2) {
     ctx.stroke();
     const visible = [];
     ctx.font = "600 10px Tahoma,Arial";
-    for (const node of overviewGlobeNodes) {
-      const q = project(globeVector(node.lat, node.lon));
+    for (const node2 of overviewGlobeNodes) {
+      const q = project(globeVector(node2.lat, node2.lon));
       if (q.z < 0) continue;
-      visible.push({ node, q, label: node.name.length > 18 ? node.name.slice(0, 17) + "\u2026" : node.name });
+      visible.push({ node: node2, q, label: node2.name.length > 18 ? node2.name.slice(0, 17) + "\u2026" : node2.name });
     }
     for (const item of visible) {
-      const { node, q } = item;
+      const { node: node2, q } = item;
       ctx.beginPath();
       ctx.arc(q.x, q.y, 8, 0, Math.PI * 2);
-      ctx.fillStyle = node.id === "local" ? "#66e0c0" : "#7de5ef";
+      ctx.fillStyle = node2.id === "local" ? "#66e0c0" : "#7de5ef";
       ctx.globalAlpha = 0.2;
       ctx.fill();
       ctx.globalAlpha = 1;
       ctx.beginPath();
       ctx.arc(q.x, q.y, 4, 0, Math.PI * 2);
-      ctx.fillStyle = node.id === "local" ? "#66e0c0" : "#8beaf2";
+      ctx.fillStyle = node2.id === "local" ? "#66e0c0" : "#8beaf2";
       ctx.fill();
       ctx.lineWidth = 1.5;
       ctx.strokeStyle = "#e8ffff";
@@ -7142,10 +7575,10 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
       "\u0627\u0639\u0645\u0627\u0644 Mesh \u0631\u0648\u06CC \u0647\u0645\u0647\u0654 \u0633\u0631\u0648\u0631\u0647\u0627\u06CC \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 IPsec \u0648 BGP \u0631\u0627 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0645\u06CC\u200C\u06A9\u0646\u062F \u0648 \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u0641\u0639\u0644\u06CC \u0644\u062D\u0638\u0647\u200C\u0627\u06CC \u062C\u0627\u0628\u0647\u200C\u062C\u0627 \u0634\u0648\u0646\u062F. \u0627\u062F\u0627\u0645\u0647 \u0628\u062F\u0647\u0645\u061F"
     )) return;
     const controls = [applyButton, deleteButton, planButton].filter(
-      (button4) => Boolean(button4)
+      (button5) => Boolean(button5)
     );
-    controls.forEach((button4) => {
-      button4.disabled = true;
+    controls.forEach((button5) => {
+      button5.disabled = true;
     });
     output.className = "mesh-routed-result";
     output.textContent = t("mesh.apply.started");
@@ -7192,8 +7625,8 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
       output.className = "mesh-routed-result is-error";
       output.textContent = `\u0627\u0639\u0645\u0627\u0644 Mesh \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F: ${error instanceof Error ? error.message : String(error)}`;
     } finally {
-      controls.forEach((button4) => {
-        button4.disabled = false;
+      controls.forEach((button5) => {
+        button5.disabled = false;
       });
     }
   });
@@ -7569,8 +8002,15 @@ var page = createPageNavigator(state, {
     syncMmdView();
     if (canViewAvaUsers()) avaSubscriptions.open();
     else avaSubscriptions.close();
-    if (canViewAvaBilling()) void avaBillingPage.open();
-    else avaBillingPage.close();
+    if (canViewAvaBilling()) {
+      void avaBillingPage.open();
+      mmdOwnerSection.hidden = false;
+      if (mmdOwnerSection.open) mmdOwnerBilling.open();
+    } else {
+      avaBillingPage.close();
+      mmdOwnerSection.hidden = true;
+      mmdOwnerBilling.close();
+    }
     if (!canViewAvaAdmins()) avaWalletAdmin.close();
     if (state.page === "mesh") void loadRoutedMeshSnapshot();
   },
@@ -7710,6 +8150,8 @@ var { showLogin, signed, finishAuthentication } = createAuthentication({
     clearPasarGuardDirectory();
     avaSubscriptions.close();
     avaBillingPage.close();
+    mmdOwnerSection.hidden = true;
+    mmdOwnerBilling.close();
     avaWalletAdmin.close();
     adminWalletEditor.close();
     avaManager.close();
@@ -7746,21 +8188,21 @@ var meshLegendItem = document.createElement("span");
 meshLegendItem.innerHTML = '<i class="legend-line routed-mesh-key"></i> \u0644\u06CC\u0646\u06A9 IPsec/BGP Mesh';
 document.querySelector(".mesh-redesign .mesh-legend")?.prepend(meshLegendItem);
 $("#meshRoutedPlan").onclick = async () => {
-  const button4 = $("#meshRoutedPlan"), output = $("#meshRoutedPlanResult");
-  button4.disabled = true;
+  const button5 = $("#meshRoutedPlan"), output = $("#meshRoutedPlanResult");
+  button5.disabled = true;
   output.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \u0648 \u0634\u0628\u06A9\u0647\u200C\u0647\u0627\u06CC \u0633\u0631\u0648\u0631\u0647\u0627\u2026";
   try {
     const plan = await readRoutedMeshPlan(api, (phase) => {
       output.textContent = `\u062F\u0631 \u062D\u0627\u0644 \u062A\u0647\u06CC\u0647\u0654 \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 Mesh: ${meshStatusPhaseLabel(phase)}\u2026`;
     });
-    const routes = plan.nodes.map((node) => `<details><summary><b>${escapeHtml(node.id)}</b> \xB7 ${node.routes.length} \u0645\u0633\u06CC\u0631 \xB7 mesh <code>${escapeHtml(node.mesh_ip)}</code></summary><ul>${node.routes.map((route) => `<li><code>${escapeHtml(route.prefix)}</code> \u2190 ${route.nexthops.map((hop) => `${escapeHtml(hop.via)} (${escapeHtml(hop.interface)})`).join("\u060C ")}</li>`).join("")}</ul></details>`).join("");
+    const routes = plan.nodes.map((node2) => `<details><summary><b>${escapeHtml(node2.id)}</b> \xB7 ${node2.routes.length} \u0645\u0633\u06CC\u0631 \xB7 mesh <code>${escapeHtml(node2.mesh_ip)}</code></summary><ul>${node2.routes.map((route) => `<li><code>${escapeHtml(route.prefix)}</code> \u2190 ${route.nexthops.map((hop) => `${escapeHtml(hop.via)} (${escapeHtml(hop.interface)})`).join("\u060C ")}</li>`).join("")}</ul></details>`).join("");
     const warnings = (plan.warnings || []).map((item) => `<li>${escapeHtml(item.server || item.tunnel || "\u0634\u0628\u06A9\u0647")}: ${escapeHtml(item.reason)}</li>`).join("");
     const notices = (plan.notices || []).map((item) => `<li>${escapeHtml(item.tunnel)} (${(item.servers || []).map(escapeHtml).join("\u060C ")}): ${escapeHtml(item.reason)}</li>`).join("");
     output.innerHTML = `<p><b>${plan.ready ? "\u0634\u0628\u06A9\u0647\u0654 \u0645\u0633\u06CC\u0631\u067E\u0630\u06CC\u0631 \u0622\u0645\u0627\u062F\u0647 \u0627\u0633\u062A" : "\u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0646\u0627\u0642\u0635 \u0627\u0633\u062A"}</b> \xB7 ${plan.nodes.length} \u0633\u0631\u0648\u0631 \xB7 ${plan.eligible_tunnel_count} \u0644\u06CC\u0646\u06A9 L3 \xB7 ${plan.disconnected.length} \u0632\u0648\u062C \u062C\u062F\u0627 \u0627\u0632 \u0647\u0645</p>${routes}${warnings ? `<p>\u0645\u0648\u0627\u0631\u062F \u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0628\u0631\u0631\u0633\u06CC:</p><ul>${warnings}</ul>` : ""}${notices ? `<p>\u0644\u06CC\u0646\u06A9\u200C\u0647\u0627\u06CC \u06A9\u0646\u0627\u0631\u06AF\u0630\u0627\u0634\u062A\u0647\u200C\u0634\u062F\u0647 (\u0635\u0631\u0641\u0627\u064B \u0627\u0637\u0644\u0627\u0639):</p><ul>${notices}</ul>` : ""}`;
   } catch (error) {
     output.textContent = `\u0633\u0627\u062E\u062A \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F: ${errorMessage(error)}`;
   } finally {
-    button4.disabled = false;
+    button5.disabled = false;
   }
 };
 function meshStatusPhaseLabel(phase) {
@@ -7768,7 +8210,7 @@ function meshStatusPhaseLabel(phase) {
   return window.avatunLanguage?.t(key, { server: parts[0] || "", profile: parts.slice(1).join(":") }) || key;
 }
 function meshStatusRepairHtml(status2) {
-  const ids = new Set(status2.retryable_links || []), driftCount = status2.nodes.filter((node) => node.configured === false).length, staleCount = status2.stale_profiles?.length || 0;
+  const ids = new Set(status2.retryable_links || []), driftCount = status2.nodes.filter((node2) => node2.configured === false).length, staleCount = status2.stale_profiles?.length || 0;
   if (!ids.size && !driftCount && !staleCount) return "";
   const name = (id) => id === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : state.servers.find((server) => server.id === id)?.name || id;
   const affected = (status2.links || []).filter((link) => ids.has(link.id)).map((link) => `${name(link.a)} \u2194 ${name(link.b)}`).join("\u060C ");
@@ -7786,7 +8228,7 @@ function renderRoutedMeshStatus(status2, cached = false) {
       output.className = "mesh-routed-result is-incomplete";
       output.innerHTML = `<div class="mesh-routed-overview"><b>Mesh \u067E\u0627\u06A9 \u0634\u062F\u0647 \u0627\u0633\u062A</b><span>\u0647\u06CC\u0686 \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 Mesh \u0631\u0648\u06CC \u0633\u0631\u0648\u0631\u0647\u0627 \u0628\u0627\u0642\u06CC \u0646\u0645\u0627\u0646\u062F\u0647</span>${cached ? "<span>\u0622\u062E\u0631\u06CC\u0646 \u0648\u0636\u0639\u06CC\u062A \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 \u062F\u0631 \u0627\u06CC\u0646 \u0645\u0631\u0648\u0631\u06AF\u0631</span>" : ""}</div>`;
     } else if (Array.isArray(status2.nodes)) {
-      const nodeCards = status2.nodes.map((node) => `<div class="mesh-routed-node"><b>${escapeHtml(node.id)}</b><code>${escapeHtml(node.mesh_ip)}</code><span class="pill ${node.active ? "up" : "down"}">${node.active ? "\u0641\u0639\u0627\u0644" : "route \u0642\u0637\u0639"}</span></div>`).join(""), stale = status2.stale_profiles?.length || 0, routeDrift = status2.nodes.filter((node) => !node.configured).length, drift = stale ? `${stale} \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 \u0642\u062F\u06CC\u0645\u06CC \u0628\u0631\u0627\u06CC \u067E\u0627\u06A9\u0633\u0627\u0632\u06CC` : routeDrift ? `\u067E\u06CC\u06A9\u0631\u0628\u0646\u062F\u06CC Mesh \u0631\u0648\u06CC ${routeDrift} \u0633\u0631\u0648\u0631 \u0628\u0627 \u0637\u0631\u062D \u0641\u0639\u0644\u06CC \u0647\u0645\u06AF\u0627\u0645 \u0646\u06CC\u0633\u062A` : "", age = status2.age_seconds == null ? "" : `${Math.floor(status2.age_seconds / 60)} \u062F\u0642\u06CC\u0642\u0647 \u067E\u06CC\u0634`, freshness = status2.refreshing ? "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u062F\u0631 \u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC\u2026" : status2.stale ? "\u062F\u0627\u062F\u0647\u0654 \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 \u0642\u062F\u06CC\u0645\u06CC \u0627\u0633\u062A" : status2.updated_at ? `\u0622\u062E\u0631\u06CC\u0646 \u0628\u0631\u0631\u0633\u06CC ${age || "\u0647\u0645\u06CC\u0646 \u062D\u0627\u0644\u0627"}` : "";
+      const nodeCards = status2.nodes.map((node2) => `<div class="mesh-routed-node"><b>${escapeHtml(node2.id)}</b><code>${escapeHtml(node2.mesh_ip)}</code><span class="pill ${node2.active ? "up" : "down"}">${node2.active ? "\u0641\u0639\u0627\u0644" : "route \u0642\u0637\u0639"}</span></div>`).join(""), stale = status2.stale_profiles?.length || 0, routeDrift = status2.nodes.filter((node2) => !node2.configured).length, drift = stale ? `${stale} \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 \u0642\u062F\u06CC\u0645\u06CC \u0628\u0631\u0627\u06CC \u067E\u0627\u06A9\u0633\u0627\u0632\u06CC` : routeDrift ? `\u067E\u06CC\u06A9\u0631\u0628\u0646\u062F\u06CC Mesh \u0631\u0648\u06CC ${routeDrift} \u0633\u0631\u0648\u0631 \u0628\u0627 \u0637\u0631\u062D \u0641\u0639\u0644\u06CC \u0647\u0645\u06AF\u0627\u0645 \u0646\u06CC\u0633\u062A` : "", age = status2.age_seconds == null ? "" : `${Math.floor(status2.age_seconds / 60)} \u062F\u0642\u06CC\u0642\u0647 \u067E\u06CC\u0634`, freshness = status2.refreshing ? "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u062F\u0631 \u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC\u2026" : status2.stale ? "\u062F\u0627\u062F\u0647\u0654 \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 \u0642\u062F\u06CC\u0645\u06CC \u0627\u0633\u062A" : status2.updated_at ? `\u0622\u062E\u0631\u06CC\u0646 \u0628\u0631\u0631\u0633\u06CC ${age || "\u0647\u0645\u06CC\u0646 \u062D\u0627\u0644\u0627"}` : "";
       output.className = `mesh-routed-result ${status2.applied ? "is-ready" : "is-incomplete"}${status2.stale ? " is-stale" : ""}`;
       output.innerHTML = `<div class="mesh-routed-overview"><b>${status2.applied ? "Mesh \u0641\u0639\u0627\u0644 \u0627\u0633\u062A" : "\u0648\u0636\u0639\u06CC\u062A Mesh \u0646\u0627\u0642\u0635 \u0627\u0633\u062A"}</b><span>${status2.node_count ?? status2.nodes.length} \u0633\u0631\u0648\u0631</span><span>${status2.active_link_count ?? 0} \u0627\u0632 ${status2.link_count ?? status2.links?.length ?? 0} \u0644\u06CC\u0646\u06A9 Mesh</span><span>${status2.route_count ?? 0} \u0645\u0633\u06CC\u0631</span>${freshness ? `<span>${escapeHtml(freshness)}</span>` : ""}${status2.last_error ? `<span class="mesh-routed-drift">\u062E\u0637\u0627\u06CC \u0622\u062E\u0631\u06CC\u0646 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC: ${escapeHtml(status2.last_error)}</span>` : ""}${cached ? "<span>\u0622\u062E\u0631\u06CC\u0646 \u0648\u0636\u0639\u06CC\u062A \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 \u062F\u0631 \u0627\u06CC\u0646 \u0645\u0631\u0648\u0631\u06AF\u0631</span>" : ""}${drift ? `<span class="mesh-routed-drift">${escapeHtml(drift)}</span>` : ""}</div>${meshStatusRepairHtml(status2)}<div class="mesh-routed-nodes">${nodeCards}</div>`;
     }
@@ -7860,9 +8302,9 @@ async function refreshRoutedMeshStatus(verifiedStatus, live = true) {
     return;
   }
   if (state.routedMeshBusy) return;
-  const button4 = $("#meshRoutedStatus"), output = $("#meshRoutedPlanResult");
+  const button5 = $("#meshRoutedStatus"), output = $("#meshRoutedPlanResult");
   state.routedMeshBusy = true;
-  if (button4) button4.disabled = true;
+  if (button5) button5.disabled = true;
   if (!verifiedStatus && output && !meshMaintenance.isDeleting()) output.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062A\u0627\u0632\u0647\u200C\u0633\u0627\u0632\u06CC cache Mesh \u0627\u0632 \u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC\u2026";
   try {
     if (verifiedStatus) {
@@ -7899,7 +8341,7 @@ async function refreshRoutedMeshStatus(verifiedStatus, live = true) {
     if (state.page === "forwards") renderForwards();
   } finally {
     state.routedMeshBusy = false;
-    if (button4) button4.disabled = false;
+    if (button5) button5.disabled = false;
   }
 }
 var meshMaintenance = createMeshMaintenance({ api, getRole: () => state.role, refreshStatus: (status2) => refreshRoutedMeshStatus(status2), t: (key, values) => window.avatunLanguage?.t(key, values) || key });
@@ -8096,9 +8538,9 @@ function renderProxyLines() {
   serverSelect.value = [...serverSelect.options].some((option) => option.value === selectedServer) ? selectedServer : "local";
   const localLocked = Boolean(state.proxyReadOnly || state.proxyStatusError);
   const setReadOnly = (selector, readOnly) => {
-    const button4 = $(selector);
-    button4.dataset.readOnly = String(readOnly);
-    button4.disabled = readOnly || button4.dataset.busy === "true";
+    const button5 = $(selector);
+    button5.dataset.readOnly = String(readOnly);
+    button5.disabled = readOnly || button5.dataset.busy === "true";
   };
   setReadOnly("#proxyLineSubmit", localLocked);
   setReadOnly("#proxyForwardSubmit", serverSelect.value === "local" && localLocked);
@@ -8163,11 +8605,11 @@ var mesh3d = (() => {
   }
 })();
 function applyMesh3d() {
-  const canvas = $(".mesh-canvas"), button4 = $("#mesh3dToggle");
+  const canvas = $(".mesh-canvas"), button5 = $("#mesh3dToggle");
   canvas?.classList.toggle("is-3d", mesh3d);
-  if (button4) {
-    button4.textContent = mesh3d ? "\u062D\u0627\u0644\u062A \u062F\u0648\u0628\u0639\u062F\u06CC" : "\u062D\u0627\u0644\u062A \u0633\u0647\u200C\u0628\u0639\u062F\u06CC";
-    button4.setAttribute("aria-pressed", String(mesh3d));
+  if (button5) {
+    button5.textContent = mesh3d ? "\u062D\u0627\u0644\u062A \u062F\u0648\u0628\u0639\u062F\u06CC" : "\u062D\u0627\u0644\u062A \u0633\u0647\u200C\u0628\u0639\u062F\u06CC";
+    button5.setAttribute("aria-pressed", String(mesh3d));
   }
 }
 var meshPositions = (() => {
@@ -8241,8 +8683,8 @@ function meshServerArt(kind) {
 var meshPairGroups = [];
 function meshSearchNodeIds(allNodes, groups) {
   const query = ($("#meshSearch")?.value || "").trim().toLocaleLowerCase("fa-IR");
-  if (!query) return new Set(allNodes.map((node) => node.id));
-  const matches = new Set(allNodes.filter((node) => `${node.name} ${node.id} ${node.host} ${state.routedMesh?.nodes?.find((item) => item.id === node.id)?.mesh_ip || ""}`.toLocaleLowerCase("fa-IR").includes(query)).map((node) => node.id));
+  if (!query) return new Set(allNodes.map((node2) => node2.id));
+  const matches = new Set(allNodes.filter((node2) => `${node2.name} ${node2.id} ${node2.host} ${state.routedMesh?.nodes?.find((item) => item.id === node2.id)?.mesh_ip || ""}`.toLocaleLowerCase("fa-IR").includes(query)).map((node2) => node2.id));
   for (const group of groups) {
     const tunnelHit = group.tunnelIds?.some((id) => id.toLocaleLowerCase("fa-IR").includes(query) || state.tunnels.filter((tunnel) => tunnel.id === id).some((tunnel) => tunnelType(tunnel).toLocaleLowerCase("fa-IR").includes(query))) || group.meshLinks?.some((link) => String(link.label || "IPsec/BGP Mesh").toLocaleLowerCase("fa-IR").includes(query));
     if (tunnelHit) {
@@ -8261,7 +8703,7 @@ function meshSearchNodeIds(allNodes, groups) {
 function renderMeshMatrix(allNodes) {
   const box = $("#meshMatrixView");
   if (!box) return;
-  const visible = meshSearchNodeIds(allNodes, meshPairGroups), nodes = allNodes.filter((node) => visible.has(node.id));
+  const visible = meshSearchNodeIds(allNodes, meshPairGroups), nodes = allNodes.filter((node2) => visible.has(node2.id));
   const groupByKey = new Map(meshPairGroups.map((group) => [group.key, group]));
   const rows = nodes.map((a) => `<tr><th scope="row" title="${escapeHtml(a.name)}"><button class="mesh-matrix-server ${selectedMeshNode === a.id ? "selected" : ""}" type="button" data-mesh-select-node="${escapeHtml(a.id)}">${escapeHtml(a.name)}</button></th>${nodes.map((b) => {
     if (a.id === b.id) return '<td><button class="mesh-matrix-cell" type="button" disabled aria-label="\u0647\u0645\u0627\u0646 \u0633\u0631\u0648\u0631">\u2014</button></td>';
@@ -8270,11 +8712,11 @@ function renderMeshMatrix(allNodes) {
     const selected = selectedMeshPair === group.key && !selectedMeshNode;
     return `<td><button class="mesh-matrix-cell ${group.status} ${selected ? "selected" : ""}" type="button" data-mesh-select-pair="${escapeHtml(group.key)}" aria-label="${escapeHtml(a.name)} \u0648 ${escapeHtml(b.name)}: ${group.count} \u062A\u0648\u0646\u0644\u060C ${group.up} \u0628\u0631\u0642\u0631\u0627\u0631">${group.count}</button></td>`;
   }).join("")}</tr>`).join("");
-  const headings = nodes.map((node) => `<th scope="col" title="${escapeHtml(node.name)}"><button class="matrix-col-label ${selectedMeshNode === node.id ? "selected" : ""}" type="button" data-mesh-select-node="${escapeHtml(node.id)}">${escapeHtml(node.name)}</button></th>`).join("");
+  const headings = nodes.map((node2) => `<th scope="col" title="${escapeHtml(node2.name)}"><button class="matrix-col-label ${selectedMeshNode === node2.id ? "selected" : ""}" type="button" data-mesh-select-node="${escapeHtml(node2.id)}">${escapeHtml(node2.name)}</button></th>`).join("");
   box.innerHTML = nodes.length ? `<table class="mesh-matrix" aria-label="\u0645\u0627\u062A\u0631\u06CC\u0633 \u0627\u0631\u062A\u0628\u0627\u0637 ${nodes.length} \u0633\u0631\u0648\u0631"><thead><tr><th scope="col" class="matrix-corner">\u0633\u0631\u0648\u0631 / \u06A9\u062F \u0631\u0646\u06AF</th>${headings}</tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">\u0633\u0631\u0648\u0631\u06CC \u0628\u0627 \u0627\u06CC\u0646 \u062C\u0633\u062A\u200C\u0648\u062C\u0648 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F.</div>';
 }
 function topologyServers() {
-  return state.sharedMeshView ? (state.sharedMeshView.nodes || []).filter((node) => node.id !== "local") : state.servers;
+  return state.sharedMeshView ? (state.sharedMeshView.nodes || []).filter((node2) => node2.id !== "local") : state.servers;
 }
 function renderMeshGraph() {
   const svg = $("#meshGraph");
@@ -8320,11 +8762,11 @@ function renderMeshGraph() {
   const lineNodes = /* @__PURE__ */ new Map();
   const ensureLineNode = (lineId) => {
     const id = "proxy-line:" + lineId;
-    let node = nodes.get(id);
-    if (!node) {
+    let node2 = nodes.get(id);
+    if (!node2) {
       const line = state.proxyLines.find((item) => item.id === lineId);
-      node = { id, name: "Xray \xB7 " + lineId, host: line ? `${line.protocol} \xB7 ${line.address}:${line.port}` : "\u062E\u0637 Xray \u062B\u0628\u062A\u200C\u0646\u0634\u062F\u0647", registered: false, location: "abroad", kind: "proxy-line" };
-      nodes.set(id, node);
+      node2 = { id, name: "Xray \xB7 " + lineId, host: line ? `${line.protocol} \xB7 ${line.address}:${line.port}` : "\u062E\u0637 Xray \u062B\u0628\u062A\u200C\u0646\u0634\u062F\u0647", registered: false, location: "abroad", kind: "proxy-line" };
+      nodes.set(id, node2);
     }
     lineNodes.set(lineId, id);
     return id;
@@ -8339,7 +8781,7 @@ function renderMeshGraph() {
     if (!lineId) continue;
     const lineNode = ensureLineNode(lineId), source = String(forward.server_id || "local");
     if (!nodes.has(source)) continue;
-    const targetHost = String(forward.target_host || "\u0645\u0642\u0635\u062F \u0646\u0627\u0645\u0634\u062E\u0635"), matched = [...nodes.values()].find((node) => node.registered && normalizedHost(node.host) === normalizedHost(targetHost));
+    const targetHost = String(forward.target_host || "\u0645\u0642\u0635\u062F \u0646\u0627\u0645\u0634\u062E\u0635"), matched = [...nodes.values()].find((node2) => node2.registered && normalizedHost(node2.host) === normalizedHost(targetHost));
     let target = matched?.id;
     if (!target) {
       target = "proxy-target:" + source + ":" + forward.id;
@@ -8348,7 +8790,7 @@ function renderMeshGraph() {
     edges.push({ id: "proxy-forward:" + forward.id + ":via", source, target: lineNode, kind: "proxy-forward", label: `${source === "local" ? "\u0645\u0631\u06A9\u0632\u06CC" : source} \u2192 \u062E\u0637 ${lineId}` });
     edges.push({ id: "proxy-forward:" + forward.id + ":target", source: lineNode, target, kind: "proxy-forward", label: `${forward.id} \xB7 ${String(forward.network || "tcp").toUpperCase()} ${forward.listen_port} \u2192 ${targetHost}:${forward.target_port}` });
   }
-  const servers = [...nodes.values()].filter((node) => node.registered), groups = /* @__PURE__ */ new Map();
+  const servers = [...nodes.values()].filter((node2) => node2.registered), groups = /* @__PURE__ */ new Map();
   for (const edge of edges) {
     if (edge.kind && edge.kind !== "routed-mesh") continue;
     if (!nodes.get(edge.source)?.registered || !nodes.get(edge.target)?.registered) continue;
@@ -8367,21 +8809,21 @@ function renderMeshGraph() {
   });
   if (selectedMeshPair && !groups.has(selectedMeshPair)) selectedMeshPair = null;
   const W = 1520, H = Math.max(940, 920 + Math.max(0, servers.length - 8) * 14), cx = W / 2, cy = H / 2, ring = Math.max(1, servers.length - 1), rx = Math.min(630, Math.max(390, ring * 190 / (2 * Math.PI))), ry = Math.min(420, Math.max(270, ring * 150 / (2 * Math.PI))), defaultPos = /* @__PURE__ */ new Map([["local", { x: cx, y: cy }]]);
-  servers.filter((node) => node.id !== "local").forEach((node, index, arr) => {
+  servers.filter((node2) => node2.id !== "local").forEach((node2, index, arr) => {
     const angle = arr.length === 1 ? Math.PI : -Math.PI / 2 + 2 * Math.PI * index / arr.length;
-    defaultPos.set(node.id, { x: cx + Math.cos(angle) * rx, y: cy + Math.sin(angle) * ry });
+    defaultPos.set(node2.id, { x: cx + Math.cos(angle) * rx, y: cy + Math.sin(angle) * ry });
   });
-  for (const node of servers) {
-    const saved = meshPositions[node.id];
-    if (!saved || !Number.isFinite(Number(saved.x)) || !Number.isFinite(Number(saved.y))) meshPositions[node.id] = defaultPos.get(node.id) || { x: cx, y: cy };
-    else meshPositions[node.id] = { x: Math.max(115, Math.min(W - 115, Number(saved.x))), y: Math.max(125, Math.min(H - 125, Number(saved.y))) };
+  for (const node2 of servers) {
+    const saved = meshPositions[node2.id];
+    if (!saved || !Number.isFinite(Number(saved.x)) || !Number.isFinite(Number(saved.y))) meshPositions[node2.id] = defaultPos.get(node2.id) || { x: cx, y: cy };
+    else meshPositions[node2.id] = { x: Math.max(115, Math.min(W - 115, Number(saved.x))), y: Math.max(125, Math.min(H - 125, Number(saved.y))) };
   }
-  const positions = new Map(servers.map((node) => [node.id, meshPositions[node.id] || { x: cx, y: cy }])), visible = meshSearchNodeIds(servers, meshPairGroups), visibleGroups = meshPairGroups.filter((group) => visible.has(group.a) && visible.has(group.b));
-  const shownNodeText = new Map(servers.map((node) => {
-    const label3 = Array.from(node.name || node.id), host = Array.from(node.host || ""), meshIp = state.routedMesh?.nodes?.find((item) => item.id === node.id)?.mesh_ip || "";
-    return [node.id, { label: label3.length > 25 ? label3.slice(0, 23).join("") + "\u2026" : label3.join(""), host: host.length > 48 ? host.slice(0, 47).join("") + "\u2026" : host.join(""), meshIp }];
+  const positions = new Map(servers.map((node2) => [node2.id, meshPositions[node2.id] || { x: cx, y: cy }])), visible = meshSearchNodeIds(servers, meshPairGroups), visibleGroups = meshPairGroups.filter((group) => visible.has(group.a) && visible.has(group.b));
+  const shownNodeText = new Map(servers.map((node2) => {
+    const label3 = Array.from(node2.name || node2.id), host = Array.from(node2.host || ""), meshIp = state.routedMesh?.nodes?.find((item) => item.id === node2.id)?.mesh_ip || "";
+    return [node2.id, { label: label3.length > 25 ? label3.slice(0, 23).join("") + "\u2026" : label3.join(""), host: host.length > 48 ? host.slice(0, 47).join("") + "\u2026" : host.join(""), meshIp }];
   }));
-  const viewportNodes = servers.map((node) => ({ ...positions.get(node.id), ...shownNodeText.get(node.id) }));
+  const viewportNodes = servers.map((node2) => ({ ...positions.get(node2.id), ...shownNodeText.get(node2.id) }));
   let body = "";
   for (const group of visibleGroups) {
     const a = positions.get(group.a), b = positions.get(group.b), nodeA = nodes.get(group.a), nodeB = nodes.get(group.b);
@@ -8389,12 +8831,12 @@ function renderMeshGraph() {
     const selected = selectedMeshPair === group.key && !selectedMeshNode, dx = b.x - a.x, dy = b.y - a.y, length = Math.max(1, Math.hypot(dx, dy)), nx = -dy / length, ny = dx / length, mx = (a.x + b.x) / 2 + nx * 16, my = (a.y + b.y) / 2 + ny * 16, d = `M ${a.x} ${a.y} Q ${mx} ${my} ${b.x} ${b.y}`, label3 = `${group.count} \u062A\u0648\u0646\u0644 \xB7 ${group.up} \u0628\u0631\u0642\u0631\u0627\u0631`, width = Math.max(126, Math.min(210, label3.length * 7.2 + 28)), status2 = group.status === "good" ? "up" : group.status === "down" ? "down" : group.status === "partial" ? "partial" : "unknown";
     body += `<g class="mesh-link grouped ${status2} ${selected ? "selected" : ""}" data-mesh-select-pair="${escapeHtml(group.key)}" tabindex="0" role="button" aria-label="${escapeHtml(nodeA.name)} \u0648 ${escapeHtml(nodeB.name)}\u060C ${group.count} \u062A\u0648\u0646\u0644\u060C ${group.up} \u0628\u0631\u0642\u0631\u0627\u0631"><title>${escapeHtml(nodeA.name)} \u2194 ${escapeHtml(nodeB.name)} \xB7 ${label3}</title><path class="mesh-edge-hit" d="${d}"/><path class="mesh-edge grouped ${status2}" d="${d}"/><rect class="mesh-edge-label-bg grouped" x="${mx - width / 2}" y="${my - 17}" width="${width}" height="34" rx="12"/><text class="mesh-edge-label grouped" x="${mx}" y="${my + 1}">${escapeHtml(label3)}</text></g>`;
   }
-  for (const node of servers) {
-    if (!visible.has(node.id)) continue;
-    const point = positions.get(node.id);
+  for (const node2 of servers) {
+    if (!visible.has(node2.id)) continue;
+    const point = positions.get(node2.id);
     if (!point) continue;
-    const local = node.id === "local", kind = local ? "central" : node.location === "iran" ? "iran" : "abroad", status2 = local ? "online" : state.serverStatus.find((item) => item.id === node.id)?.reachable === true ? "online" : state.serverStatus.find((item) => item.id === node.id)?.reachable === false ? "offline" : "unknown", text = shownNodeText.get(node.id), selected = selectedMeshNode === node.id;
-    body += `<g class="mesh-node-card-wrap ${selected ? "selected" : ""}" data-mesh-drag="${escapeHtml(node.id)}" data-node="${escapeHtml(node.id)}" tabindex="0" role="button" aria-label="\u0627\u0646\u062A\u062E\u0627\u0628 ${escapeHtml(node.name)} ${escapeHtml(node.host)}"><title>${escapeHtml(node.name)} \xB7 ${escapeHtml(node.host || "")}</title><g transform="translate(${point.x} ${point.y})"><rect x="-88" y="-112" width="176" height="192" fill="transparent" pointer-events="all"/><g transform="translate(0 -56) scale(.5)">${meshServerArt(kind)}</g><circle class="mesh-node-status ${status2}" cx="67" cy="-102" r="5"/><text class="mesh-node-label" x="0" y="9">${escapeHtml(text.label)}</text><text class="mesh-node-host" x="0" y="28">${escapeHtml(text.host)}</text>${text.meshIp ? `<text class="mesh-node-meship" x="0" y="45">Mesh \xB7 ${escapeHtml(text.meshIp)}</text>` : ""}<text class="mesh-node-meta" x="0" y="${text.meshIp ? 62 : 47}">${meshPairGroups.filter((group) => group.a === node.id || group.b === node.id).length} \u0627\u0631\u062A\u0628\u0627\u0637 \xB7 ${local ? "\u067E\u0646\u0644 \u0641\u0639\u0627\u0644" : status2 === "online" ? "\u0622\u0646\u0644\u0627\u06CC\u0646" : status2 === "offline" ? "\u0642\u0637\u0639" : "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u067E\u0627\u06CC\u0634"}</text></g></g>`;
+    const local = node2.id === "local", kind = local ? "central" : node2.location === "iran" ? "iran" : "abroad", status2 = local ? "online" : state.serverStatus.find((item) => item.id === node2.id)?.reachable === true ? "online" : state.serverStatus.find((item) => item.id === node2.id)?.reachable === false ? "offline" : "unknown", text = shownNodeText.get(node2.id), selected = selectedMeshNode === node2.id;
+    body += `<g class="mesh-node-card-wrap ${selected ? "selected" : ""}" data-mesh-drag="${escapeHtml(node2.id)}" data-node="${escapeHtml(node2.id)}" tabindex="0" role="button" aria-label="\u0627\u0646\u062A\u062E\u0627\u0628 ${escapeHtml(node2.name)} ${escapeHtml(node2.host)}"><title>${escapeHtml(node2.name)} \xB7 ${escapeHtml(node2.host || "")}</title><g transform="translate(${point.x} ${point.y})"><rect x="-88" y="-112" width="176" height="192" fill="transparent" pointer-events="all"/><g transform="translate(0 -56) scale(.5)">${meshServerArt(kind)}</g><circle class="mesh-node-status ${status2}" cx="67" cy="-102" r="5"/><text class="mesh-node-label" x="0" y="9">${escapeHtml(text.label)}</text><text class="mesh-node-host" x="0" y="28">${escapeHtml(text.host)}</text>${text.meshIp ? `<text class="mesh-node-meship" x="0" y="45">Mesh \xB7 ${escapeHtml(text.meshIp)}</text>` : ""}<text class="mesh-node-meta" x="0" y="${text.meshIp ? 62 : 47}">${meshPairGroups.filter((group) => group.a === node2.id || group.b === node2.id).length} \u0627\u0631\u062A\u0628\u0627\u0637 \xB7 ${local ? "\u067E\u0646\u0644 \u0641\u0639\u0627\u0644" : status2 === "online" ? "\u0622\u0646\u0644\u0627\u06CC\u0646" : status2 === "offline" ? "\u0642\u0637\u0639" : "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u067E\u0627\u06CC\u0634"}</text></g></g>`;
   }
   if (!visibleGroups.length && !visible.size) body += `<text class="mesh-empty-label" x="${cx}" y="${cy}">\u0633\u0631\u0648\u0631\u06CC \u0628\u0627 \u0627\u06CC\u0646 \u062C\u0633\u062A\u200C\u0648\u062C\u0648 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F.</text>`;
   else if (!visibleGroups.length) body += `<text class="mesh-empty-label" x="${cx}" y="${cy}">\u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631\u0647\u0627 \u0627\u0631\u062A\u0628\u0627\u0637\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</text>`;
@@ -8443,14 +8885,14 @@ function renderMeshInspector() {
     return;
   }
   if (!["admin", "operator"].includes(state.role)) return;
-  const button4 = document.createElement("button");
-  button4.className = "ghost mesh-connect" + (wireSource ? " connect-active" : "");
-  button4.textContent = wireSource ? "\u0644\u063A\u0648 \u0633\u06CC\u0645\u200C\u06A9\u0634\u06CC" : "\u0633\u06CC\u0645\u200C\u06A9\u0634\u06CC \u0627\u0632 \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631";
-  button4.onclick = () => {
+  const button5 = document.createElement("button");
+  button5.className = "ghost mesh-connect" + (wireSource ? " connect-active" : "");
+  button5.textContent = wireSource ? "\u0644\u063A\u0648 \u0633\u06CC\u0645\u200C\u06A9\u0634\u06CC" : "\u0633\u06CC\u0645\u200C\u06A9\u0634\u06CC \u0627\u0632 \u0627\u06CC\u0646 \u0633\u0631\u0648\u0631";
+  button5.onclick = () => {
     wireSource = wireSource ? null : selectedMeshNode;
     renderMeshInspector();
   };
-  if (selectedMeshNode) box.append(button4);
+  if (selectedMeshNode) box.append(button5);
   if (wireSource) {
     const note = document.createElement("span");
     note.className = "mesh-wire-note";
@@ -8468,10 +8910,10 @@ function selectMeshPair(key) {
 function setMeshView(view) {
   if (!["map", "matrix", "list"].includes(view)) return;
   meshView = view;
-  document.querySelectorAll("[data-mesh-view]").forEach((button4) => {
-    const active = button4.dataset.meshView === view;
-    button4.classList.toggle("active", active);
-    button4.setAttribute("aria-selected", String(active));
+  document.querySelectorAll("[data-mesh-view]").forEach((button5) => {
+    const active = button5.dataset.meshView === view;
+    button5.classList.toggle("active", active);
+    button5.setAttribute("aria-selected", String(active));
   });
   $("#meshMapView").hidden = view !== "map";
   $("#meshMatrixView").hidden = view !== "matrix";
@@ -8498,9 +8940,9 @@ meshExplorer?.addEventListener("click", (event) => {
     setMeshView(tab.dataset.meshView);
     return;
   }
-  const node = target.closest("[data-mesh-select-node]");
-  if (node?.dataset.meshSelectNode) {
-    selectMeshNode(node.dataset.meshSelectNode);
+  const node2 = target.closest("[data-mesh-select-node]");
+  if (node2?.dataset.meshSelectNode) {
+    selectMeshNode(node2.dataset.meshSelectNode);
     return;
   }
   const pair = target.closest("[data-mesh-select-pair]");
@@ -8537,10 +8979,10 @@ mesh.addEventListener("keydown", (event) => {
     openTunnelEdit(link.dataset.tunnelId, link.dataset.source, link.dataset.target);
     return;
   }
-  const node = target.closest("[data-node]");
-  if (node?.dataset.node && ["Enter", " "].includes(event.key)) {
+  const node2 = target.closest("[data-node]");
+  if (node2?.dataset.node && ["Enter", " "].includes(event.key)) {
     event.preventDefault();
-    selectMeshNode(node.dataset.node);
+    selectMeshNode(node2.dataset.node);
   }
 });
 mesh.addEventListener("click", (event) => {
@@ -8556,15 +8998,15 @@ mesh.addEventListener("click", (event) => {
 });
 var meshDrag = null;
 mesh.addEventListener("pointerdown", (event) => {
-  const node = event.target instanceof Element ? event.target.closest("[data-mesh-drag]") : null;
-  if (!node || state.sharedMeshView || event.button !== 0 || !["admin", "operator"].includes(state.role)) return;
+  const node2 = event.target instanceof Element ? event.target.closest("[data-mesh-drag]") : null;
+  if (!node2 || state.sharedMeshView || event.button !== 0 || !["admin", "operator"].includes(state.role)) return;
   const matrix = mesh.getScreenCTM();
   if (!matrix) return;
   const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
-  const id = node.dataset.meshDrag;
+  const id = node2.dataset.meshDrag;
   if (!id) return;
   const current = meshPositions[id] || { x: 0, y: 0 };
-  meshDrag = { id, node, registered: node.hasAttribute("data-node"), startX: point.x, startY: point.y, x: current.x, y: current.y, moved: false };
+  meshDrag = { id, node: node2, registered: node2.hasAttribute("data-node"), startX: point.x, startY: point.y, x: current.x, y: current.y, moved: false };
   mesh.setPointerCapture(event.pointerId);
 });
 mesh.addEventListener("pointermove", (event) => {
@@ -8648,8 +9090,8 @@ async function measureAndApplyTunnelMtu(id, endpoints) {
   return { ...measured, mtu };
 }
 async function measureAllTunnelMtus() {
-  const button4 = $("#measureAllMtu"), message2 = $("#mtuBatchMessage");
-  if (!button4 || button4.disabled) return;
+  const button5 = $("#measureAllMtu"), message2 = $("#mtuBatchMessage");
+  if (!button5 || button5.disabled) return;
   const groups = /* @__PURE__ */ new Map();
   for (const t of state.tunnels) {
     const list = groups.get(t.id) || [];
@@ -8660,7 +9102,7 @@ async function measureAllTunnelMtus() {
     message2.textContent = "\u062A\u0648\u0646\u0644\u06CC \u0628\u0631\u0627\u06CC \u0633\u0646\u062C\u0634 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F.";
     return;
   }
-  button4.disabled = true;
+  button5.disabled = true;
   const results = [];
   let index = 0;
   try {
@@ -8677,7 +9119,7 @@ async function measureAllTunnelMtus() {
 ${results.filter((x) => x.ok).length} \u0645\u0648\u0641\u0642 \xB7 ${results.filter((x) => !x.ok).length} \u0646\u0627\u0645\u0648\u0641\u0642`;
     }
   } finally {
-    button4.disabled = false;
+    button5.disabled = false;
     message2.textContent = `\u067E\u0627\u06CC\u0627\u0646 \u0633\u0646\u062C\u0634 MTU \u0647\u0645\u0647\u0654 \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \xB7 ${results.filter((x) => x.ok).length} \u0645\u0648\u0641\u0642 \xB7 ${results.filter((x) => !x.ok).length} \u0646\u0627\u0645\u0648\u0641\u0642
 ${results.map((x) => x.ok ? `\u2713 ${x.id}: MTU ${x.mtu} \u0631\u0648\u06CC \u062F\u0648 \u0633\u0645\u062A \u0627\u0639\u0645\u0627\u0644 \u0634\u062F` : `\u2717 ${x.id}: ${x.error}`).join("\n")}`;
     await refreshAll();
@@ -8743,11 +9185,11 @@ function renderGraph(element17, w, h) {
   const saved = [...nodes.values()].map((n) => meshPositions[n.id]).filter((p) => p && Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y)));
   const savedMinX = saved.length ? Math.min(...saved.map((p) => Number(p.x))) : 0, savedMaxX = saved.length ? Math.max(...saved.map((p) => Number(p.x))) : 1, savedMinY = saved.length ? Math.min(...saved.map((p) => Number(p.y))) : 0, savedMaxY = saved.length ? Math.max(...saved.map((p) => Number(p.y))) : 1;
   const savedSpanX = Math.max(1, savedMaxX - savedMinX), savedSpanY = Math.max(1, savedMaxY - savedMinY), pos = /* @__PURE__ */ new Map();
-  for (const node of nodes.values()) {
-    const source = meshPositions[node.id] || fallback.get(node.id);
+  for (const node2 of nodes.values()) {
+    const source = meshPositions[node2.id] || fallback.get(node2.id);
     if (!source) continue;
     const x = saved.length > 1 ? 120 + (Number(source.x) - savedMinX) / savedSpanX * 850 : source.x, y = saved.length > 1 ? 78 + (Number(source.y) - savedMinY) / savedSpanY * (H - 156) : source.y;
-    pos.set(node.id, { x, y });
+    pos.set(node2.id, { x, y });
   }
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   svg.style.height = "";
@@ -8768,11 +9210,11 @@ function renderGraph(element17, w, h) {
     const healthy = e.items.some((t) => t.health?.state === "up"), known = e.items.some((t) => ["up", "down"].includes(t.health?.state || "")), cls = e.unresolved ? "unknown" : healthy ? "up" : known ? "down" : "unknown", tone = meshTunnelTone(e.items), types = [...new Set(e.items.map(tunnelType))].join(" + "), rtts = e.items.map((t) => Number(t.health?.rtt_ms)).filter(Number.isFinite), latency = rtts.length ? ` \xB7 ${Math.max(...rtts).toFixed(1)} ms` : "", label3 = types + latency, idLabel = e.id.length > 23 ? e.id.slice(0, 22) + "\u2026" : e.id, labelWidth = isOverview ? Math.min(250, Math.max(148, idLabel.length * 8.5 + 32, label3.length * 6.5 + 34)) : Math.min(220, Math.max(128, label3.length * 6.2 + 30)), labelHeight = isOverview ? 42 : 28, labelMarkup = isOverview ? `<text class="mesh-edge-label" x="${midX}" y="${midY - 5}"><tspan x="${midX}" class="overview-tunnel-name">${escapeHtml(idLabel)}</tspan><tspan x="${midX}" dy="15" class="overview-tunnel-detail">${escapeHtml(label3)}</tspan></text>` : `<text class="mesh-edge-label" x="${midX}" y="${midY + 1}">${escapeHtml(label3)}</text>`;
     body += `<path class="mesh-edge ${cls}" d="M ${a.x} ${a.y} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${b.x} ${b.y}"/><rect class="mesh-edge-label-bg ${tone}" x="${midX - labelWidth / 2}" y="${midY - labelHeight / 2}" width="${labelWidth}" height="${labelHeight}" rx="${labelHeight / 2}"/><circle class="mesh-label-status ${cls}" cx="${midX + labelWidth / 2 - 11}" cy="${midY}" r="4"/>${labelMarkup}`;
   }
-  for (const node of nodes.values()) {
-    const p = pos.get(node.id);
+  for (const node2 of nodes.values()) {
+    const p = pos.get(node2.id);
     if (!p) continue;
-    const local = node.id === "local", kind = local ? "central" : node.location === "iran" ? "iran" : "abroad", serverState = state.serverStatus.find((s) => s.id === node.id), status2 = local ? "online" : serverState?.reachable === true ? "online" : serverState?.reachable === false ? "offline" : "unknown", title = (node.name || node.id).length > 23 ? (node.name || node.id).slice(0, 21) + "\u2026" : node.name || node.id, connected = edges.filter((e) => e.source === node.id || e.target === node.id).length, layout = meshNodeLayout(kind), labelY = layout.labelY, liveLabel = local ? "\u067E\u0646\u0644 \u0641\u0639\u0627\u0644" : status2 === "online" ? "\u0622\u0646\u0644\u0627\u06CC\u0646" : status2 === "offline" ? "\u0642\u0637\u0639" : "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u067E\u0627\u06CC\u0634";
-    body += `<g class="mesh-node-card-wrap"><title>${escapeHtml(node.name || node.id)} \xB7 ${escapeHtml(node.host || "")}</title><g transform="translate(${p.x} ${p.y}) scale(.78)"><rect x="-120" y="${layout.top}" width="240" height="${layout.bottom - layout.top}" fill="transparent" pointer-events="all"/>${meshServerArt(kind)}<circle class="mesh-node-status ${status2}" cx="80" cy="${layout.top + 12}" r="4"/><text class="mesh-node-label" x="0" y="${labelY}">${escapeHtml(title)}</text><text class="mesh-node-host" x="0" y="${labelY + 22}">${escapeHtml(node.host || "")}</text><text class="mesh-node-meta" x="0" y="${labelY + 42}">${connected} \u062A\u0648\u0646\u0644 \xB7 ${liveLabel}</text></g></g>`;
+    const local = node2.id === "local", kind = local ? "central" : node2.location === "iran" ? "iran" : "abroad", serverState = state.serverStatus.find((s) => s.id === node2.id), status2 = local ? "online" : serverState?.reachable === true ? "online" : serverState?.reachable === false ? "offline" : "unknown", title = (node2.name || node2.id).length > 23 ? (node2.name || node2.id).slice(0, 21) + "\u2026" : node2.name || node2.id, connected = edges.filter((e) => e.source === node2.id || e.target === node2.id).length, layout = meshNodeLayout(kind), labelY = layout.labelY, liveLabel = local ? "\u067E\u0646\u0644 \u0641\u0639\u0627\u0644" : status2 === "online" ? "\u0622\u0646\u0644\u0627\u06CC\u0646" : status2 === "offline" ? "\u0642\u0637\u0639" : "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u067E\u0627\u06CC\u0634";
+    body += `<g class="mesh-node-card-wrap"><title>${escapeHtml(node2.name || node2.id)} \xB7 ${escapeHtml(node2.host || "")}</title><g transform="translate(${p.x} ${p.y}) scale(.78)"><rect x="-120" y="${layout.top}" width="240" height="${layout.bottom - layout.top}" fill="transparent" pointer-events="all"/>${meshServerArt(kind)}<circle class="mesh-node-status ${status2}" cx="80" cy="${layout.top + 12}" r="4"/><text class="mesh-node-label" x="0" y="${labelY}">${escapeHtml(title)}</text><text class="mesh-node-host" x="0" y="${labelY + 22}">${escapeHtml(node2.host || "")}</text><text class="mesh-node-meta" x="0" y="${labelY + 42}">${connected} \u062A\u0648\u0646\u0644 \xB7 ${liveLabel}</text></g></g>`;
   }
   if (!edges.length) body += `<text class="mesh-empty-label" x="${W / 2}" y="${H - 35}">\u0647\u0646\u0648\u0632 \u067E\u06CC\u0648\u0646\u062F \u062A\u0648\u0646\u0644\u06CC \u062F\u0631 \u0634\u0628\u06A9\u0647 \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</text>`;
   svg.innerHTML = body;
@@ -8799,7 +9241,7 @@ var { openResourceReportDialog } = createResourceReport({
   api,
   refreshAll: () => refreshAll()
 });
-createServerManagement({ state, api, refreshAll: () => refreshAll(), runPanelUpdate: () => runPanelUpdate(), runServerUpdate: (id, button4) => runServerUpdate(id, button4), showServerUpdateDialog, openResourceReportDialog });
+createServerManagement({ state, api, refreshAll: () => refreshAll(), runPanelUpdate: () => runPanelUpdate(), runServerUpdate: (id, button5) => runServerUpdate(id, button5), showServerUpdateDialog, openResourceReportDialog });
 function setTunnelDialogMode(edit) {
   $("#tunnelDialogTitle").textContent = edit ? "\u0648\u06CC\u0631\u0627\u06CC\u0634 \u062A\u0648\u0646\u0644" : "\u0633\u0627\u062E\u062A \u062A\u0648\u0646\u0644";
   $("#tunnelDialogHelp").textContent = edit ? "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0627\u06CC\u0646 \u062A\u0648\u0646\u0644 \u0631\u0648\u06CC \u0647\u0631 \u062F\u0648 \u0633\u0631\u0648\u0631 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F." : "\u0646\u0648\u0639\u060C \u062C\u0647\u062A \u0627\u062A\u0635\u0627\u0644 \u0648 \u0645\u0634\u062E\u0635\u0627\u062A \u062F\u0648 \u0633\u0631 \u062A\u0648\u0646\u0644 \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F.";
@@ -9472,6 +9914,13 @@ var canViewAvaUsers = () => !$("#app").hidden && state.role === "admin" && state
 var avaSubscriptions = createAvaSubscriptions(api, canViewAvaUsers);
 var canViewAvaBilling = () => !$("#app").hidden && state.role === "admin" && state.page === "service-billing";
 var avaBillingPage = createAvaBillingPage($("#avaOwnerBilling"), $("#avaOwnerBillingStatus"), api, canViewAvaBilling);
+var mmdOwnerSection = $("#avaMmdOwnerSection");
+var mmdOwnerBilling = createMmdBilling($("#avaMmdOwnerBilling"), "owner");
+mmdOwnerSection.ontoggle = () => {
+  if (mmdOwnerSection.open && canViewAvaBilling()) mmdOwnerBilling.open();
+  else mmdOwnerBilling.close();
+};
+var mmdRepresentative = createMmdRepresentative();
 var canViewAvaAdmins = () => !$("#app").hidden && state.role === "admin" && state.page === "accounts";
 var avaWalletAdmin = createAvaWalletAdmin(api, canViewAvaAdmins, () => void loadPasarGuardDirectory("admins"));
 var avaManager = createAvaManager(api, () => {
@@ -9490,7 +9939,8 @@ showLogin();
 void loadPanelVersion();
 var hash = location.hash.slice(1);
 if (labels[hash]) page(hash);
-api("/api/v1/auth/session").then(async (d) => {
+if (mmdRepresentative.isRoute()) mmdRepresentative.start();
+else api("/api/v1/auth/session").then(async (d) => {
   if (!d.ok) return;
   if (d.role === "ava_manager") {
     avaManager.open(d.username);

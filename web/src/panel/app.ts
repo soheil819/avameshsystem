@@ -1,3 +1,4 @@
+import { createMmdBilling, createMmdRepresentative } from './ava-mmd-billing';
 import {createAvaBillingPage} from './ava-billing';
 import { createSelfRouteControls } from './self-route';
 import { createAuthentication } from './auth';
@@ -92,7 +93,15 @@ const page = createPageNavigator(state, {
   loadPasarGuardDirectory('users');
   syncMmdView();
   if(canViewAvaUsers()) avaSubscriptions.open(); else avaSubscriptions.close();
-  if(canViewAvaBilling()) void avaBillingPage.open(); else avaBillingPage.close();
+  if(canViewAvaBilling()) {
+   void avaBillingPage.open();
+   mmdOwnerSection.hidden=false;
+   if(mmdOwnerSection.open)mmdOwnerBilling.open();
+  } else {
+   avaBillingPage.close();
+   mmdOwnerSection.hidden=true;
+   mmdOwnerBilling.close();
+  }
   if(!canViewAvaAdmins())avaWalletAdmin.close();
   if (state.page==='mesh') void loadRoutedMeshSnapshot();
  },
@@ -170,7 +179,7 @@ const { showLogin, signed, finishAuthentication } = createAuthentication({
  renderGithubUpdate,
  panelVersion,
  onSigned:startLiveEvents,
- onLogout:()=>{closeMmdView();clearPasarGuardDirectory();avaSubscriptions.close();avaBillingPage.close();avaWalletAdmin.close();adminWalletEditor.close();avaManager.close();stopLiveEvents()},
+ onLogout:()=>{closeMmdView();clearPasarGuardDirectory();avaSubscriptions.close();avaBillingPage.close();mmdOwnerSection.hidden=true;mmdOwnerBilling.close();avaWalletAdmin.close();adminWalletEditor.close();avaManager.close();stopLiveEvents()},
 });
 tunnelLiveStatus=createTunnelLiveStatus(applyTunnelLiveSnapshot,showLogin,(connected)=>{
  tunnelEventsConnected=connected;
@@ -795,6 +804,14 @@ const canViewAvaUsers=()=>!$('#app').hidden&&state.role==='admin'&&state.page===
 const avaSubscriptions=createAvaSubscriptions(api,canViewAvaUsers);
 const canViewAvaBilling=()=>!$('#app').hidden&&state.role==='admin'&&state.page==='service-billing';
 const avaBillingPage=createAvaBillingPage($('#avaOwnerBilling'),$('#avaOwnerBillingStatus'),api,canViewAvaBilling);
+const mmdOwnerSection=$<HTMLDetailsElement>('#avaMmdOwnerSection');
+const mmdOwnerBilling=createMmdBilling($('#avaMmdOwnerBilling'),'owner');
+mmdOwnerSection.ontoggle=()=>{
+ if(mmdOwnerSection.open&&canViewAvaBilling())mmdOwnerBilling.open();
+ else mmdOwnerBilling.close();
+};
+const mmdRepresentative=createMmdRepresentative();
+
 const canViewAvaAdmins=()=>!$('#app').hidden&&state.role==='admin'&&state.page==='accounts';
 const avaWalletAdmin=createAvaWalletAdmin(api,canViewAvaAdmins,()=>void loadPasarGuardDirectory('admins'));
 // Use a clean document after switching identities so old admin data cannot linger in the DOM.
@@ -807,7 +824,8 @@ showLogin();
 void loadPanelVersion();
 const hash=location.hash.slice(1);
 if(labels[hash])page(hash);
-api('/api/v1/auth/session').then(async d=>{
+if(mmdRepresentative.isRoute())mmdRepresentative.start();
+else api('/api/v1/auth/session').then(async d=>{
  if(!d.ok)return;
  if(d.role==='ava_manager'){avaManager.open(d.username);return;}
  state.role=d.role;

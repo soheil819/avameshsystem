@@ -174,6 +174,13 @@ class BillingSubject:
     name: str
     token_hash: str = field(repr=False)
     source_hash: str = field(repr=False)
+    traffic_id: int
+    enabled: bool
+    used_bytes: int | None
+    quota_bytes: int | None
+    expiry_ms: int | None
+    source: str = field(repr=False)
+
 
     @property
     def direct(self):
@@ -441,20 +448,22 @@ class MmdProvider:
                     (cfg['scope'],digest)).fetchone()
         if row is None:
             raise MmdError(404,'Subscription not found')
-        expiry=row['expiry_ms']
-        used,limit=row['used_bytes'],row['quota_bytes']
+        return self.customer_metrics(bool(row['enabled']),row['used_bytes'],row['quota_bytes'],row['expiry_ms'])
+
+    @staticmethod
+    def customer_metrics(enabled,used,limit,expiry):
         end=None
         if expiry is not None and expiry>0:
             try:
                 end=datetime.fromtimestamp(expiry/1000,timezone.utc)
             except (OverflowError, OSError, ValueError):
                 expiry=None
-        pending=bool(row['enabled'] and expiry is not None and expiry<0)
+        pending=bool(enabled and expiry is not None and expiry<0)
         if end and end<=datetime.now(timezone.utc):
             status='expired'
         elif limit and used is not None and used>=limit:
             status='limited'
-        elif not row['enabled']:
+        elif not enabled:
             status='disabled'
         else:
             status='on_hold' if pending else 'active'
@@ -515,7 +524,9 @@ class MmdProvider:
         owner_id=matches[0].get('ownedByReseller')
         if type(account_id) is not int or not 1<=account_id<=2**53-1 or type(owner_id) is not int or not 0<=owner_id<=2**53-1:
             raise MmdError(409,'مالک حساب در MMD قابل تأیید نیست.')
-        subject=BillingSubject(cfg['scope'],row['id'],account_id,owner_id,name,digest,row['source_hash'])
+        used,quota,expiry=_account_metrics(upstream)
+        subject=BillingSubject(cfg['scope'],row['id'],account_id,owner_id,name,digest,row['source_hash'],
+                               row['upstream_id'],upstream['enable'],used,quota,expiry,source)
         with self.lock:
             live=self._config(required=False)
             keys=('scope','session','admin_origin','admin_path','sub_origin','sub_path')
@@ -524,6 +535,22 @@ class MmdProvider:
             with self.db() as c:
                 self.check_billing_subject(c,subject)
         return subject
+
+    def billing_subject_by_id(self, scope, ident):
+        with self.lock:
+            cfg=self._config(required=False)
+            if not cfg or cfg['scope']!=scope:
+                raise MmdError(404,'Subscription not found')
+            with self.db() as c:
+                row=c.execute("""SELECT token_cipher FROM ava_mmd_accounts
+                    WHERE id=? AND scope=? AND seen=1 AND revoked=0""",(ident,scope)).fetchone()
+            if not row or not row['token_cipher']:
+                raise MmdError(404,'Subscription not found')
+            try:
+                token=self._cipher().decrypt(row['token_cipher']).decode('ascii')
+            except Exception:
+                raise MmdError(404,'Subscription not found') from None
+        return self.billing_subject(token)
 
     @staticmethod
     def check_billing_subject(c,subject):

@@ -69,7 +69,7 @@ def fake_request(origin,path,accept,limit,*,session=None,form=None):
         assert session in (SESSION,REP_COOKIE) and form is None
         return json.dumps({'success':True,'obj':{'isReseller':session==REP_COOKIE and 'rep_expired' not in blocked}}).encode(),'application/json'
     if origin==ADMIN and path.startswith(PRIVATE_ADMIN_PATH+'/panel/api/clients/list?'):
-        assert session==SESSION and form is None
+        assert session in (SESSION,REP_COOKIE) and form is None
         name=parse_qs(path.split('?',1)[1])['search'][0]
         if 'owners_unavailable' in blocked:
             raise provider.MmdError(502,'fixture owner API unavailable')
@@ -83,7 +83,7 @@ def fake_request(origin,path,accept,limit,*,session=None,form=None):
             rows.append({**rows[0],'email':name.upper()})
         return json.dumps({'success':True,'obj':{'page':1,'total':len(rows),'rows':rows}}).encode(),'application/json'
     if origin==ADMIN:
-        assert session==SESSION and path.startswith(PRIVATE_ADMIN_PATH+'/panel/api/inbounds/')
+        assert session in (SESSION,REP_COOKIE) and path.startswith(PRIVATE_ADMIN_PATH+'/panel/api/inbounds/')
         suffix=path.rsplit('/',1)[1]
         if 'expired' in blocked:
             raise provider.MmdError(409,'session expired')
@@ -158,6 +158,15 @@ def main():
         with panel.db() as c:
             c.execute("INSERT INTO accounts(name,role,digest) VALUES('admin','admin','fixture')")
             c.execute("INSERT INTO accounts(name,role,digest) VALUES('viewer','viewer','fixture-viewer')")
+        # Rehearse the additive v13 → v14 migration without losing existing accounts.
+        with panel.db() as c:
+            c.execute('DROP TABLE ava_mmd_invoices')
+            c.execute('DROP TABLE ava_mmd_billing_settings')
+            c.execute('PRAGMA user_version=13')
+        with panel.db() as c:
+            assert c.execute('PRAGMA user_version').fetchone()[0]==14
+            assert c.execute('SELECT count(*) FROM accounts').fetchone()[0]==2
+            assert c.execute('SELECT count(*) FROM ava_mmd_invoices').fetchone()[0]==0
         admin=panel._new_session('admin','admin')
         viewer=panel._new_session('viewer','viewer')
         ctx=ssl.create_default_context(cafile=str(root/'fullchain.pem'))
@@ -311,6 +320,62 @@ def main():
             assert call(alink+'?url=https://elsewhere.test',auth=None)[0]==404
             assert call(route,{'action':'sync'})==(200,{'ok':True,'count':2})
             assert action('reveal','alice')[1]['path']==alink
+            # End-to-end invoice + private receipt + explicit, read-only manual confirmation.
+            direct_billing='/api/v1/settings/ava-service/mmd-billing'
+            rep_billing=root_rep+'/billing'
+            got.clear()
+            assert call(root_rep+'/login',login_rep,auth=None,cookies=got)[0]==200
+            rt=got[0].split(';',1)[0].split('=',1)[1]
+            settings={'action':'settings','card':'1234123412341234','holder':'Fixture Seller','day':1200,'gb':800}
+            assert call(rep_billing,settings,auth=None,rep_token=rt,origin='https://unrelated.test')[0]==403
+            assert call(rep_billing,settings,auth=None,rep_token=rt)==(200,{'ok':True})
+            assert call(direct_billing,settings,auth=None,rep_token=rt)[0]==403
+            free={**settings,'card':'','holder':'','day':0,'gb':0}
+            assert call(direct_billing,free)==(200,{'ok':True})
+            DATA['bob'].update(total=20*2**30,expiryTime=1900000000000)
+            assert call(route,{'action':'sync'})==(200,{'ok':True,'count':2})
+            assert call(customer,auth=None,bearer=bstat)[1]['billing']['invoice'] is None
+            body={'action':'invoice','days':3,'gb':1}
+            code,pay=call(customer,body,auth=None,bearer=bstat)
+            assert code==200 and pay['invoice']['status']=='awaiting_receipt'
+            assert pay['invoice']['total_toman']==4400 and pay['invoice']['card']==settings['card']
+            bid=pay['invoice']['id']
+            assert call(customer,body,auth=None,bearer=bstat)==(200,pay)
+            assert call(customer,{**body,'gb':2},auth=None,bearer=bstat)[0]==409
+            photo=base64.b64encode(bytes.fromhex('ffd8 ffc0 000b 08 0001 0001 01 011100 ffda 0008 01 0100 003f00 12 ffd9')).decode()
+            submit={'action':'receipt','id':bid,'image':photo}
+            assert call(customer,submit,auth=None,bearer=astat)[0]==404
+            assert call(customer,{**submit,'image':'not-jpeg'},auth=None,bearer=bstat)[0]==400
+            code,paid=call(customer,submit,auth=None,bearer=bstat)
+            assert code==200 and paid['invoice']['status']=='pending' and paid['invoice']['card'] is None
+            assert call(customer,submit,auth=None,bearer=bstat)==(200,paid)
+            assert call(direct_billing,{'action':'receipt','id':bid})[0]==404
+            assert call(rep_billing,{'action':'receipt','id':bid},auth=None,rep_token=rt)==(200,{'image':photo})
+            owners['bob']=444
+            assert call(rep_billing,{'action':'receipt','id':bid},auth=None,rep_token=rt)[0]==404
+            assert call(customer,auth=None,bearer=bstat)[1]['billing']['invoice']['status']=='review'
+            owners['bob']=321
+            approve={'action':'approve','id':bid}
+            assert call(rep_billing,approve,auth=None,rep_token=rt)==(200,{'status':'review'})
+            manual={'action':'confirm_manual','id':bid}
+            assert call(rep_billing,manual,auth=None,rep_token=rt)[0]==409
+            plan=call(rep_billing,auth=None,rep_token=rt)[1]['requests'][0]['manual_plan']
+            assert plan=={'expiry_after_ms':1900000000000+3*86400000,'quota_after_bytes':21*2**30}
+            DATA['bob'].update(expiryTime=plan['expiry_after_ms'],total=plan['quota_after_bytes'])
+            assert call(rep_billing,approve,auth=None,rep_token=rt)==(200,{'status':'review'})
+            assert call(rep_billing,manual,auth=None,rep_token=rt)==(200,{'status':'approved'})
+            assert call(rep_billing,manual,auth=None,rep_token=rt)==(200,{'status':'approved'})
+            assert call(customer,auth=None,bearer=bstat)[1]['billing']['history'][0]['status']=='approved'
+            assert call(customer+'?history_before=1',auth=None,bearer=bstat)[1]['billing']['history']==[]
+            free_invoice=call(customer,body,auth=None,bearer=astat)[1]['invoice']
+            assert free_invoice['status']=='pending' and free_invoice['total_toman']==0
+            direct_reject={'action':'reject','id':free_invoice['id'],'reason':'Fixture refusal'}
+            assert call(rep_billing,direct_reject,auth=None,rep_token=rt)[0]==404
+            assert call(direct_billing,direct_reject)==(200,{'status':'rejected'})
+            last=call(customer,auth=None,bearer=astat)[1]['billing']['history'][0]
+            assert last['status']=='rejected' and last['rejection_reason']=='Fixture refusal'
+            stored_db=(root/'state.sqlite3').read_bytes()
+            assert settings['card'].encode() not in stored_db and base64.b64decode(photo) not in stored_db
             source=DATA['alice']['subId']
             DATA['alice']['subId']=SOURCE2
             assert call(alink,auth=None)[0]==404 # revalidate live mapping before serving; no cross-user reuse
