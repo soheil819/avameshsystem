@@ -267,6 +267,8 @@ if [ -f "$ROOT/runtime/haproxy-stats.json" ]; then
     install -d -o root -g root -m 0755 /etc/avatun
     install -o root -g root -m 0600 "$ROOT/runtime/haproxy-stats.json" /etc/avatun/haproxy-stats.json
 fi
+install -D -o root -g root -m 0644 "$ROOT/packaging/tmpfiles.d/avamesh-ike.conf" /usr/lib/tmpfiles.d/avamesh-ike.conf
+systemd-tmpfiles --create /usr/lib/tmpfiles.d/avamesh-ike.conf
 install -o root -g root -m 0644 "$ROOT/packaging/systemd/tunnelmgr-privd.service" /etc/systemd/system/tunnelmgr-privd.service
 if [ "${AVATUN_UPDATER_BOOTSTRAP:-0}" = "1" ]; then
     install -o root -g root -m 0644 "$ROOT/packaging/systemd/tunnelmgr-github-update-check.service" /etc/systemd/system/
@@ -308,6 +310,7 @@ mkdir -p /var/lib/backhaul-manager
 install -d -o root -g root -m 0755 /etc/pengutunnel/avatun /var/lib/tunnelmgr/pango /etc/swanctl/conf.d
 install -d -o root -g root -m 0755 /var/lib/letsencrypt /var/log/letsencrypt /var/cache/letsencrypt /etc/tunnelmgr/mesh
 install -m 0644 "$ROOT/tunnelmgr/network.py" /opt/tunnelmgr/tunnelmgr/
+install -o root -g root -m 0644 "$ROOT/tunnelmgr/ike_runtime.py" "$ROOT/tunnelmgr/ike_port_allocation.py" /opt/tunnelmgr/tunnelmgr/
 install -m 0644 "$ROOT/tunnelmgr/xray_profiles.py" "$ROOT/tunnelmgr/xray_runtime.py" /opt/tunnelmgr/tunnelmgr/
 install -m 0755 "$ROOT/tunnelmgr/socks5_connect.py" /opt/tunnelmgr/tunnelmgr/socks5_connect.py
 install -d -o root -g root -m 0755 /opt/tunnelmgr/scripts

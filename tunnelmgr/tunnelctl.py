@@ -1501,12 +1501,19 @@ def server_remote(server,payload):
     if payload.get('op')=='resources':
         return _run_server_remote(server,payload,_resource_remote_command())
     code="import sys,json,subprocess,os,pathlib,shutil,time,ipaddress;sys.path.insert(0,'/opt/tunnelmgr/tunnelmgr');import tunnelctl as t;d=json.load(sys.stdin);op=d.get('op');out=None\nif op=='list':\n out=[]\n for x in t.rows():\n  try:\n   m=x['metadata'];native=m.get('native_profile');r=t.privileged({'op':'profile','group':'network','id':native,'action':'status'} if native else {'op':'status','id':x['id']});x['live']={'active':'ActiveState=active' in r.get('output','')} if native else r.get('status',{});ipsec=m.get('transport') in ('ipsec-ikev2','ipsec-esp-udp','esp');interface=m.get('tun_name') if m.get('manager')=='Backhaul' else (None if ipsec else t.tunnel_interface(x));x['interface_addresses']=t.interface_ip_addresses(interface) if interface else [];x['tun_addresses']=x['interface_addresses'];x['health']={'state':'monitor-only','reachable':None,'checked_at':int(time.time()),'probe_error':'waiting for central TUN peer probe'} if m.get('carrier')=='tun' and m.get('encapsulation')=='ipx' else t.tunnel_health(x)\n  except Exception as e:x['live']={'active':False};x['health']={'state':'error','error':str(e)}\n  x['server_id']="+repr(server['id'])+";out.append(x)\n services=[subprocess.run(['/usr/bin/systemctl','is-active',u],capture_output=True,text=True).stdout.strip() for u in ('tunnelmgr.service','tunnelmgr-privd.service')];out={'items':out,'services':services}\nelif op=='probe':\n out=t.privileged({'op':'probe','id':d['id'],'peer':d['peer'],'interface':d.get('interface'),'local':d.get('local')})\nelif op=='resources':\n out=t.resource_snapshot()\nelif op=='network-info':\n out=t.network_snapshot()\nelif op=='allocation-snapshot':\n out={'items':t.rows(),'network':t.network_snapshot()}\n if d.get('include_network_profiles'):\n  out['network_profiles']=[]\n  listed=t.privileged({'op':'profile','group':'network','id':'inventory','action':'list'})\n  if listed.get('error') or not isinstance(listed.get('items'),list):raise RuntimeError('Could not safely inspect saved network profiles.')\n  for profile_id in listed.get('items',[]):\n   result=t.privileged({'op':'profile','group':'network','id':profile_id,'action':'read'})\n   if result.get('error'):raise RuntimeError('Could not safely inspect saved network profiles.')\n   config=result.get('config')\n   if not config:raise RuntimeError('A network profile changed during allocation; retry after it finishes.')\n   out['network_profiles'].append({'profile_id':profile_id,**{key:config[key] for key in ('kind','interface','vni','port','inner_local','inner_peer') if key in config}})\n if d.get('include_l2tp'):\n  out['l2tp_profiles']=[]\n  for item in out['items']:\n   meta=item.get('metadata') or {};profile=meta.get('native_profile')\n   if meta.get('transport')!='l2tpv3' or not profile:continue\n   result=t.privileged({'op':'profile','group':'network','id':profile,'action':'read'})\n   if not result.get('config'):raise RuntimeError(result.get('error','could not read managed L2TPv3 profile'))\n   out['l2tp_profiles'].append(result['config'])\nelif op=='native-config':\n x=t.find(d['id']);n=x['metadata'].get('native_profile') if x else None\n out=t.privileged({'op':'profile','group':'network','id':n,'action':'read'}) if n else {'error':'native tunnel is missing'}\nelif op=='interface-stats':\n out=t.privileged({'op':'interface-stats','id':d['id'],'interface':d['interface']})\nelif op=='mtu-probe':\n out=t.path_mtu_probe(d['host'])\nelif op=='create':\n out=t.create_instance(d['data']) if d['data'].get('transport')=='backhaul' else t.create_native(d['data'])\nelif op=='config':\n out=t.tunnel_config(d['id'])\nelif op=='validate':\n out=t.validate_tunnel_config(d['data'])\nelif op=='update':\n out=t.update_tunnel(d['data'])\nelif op=='forward-apply':\n out=t.privileged({'op':'haproxy','id':'forwards','action':'apply','rules':d['rules']})\nelif op=='xray-config':\n out=t.privileged({'op':'xray-config','id':'xray','action':d.get('action','apply'),'config':d.get('config')})\nelif op=='forward-status':\n out=t.privileged({'op':'haproxy','id':'forwards','action':'status'})\nelif op=='secret':\n out=t.privileged({'op':'secret','id':d['id'],'action':d['action'],'kind':d.get('kind','token'),'value':d.get('value')})\nelif op=='operate':\n x=t.find(d['id'])\n if not x:raise ValueError('unknown tunnel')\n if d['action']=='delete':\n  out=t.remove_tunnel_endpoint(d['id'],delete_secret=not d.get('for_rebuild',False),for_rebuild=d.get('for_rebuild',False))\n else:\n  n=x['metadata'].get('native_profile');out=t.privileged({'op':'profile','group':'network','id':n,'action':d['action']} if n else {'op':d['action'],'id':d['id']})\nprint(json.dumps(out,ensure_ascii=False))"
-    code=code.replace("('kind','interface','vni','port','inner_local','inner_peer')","('kind','interface','vni','port','fou_port','inner_local','inner_peer','mesh_pool')",1)
+    code=code.replace("('kind','interface','vni','port','inner_local','inner_peer')","('kind','interface','vni','port','fou_port','inner_local','inner_peer','mesh_pool','ike_udp_port')",1)
     code=code.replace("m=x['metadata'];native=m.get('native_profile');r=t.privileged(","m=x['metadata'];pango=m.get('manager')=='Pango';native=m.get('native_profile');r=t.privileged({'op':'pango','id':x['id'],'action':'status'} if pango else ",1)
     code=code.replace("x['live']={'active':'ActiveState=active' in r.get('output','')} if native else r.get('status',{})","x['live']={'active':r.get('active',False)} if pango else {'active':'ActiveState=active' in r.get('output','')} if native else r.get('status',{})",1)
     code=code.replace("m.get('manager')=='Backhaul' else (None if ipsec else t.tunnel_interface(x))","m.get('manager') in ('Backhaul','Pango') else (None if ipsec else t.tunnel_interface(x))",1)
     code=code.replace("out=t.create_instance(d['data']) if d['data'].get('transport')=='backhaul' else t.create_native(d['data'])","out=t.create_instance(d['data']) if d['data'].get('transport') in ('backhaul','pango') else t.create_native(d['data'])",1)
     nl=chr(10)
+    ike_ops=("elif op=='ike-capability':"+nl
+        +" out=t.privileged({'op':'profile','group':'network','id':'ike-capability','action':'ike-capability'})"+nl
+        +"elif op=='ike-verify':"+nl
+        +" out=t.privileged({'op':'profile','group':'network','id':'native-'+d['id'],'action':'ike-verify'})"+nl
+        +"elif op=='ike-rollback':"+nl
+        +" out=t.rollback_ike_creation(d['id'],d['owner'])"+nl)
+    code=code.replace("elif op=='network-info':",ike_ops+"elif op=='network-info':",1)
     code=code.replace("elif op=='forward-apply':"+nl+" out=t.privileged({'op':'haproxy','id':'forwards','action':'apply','rules':d['rules']})",
         "elif op=='forward-apply':"+nl+" request={'op':'haproxy','id':'forwards','action':'apply','rules':d['rules']}"+nl+" if 'strict_rule_ids' in d:request['strict_rule_ids']=d['strict_rule_ids']"+nl+" out=t.privileged(request)",1)
     code=code.replace("elif op=='forward-status':"+nl+" out=t.privileged({'op':'haproxy','id':'forwards','action':'status'})",
@@ -3507,6 +3514,12 @@ def create_instance(data):
     save(ident,mode,{"manager":"Backhaul",**metadata})
     return {"id":ident,"kind":"backhaul","mode":mode,"carrier":carrier,"tun_local":config.get("tun_local"),"tun_remote":config.get("tun_remote")}
 
+def rollback_ike_creation(ident,owner):
+    item=find(ident)
+    if not item or (item.get('metadata') or {}).get('ike_creation_id')!=owner:
+        return {'ok':True,'owned':False}
+    return remove_tunnel_endpoint(ident)
+
 def create_native(data):
     ident=data.get("id")
     if not isinstance(ident,str) or not ID.fullmatch(ident) or len(ident)>41:raise ValueError("invalid native tunnel ID")
@@ -3515,11 +3528,12 @@ def create_native(data):
     if kind not in allowed:raise ValueError("unsupported transport")
     fields={"interface","outer_local","outer_peer","inner_local","inner_peer","key","vni","port","erspan_index","erspan_key","mirror_interface","fou_port","tunnel_id","peer_tunnel_id","session_id","peer_session_id","encap","udp_sport","udp_dport","role","local_id","remote_id","psk","spi","peer_spi","enc_key","auth_key","peer_enc_key","peer_auth_key","private_key","peer_public_key","preshared_key","listen_port","endpoint_port","keepalive","common_name","peer_common_name","ca_cert","cert","private_key_pem","mtu"}
     config={"kind":kind,**{k:v for k,v in data.items() if k in fields}}
+    if kind=="ipsec-ikev2" and "ike_udp_port" in data:config["ike_udp_port"]=data["ike_udp_port"]
     profile="native-"+ident
     result=privileged({"op":"profile","group":"network","id":profile,"action":"create","config":config})
     if not result.get("ok"):raise RuntimeError(result.get("error","native tunnel creation failed"))
     try:
-        result=privileged({"op":"profile","group":"network","id":profile,"action":"start"})
+        result=privileged({"op":"profile","group":"network","id":profile,"action":"start"},**({"timeout":115} if "ike_udp_port" in config else {}))
         if not result.get("ok"):raise RuntimeError(result.get("error","start failed"))
         local=config.get("inner_local");peer=config.get("inner_peer")
         if kind=="sit-6to4":
@@ -3527,10 +3541,11 @@ def create_native(data):
                 v=int(ipaddress.IPv4Address(ip));return "2002:%x:%x::1/16"%((v>>16)&65535,v&65535)
             local=six(config["outer_local"]);peer=six(config["outer_peer"])
         mode=data.get("mode","server")
-        save(ident,mode,{"transport":kind,"interface":config["interface"],"tun_name":config["interface"],"tun_local":local,"tun_remote":peer,"outer_local":config.get("outer_local"),"outer_peer":config.get("outer_peer"),"mtu":config["mtu"],"native_profile":profile})
+        save(ident,mode,{"transport":kind,"interface":config["interface"],"tun_name":config["interface"],"tun_local":local,"tun_remote":peer,"outer_local":config.get("outer_local"),"outer_peer":config.get("outer_peer"),"mtu":config["mtu"],"native_profile":profile,**({"ike_udp_port":config["ike_udp_port"],"ike_creation_id":data.get("ike_creation_id")} if "ike_udp_port" in config else {})})
         return {"id":ident,"kind":kind,"mode":mode,"tun_local":local,"tun_remote":peer}
     except Exception:
-        privileged({"op":"profile","group":"network","id":profile,"action":"delete"})
+        cleaned=privileged({"op":"profile","group":"network","id":profile,"action":"delete"})
+        if not cleaned.get("ok"):raise RuntimeError("Failed endpoint cleanup requires attention: "+profile)
         raise
 
 def create_pango_endpoint(data,replace=False):
@@ -3566,7 +3581,7 @@ def allocation_snapshot(server_id,servers,include_l2tp=False,include_network_pro
             if result.get('error'):raise RuntimeError('Could not safely inspect saved network profiles on the local server.')
             config=result.get('config')
             if not config:raise RuntimeError('A network profile changed during allocation; retry after it finishes.')
-            snapshot['network_profiles'].append({'profile_id':profile_id,**{key:config[key] for key in ('kind','interface','vni','port','fou_port','inner_local','inner_peer','mesh_pool') if key in config}})
+            snapshot['network_profiles'].append({'profile_id':profile_id,**{key:config[key] for key in ('kind','interface','vni','port','fou_port','inner_local','inner_peer','mesh_pool','ike_udp_port') if key in config}})
     if include_l2tp:
         snapshot['l2tp_profiles']=[]
         for item in items:
@@ -4123,6 +4138,11 @@ def create_native_pair(data):
         if action=='update':
             previous={sid:{'id':ident,'transport':kind,'mode':existing[sid].get('mode','server'),**native_profile_config(sid,ident,servers)} for sid in (a_id,b_id)}
         config_a=dict(config_a);config_b=dict(config_b)
+        for cfg in (config_a,config_b):
+            cfg.pop('ike_udp_port',None);cfg.pop('ike_creation_id',None)
+        if kind=='ipsec-ikev2' and action=='update':
+            for sid,cfg in ((a_id,config_a),(b_id,config_b)):
+                if 'ike_udp_port' in previous[sid]:cfg['ike_udp_port']=previous[sid]['ike_udp_port']
         address_kinds={'gre','gretap','ipip','gre-fou','ipip-fou','l2tpv3','ipsec-ikev2','ipsec-esp-udp','esp','geneve','vxlan'}
         if action=='create':
             interface,local,peer=allocate_pair_resources([snapshots[a_id],snapshots[b_id]])
@@ -4213,35 +4233,57 @@ def create_native_pair(data):
                           vni=config_a.get('vni'),port=config_a.get('port'))
             if kind=='l2tpv3' and config_a.get('encap')=='udp':result['udp_ports']=[config_a['udp_sport'],config_a['udp_dport']]
             return result
-        attempted=[]
-        try:
-            for sid,config in endpoints:
-                attempted.append(sid)
-                if action=='create':
+        def ike_check(sid, op):
+            if sid=='local':
+                capability=op=='ike-capability'
+                return privileged({'op':'profile','group':'network','id':'ike-capability' if capability else 'native-'+ident,'action':op})
+            return server_remote(servers[sid],{'op':op,'id':ident})
+
+        random_ike=kind=='ipsec-ikev2'
+        excluded={p['ike_udp_port'] for snap in snapshots.values()
+                  for p in snap.get('network_profiles',[]) if type(p.get('ike_udp_port')) is int}
+        if random_ike:
+            from ike_port_allocation import select_common_port
+            for sid,_ in endpoints:
+                reply=ike_check(sid,'ike-capability')
+                if reply.get('isolated_ike_version')!=1:
+                    raise RuntimeError(f"Isolated IKEv2 is not ready on {sid}: {reply.get('error') or 'update Tunnel Manager on that endpoint first'}")
+        for _ in range(8 if random_ike else 1):
+            if random_ike:
+                port=select_common_port((a_id,b_id),excluded,lambda sid,ps:available_udp_ports(sid,ps,servers))
+                owner=secrets.token_hex(16)
+                for _,cfg in endpoints:cfg.update(ike_udp_port=port,ike_creation_id=owner)
+            attempted=[]
+            try:
+                for sid,config in endpoints:
+                    attempted.append(sid)
                     if sid=='local':create_native(config)
                     else:server_remote(servers[sid],{'op':'create','data':config})
-                else:
-                    request={**config,'id':ident,'transport':kind,'mode':existing[sid].get('mode','server')}
-                    if sid=='local':update_tunnel(request)
-                    else:server_remote(servers[sid],{'op':'update','data':request})
-        except Exception:
-            for sid in reversed(attempted):
-                try:
-                    if action=='update':
-                        if sid=='local':update_tunnel(previous[sid])
-                        else:server_remote(servers[sid],{'op':'update','data':previous[sid]})
-                    elif sid=='local':
-                        item=find(ident)
-                        if item:
-                            profile=item.get('metadata',{}).get('native_profile')
-                            if profile:privileged({'op':'profile','group':'network','id':profile,'action':'delete'})
-                            with db() as connection:connection.execute('DELETE FROM tunnels WHERE id=?',(ident,))
-                    else:server_remote(servers[sid],{'op':'operate','id':ident,'action':'delete'})
-                except Exception:pass
-            raise
+                if random_ike:
+                    for sid,_ in endpoints:
+                        if not ike_check(sid,'ike-verify').get('ok'):
+                            raise RuntimeError(f'AvaMesh IKEv2 data path did not pass verification on {sid}')
+                break
+            except Exception as error:
+                cleanup_failed=[]
+                for sid in reversed(attempted):
+                    try:
+                        if random_ike:
+                            if sid=='local':rollback_ike_creation(ident,owner)
+                            else:server_remote(servers[sid],{'op':'ike-rollback','id':ident,'owner':owner})
+                        elif sid=='local':remove_tunnel_endpoint(ident)
+                        else:server_remote(servers[sid],{'op':'operate','id':ident,'action':'delete'})
+                    except Exception:cleanup_failed.append(sid)
+                if cleanup_failed:
+                    raise RuntimeError('Pair could not be rolled back on '+', '.join(cleanup_failed)) from error
+                if not random_ike or 'AVAMESH_IKE_PORT_BUSY' not in str(error):raise
+                excluded.add(port)
+        else:
+            raise RuntimeError('IKEv2 ports changed before the isolated listeners could claim them.')
     result={'ok':True,'id':ident,'transport':kind,'servers':[a_id,b_id],'action':action,
             'interface':interface,'inner_local':config_a.get('inner_local'),
             'inner_peer':config_a.get('inner_peer'),'vni':config_a.get('vni'),'port':config_a.get('port'),'fou_port':config_a.get('fou_port')}
+    if kind=='ipsec-ikev2':result['ike_udp_port']=port
     if kind=='l2tpv3' and config_a.get('encap')=='udp':result['udp_ports']=[config_a['udp_sport'],config_a['udp_dport']]
     return result
 

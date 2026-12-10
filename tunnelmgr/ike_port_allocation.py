@@ -39,6 +39,22 @@ class IKEPortPlan:
 
 
 
+def select_common_port(nodes, excluded, check_free, *, random_sample=secrets.SystemRandom().sample):
+    """Probe only randomized candidates; daemon sockets make the final claim."""
+    nodes=tuple(nodes)
+    if len(nodes)!=2 or len(set(nodes))!=2:
+        raise ValueError('IKEv2 needs two different endpoints.')
+    exclusions=DEFAULT_IKE_PORTS | set(excluded)
+    candidates=[p for p in range(PORT_FIRST,PORT_LAST+1) if p not in exclusions]
+    randomized=random_sample(candidates,len(candidates))
+    for pos in range(0,len(randomized),FIRST_PROBE_SIZE):
+        batch=tuple(randomized[pos:pos+FIRST_PROBE_SIZE])
+        common=set(check_free(nodes[0],batch)) & set(check_free(nodes[1],batch))
+        for port in batch:
+            if port in common:return port
+    raise RuntimeError('No free alternate IKEv2 UDP port is available on both endpoints.')
+
+
 def plan_ike_port(
     roles: Mapping[str, str],
     ready_natt: Mapping[str, int],
@@ -55,19 +71,9 @@ def plan_ike_port(
         port = ready_natt.get(node)
         if type(port) is not int or not 1 <= port <= 65535 or port == 500:
             raise RuntimeError(f'No verified isolated NAT-T listener on {node}; no IKE ports were allocated.')
-    exclusions = DEFAULT_IKE_PORTS | {ready_natt[client], ready_natt[server]} | set(in_use)
-    candidates = [p for p in range(PORT_FIRST, PORT_LAST + 1) if p not in exclusions]
-    randomized = random_sample(candidates, len(candidates))
-    for pos in range(0, len(randomized), FIRST_PROBE_SIZE):
-        batch = tuple(randomized[pos:pos + FIRST_PROBE_SIZE])
-        # Do not trust an unsolicited port returned by an endpoint check.
-        # If both endpoints reuse an address later, keeping this free on both
-        # also avoids a pending lease conflict in the paired build.
-        free = set(check_free(server, batch)) & set(check_free(client, batch))
-        for port in batch:
-            if port in free:
-                return IKEPortPlan(client, server, port, ready_natt[client])
-    raise RuntimeError('No free alternate IKEv2 UDP port is available on both endpoints.')
+    port=select_common_port((server,client),{ready_natt[client],ready_natt[server]} | set(in_use),
+                            check_free,random_sample=random_sample)
+    return IKEPortPlan(client,server,port,ready_natt[client])
 
 
 def allocate_verified_port(

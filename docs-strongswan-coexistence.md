@@ -38,3 +38,24 @@ overwrite MMD during staging or cutover.
 References: [Linux network namespaces](https://man7.org/linux/man-pages/man7/network_namespaces.7.html);
 [strongSwan configuration](https://docs.strongswan.org/docs/latest/config/strongswanConf.html);
 [NAT-T and custom ports](https://docs.strongswan.org/docs/latest/features/natTraversal.html).
+
+## New native IKEv2 pairs: alternate-port backend
+
+The new pair workflow selects a common random UDP port in 46000–48999, excludes
+saved ports, checks bind availability on both endpoints, and verifies that the
+new daemons own the sockets before confirming. It installs the responder
+first and verifies bidirectional traffic through the new XFRM interfaces.
+Existing profiles, Mesh IKEv2, MMD, and UDP 500/4500 are not modified.
+
+Run the same compatible Tunnel Manager build at both ends. On a coexistence
+host, supply a verified matching distro userspace under
+`/opt/avamesh-ipsec-isolated/image/usr`; the daemon and control client see the
+private libraries through a mount private to their own processes. The default
+VICI socket and config files are never used by the new profiles. The host
+firewall/hosting network must allow the allocated UDP port between the two
+outer addresses; this workflow does not change firewall policy. The legacy
+installer preflight remains in force and is not bypassed by this feature.
+
+Use `python3 scripts/check-ike-pair.py` for the controller checks and
+`sudo python3 scripts/check-isolated-ike-linux.py` for a disposable two-peer
+Linux test (systemd, netns, XFRM and compatible strongSwan required).

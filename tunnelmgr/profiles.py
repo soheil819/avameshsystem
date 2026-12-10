@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import time
 
+import ike_runtime
 from network import apply, iface, private, verify_tunnel_link, remove_managed_link
 from topology import mesh_plan
 from mesh_bgp import render_bird_config
@@ -33,6 +34,7 @@ def ensure_kernel_modules(cfg):
         'ipsec-esp-udp':('xfrm_user','esp4','esp6','xfrm4_tunnel','xfrm6_tunnel'),
         'esp':('xfrm_user','esp4','esp6','xfrm4_tunnel','xfrm6_tunnel'),
     }.get(kind,())
+    if kind=='ipsec-ikev2' and 'ike_udp_port' in cfg:modules+=('xfrm_interface',)
     for module in modules:
         result=subprocess.run(['/usr/sbin/modprobe',module],capture_output=True,text=True,timeout=15)
         if result.returncode:
@@ -228,6 +230,7 @@ def validate(group, cfg):
         for k in ('enc_key','auth_key','peer_enc_key','peer_auth_key'):
             if not re.fullmatch(r'[0-9a-fA-F]{64}',cfg.get(k,'')):raise ValueError('ESP AES-256 and HMAC-SHA256 keys must each be 64 hex characters')
     elif kind in ('ipsec-ikev2','ipsec-esp-udp'):
+        if 'ike_udp_port' in cfg:ike_runtime.validate(cfg)
         if cfg.get('role') not in ('server','client'):raise ValueError('Select server or client role')
         a,b=[ipaddress.IPv4Address(cfg[k]) for k in ('outer_local','outer_peer')]
         if a==b or len(cfg.get('psk',''))<16:raise ValueError('IPsec requires distinct outer IPs and a PSK of at least 16 characters')
@@ -297,6 +300,8 @@ def manage(req, ident):
         validate(group,old)
         prepare_ipsec_xfrm(old,ident)
         return {'ok':True,'output':'Mesh IPsec config loaded; initiation is deferred until both peers are prepared.'}
+    if group=='network' and action=='ike-capability':return ike_runtime.capability()
+    if group=='network' and action=='ike-verify' and old:return ike_runtime.verify(old,ident)
     if action=='read' and old is not None:
         return {'config':old}
     unit = f'tunnelmgr-{group}@{ident}.service'
@@ -397,7 +402,8 @@ def manage(req, ident):
                 raise ValueError(message)
             raise ValueError(result.stderr.strip() or result.stdout.strip())
         if action=='start':
-            deadline=time.monotonic()+20
+            isolated='ike_udp_port' in old
+            deadline=time.monotonic()+(100 if isolated else 20)
             while time.monotonic()<deadline:
                 status=subprocess.run(['systemctl','show',unit,'-p','ActiveState','-p','Result','--no-pager'],capture_output=True,text=True,timeout=8)
                 values=dict(line.split('=',1) for line in status.stdout.splitlines() if '=' in line)
@@ -410,8 +416,13 @@ def manage(req, ident):
                     except Exception:pass
                     journal=subprocess.run(['journalctl','-u',unit,'-n','18','-o','cat','--no-pager'],capture_output=True,text=True,timeout=8)
                     message=journal.stdout.strip() or values.get('Result','systemd could not start the tunnel service')
+                    if isolated:
+                        current=journal.stdout.splitlines()
+                        if any(line.strip().endswith(' failed: AVAMESH_IKE_PORT_BUSY') for line in current[-4:]):raise ValueError('AVAMESH_IKE_PORT_BUSY')
+                        raise ValueError('AvaMesh IKE failed to start; check the dedicated profile and strongSwan service journals.')
                     raise ValueError(message[-5000:])
                 time.sleep(0.5)
+            if isolated:raise RuntimeError('AvaMesh IKE service did not finish starting; no tunnel confirmation was returned.')
             # Network-online dependencies can keep a one-shot unit activating
             # after systemd has accepted the start. Keep the profile registered
             # and let status polling report its eventual state instead of
@@ -455,7 +466,7 @@ def manage(req, ident):
         apply(old,False,ident)
         if old.get('kind') not in ('routes','ipsec-xfrm','mesh-bgp','ipsec-ikev2','ipsec-esp-udp','esp','sit-6to4','sit-isatap','openvpn','openconnect'):
             remove_managed_link(old['interface'],old['kind'])
-        if old.get('kind') in ('ipsec-ikev2','ipsec-esp-udp'):
+        if old.get('kind') in ('ipsec-ikev2','ipsec-esp-udp') and 'ike_udp_port' not in old:
             safe=re.sub(r'[^a-zA-Z0-9_-]','_',old['interface'])
             Path('/etc/swanctl/conf.d/tunnelmgr-'+safe+'.conf').unlink(missing_ok=True)
             subprocess.run(['/usr/sbin/swanctl','--load-all'],capture_output=True,timeout=15)

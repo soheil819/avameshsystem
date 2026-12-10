@@ -181,6 +181,9 @@ def private(net):
 
 def apply(profile, up, profile_name=None):
     kind=profile['kind']
+    if kind=='ipsec-ikev2' and 'ike_udp_port' in profile:
+        from ike_runtime import apply as isolated_ike
+        return isolated_ike(profile,up,profile_name)
     if kind=='ipsec-xfrm':
         if not profile.get('active') and up:return
         apply_ipsec_xfrm(profile,up,profile_name)

@@ -16,7 +16,7 @@ def payload_is_read_only(payload: dict[str, Any]) -> bool:
     return operation in {
         "list", "probe", "resources", "network-info", "allocation-snapshot",
         "mesh-profile-snapshot", "native-config", "interface-stats", "config", "validate", "forward-status",
-        "mtu-probe", "forward-route-get",
+        "mtu-probe", "forward-route-get", "ike-capability", "ike-verify",
     }
 
 
