@@ -7,6 +7,8 @@ if [ "${AVATUN_UPDATE_LOCK_HELD:-0}" != 1 ]; then
  exec 9>/run/lock/tunnelmgr-update.lock
  flock -n 9
 fi
+# Check before snapshots, stopping the panel, or committing changes.
+sh "$root/scripts/check-strongswan-preflight.sh"
 data_dir=/var/lib/tunnelmgr
 snapshot_mfa_state(){
  snapshot=$1

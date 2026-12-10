@@ -2756,12 +2756,26 @@ def remote_bundle_files(folder):
             path=pathlib.Path(directory)/name
             if path.is_file():yield path
 
+def remote_ipsec_preflight(server):
+    script=pathlib.Path(__file__).resolve().parents[1]/"scripts/check-strongswan-preflight.sh"
+    p=subprocess.run(ssh_argv(server)+["sh -s"],input=script.read_bytes(),capture_output=True,timeout=20)
+    if p.returncode==78:
+        details=p.stderr.decode(errors="replace").strip()
+        if details.startswith("AVATUN_IPSEC_CONFLICT:"):
+            return {"ok":False,"code":"ipsec-conflict","output":details[:1200]}
+    if p.returncode or b"AVATUN_IPSEC_PREFLIGHT_OK" not in p.stdout.splitlines():
+        details=(p.stderr or p.stdout).decode(errors="replace").strip()
+        raise RuntimeError("IPsec preflight could not complete: "+details[-700:])
+    return {"ok":True}
+
 def install_remote(server):
+    check=remote_ipsec_preflight(server)
+    if not check["ok"]:raise RuntimeError(check["output"])
     root=pathlib.Path(__file__).resolve().parents[1]
     backhaul_bundle=root/"vendor/backhaul-release"
     if not backhaul_bundle.is_dir():
         backhaul_bundle=root/"vendor/backhaul"
-    remote_scripts=("install-preview.sh","install-xray-core.py","mesh-deploy.py","mesh-worker.py","github-update.py","sync-dependencies.py","tunnelmgr")
+    remote_scripts=("install-preview.sh","install-xray-core.py","mesh-deploy.py","mesh-worker.py","github-update.py","sync-dependencies.py","check-strongswan-preflight.sh","tunnelmgr")
     missing=[name for name in remote_scripts if not (root/"scripts"/name).is_file()]
     if missing:raise RuntimeError("Central panel is missing remote installer files: "+", ".join(missing)+". Update the central panel, then retry.")
     allowed_signers=root/"packaging/avaTUN-release-allowed-signers"
@@ -6435,7 +6449,7 @@ def server(host,port):
                     raise ValueError("عملیات سرور ناشناخته است")
                 except sqlite3.IntegrityError:return self.send(409,{"error":"شناسه سرور تکراری است"})
                 except Exception as e:return self.send(400,{"error":str(e)})
-            server_action=re.fullmatch(r"/api/v1/servers/([a-z0-9][a-z0-9_-]{0,47})/(test|install)",self.path)
+            server_action=re.fullmatch(r"/api/v1/servers/([a-z0-9][a-z0-9_-]{0,47})/(test|install|ipsec-preflight)",self.path)
             if server_action:
                 if role!="admin":return self.send(403,{"error":"admin role required"})
                 srv=next((x for x in server_rows() if x["id"]==server_action[1]),None)
@@ -6445,6 +6459,7 @@ def server(host,port):
                         p=subprocess.run(ssh_argv(srv)+["true"],capture_output=True,text=True,timeout=20)
                         if p.returncode:raise RuntimeError((p.stderr or p.stdout)[-1200:])
                         return self.send(200,{"ok":True,"reachable":True})
+                    if server_action[2]=="ipsec-preflight":return self.send(200,remote_ipsec_preflight(srv))
                     return self.send(200,install_remote(srv))
                 except Exception as e:return self.send(502,{"error":str(e)})
             operator_action=re.fullmatch(r"/api/v1/tunnels/[a-z0-9_-]+/(start|stop|restart|health|delete)",self.path)

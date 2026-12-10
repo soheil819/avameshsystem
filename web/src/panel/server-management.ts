@@ -30,7 +30,7 @@ type Dependencies = {
   refreshAll: () => Promise<void>;
   runPanelUpdate: () => Promise<void>;
   runServerUpdate: (id: string, button: HTMLButtonElement) => Promise<void>;
-  showServerUpdateDialog: (data: { title: string; subtitle: string; body: string }) => void;
+  showServerUpdateDialog: (data: { title: string; subtitle: string; body: string; details?: string }) => void;
   openResourceReportDialog: (id: string) => void;
 };
 
@@ -217,6 +217,18 @@ export function createServerManagement({ state, api, refreshAll, runPanelUpdate,
       if (action === 'host-rewrite-retry') {
         const result = await api(`/api/v1/servers/${encodeURIComponent(id)}/host-rewrite/retry`, { method: 'POST', body: '{}' }) as { rewrite_state?: string; error?: string };
         if (result.rewrite_state === 'pending') window.alert(`بازنویسی هنوز معوق است و IP ثبت‌شده حفظ شده است. خطا: ${result.error || 'نامشخص'}`);
+      }
+      if (action === 'ipsec-preflight') {
+        const result = await api(`/api/v1/servers/${encodeURIComponent(id)}/ipsec-preflight`, { method: 'POST', body: '{}' }) as { ok?: boolean; output?: string };
+        const safe = result.ok === true;
+        showServerUpdateDialog({
+          title: safe ? 'تداخلی در بررسی IPsec دیده نشد' : 'تداخل IPsec پیدا شد',
+          subtitle: id,
+          body: safe ? 'مسیر کتابخانه‌ها و پورت‌های IKE بررسی شدند. این بررسی فقط خواندنی است و سلامت تونل را تأیید نمی‌کند.'
+            : 'آوامش برای جلوگیری از قطع VPN موجود، نصب و به‌روزرسانی اسلیو را متوقف می‌کند. هیچ سرویسی تغییر نکرد.',
+          details: result.output,
+        });
+        return;
       }
       if (action === 'delete') {
         const result = await api('/api/v1/servers', { method: 'POST', body: JSON.stringify({ action: 'delete', id }) });

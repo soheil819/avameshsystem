@@ -28,6 +28,7 @@ case "${ID:-}" in
 esac
 command -v apt-get >/dev/null 2>&1 || { echo 'apt-get is required.' >&2; exit 1; }
 
+sh "$ROOT/scripts/check-strongswan-preflight.sh"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get upgrade -y

@@ -53,9 +53,13 @@ class InstalledBackhaulBundle(unittest.TestCase):
             signers.touch()
 
             def receive_archive(argv, *, input, capture_output, timeout):
+                if argv[-1] == 'sh -s':
+                    self.assertEqual(input, (root / 'scripts/check-strongswan-preflight.sh').read_bytes())
+                    return SimpleNamespace(returncode=0, stdout=b'AVATUN_IPSEC_PREFLIGHT_OK\n', stderr=b'')
                 payload = root / 'fixture.tar.gz'
                 payload.write_bytes(input)
                 with tarfile.open(payload, mode='r:gz') as archive:
+                    self.assertIn('scripts/check-strongswan-preflight.sh', archive.getnames())
                     self.assertEqual(archive.extractfile('vendor/backhaul/SHA256SUMS').read(), manifest)
                     for line in manifest.decode().splitlines():
                         digest, name = line.split('  ', 1)

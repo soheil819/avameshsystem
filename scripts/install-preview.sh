@@ -33,6 +33,9 @@ if [ "${1:-}" = --commit-backhaul ]; then
     exit
 fi
 
+# Reject shared external IPsec stacks before apt, swap or service changes.
+sh "$ROOT/scripts/check-strongswan-preflight.sh"
+
 command -v apt-get >/dev/null 2>&1 || { echo 'apt-get is required to prepare this server.' >&2; exit 1; }
 export DEBIAN_FRONTEND=noninteractive
 # Report processes using old libraries without restarting unrelated services.
@@ -195,42 +198,18 @@ if [ "$BIRD_WAS_PRESENT" -eq 0 ] && systemctl list-unit-files --no-legend 2>/dev
     }
 fi
 
-# On hosts where /usr/lib/ipsec is linked into another StrongSwan installation,
-# AppArmor sees the resolved path and may deny swanctl its libraries/plugins.
-# Allow only the exact VICI/library/plugin files under that resolved directory.
-if [ -f /etc/apparmor.d/usr.sbin.swanctl ] && command -v apparmor_parser >/dev/null 2>&1; then
-    vici_path=$(readlink -f /usr/lib/ipsec/libvici.so.0 2>/dev/null || true)
-    vici_dir=${vici_path%/*}
-    if [ -n "$vici_path" ] && [ "$vici_dir" != /usr/lib/ipsec ]; then
-        case "$vici_dir" in
-            *[!A-Za-z0-9._/-]*) echo 'Unexpected StrongSwan library path; cannot update the swanctl AppArmor profile safely.' >&2; exit 1 ;;
-            *)
-                local_profile=/etc/apparmor.d/local/usr.sbin.swanctl
-                install -d -o root -g root -m 0755 /etc/apparmor.d/local
-                touch "$local_profile"
-                for rule in "$vici_dir/libvici.so* mr," "$vici_dir/libstrongswan.so* mr," "$vici_dir/plugins/*.so mr,"; do
-                    if ! grep -Fqx -- "$rule" "$local_profile"; then printf '%s\n' "$rule" >> "$local_profile"; fi
-                done
-                apparmor_parser -r /etc/apparmor.d/usr.sbin.swanctl
-                ;;
-        esac
-    fi
-fi
-
-# swanctl requires VICI.  Prefer charon-systemd over the legacy starter, which
-# may be installed and active without creating /var/run/charon.vici.
+# Re-check after dependencies: their installation (or a simultaneous external
+# administrator) may have changed the IKE socket/service layout meanwhile.
+sh "$ROOT/scripts/check-strongswan-preflight.sh"
 if systemctl list-unit-files --no-legend 2>/dev/null | awk '$1 == "strongswan.service" { found=1 } END { exit !found }'; then
-    systemctl disable --now strongswan-starter.service >/dev/null 2>&1 || true
+    # enable --now starts an inactive unit without restarting a running one.
     systemctl enable --now strongswan.service
-    if ! /usr/sbin/swanctl --version --daemon >/dev/null 2>&1; then
-        systemctl restart strongswan.service
-        swanctl_ready=0
-        for attempt in $(seq 1 20); do
-            if /usr/sbin/swanctl --version --daemon >/dev/null 2>&1; then swanctl_ready=1; break; fi
-            sleep 0.5
-        done
-        [ "$swanctl_ready" -eq 1 ] || { echo 'StrongSwan VICI socket is unavailable; charon-systemd did not start correctly.' >&2; exit 1; }
-    fi
+    swanctl_ready=0
+    for attempt in $(seq 1 20); do
+        if /usr/sbin/swanctl --version --daemon >/dev/null 2>&1; then swanctl_ready=1; break; fi
+        sleep 0.5
+    done
+    [ "$swanctl_ready" -eq 1 ] || { echo 'StrongSwan VICI socket is unavailable; the service was not restarted automatically.' >&2; exit 1; }
 else
     echo 'charon-systemd did not provide strongswan.service; swanctl/VICI IPsec cannot be enabled.' >&2
     exit 1
@@ -345,7 +324,7 @@ install -d -o root -g root -m 0700 /etc/tunnelmgr/openvpn
 install -d -o root -g root -m 0700 /etc/tunnelmgr/openconnect
 install -d -m 0700 /etc/tunnelmgr/mesh
 install -d -m 0755 /opt/tunnelmgr/scripts
-install -m 0755 "$ROOT/scripts/mesh-worker.py" "$ROOT/scripts/mesh-deploy.py" "$ROOT/scripts/github-update.py" "$ROOT/scripts/sync-dependencies.py" "$ROOT/scripts/install-preview.sh" "$ROOT/scripts/tunnelmgr" /opt/tunnelmgr/scripts/
+install -m 0755 "$ROOT/scripts/mesh-worker.py" "$ROOT/scripts/mesh-deploy.py" "$ROOT/scripts/github-update.py" "$ROOT/scripts/sync-dependencies.py" "$ROOT/scripts/install-preview.sh" "$ROOT/scripts/check-strongswan-preflight.sh" "$ROOT/scripts/tunnelmgr" /opt/tunnelmgr/scripts/
 # Keep the distribution copy separate from the old bundle a service may execute.
 install -d -o root -g root -m 0755 /opt/tunnelmgr/vendor/backhaul-release/bin /opt/tunnelmgr/vendor/backhaul-release/scripts
 install -o root -g root -m 0644 "$ROOT/vendor/backhaul/bin/backhaul" /opt/tunnelmgr/vendor/backhaul-release/bin/backhaul

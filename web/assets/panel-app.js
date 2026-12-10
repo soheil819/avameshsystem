@@ -2969,7 +2969,7 @@ async function tryCopyText(value, field3, isCurrent = () => true) {
   }
 }
 
-// node_modules/qrcode-generator/dist/qrcode.mjs
+// ../../ava-release27.cezttG/release/node_modules/qrcode-generator/dist/qrcode.mjs
 var qrcode = function(typeNumber, errorCorrectionLevel) {
   const PAD0 = 236;
   const PAD1 = 17;
@@ -6430,8 +6430,9 @@ function createServerUpdates({ state: state2, api: api2, panelVersion: panelVers
     } catch (reason) {
       error = messageFrom9(reason) || "\u062E\u0637\u0627\u06CC \u0646\u0627\u0645\u0634\u062E\u0635";
     }
-    paintProgress("\u062F\u0631 \u062D\u0627\u0644 \u062A\u0623\u06CC\u06CC\u062F \u0646\u062A\u06CC\u062C\u0647\u0654 \u0646\u0635\u0628\u2026");
-    for (let attempt = 0; attempt < 8; attempt += 1) {
+    const preflightConflict = (error || result?.output || "").includes("AVATUN_IPSEC_CONFLICT:");
+    if (!preflightConflict) paintProgress("\u062F\u0631 \u062D\u0627\u0644 \u062A\u0623\u06CC\u06CC\u062F \u0646\u062A\u06CC\u062C\u0647\u0654 \u0646\u0635\u0628\u2026");
+    for (let attempt = 0; !preflightConflict && attempt < 8; attempt += 1) {
       try {
         await refreshAll2();
       } catch {
@@ -6452,7 +6453,14 @@ function createServerUpdates({ state: state2, api: api2, panelVersion: panelVers
     const finalFill = finalButton.querySelector(".server-install-fill");
     if (finalFill) finalFill.style.background = succeeded ? "linear-gradient(90deg,#087f78,#20b89f)" : "linear-gradient(90deg,#a83d44,#e35c64)";
     await new Promise((resolve) => setTimeout(resolve, 450));
-    if (succeeded) {
+    if (preflightConflict) {
+      showServerUpdateDialog2({
+        title: "\u0622\u067E\u062F\u06CC\u062A \u0645\u062A\u0648\u0642\u0641 \u0634\u062F: \u062A\u062F\u0627\u062E\u0644 IPsec",
+        subtitle: id,
+        body: "\u0622\u0648\u0627\u0645\u0634 \u062A\u062F\u0627\u062E\u0644 strongSwan \u0631\u0627 \u062A\u0634\u062E\u06CC\u0635 \u062F\u0627\u062F. \u0642\u0628\u0644 \u0627\u0632 \u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647\u060C \u0627\u0632 \u062F\u06A9\u0645\u0647\u0654 \xAB\u0628\u0631\u0631\u0633\u06CC IPsec\xBB \u0647\u0645\u0627\u0646 \u0633\u0631\u0648\u0631 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646 \u0648 \u0646\u0635\u0628\u200C\u0647\u0627\u06CC VPN \u0631\u0627 \u062C\u062F\u0627 \u06A9\u0646.",
+        details
+      });
+    } else if (succeeded) {
       showServerUpdateDialog2({ title: "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0627\u0646\u062C\u0627\u0645 \u0634\u062F", subtitle: `${id} \xB7 avameshsystem ${desired}`, body: `\u0646\u0635\u0628\u200C\u06A9\u0646\u0646\u062F\u0647 \u0628\u062F\u0648\u0646 \u062E\u0637\u0627 \u062A\u0645\u0627\u0645 \u0634\u062F \u0648 \u0646\u0633\u062E\u0647\u0654 ${desired} \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F.` });
     } else if (error || result?.ok === false) {
       const versionNote = upToDate ? `\u0634\u0645\u0627\u0631\u0647\u0654 \u0646\u0633\u062E\u0647 \u0627\u0632 \u0642\u0628\u0644 ${desired} \u0628\u0648\u062F\u060C \u0627\u0645\u0627 \u0627\u06CC\u0646 \u0628\u0647\u200C\u062A\u0646\u0647\u0627\u06CC\u06CC \u0645\u0648\u0641\u0642\u06CC\u062A \u0646\u0635\u0628 \u0648\u0627\u0628\u0633\u062A\u06AF\u06CC\u200C\u0647\u0627 \u0631\u0627 \u062A\u0623\u06CC\u06CC\u062F \u0646\u0645\u06CC\u200C\u06A9\u0646\u062F.` : `\u0646\u0633\u062E\u0647\u0654 \u06AF\u0632\u0627\u0631\u0634\u200C\u0634\u062F\u0647 ${installed} \u0627\u0633\u062A \u0648 \u0646\u0633\u062E\u0647\u0654 \u0645\u0648\u0631\u062F \u0627\u0646\u062A\u0638\u0627\u0631 ${desired} \u0645\u06CC\u200C\u0628\u0627\u0634\u062F.`;
@@ -6838,6 +6846,17 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
         const result = await api2(`/api/v1/servers/${encodeURIComponent(id)}/host-rewrite/retry`, { method: "POST", body: "{}" });
         if (result.rewrite_state === "pending") window.alert(`\u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC \u0647\u0646\u0648\u0632 \u0645\u0639\u0648\u0642 \u0627\u0633\u062A \u0648 IP \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u062D\u0641\u0638 \u0634\u062F\u0647 \u0627\u0633\u062A. \u062E\u0637\u0627: ${result.error || "\u0646\u0627\u0645\u0634\u062E\u0635"}`);
       }
+      if (action3 === "ipsec-preflight") {
+        const result = await api2(`/api/v1/servers/${encodeURIComponent(id)}/ipsec-preflight`, { method: "POST", body: "{}" });
+        const safe = result.ok === true;
+        showServerUpdateDialog2({
+          title: safe ? "\u062A\u062F\u0627\u062E\u0644\u06CC \u062F\u0631 \u0628\u0631\u0631\u0633\u06CC IPsec \u062F\u06CC\u062F\u0647 \u0646\u0634\u062F" : "\u062A\u062F\u0627\u062E\u0644 IPsec \u067E\u06CC\u062F\u0627 \u0634\u062F",
+          subtitle: id,
+          body: safe ? "\u0645\u0633\u06CC\u0631 \u06A9\u062A\u0627\u0628\u062E\u0627\u0646\u0647\u200C\u0647\u0627 \u0648 \u067E\u0648\u0631\u062A\u200C\u0647\u0627\u06CC IKE \u0628\u0631\u0631\u0633\u06CC \u0634\u062F\u0646\u062F. \u0627\u06CC\u0646 \u0628\u0631\u0631\u0633\u06CC \u0641\u0642\u0637 \u062E\u0648\u0627\u0646\u062F\u0646\u06CC \u0627\u0633\u062A \u0648 \u0633\u0644\u0627\u0645\u062A \u062A\u0648\u0646\u0644 \u0631\u0627 \u062A\u0623\u06CC\u06CC\u062F \u0646\u0645\u06CC\u200C\u06A9\u0646\u062F." : "\u0622\u0648\u0627\u0645\u0634 \u0628\u0631\u0627\u06CC \u062C\u0644\u0648\u06AF\u06CC\u0631\u06CC \u0627\u0632 \u0642\u0637\u0639 VPN \u0645\u0648\u062C\u0648\u062F\u060C \u0646\u0635\u0628 \u0648 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0627\u0633\u0644\u06CC\u0648 \u0631\u0627 \u0645\u062A\u0648\u0642\u0641 \u0645\u06CC\u200C\u06A9\u0646\u062F. \u0647\u06CC\u0686 \u0633\u0631\u0648\u06CC\u0633\u06CC \u062A\u063A\u06CC\u06CC\u0631 \u0646\u06A9\u0631\u062F.",
+          details: result.output
+        });
+        return;
+      }
       if (action3 === "delete") {
         const result = await api2("/api/v1/servers", { method: "POST", body: JSON.stringify({ action: "delete", id }) });
         if (Array.isArray(result?.detached_proxy_servers) && result.detached_proxy_servers.length) {
@@ -6968,7 +6987,7 @@ function createServerRenderer(state2, panelVersion2) {
       const proxyLine = server.proxy_line_id ? `<br><small>\u0627\u0632 \u062E\u0637 Xray ${escapeHtml(server.proxy_line_id)}</small>` : "";
       const rewriteInfo = server.host_rewrite;
       const rewrite = rewriteInfo?.state === "pending" ? `<br><small>IP \u0642\u0628\u0644\u06CC: <span class="code">${escapeHtml(rewriteInfo.old_host || "\u2014")}</span> \u2190 IP \u062C\u062F\u06CC\u062F: <span class="code">${escapeHtml(rewriteInfo.new_host || server.host)}</span></small><br><span class="pill warn">\u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC \u0645\u0639\u0648\u0642 \xB7 \u0633\u0631\u0648\u06CC\u0633 \u062A\u0623\u06CC\u06CC\u062F\u0646\u0634\u062F\u0647</span><small> \u0645\u0631\u062D\u0644\u0647: ${escapeHtml(rewritePhaseLabel(rewriteInfo.phase))}</small>${rewriteInfo.error ? `<br><small>\u062E\u0637\u0627: ${escapeHtml(rewriteInfo.error)}</small>` : ""}<small> \xB7 \u062A\u0644\u0627\u0634\u200C\u0647\u0627: ${Number.isFinite(rewriteInfo.attempts) ? rewriteInfo.attempts : 0}</small>` : "";
-      const actions = isAdmin ? `${rewriteInfo?.state === "pending" ? `<button class="ghost" data-server-action="host-rewrite-retry" data-id="${escapeHtml(server.id)}">\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647\u0654 \u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC (${Number.isFinite(rewriteInfo.attempts) ? rewriteInfo.attempts : 0})</button> ` : ""}<button class="ghost" data-server-action="test" data-id="${escapeHtml(server.id)}">\u062A\u0633\u062A SSH</button> <button class="ghost server-install-btn${updateProgress?.phase === "running" ? " is-running" : ""}" data-server-action="install" data-id="${escapeHtml(server.id)}" data-idle-label="${escapeHtml(updateProgress?.idleLabel || `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0628\u0647 ${currentVersion}`)}" ${updateProgress ? "disabled" : ""}><span class="server-install-fill" aria-hidden="true"${updateProgress?.phase === "done" ? ` style="width:100%;${updateProgress.succeeded ? "background:linear-gradient(90deg,#087f78,#20b89f)" : "background:linear-gradient(90deg,#a83d44,#e35c64)"}"` : ""}></span><span class="server-install-label">${escapeHtml(updateProgress?.label || `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0628\u0647 ${currentVersion}`)}</span></button> <button class="ghost" data-server-action="edit" data-id="${escapeHtml(server.id)}">\u0648\u06CC\u0631\u0627\u06CC\u0634 \u0627\u062A\u0635\u0627\u0644</button> <button class="danger" data-server-action="delete" data-id="${escapeHtml(server.id)}">\u062D\u0630\u0641</button>` : "\u0641\u0642\u0637 \u0645\u0634\u0627\u0647\u062F\u0647";
+      const actions = isAdmin ? `${rewriteInfo?.state === "pending" ? `<button class="ghost" data-server-action="host-rewrite-retry" data-id="${escapeHtml(server.id)}">\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647\u0654 \u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC (${Number.isFinite(rewriteInfo.attempts) ? rewriteInfo.attempts : 0})</button> ` : ""}<button class="ghost" data-server-action="test" data-id="${escapeHtml(server.id)}">\u062A\u0633\u062A SSH</button> <button class="ghost" data-server-action="ipsec-preflight" data-id="${escapeHtml(server.id)}">\u0628\u0631\u0631\u0633\u06CC IPsec</button> <button class="ghost server-install-btn${updateProgress?.phase === "running" ? " is-running" : ""}" data-server-action="install" data-id="${escapeHtml(server.id)}" data-idle-label="${escapeHtml(updateProgress?.idleLabel || `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0628\u0647 ${currentVersion}`)}" ${updateProgress ? "disabled" : ""}><span class="server-install-fill" aria-hidden="true"${updateProgress?.phase === "done" ? ` style="width:100%;${updateProgress.succeeded ? "background:linear-gradient(90deg,#087f78,#20b89f)" : "background:linear-gradient(90deg,#a83d44,#e35c64)"}"` : ""}></span><span class="server-install-label">${escapeHtml(updateProgress?.label || `\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0628\u0647 ${currentVersion}`)}</span></button> <button class="ghost" data-server-action="edit" data-id="${escapeHtml(server.id)}">\u0648\u06CC\u0631\u0627\u06CC\u0634 \u0627\u062A\u0635\u0627\u0644</button> <button class="danger" data-server-action="delete" data-id="${escapeHtml(server.id)}">\u062D\u0630\u0641</button>` : "\u0641\u0642\u0637 \u0645\u0634\u0627\u0647\u062F\u0647";
       const appVersion = status2?.app_version || "\u0646\u0627\u0645\u0634\u062E\u0635";
       const updateNotice = status2?.app_version && status2.app_version !== currentVersion ? " \xB7 \u0646\u06CC\u0627\u0632 \u0628\u0647 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC" : "";
       const serviceLabel = server.host_rewrite?.state === "pending" ? '<span class="pill warn">\u0648\u0636\u0639\u06CC\u062A runtime \u062A\u0623\u06CC\u06CC\u062F\u0646\u0634\u062F\u0647</span>' : servicesActive ? '<span class="pill up">\u0641\u0639\u0627\u0644</span>' : status2?.reachable ? '<span class="pill warn">\u0628\u0631\u0631\u0633\u06CC \u0634\u0648\u062F</span>' : "\u2014";

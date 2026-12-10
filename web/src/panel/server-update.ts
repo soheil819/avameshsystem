@@ -42,8 +42,9 @@ export function createServerUpdates({ state, api, panelVersion, refreshAll }: De
     try { result = await api(`/api/v1/servers/${encodeURIComponent(id)}/install`, { method: 'POST', body: '{}' }) as InstallResult; }
     catch (reason) { error = messageFrom(reason) || 'خطای نامشخص'; }
 
-    paintProgress('در حال تأیید نتیجهٔ نصب…');
-    for (let attempt = 0; attempt < 8; attempt += 1) {
+    const preflightConflict = (error || result?.output || '').includes('AVATUN_IPSEC_CONFLICT:');
+    if (!preflightConflict) paintProgress('در حال تأیید نتیجهٔ نصب…');
+    for (let attempt = 0; !preflightConflict && attempt < 8; attempt += 1) {
       try { await refreshAll(); } catch { /* Recheck server state on the next attempt. */ }
       const currentVersion = state.serverStatus.find((item) => item.id === id)?.app_version;
       if (currentVersion === desired || attempt === 7) break;
@@ -63,7 +64,11 @@ export function createServerUpdates({ state, api, panelVersion, refreshAll }: De
     if (finalFill) finalFill.style.background = succeeded ? 'linear-gradient(90deg,#087f78,#20b89f)' : 'linear-gradient(90deg,#a83d44,#e35c64)';
     await new Promise((resolve) => setTimeout(resolve, 450));
 
-    if (succeeded) {
+    if (preflightConflict) {
+      showServerUpdateDialog({ title: 'آپدیت متوقف شد: تداخل IPsec', subtitle: id,
+        body: 'آوامش تداخل strongSwan را تشخیص داد. قبل از تلاش دوباره، از دکمهٔ «بررسی IPsec» همان سرور استفاده کن و نصب‌های VPN را جدا کن.',
+        details });
+    } else if (succeeded) {
       showServerUpdateDialog({ title: 'به‌روزرسانی انجام شد', subtitle: `${id} · avameshsystem ${desired}`, body: `نصب‌کننده بدون خطا تمام شد و نسخهٔ ${desired} روی سرور تأیید شد.` });
     } else if (error || result?.ok === false) {
       const versionNote = upToDate ? `شمارهٔ نسخه از قبل ${desired} بود، اما این به‌تنهایی موفقیت نصب وابستگی‌ها را تأیید نمی‌کند.` : `نسخهٔ گزارش‌شده ${installed} است و نسخهٔ مورد انتظار ${desired} می‌باشد.`;
