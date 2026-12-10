@@ -11,6 +11,12 @@ fi
 ipsec_report=$(sh "$root/scripts/check-strongswan-preflight.sh")
 ipsec_mode=system
 if printf '%s\n' "$ipsec_report" | grep -Fxq 'AVATUN_IPSEC_MODE=isolated-mmd'; then ipsec_mode=isolated-mmd; fi
+expect_isolated=${AVATUN_INSTALL_EXPECT_ISOLATED:-0}
+if [ "$expect_isolated" = 1 ] && [ "$ipsec_mode" != isolated-mmd ]; then
+    echo 'IPsec layout changed before the panel-only update; existing VPN services were not changed.' >&2
+    exit 78
+fi
+if [ "$ipsec_mode" = isolated-mmd ]; then expect_isolated=1; fi
 data_dir=/var/lib/tunnelmgr
 snapshot_mfa_state(){
  snapshot=$1
@@ -356,7 +362,7 @@ trap 'exit 130' INT
 # The manager handles rollback if its own transaction fails.
 transaction_active=1
 systemctl stop avatun-telegram.service tunnelmgr.service tunnelmgr-privd.service 2>/dev/null || true
-if { AVATUN_INSTALL_DEFER_START=1 AVATUN_INSTALL_DEFER_BACKHAUL=1 sh "$root/scripts/install-preview.sh" &&
+if { AVATUN_INSTALL_DEFER_START=1 AVATUN_INSTALL_DEFER_BACKHAUL=1 AVATUN_INSTALL_EXPECT_ISOLATED="$expect_isolated" sh "$root/scripts/install-preview.sh" &&
    restore_mfa_state "$backup/panel-data" &&
    systemctl enable --now tunnelmgr-privd.service tunnelmgr.service tunnelmgr-github-update-check.timer &&
    systemctl restart tunnelmgr-privd.service tunnelmgr.service &&

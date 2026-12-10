@@ -81,6 +81,17 @@ def render(role):
             'psk':'synthetic fake strong key; "special" chars'}
 
 class Runtime(unittest.TestCase):
+    def test_existing_mmd_panel_does_not_imply_ike_runtime_ready(self):
+        class ForeignTree:
+            def resolve(self):return Path('/usr/libexec/vpn-ui-strongswan/lib/ipsec')
+        with patch.object(ike_runtime,'SYSTEM_LIB',ForeignTree()), \
+                patch.object(ike_runtime,'bundle_paths',return_value=('daemon','ctl',[])), \
+                patch.object(ike_runtime,'command',return_value='') as probe:
+            self.assertNotIn('ok',ike_runtime.capability())
+            self.assertEqual(probe.call_args.args[-1],'--runtime-check')
+            probe.return_value='AVATUN_IPSEC_RUNTIME=ready\n'
+            self.assertEqual(ike_runtime.capability(),{'ok':True,'isolated_ike_version':1})
+
     def test_no_legacy_socket_and_scoped_xfrm(self):
         a,b=ike_runtime.args_for(render('client'),'native-example',17,Path('/run/tunnelmgr-netstate/ike/native-example'))
         self.assertIn('port = 0',a);self.assertIn('port_nat_t = 46108',a)

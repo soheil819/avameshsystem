@@ -36,7 +36,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="delta.30"
+APP_VERSION="delta.31"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -2774,7 +2774,10 @@ def remote_ipsec_preflight(server):
         details=(p.stderr or p.stdout).decode(errors="replace").strip()
         raise RuntimeError("IPsec preflight could not complete: "+details[-700:])
     mode="isolated-mmd" if b"AVATUN_IPSEC_MODE=isolated-mmd" in p.stdout.splitlines() else "system"
-    return {"ok":True,"mode":mode}
+    result={"ok":True,"mode":mode}
+    if mode=="isolated-mmd":
+        result["ike_runtime_ready"]=b"AVATUN_IPSEC_RUNTIME=ready" in p.stdout.splitlines()
+    return result
 
 def install_remote(server):
     check=remote_ipsec_preflight(server)
@@ -2816,7 +2819,7 @@ def install_remote(server):
             if not isolated and arch and xray.is_file():tf.add(xray,arcname=f'runtime/xray-core-{arch}')
         payload=pathlib.Path(bundle.name).read_bytes()
     script="update-release.sh" if isolated else "install-preview.sh"
-    remote="set -eu; umask 077; stage=$(mktemp -d /tmp/tunnelmgr-bootstrap.XXXXXXXX); trap 'rm -rf -- \"$stage\"' EXIT; tar -xzf - -C \"$stage\"; sh \"$stage/scripts/"+script+"\""
+    remote="set -eu; umask 077; stage=$(mktemp -d /tmp/tunnelmgr-bootstrap.XXXXXXXX); trap 'rm -rf -- \"$stage\"' EXIT; tar -xzf - -C \"$stage\"; "+("AVATUN_INSTALL_EXPECT_ISOLATED=1 " if isolated else "")+"sh \"$stage/scripts/"+script+"\""
     p=subprocess.run(ssh_argv(server)+[remote],input=payload,capture_output=True,timeout=600)
     if p.returncode:raise RuntimeError((p.stderr or p.stdout).decode(errors="replace")[-5000:])
     output=p.stdout.decode(errors="replace")[-5000:]

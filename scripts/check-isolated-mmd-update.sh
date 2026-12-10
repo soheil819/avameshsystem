@@ -47,31 +47,48 @@ export PATH="$tmp/bin:$PATH"
 sed \
   -e "s/guard_ipsec_layout ''/guard_ipsec_layout \"\$MMD_FIXTURE\"/" \
   -e "s/isolated_mmd_ready ''/isolated_mmd_ready \"\$MMD_FIXTURE\"/" \
+  -e "s/known_mmd_panel ''/known_mmd_panel \"\$MMD_FIXTURE\"/" \
   scripts/check-strongswan-preflight.sh >"$tmp/preflight"
 out=$(sh "$tmp/preflight")
 printf '%s\n' "$out" | grep -Fx AVATUN_IPSEC_PREFLIGHT_OK
 printf '%s\n' "$out" | grep -Fx AVATUN_IPSEC_MODE=isolated-mmd
 test -L "$host/usr/lib/ipsec"
 test "$(cat "$foreign/identity")" = untouched-vpn
-# Whichever prerequisite is missing, the old conflict still stops the update.
-for missing in swanctl plugin existing-panel; do
+printf '%s\n' "$out" | grep -Fx AVATUN_IPSEC_RUNTIME=ready
+sh "$tmp/preflight" --runtime-check | grep -Fx AVATUN_IPSEC_RUNTIME=ready
+# Missing runtime or a damaged plugin shouldn't block existing panel files.
+# It must block IKEv2 readiness on precisely those same hosts.
+for missing in swanctl plugin; do
     case "$missing" in
       swanctl) file=$bundle/sbin/swanctl ;;
       plugin) file=$bundle/lib/ipsec/plugins/libstrongswan-vici.so ;;
-      existing-panel) file=$host/opt/tunnelmgr/tunnelmgr/tunnelctl.py ;;
     esac
     mv "$file" "$file.missing"
-    if sh "$tmp/preflight" >"$tmp/out" 2>&1; then
-        echo "accepted incomplete coexistence installation: $missing" >&2
+    out=$(sh "$tmp/preflight")
+    printf '%s\n' "$out" | grep -Fx AVATUN_IPSEC_MODE=isolated-mmd
+    printf '%s\n' "$out" | grep -Fx AVATUN_IPSEC_RUNTIME=unavailable
+    if sh "$tmp/preflight" --runtime-check >"$tmp/out" 2>&1; then
+        echo "accepted incomplete IKEv2 runtime: $missing" >&2
         exit 1
     else
         test "$?" -eq 78
     fi
-    grep -q '^AVATUN_IPSEC_CONFLICT:' "$tmp/out"
     mv "$file.missing" "$file"
 done
+assert_conflict() {
+    if sh "$tmp/preflight" >"$tmp/out" 2>&1; then exit 1; else test "$?" -eq 78; fi
+    grep -q '^AVATUN_IPSEC_CONFLICT:' "$tmp/out"
+}
+panel="$host/opt/tunnelmgr/tunnelmgr/tunnelctl.py"
+mv "$panel" "$panel.missing"
+assert_conflict
+mv "$panel.missing" "$panel"
+mkdir "$host/usr/libexec/unrecognised-ipsec"
+ln -sfn "$host/usr/libexec/unrecognised-ipsec" "$host/usr/lib/ipsec"
+assert_conflict
+ln -sfn "$foreign" "$host/usr/lib/ipsec"
 test "$(cat "$foreign/identity")" = untouched-vpn
-echo 'MMD fixture: protected update allowed only with an existing panel and loadable private IPsec runtime.'
+echo 'Panel-only update works without an IKEv2 runtime; unknown layouts and uninstalled panels still block.'
 # Execute the actual installer through the dependency/service stage, with
 # operations that must never be reached in isolated mode wired to fail.
 mkdir -p "$tmp/updater/scripts"
@@ -80,7 +97,12 @@ cp "$tmp/preflight" "$tmp/updater/scripts/check-strongswan-preflight.sh"
 sed '/^getent passwd /,$d' scripts/install-preview.sh >"$tmp/updater/scripts/install-preview.sh"
 printf '\necho REACHED_PANEL_FILES\n' >>"$tmp/updater/scripts/install-preview.sh"
 for cmd in apt-get dpkg-query modprobe; do cp "$tmp/bin/systemctl" "$tmp/bin/$cmd"; done
-sh "$tmp/updater/scripts/install-preview.sh" >"$tmp/install-output"
+mv "$bundle/sbin/swanctl" "$bundle/sbin/swanctl.off"
+AVATUN_INSTALL_EXPECT_ISOLATED=1 sh "$tmp/updater/scripts/install-preview.sh" >"$tmp/install-output"
 grep -Fx 'REACHED_PANEL_FILES' "$tmp/install-output"
+# Guard against a concurrent mode change falling back to apt.
+printf '#!/bin/sh\nprintf "AVATUN_IPSEC_PREFLIGHT_OK\\n"\n' >"$tmp/updater/scripts/check-strongswan-preflight.sh"
+if AVATUN_INSTALL_EXPECT_ISOLATED=1 sh "$tmp/updater/scripts/install-preview.sh" >"$tmp/change-output" 2>&1; then exit 1; else test "$?" -eq 78; fi
+grep -q 'layout changed' "$tmp/change-output"
 test "$(cat "$foreign/identity")" = untouched-vpn
 echo 'The installer reached the panel-file stage without touching MMD, systemd or package dependencies.'

@@ -51,17 +51,27 @@ guard_ipsec_services() {
     fi
 }
 
-# This exception is deliberately limited to an already installed AvaMesh node
-# with the known MMD layout and a verified, independently mounted Ava runtime.
-# Never install shared IPsec packages or touch the system service in this mode.
-isolated_mmd_ready() {
+# Panel updates and new IKEv2 tunnels are separate decisions. The exact
+# known external layout is eligible for panel-only updates on existing nodes,
+# even when there is no separate AvaMesh engine yet.
+known_mmd_panel() {
     prefix=${1:-}
     base=$prefix/usr/lib/ipsec
     target=$prefix/usr/libexec/vpn-ui-strongswan/lib/ipsec
     panel=$prefix/opt/tunnelmgr/tunnelmgr/tunnelctl.py
+    [ -f "$panel" ] && [ -s "$panel" ] && [ -L "$base" ] && [ -d "$target" ] || return 1
+    for owned in "$prefix/opt/tunnelmgr" "$prefix/opt/tunnelmgr/tunnelmgr" "$panel"; do
+        [ ! -L "$owned" ] || return 1
+        [ "$(stat -c %u -- "$owned")" = 0 ] || return 1
+    done
+    [ "$(readlink -f -- "$base")" = "$target" ]
+}
+
+isolated_mmd_ready() {
+    prefix=${1:-}
+    target=$prefix/usr/libexec/vpn-ui-strongswan/lib/ipsec
     bundle=$prefix/opt/avamesh-ipsec-isolated
-    [ -s "$panel" ] && [ -L "$base" ] && [ -d "$target" ] || return 1
-    [ "$(readlink -f -- "$base")" = "$target" ] || return 1
+    known_mmd_panel "$prefix" || return 1
     # Paths and executables must be real and writable only by root.
     python3 - "$bundle" <<'PYTHON' || return 1
 import os, stat, sys
@@ -103,10 +113,24 @@ PYTHON
     case "$result" in *strongSwan*) return 0 ;; *) return 1 ;; esac
 }
 
-if reason=$( ( guard_ipsec_layout ''; guard_ipsec_services ) 2>&1 ); then
+if [ "${1:-}" = --runtime-check ]; then
+    if isolated_mmd_ready ''; then
+        printf 'AVATUN_IPSEC_RUNTIME=ready\n'
+    else
+        printf 'AVATUN_IPSEC_RUNTIME=unavailable\n' >&2
+        exit 78
+    fi
+elif [ "$#" -ne 0 ]; then
+    exit 2
+elif reason=$( ( guard_ipsec_layout ''; guard_ipsec_services ) 2>&1 ); then
     printf 'AVATUN_IPSEC_PREFLIGHT_OK\n'
-elif isolated_mmd_ready ''; then
+elif known_mmd_panel ''; then
     printf 'AVATUN_IPSEC_PREFLIGHT_OK\nAVATUN_IPSEC_MODE=isolated-mmd\n'
+    if isolated_mmd_ready ''; then
+        printf 'AVATUN_IPSEC_RUNTIME=ready\n'
+    else
+        printf 'AVATUN_IPSEC_RUNTIME=unavailable\n'
+    fi
 else
     printf '%s\n' "$reason" >&2
     exit 78

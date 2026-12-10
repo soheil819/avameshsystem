@@ -63,8 +63,17 @@ def require_system_ike():
 
 
 def capability():
-    try:bundle_paths()
-    except (OSError, ValueError, RuntimeError) as error:return {'error':str(error)}
+    try:
+        bundle_paths()
+        if SYSTEM_LIB.resolve() != SYSTEM_LIB:
+            script=Path(__file__).resolve().parents[1]/'scripts/check-strongswan-preflight.sh'
+            output=command('/bin/sh',str(script),'--runtime-check',timeout=12)
+            if 'AVATUN_IPSEC_RUNTIME=ready' not in output.splitlines():
+                raise RuntimeError('The private AvaMesh strongSwan runtime did not pass its offline check')
+    except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
+        return {'error':'The private AvaMesh strongSwan runtime is not ready; the existing VPN was not changed.'}
+    except (OSError,ValueError,RuntimeError) as error:
+        return {'error':str(error)}
     return {'ok':True,'isolated_ike_version':1}
 
 def validate(profile):

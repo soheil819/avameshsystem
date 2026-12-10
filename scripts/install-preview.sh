@@ -41,6 +41,10 @@ if printf '%s\n' "$ipsec_report" | grep -Fxq 'AVATUN_IPSEC_MODE=isolated-mmd'; t
     ipsec_mode=isolated-mmd
     printf 'AvaMesh panel-only update: preserving MMD, packages and existing VPN services.\n'
 fi
+if [ "${AVATUN_INSTALL_EXPECT_ISOLATED:-0}" = "1" ] && [ "$ipsec_mode" != isolated-mmd ]; then
+    echo 'IPsec layout changed after the panel-only update was selected; no system packages or VPN services were changed.' >&2
+    exit 78
+fi
 if [ "$ipsec_mode" = system ]; then
 command -v apt-get >/dev/null 2>&1 || { echo 'apt-get is required to prepare this server.' >&2; exit 1; }
 export DEBIAN_FRONTEND=noninteractive

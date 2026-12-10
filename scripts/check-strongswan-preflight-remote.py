@@ -56,8 +56,9 @@ seen=[]
 def ssh_call(args, **kw):
     if args[-1]=='sh -s':
         return types.SimpleNamespace(returncode=0,stderr=b'',
-            stdout=b'AVATUN_IPSEC_PREFLIGHT_OK\nAVATUN_IPSEC_MODE=isolated-mmd\n')
+            stdout=b'AVATUN_IPSEC_PREFLIGHT_OK\nAVATUN_IPSEC_MODE=isolated-mmd\nAVATUN_IPSEC_RUNTIME=unavailable\n')
     assert 'scripts/update-release.sh' in args[-1] and 'mktemp -d' in args[-1]
+    assert 'AVATUN_INSTALL_EXPECT_ISOLATED=1' in args[-1]
     with tarfile.open(fileobj=io.BytesIO(kw['input'])) as bundle:
         members=set(bundle.getnames())
         assert 'scripts/update-release.sh' in members
@@ -71,6 +72,8 @@ with mock.patch.object(t,'ssh_argv',return_value=['ssh','fixture']), \
         mock.patch.object(t,'privileged',side_effect=AssertionError('unexpected HAProxy change')), \
         mock.patch.object(t,'slave_package_lock',side_effect=AssertionError('unexpected package sync')), \
         mock.patch.object(subprocess,'run',side_effect=ssh_call):
+    check=t.remote_ipsec_preflight({'id':'fixture'})
+    assert check=={'ok':True,'mode':'isolated-mmd','ike_runtime_ready':False}
     assert t.install_remote({'id':'fixture'})['ok']
 assert seen==[True]
 print('Qualified MMD node uses the transactional panel-only bundle, without package locks or HAProxy config.')

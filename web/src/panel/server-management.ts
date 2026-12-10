@@ -219,12 +219,17 @@ export function createServerManagement({ state, api, refreshAll, runPanelUpdate,
         if (result.rewrite_state === 'pending') window.alert(`بازنویسی هنوز معوق است و IP ثبت‌شده حفظ شده است. خطا: ${result.error || 'نامشخص'}`);
       }
       if (action === 'ipsec-preflight') {
-        const result = await api(`/api/v1/servers/${encodeURIComponent(id)}/ipsec-preflight`, { method: 'POST', body: '{}' }) as { ok?: boolean; output?: string };
+        const result = await api(`/api/v1/servers/${encodeURIComponent(id)}/ipsec-preflight`, { method: 'POST', body: '{}' }) as { ok?: boolean; output?: string; mode?: string; ike_runtime_ready?: boolean };
         const safe = result.ok === true;
+        const panelOnly = safe && result.mode === 'isolated-mmd';
         showServerUpdateDialog({
-          title: safe ? 'تداخلی در بررسی IPsec دیده نشد' : 'تداخل IPsec پیدا شد',
+          title: panelOnly ? 'آپدیت فقط پنل مجاز است' : safe ? 'تداخلی در بررسی IPsec دیده نشد' : 'تداخل IPsec پیدا شد',
           subtitle: id,
-          body: safe ? 'مسیر کتابخانه‌ها و پورت‌های IKE بررسی شدند. این بررسی فقط خواندنی است و سلامت تونل را تأیید نمی‌کند.'
+          body: panelOnly
+            ? result.ike_runtime_ready
+              ? 'آپدیت به MMD دست نمی‌زند. strongSwan جداگانهٔ آوا آماده است؛ سلامت تونل در این بررسی تأیید نمی‌شود.'
+              : 'آپدیت به MMD دست نمی‌زند. ساخت تونل جدید IKEv2 تا آماده‌شدن strongSwan جداگانهٔ آوا غیرفعال می‌ماند.'
+            : safe ? 'مسیر کتابخانه‌ها و پورت‌های IKE بررسی شدند. این بررسی فقط خواندنی است و سلامت تونل را تأیید نمی‌کند.'
             : 'آوامش برای جلوگیری از قطع VPN موجود، نصب و به‌روزرسانی اسلیو را متوقف می‌کند. هیچ سرویسی تغییر نکرد.',
           details: result.output,
         });

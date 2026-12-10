@@ -62,14 +62,16 @@ Linux test (systemd, netns, XFRM and compatible strongSwan required).
 
 ## Panel-only update for an existing MMD node
 
-If an installed node's system IPsec library symlink is the known vpn-ui/MMD
-layout, preflight can allow a transactional **panel-only** update after
-checking root ownership, the private Ava binaries/plugins, and offline
-execution with the private library tree. An unknown layout or incomplete
-private runtime still blocks. Panel-only mode never invokes apt, starts or
-restarts system strongSwan, writes shared swanctl config, or changes the host
-firewall, HAProxy, Backhaul or Xray runtimes. Legacy IPsec profiles are not
-migrated; create and verify new isolated IKEv2 pairs separately.
+An installed node with the known vpn-ui/MMD layout can update its panel
+even when the private AvaMesh IPsec engine is missing or unusable. This mode
+never invokes apt, starts or restarts system strongSwan, writes shared swanctl
+config, or changes the host firewall, HAProxy, Backhaul or Xray runtimes.
+Unknown layouts and fresh installations with a conflict are still rejected.
+
+The check reports the private IKEv2 engine separately. A new IKEv2 pair will
+not allocate ports or create either endpoint unless both private runtimes are
+ready. Legacy IPsec profiles are not migrated. Once selected, the protected
+installer will not fall back to a normal package install if the layout changes.
 
 Test in a disposable Linux namespace:
 `unshare -Ur sh scripts/check-isolated-mmd-update.sh`.
