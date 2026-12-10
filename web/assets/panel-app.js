@@ -2945,6 +2945,30 @@ function createPanelTlsSettings(api2) {
   return { loadPanelTls: loadPanelTls2 };
 }
 
+// web/src/panel/clipboard.ts
+function selectCopyField(field3) {
+  field3.focus({ preventScroll: true });
+  field3.select();
+}
+async function tryCopyText(value, field3, isCurrent = () => true) {
+  if (!value || !isCurrent()) return false;
+  try {
+    if (navigator.clipboard?.writeText && navigator.userActivation?.isActive !== false) {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch {
+  }
+  if (!field3 || !isCurrent() || field3.value !== value) return false;
+  selectCopyField(field3);
+  if (navigator.userActivation?.isActive === false) return false;
+  try {
+    return document.execCommand("copy");
+  } catch {
+    return false;
+  }
+}
+
 // node_modules/qrcode-generator/dist/qrcode.mjs
 var qrcode = function(typeNumber, errorCorrectionLevel) {
   const PAD0 = 236;
@@ -4654,7 +4678,7 @@ function createMmdProvider(api2, canViewUsers, openUsersPage) {
   const dialog = element5("avaMmdLinkDialog"), output = element5("avaMmdAvaLink");
   const linkStatus = element5("avaMmdLinkStatus"), canvas = element5("avaMmdQrCanvas");
   let selected = "pasar", settingsBusy = false, usersBusy = false, configured = false, page2 = 0, nextPage = null;
-  let liveTimer, settingsTimer, settingsVersion = 0, usersVersion = 0, directoryReady = false;
+  let liveTimer, settingsTimer, settingsVersion = 0, usersVersion = 0, directoryReady = false, linkVersion = 0;
   const viewing = () => canViewUsers() && location.hash === "#service-users" && selected === "mmd";
   const get = (offset = 0) => api2(endpoint + (offset ? "?offset=" + offset : ""));
   const change = (body) => api2(endpoint, { method: "POST", body: JSON.stringify(body) });
@@ -4681,6 +4705,7 @@ function createMmdProvider(api2, canViewUsers, openUsersPage) {
     session.value = password.value = code.value = "";
   }
   function clearQr() {
+    linkVersion++;
     output.value = "";
     canvas.width = canvas.height = 1;
   }
@@ -4865,12 +4890,12 @@ function createMmdProvider(api2, canViewUsers, openUsersPage) {
       if (kind === "rotate") await refreshUsers(page2);
       if (!viewing()) return;
       const link = avaSubscriptionUrl(location.origin + result.path, location.origin, "mmd");
-      if (!link || !paintAvaSubscriptionQr(link, location.origin, canvas, "mmd")) throw Error("\u0633\u0627\u062E\u062A QR \u0645\u0639\u062A\u0628\u0631 \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F.");
+      if (!link) throw Error("\u0644\u06CC\u0646\u06A9 Ava \u0645\u0639\u062A\u0628\u0631 \u0646\u06CC\u0633\u062A.");
+      paintAvaSubscriptionQr(link, location.origin, canvas, "mmd");
       output.value = link;
       if (!entry.enabled) linkStatus.textContent = "\u0627\u0634\u062A\u0631\u0627\u06A9 \u0641\u0639\u0644\u0627\u064B \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u0627\u0633\u062A\u061B \u0627\u06CC\u0646 \u0644\u06CC\u0646\u06A9 \u067E\u0633 \u0627\u0632 \u0641\u0639\u0627\u0644\u200C\u0634\u062F\u0646 \u062F\u0648\u0628\u0627\u0631\u0647 \u0642\u0627\u0628\u0644 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u0627\u0633\u062A.";
       dialog.showModal();
-      output.focus();
-      output.select();
+      selectCopyField(output);
     } catch (e) {
       if (viewing()) status2.textContent = err(e);
     } finally {
@@ -4917,15 +4942,10 @@ function createMmdProvider(api2, canViewUsers, openUsersPage) {
   element5("avaMmdCloseLink").onclick = hideLink;
   element5("avaMmdCopy").onclick = async () => {
     if (!viewing() || !dialog.open || !output.value) return;
-    try {
-      await navigator.clipboard.writeText(output.value);
-      if (dialog.open) linkStatus.textContent = "\u0644\u06CC\u0646\u06A9 \u06A9\u067E\u06CC \u0634\u062F.";
-    } catch {
-      if (dialog.open) {
-        output.select();
-        linkStatus.textContent = "\u0644\u06CC\u0646\u06A9 \u0631\u0627 \u062F\u0633\u062A\u06CC \u06A9\u067E\u06CC \u06A9\u0646.";
-      }
-    }
+    const turn = linkVersion;
+    const current = () => viewing() && dialog.open && linkVersion === turn;
+    const ok = await tryCopyText(output.value, output, current);
+    if (current()) linkStatus.textContent = ok ? "\u0644\u06CC\u0646\u06A9 \u06A9\u067E\u06CC \u0634\u062F." : "\u06A9\u067E\u06CC \u062E\u0648\u062F\u06A9\u0627\u0631 \u0646\u0634\u062F\u061B \u0644\u06CC\u0646\u06A9 \u0627\u0646\u062A\u062E\u0627\u0628 \u0634\u062F\u0647. \u0628\u0627 \u2318C \u06CC\u0627 Ctrl+C \u06A9\u067E\u06CC \u06A9\u0646.";
   };
   element5("avaMmdDownloadQr").onclick = () => {
     if (!viewing() || !dialog.open || !output.value || canvas.width <= 1) return;
@@ -5602,13 +5622,19 @@ function createAvaSubscriptions(api2, canView) {
   const queue = section.querySelector("#avaRenewalList");
   const refresh = section.querySelector("#avaRefreshRequests");
   const dialog = section.querySelector("#avaQrDialog");
+  const dialogStatus = document.createElement("p");
+  dialogStatus.className = "help";
+  dialogStatus.id = "avaQrCopyStatus";
+  dialogStatus.setAttribute("role", "status");
+  dialog.querySelector(".actions")?.before(dialogStatus);
   const field3 = section.querySelector("#avaRowLink");
   const canvas = section.querySelector("#avaQrCanvas");
   const copy = section.querySelector("#avaQrCopy");
   const download = section.querySelector("#avaQrDownload");
   const close = section.querySelector("#avaQrClose");
   let pendingLink = null;
-  let generation = 0, handlingRenewal = false;
+  let generation = 0, handlingRenewal = false, dialogVersion = 0;
+  const manualCopy = "\u06A9\u067E\u06CC \u062E\u0648\u062F\u06A9\u0627\u0631 \u0646\u0634\u062F\u061B \u0644\u06CC\u0646\u06A9 \u0627\u0646\u062A\u062E\u0627\u0628 \u0634\u062F\u0647. \u0628\u0627 \u2318C \u06CC\u0627 Ctrl+C \u06A9\u067E\u06CC \u06A9\u0646.";
   const pricing = section.querySelector("#avaDirectPricing");
   const priceForm = section.querySelector("#avaDirectPricingForm");
   const priceStatus = section.querySelector("#avaDirectPricingStatus");
@@ -5670,7 +5696,9 @@ function createAvaSubscriptions(api2, canView) {
     return b;
   }
   function clearDialog() {
+    dialogVersion++;
     field3.value = "";
+    dialogStatus.textContent = "";
     canvas.width = canvas.height = 1;
   }
   dialog.addEventListener("close", () => {
@@ -5682,8 +5710,12 @@ function createAvaSubscriptions(api2, canView) {
   };
   dialog.addEventListener("cancel", clearDialog);
   field3.addEventListener("focus", () => field3.select());
-  copy.onclick = () => {
-    if (dialog.open && field3.value) void writeClipboard(field3.value);
+  copy.onclick = async () => {
+    if (!canView() || !dialog.open || !field3.value) return;
+    const turn = dialogVersion;
+    const current = () => canView() && dialog.open && dialogVersion === turn;
+    const ok = await tryCopyText(field3.value, field3, current);
+    if (current()) dialogStatus.textContent = ok ? "\u0644\u06CC\u0646\u06A9 \u0633\u0627\u0628 \u06A9\u067E\u06CC \u0634\u062F." : manualCopy;
   };
   download.onclick = () => {
     if (!dialog.open || !field3.value || canvas.width <= 1) return;
@@ -5692,14 +5724,6 @@ function createAvaSubscriptions(api2, canView) {
     a.href = canvas.toDataURL("image/png");
     a.click();
   };
-  async function writeClipboard(value) {
-    try {
-      await navigator.clipboard.writeText(value);
-      if (canView()) notice.textContent = "\u0644\u06CC\u0646\u06A9 \u0633\u0627\u0628 \u06A9\u067E\u06CC \u0634\u062F.";
-    } catch {
-      if (canView()) notice.textContent = "\u06A9\u067E\u06CC \u062E\u0648\u062F\u06A9\u0627\u0631 \u0646\u0634\u062F\u061B \u0627\u0632 \u067E\u0646\u062C\u0631\u0647\u0654 \u0644\u06CC\u0646\u06A9\u060C \u0622\u062F\u0631\u0633 \u0631\u0627 \u062F\u0633\u062A\u06CC \u06A9\u067E\u06CC \u06A9\u0646.";
-    }
-  }
   async function reveal(userId, action3) {
     if (!canView() || !Number.isSafeInteger(userId) || userId < 1) return;
     pendingLink?.abort();
@@ -5717,12 +5741,20 @@ function createAvaSubscriptions(api2, canView) {
       const url = avaSubscriptionUrl(location.origin + result.path, location.origin);
       if (!url) throw new Error();
       if (action3 === "copy") {
-        await writeClipboard(url);
-        return;
+        const current = () => canView() && pendingLink === request;
+        const ok = await tryCopyText(url, void 0, current);
+        if (!current()) return;
+        if (ok) {
+          notice.textContent = "\u0644\u06CC\u0646\u06A9 \u0633\u0627\u0628 \u06A9\u067E\u06CC \u0634\u062F.";
+          return;
+        }
       }
-      if (!paintAvaSubscriptionQr(url, location.origin, canvas)) throw new Error();
+      paintAvaSubscriptionQr(url, location.origin, canvas);
+      ++dialogVersion;
       field3.value = url;
+      dialogStatus.textContent = action3 === "copy" ? "\u0644\u06CC\u0646\u06A9 \u0622\u0645\u0627\u062F\u0647 \u0627\u0633\u062A\u061B \u062F\u0648\u0628\u0627\u0631\u0647 \u0631\u0648\u06CC \xAB\u06A9\u067E\u06CC \u0644\u06CC\u0646\u06A9\xBB \u0628\u0632\u0646." : "";
       dialog.showModal();
+      selectCopyField(field3);
       notice.textContent = "";
     } catch (error) {
       if (canView() && pendingLink === request) {

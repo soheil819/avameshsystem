@@ -443,12 +443,13 @@ class MmdProvider:
             if not cfg:
                 raise MmdError(404,'Subscription not found')
             with self.db() as c:
-                row=c.execute("""SELECT enabled,used_bytes,quota_bytes,expiry_ms
+                row=c.execute("""SELECT name,enabled,used_bytes,quota_bytes,expiry_ms
                     FROM ava_mmd_accounts WHERE scope=? AND token_hash=? AND seen=1 AND revoked=0""",
                     (cfg['scope'],digest)).fetchone()
         if row is None:
             raise MmdError(404,'Subscription not found')
-        return self.customer_metrics(bool(row['enabled']),row['used_bytes'],row['quota_bytes'],row['expiry_ms'])
+        return {**self.customer_metrics(bool(row['enabled']),row['used_bytes'],row['quota_bytes'],row['expiry_ms']),
+                'username':row['name']}
 
     @staticmethod
     def customer_metrics(enabled,used,limit,expiry):

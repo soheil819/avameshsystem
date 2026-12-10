@@ -1,3 +1,4 @@
+import {selectCopyField,tryCopyText} from './clipboard';
 import {avaSubscriptionUrl,paintAvaSubscriptionQr} from './ava-subscription-qr';
 
 type Api=<T>(path:string, options?:RequestInit)=>Promise<T>;
@@ -12,13 +13,19 @@ export function createAvaSubscriptions(api:Api, canView:()=>boolean) {
   const queue=section.querySelector<HTMLElement>('#avaRenewalList')!;
   const refresh=section.querySelector<HTMLButtonElement>('#avaRefreshRequests')!;
   const dialog=section.querySelector<HTMLDialogElement>('#avaQrDialog')!;
+  const dialogStatus=document.createElement('p');
+  dialogStatus.className='help';
+  dialogStatus.id='avaQrCopyStatus';
+  dialogStatus.setAttribute('role','status');
+  dialog.querySelector('.actions')?.before(dialogStatus);
   const field=section.querySelector<HTMLInputElement>('#avaRowLink')!;
   const canvas=section.querySelector<HTMLCanvasElement>('#avaQrCanvas')!;
   const copy=section.querySelector<HTMLButtonElement>('#avaQrCopy')!;
   const download=section.querySelector<HTMLButtonElement>('#avaQrDownload')!;
   const close=section.querySelector<HTMLButtonElement>('#avaQrClose')!;
   let pendingLink:AbortController|null=null;
-  let generation=0, handlingRenewal=false;
+  let generation=0, handlingRenewal=false, dialogVersion=0;
+  const manualCopy='کپی خودکار نشد؛ لینک انتخاب شده. با ⌘C یا Ctrl+C کپی کن.';
   const pricing=section.querySelector<HTMLDetailsElement>('#avaDirectPricing')!;
   const priceForm=section.querySelector<HTMLFormElement>('#avaDirectPricingForm')!;
   const priceStatus=section.querySelector<HTMLElement>('#avaDirectPricingStatus')!;
@@ -60,26 +67,24 @@ export function createAvaSubscriptions(api:Api, canView:()=>boolean) {
   const post=<T>(body:Record<string,unknown>,sig?:AbortSignal)=>api<T>(path,{method:'POST',body:JSON.stringify(body),signal:sig});
   function text(kind:'p'|'span',value:string) { const node=document.createElement(kind);node.textContent=value;return node; }
   function button(label:string, handler:()=>void) {const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=handler;return b;}
-  function clearDialog(){field.value='';canvas.width=canvas.height=1;}
+  function clearDialog(){dialogVersion++;field.value='';dialogStatus.textContent='';canvas.width=canvas.height=1;}
   dialog.addEventListener('close',()=>{if(!dialog.open)clearDialog();});
   close.onclick=()=>{dialog.close();clearDialog();};
   dialog.addEventListener('cancel',clearDialog);
   field.addEventListener('focus',()=>field.select());
-  copy.onclick=()=>{if(dialog.open && field.value) void writeClipboard(field.value);};
+  copy.onclick=async()=>{
+    if(!canView()||!dialog.open||!field.value)return;
+    const turn=dialogVersion;
+    const current=()=>canView()&&dialog.open&&dialogVersion===turn;
+    const ok=await tryCopyText(field.value,field,current);
+    if(current())dialogStatus.textContent=ok?'لینک ساب کپی شد.':manualCopy;
+  };
   download.onclick=()=>{
     if(!dialog.open||!field.value||canvas.width<=1)return;
     const a=document.createElement('a');
     a.download='ava-subscription-qr.png';a.href=canvas.toDataURL('image/png');a.click();
   };
 
-  async function writeClipboard(value:string) {
-    try {
-      await navigator.clipboard.writeText(value);
-      if(canView())notice.textContent='لینک ساب کپی شد.';
-    } catch {
-      if(canView())notice.textContent='کپی خودکار نشد؛ از پنجرهٔ لینک، آدرس را دستی کپی کن.';
-    }
-  }
   async function reveal(userId:number, action:'show'|'copy') {
     if(!canView()||!Number.isSafeInteger(userId)||userId<1)return;
     pendingLink?.abort();
@@ -92,10 +97,18 @@ export function createAvaSubscriptions(api:Api, canView:()=>boolean) {
       if(typeof result.path!=='string'||!/^\/ava\/sub\/[A-Za-z0-9_-]{43}$/.test(result.path))throw new Error();
       const url=avaSubscriptionUrl(location.origin+result.path,location.origin);
       if(!url)throw new Error();
-      if(action==='copy'){await writeClipboard(url);return;}
-      if(!paintAvaSubscriptionQr(url,location.origin,canvas))throw new Error();
+      if(action==='copy'){
+        const current=()=>canView()&&pendingLink===request;
+        const ok=await tryCopyText(url,undefined,current);
+        if(!current())return;
+        if(ok){notice.textContent='لینک ساب کپی شد.';return;}
+      }
+      paintAvaSubscriptionQr(url,location.origin,canvas);
+      ++dialogVersion;
       field.value=url;
+      dialogStatus.textContent=action==='copy'?'لینک آماده است؛ دوباره روی «کپی لینک» بزن.':'';
       dialog.showModal();
+      selectCopyField(field);
       notice.textContent='';
     } catch(error) {
       if(canView()&&pendingLink===request){

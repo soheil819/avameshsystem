@@ -294,10 +294,10 @@ def main():
             DATA['bob'].update(up=10,down=12,total=0,expiryTime=0)
             assert call(route,{'action':'sync'})==(200,{'ok':True,'count':2})
             assert call(customer,auth=None,bearer=astat)==(200,{
-                'status':'on_hold','used_bytes':30,'limit_bytes':100,
+                'username':'alice','status':'on_hold','used_bytes':30,'limit_bytes':100,
                 'expires_at':None,'expiry_unlimited':False,'first_connection_days':3,'renewal':None})
             assert call(customer,auth=None,bearer=bstat)==(200,{
-                'status':'active','used_bytes':22,'limit_bytes':0,
+                'username':'bob','status':'active','used_bytes':22,'limit_bytes':0,
                 'expires_at':None,'expiry_unlimited':True,'first_connection_days':None,'renewal':None})
             DATA['alice'].update(expiryTime=1000,enable=False)
             assert call(route,{'action':'sync'})==(200,{'ok':True,'count':2})
@@ -334,7 +334,8 @@ def main():
             assert call(direct_billing,free)==(200,{'ok':True})
             DATA['bob'].update(total=20*2**30,expiryTime=1900000000000)
             assert call(route,{'action':'sync'})==(200,{'ok':True,'count':2})
-            assert call(customer,auth=None,bearer=bstat)[1]['billing']['invoice'] is None
+            billed=call(customer,auth=None,bearer=bstat)[1]
+            assert billed['username']=='bob' and billed['billing']['invoice'] is None
             body={'action':'invoice','days':3,'gb':1}
             code,pay=call(customer,body,auth=None,bearer=bstat)
             assert code==200 and pay['invoice']['status']=='awaiting_receipt'

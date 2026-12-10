@@ -76,7 +76,9 @@ def upstream(url,method='GET',data=None,key=None,max_bytes=0):
         return json.dumps(user).encode()
     if url.startswith('https://sub.example.com/'):
         assert key is None and method=='GET'
-        return f"vless://fixture-for-{url[-1]}@example.com:443#test".encode()
+        if url.endswith('/1') and 'retired_subscription_1' in blocked:
+            raise subs.Failure(502, "Provider rejected the old subscription", upstream_status=404)
+        return f"vless://fixture-for-{url.rsplit('/',1)[1]}@example.com:443#test".encode()
     raise AssertionError('unexpected upstream destination')
 
 def main():
@@ -189,8 +191,25 @@ def main():
             assert len(directory_reads)==attempts
             assert request(first['path'],tls=False)[0]==403
             assert request(first['path'])[1]==b'vless://fixture-for-1@example.com:443#test'
+            # Rotating the provider URL does not rotate what existing Ava customers saved.
+            # The next fetch follows the new URL, without waiting for a directory sweep.
+            original_provider_url=users[1]['subscription_url']
+            try:
+                blocked.add('retired_subscription_1')
+                users[1]['subscription_url']='https://sub.example.com/rotated-1'
+                assert request(first['path'])==(200,b'vless://fixture-for-rotated-1@example.com:443#test')
+                assert request(subs.ADMIN,{'action':'reveal','id':1},session=user)==(200,{'path':first['path']})
+                background_cycle(subs.SYNC_INTERVAL)
+                assert request(first['path'])[1]==b'vless://fixture-for-rotated-1@example.com:443#test'
+                assert request(other['path'])[1]==b'vless://fixture-for-2@example.com:443#test'
+            finally:
+                users[1]['subscription_url']=original_provider_url
+                blocked.discard('retired_subscription_1')
+            assert request(subs.CUSTOMER)[0]==404
             assert request(subs.CUSTOMER)[0]==404
             assert request(subs.CUSTOMER,token=a)[1]['used_bytes']==12
+            assert request(subs.CUSTOMER,token=a)[1]['username']=='user1'
+            assert request(subs.CUSTOMER,token=b)[1]['username']=='user2'
             request(subs.CUSTOMER,{'action':'request'},token=a)
             request(subs.CUSTOMER,{'action':'request'},token=a)
             assert request(subs.CUSTOMER,token=b)[1]['renewal'] is None

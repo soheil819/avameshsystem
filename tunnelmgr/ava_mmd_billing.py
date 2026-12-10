@@ -130,7 +130,7 @@ class MmdBilling:
                       days=r['days'],gb=r['gb'],total_toman=r['total'],rejection_reason=r['reason']) for r in rows[:PAGE]]
         invoice=self.view(latest,subject)
         info=self.provider.customer_metrics(subject.enabled,subject.used_bytes,subject.quota_bytes,subject.expiry_ms)
-        return {**info,'renewal':invoice['status'] if invoice else None,
+        return {**info,'username':subject.name,'renewal':invoice['status'] if invoice else None,
                 'billing':{'invoice':invoice,'history':history,'next_before':str(rows[PAGE-1]['seq']) if len(rows)>PAGE else None}}
 
     @staticmethod

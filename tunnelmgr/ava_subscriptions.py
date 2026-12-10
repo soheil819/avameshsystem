@@ -683,7 +683,7 @@ class AvaSubscriptions:
                 c.execute("INSERT OR IGNORE INTO ava_renewals(sub_id,status) VALUES(?,'pending')",(row["id"],))
             latest = c.execute("SELECT status FROM ava_renewals WHERE sub_id=? ORDER BY id DESC LIMIT 1",(row["id"],)).fetchone()
             details=self.billing.status(c,row,user,before)
-        return {**info,"renewal":latest["status"] if latest else None,
+        return {**info,"username":row["username"],"renewal":latest["status"] if latest else None,
                 "billing":details}
 
     def admin_list(self, offset=0):
