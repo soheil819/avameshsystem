@@ -24,6 +24,12 @@ jobs:
       - name: Verify release tag matches runtime version
         run: python3 scripts/check-release-version.py "$GITHUB_REF_NAME"
 
+      - name: Verify new IKEv2 pair management
+        run: |
+          python3 scripts/check-ike-port-allocation.py
+          python3 scripts/check-ike-pair.py
+          python3 scripts/check-tunnel-lifecycle.py
+
       - name: Verify committed UI bundles match sources
         run: |
           set -euo pipefail
