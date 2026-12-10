@@ -43,3 +43,34 @@ for returncode, output, expected in [(0, b'AVATUN_IPSEC_PREFLIGHT_OK\n', True),
         assert actual is expected, (returncode, output)
 
 print('The central panel checks through SSH and blocks the bundle before upload on conflict.')
+
+# Check the actual panel's bundle and remote installer command for a
+# qualified MMD node. No package versions or HAProxy secrets should travel.
+import io
+import sys
+import tarfile
+sys.path.insert(0,str(root/'tunnelmgr'))
+import tunnelctl as t
+
+seen=[]
+def ssh_call(args, **kw):
+    if args[-1]=='sh -s':
+        return types.SimpleNamespace(returncode=0,stderr=b'',
+            stdout=b'AVATUN_IPSEC_PREFLIGHT_OK\nAVATUN_IPSEC_MODE=isolated-mmd\n')
+    assert 'scripts/update-release.sh' in args[-1] and 'mktemp -d' in args[-1]
+    with tarfile.open(fileobj=io.BytesIO(kw['input'])) as bundle:
+        members=set(bundle.getnames())
+        assert 'scripts/update-release.sh' in members
+        assert 'packaging/tmpfiles.d/avamesh-ike.conf' in members
+        assert 'runtime/haproxy-stats.json' not in members
+        assert 'runtime/slave-package-lock.json' not in members
+    seen.append(True)
+    return types.SimpleNamespace(returncode=0,stderr=b'',stdout=b'dummy install success')
+with mock.patch.object(t,'ssh_argv',return_value=['ssh','fixture']), \
+        mock.patch.object(t,'server_remote',return_value={'app_version':t.APP_VERSION}), \
+        mock.patch.object(t,'privileged',side_effect=AssertionError('unexpected HAProxy change')), \
+        mock.patch.object(t,'slave_package_lock',side_effect=AssertionError('unexpected package sync')), \
+        mock.patch.object(subprocess,'run',side_effect=ssh_call):
+    assert t.install_remote({'id':'fixture'})['ok']
+assert seen==[True]
+print('Qualified MMD node uses the transactional panel-only bundle, without package locks or HAProxy config.')

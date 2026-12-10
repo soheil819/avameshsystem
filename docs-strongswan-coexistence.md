@@ -59,3 +59,17 @@ installer preflight remains in force and is not bypassed by this feature.
 Use `python3 scripts/check-ike-pair.py` for the controller checks and
 `sudo python3 scripts/check-isolated-ike-linux.py` for a disposable two-peer
 Linux test (systemd, netns, XFRM and compatible strongSwan required).
+
+## Panel-only update for an existing MMD node
+
+If an installed node's system IPsec library symlink is the known vpn-ui/MMD
+layout, preflight can allow a transactional **panel-only** update after
+checking root ownership, the private Ava binaries/plugins, and offline
+execution with the private library tree. An unknown layout or incomplete
+private runtime still blocks. Panel-only mode never invokes apt, starts or
+restarts system strongSwan, writes shared swanctl config, or changes the host
+firewall, HAProxy, Backhaul or Xray runtimes. Legacy IPsec profiles are not
+migrated; create and verify new isolated IKEv2 pairs separately.
+
+Test in a disposable Linux namespace:
+`unshare -Ur sh scripts/check-isolated-mmd-update.sh`.

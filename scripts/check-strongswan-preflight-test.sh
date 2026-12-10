@@ -6,7 +6,7 @@ tmp=$(CDPATH= cd -- "$tmp" && pwd -P)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 mkdir -p "$tmp/root/usr/lib" "$tmp/root/foreign" "$tmp/tools"
 touch "$tmp/root/foreign/libstrongswan.so.0"
-sed '/^guard_ipsec_layout .*$/,$d' scripts/check-strongswan-preflight.sh >"$tmp/functions"
+sed '/^if reason=/,$d' scripts/check-strongswan-preflight.sh >"$tmp/functions"
 . "$tmp/functions"
 ln -s "$tmp/root/foreign" "$tmp/root/usr/lib/ipsec"
 if (guard_ipsec_layout "$tmp/root") >"$tmp/out" 2>&1; then exit 1; else [ "$?" -eq 78 ]; fi

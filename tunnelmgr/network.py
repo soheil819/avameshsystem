@@ -429,6 +429,8 @@ def apply(profile, up, profile_name=None):
         except Exception:
             subprocess.run(['/usr/sbin/ip','l2tp','del','tunnel','tunnel_id',str(tid)],check=False);raise
     elif kind in ('ipsec-ikev2','ipsec-esp-udp'):
+        from ike_runtime import require_system_ike
+        require_system_ike()
         name=iface(profile['interface']);safe=re.sub(r'[^a-zA-Z0-9_-]','_',name)
         conf=pathlib.Path('/etc/swanctl/conf.d/tunnelmgr-'+safe+'.conf')
         local=ip.IPv4Address(profile['inner_local'].split('/')[0]);peer=ip.IPv4Address(profile['inner_peer'].split('/')[0])

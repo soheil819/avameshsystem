@@ -51,6 +51,63 @@ guard_ipsec_services() {
     fi
 }
 
-guard_ipsec_layout ''
-guard_ipsec_services
-printf 'AVATUN_IPSEC_PREFLIGHT_OK\n'
+# This exception is deliberately limited to an already installed AvaMesh node
+# with the known MMD layout and a verified, independently mounted Ava runtime.
+# Never install shared IPsec packages or touch the system service in this mode.
+isolated_mmd_ready() {
+    prefix=${1:-}
+    base=$prefix/usr/lib/ipsec
+    target=$prefix/usr/libexec/vpn-ui-strongswan/lib/ipsec
+    panel=$prefix/opt/tunnelmgr/tunnelmgr/tunnelctl.py
+    bundle=$prefix/opt/avamesh-ipsec-isolated
+    [ -s "$panel" ] && [ -L "$base" ] && [ -d "$target" ] || return 1
+    [ "$(readlink -f -- "$base")" = "$target" ] || return 1
+    # Paths and executables must be real and writable only by root.
+    python3 - "$bundle" <<'PYTHON' || return 1
+import os, stat, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+for path, directory in [(Path('/opt') if root.parent==Path('/opt') else root.parent, True),
+    *[(root / name, True) for name in ('', 'image', 'image/usr', 'image/usr/sbin',
+                                            'image/usr/lib', 'image/usr/lib/ipsec', 'image/usr/lib/ipsec/plugins')],
+    *[(root / 'image/usr/sbin' / name, False) for name in ('charon-systemd', 'swanctl')]]:
+    try: mode = path.lstat()
+    except OSError: raise SystemExit(1)
+    if mode.st_uid != 0 or mode.st_mode & 0o022 or not (
+            stat.S_ISDIR(mode.st_mode) if directory else stat.S_ISREG(mode.st_mode)):
+        raise SystemExit(1)
+lib = root / 'image/usr/lib/ipsec'
+for file in lib.rglob('*.so*'):
+    try:
+        # A relative distro symlink is fine; it must stay in the private tree.
+        actual = file.resolve(strict=True)
+        mode = actual.stat()
+        if not actual.is_relative_to(lib) or mode.st_uid != 0 or mode.st_mode & 0o022:
+            raise SystemExit(1)
+    except OSError:
+        raise SystemExit(1)
+if not all((lib / 'plugins' / f'libstrongswan-{plugin}.so').is_file()
+           for plugin in ('socket-default', 'kernel-netlink', 'vici')):
+    raise SystemExit(1)
+PYTHON
+    # Offline swanctl startup in a private mount namespace: no daemon
+    # start, VICI access, package operation, or public socket binding.
+    result=$(timeout 8 unshare --mount --propagation private /bin/sh -eu -c '
+        mount --bind "$1" "$2"
+        mount -o remount,bind,ro "$2"
+        config=$(mktemp)
+        cleanup() { rm -f -- "$config"; }; trap cleanup EXIT
+        printf "swanctl { load = }\n" >"$config"
+        STRONGSWAN_CONF="$config" "$3" --help
+    ' sh "$bundle/image/usr/lib/ipsec" "$target" "$bundle/image/usr/sbin/swanctl" 2>/dev/null) || return 1
+    case "$result" in *strongSwan*) return 0 ;; *) return 1 ;; esac
+}
+
+if reason=$( ( guard_ipsec_layout ''; guard_ipsec_services ) 2>&1 ); then
+    printf 'AVATUN_IPSEC_PREFLIGHT_OK\n'
+elif isolated_mmd_ready ''; then
+    printf 'AVATUN_IPSEC_PREFLIGHT_OK\nAVATUN_IPSEC_MODE=isolated-mmd\n'
+else
+    printf '%s\n' "$reason" >&2
+    exit 78
+fi

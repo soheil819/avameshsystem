@@ -294,6 +294,10 @@ def manage(req, ident):
     old = json.loads(path.read_text()) if path.exists() else None
     if old and group=='network' and old.get('kind') not in NETWORK_KINDS:
         raise ValueError('Reserved network profile')
+    if (group=='network' and old and action in ('prepare','start','stop','restart','delete')
+            and old.get('kind') in ('ipsec-xfrm','ipsec-ikev2','ipsec-esp-udp')
+            and 'ike_udp_port' not in old):
+        ike_runtime.require_system_ike()
     if action=='prepare':
         if group!='network' or not old or old.get('kind')!='ipsec-xfrm':
             raise ValueError('Only an existing Mesh IPsec profile can be prepared')

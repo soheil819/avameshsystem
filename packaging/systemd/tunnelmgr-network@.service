@@ -13,6 +13,6 @@ CapabilityBoundingSet=CAP_NET_ADMIN
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
-ReadWritePaths=/etc/swanctl/conf.d /etc/tunnelmgr/openvpn /etc/tunnelmgr/openconnect /etc/tunnelmgr/mesh /etc/wireguard /run
+ReadWritePaths=-/etc/swanctl/conf.d /etc/tunnelmgr/openvpn /etc/tunnelmgr/openconnect /etc/tunnelmgr/mesh /etc/wireguard /run
 [Install]
 WantedBy=multi-user.target

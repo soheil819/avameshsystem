@@ -36,7 +36,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="delta.29"
+APP_VERSION="delta.30"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -2773,7 +2773,8 @@ def remote_ipsec_preflight(server):
     if p.returncode or b"AVATUN_IPSEC_PREFLIGHT_OK" not in p.stdout.splitlines():
         details=(p.stderr or p.stdout).decode(errors="replace").strip()
         raise RuntimeError("IPsec preflight could not complete: "+details[-700:])
-    return {"ok":True}
+    mode="isolated-mmd" if b"AVATUN_IPSEC_MODE=isolated-mmd" in p.stdout.splitlines() else "system"
+    return {"ok":True,"mode":mode}
 
 def install_remote(server):
     check=remote_ipsec_preflight(server)
@@ -2782,23 +2783,26 @@ def install_remote(server):
     backhaul_bundle=root/"vendor/backhaul-release"
     if not backhaul_bundle.is_dir():
         backhaul_bundle=root/"vendor/backhaul"
-    remote_scripts=("install-preview.sh","install-xray-core.py","mesh-deploy.py","mesh-worker.py","github-update.py","sync-dependencies.py","check-strongswan-preflight.sh","tunnelmgr")
+    remote_scripts=("install-preview.sh","install-xray-core.py","mesh-deploy.py","mesh-worker.py","github-update.py","sync-dependencies.py","check-strongswan-preflight.sh","update-release.sh","github-update-bootstrap.sh","tunnelmgr")
     missing=[name for name in remote_scripts if not (root/"scripts"/name).is_file()]
     if missing:raise RuntimeError("Central panel is missing remote installer files: "+", ".join(missing)+". Update the central panel, then retry.")
     allowed_signers=root/"packaging/avaTUN-release-allowed-signers"
     if not allowed_signers.is_file():raise RuntimeError("Central panel is missing the pinned release signing key; update it before installing a managed server.")
-    stats=privileged({'op':'haproxy-stats','id':'forwards','action':'read'})
-    if not stats.get('ok'):raise RuntimeError(stats.get('error','Could not read HAProxy statistics configuration'))
+    isolated=check.get("mode")=="isolated-mmd"
+    package_config={}
+    if not isolated:
+        stats=privileged({'op':'haproxy-stats','id':'forwards','action':'read'})
+        if not stats.get('ok'):raise RuntimeError(stats.get('error','Could not read HAProxy statistics configuration'))
+        package_config={'runtime/haproxy-stats.json':stats['config'],
+                        'runtime/slave-package-lock.json':slave_package_lock()}
     with tempfile.NamedTemporaryFile(suffix=".tgz") as bundle:
         with tarfile.open(bundle.name,"w:gz") as tf:
             import io
-            content=json.dumps(stats['config']).encode()
-            member=tarfile.TarInfo('runtime/haproxy-stats.json');member.size=len(content);member.mode=0o600
-            tf.addfile(member,io.BytesIO(content))
-            package_lock=json.dumps(slave_package_lock(),sort_keys=True).encode()
-            member=tarfile.TarInfo('runtime/slave-package-lock.json');member.size=len(package_lock);member.mode=0o600
-            tf.addfile(member,io.BytesIO(package_lock))
-            for folder in ("tunnelmgr","web","packaging/systemd","vendor/pango"):
+            for name,data in package_config.items():
+                content=json.dumps(data,sort_keys=True).encode()
+                member=tarfile.TarInfo(name);member.size=len(content);member.mode=0o600
+                tf.addfile(member,io.BytesIO(content))
+            for folder in ("tunnelmgr","web","packaging/systemd","packaging/tmpfiles.d","vendor/pango"):
                 for p in remote_bundle_files(root/folder):
                     tf.add(p,arcname=str(p.relative_to(root)))
             for p in remote_bundle_files(backhaul_bundle):
@@ -2809,9 +2813,10 @@ def install_remote(server):
                 tf.add(p,arcname=f"scripts/{name}")
             xray=pathlib.Path('/opt/tunnelmgr/bin/xray')
             arch={'x86_64':'linux-amd64','aarch64':'linux-arm64'}.get(platform.machine().lower())
-            if arch and xray.is_file():tf.add(xray,arcname=f'runtime/xray-core-{arch}')
+            if not isolated and arch and xray.is_file():tf.add(xray,arcname=f'runtime/xray-core-{arch}')
         payload=pathlib.Path(bundle.name).read_bytes()
-    remote="mkdir -p /tmp/tunnelmgr-bootstrap && tar -xzf - -C /tmp/tunnelmgr-bootstrap && sh /tmp/tunnelmgr-bootstrap/scripts/install-preview.sh"
+    script="update-release.sh" if isolated else "install-preview.sh"
+    remote="set -eu; umask 077; stage=$(mktemp -d /tmp/tunnelmgr-bootstrap.XXXXXXXX); trap 'rm -rf -- \"$stage\"' EXIT; tar -xzf - -C \"$stage\"; sh \"$stage/scripts/"+script+"\""
     p=subprocess.run(ssh_argv(server)+[remote],input=payload,capture_output=True,timeout=600)
     if p.returncode:raise RuntimeError((p.stderr or p.stdout).decode(errors="replace")[-5000:])
     output=p.stdout.decode(errors="replace")[-5000:]

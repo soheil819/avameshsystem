@@ -33,9 +33,15 @@ if [ "${1:-}" = --commit-backhaul ]; then
     exit
 fi
 
-# Reject shared external IPsec stacks before apt, swap or service changes.
-sh "$ROOT/scripts/check-strongswan-preflight.sh"
-
+# Inspect the actual target again. Never let a flag or central response
+# override this host's strict preflight.
+ipsec_report=$(sh "$ROOT/scripts/check-strongswan-preflight.sh")
+ipsec_mode=system
+if printf '%s\n' "$ipsec_report" | grep -Fxq 'AVATUN_IPSEC_MODE=isolated-mmd'; then
+    ipsec_mode=isolated-mmd
+    printf 'AvaMesh panel-only update: preserving MMD, packages and existing VPN services.\n'
+fi
+if [ "$ipsec_mode" = system ]; then
 command -v apt-get >/dev/null 2>&1 || { echo 'apt-get is required to prepare this server.' >&2; exit 1; }
 export DEBIAN_FRONTEND=noninteractive
 # Report processes using old libraries without restarting unrelated services.
@@ -200,7 +206,11 @@ fi
 
 # Re-check after dependencies: their installation (or a simultaneous external
 # administrator) may have changed the IKE socket/service layout meanwhile.
-sh "$ROOT/scripts/check-strongswan-preflight.sh"
+ipsec_report=$(sh "$ROOT/scripts/check-strongswan-preflight.sh")
+if printf '%s\n' "$ipsec_report" | grep -Fxq 'AVATUN_IPSEC_MODE=isolated-mmd'; then
+    echo 'IPsec mode changed during installation; the system strongSwan service was not touched.' >&2
+    exit 78
+fi
 if systemctl list-unit-files --no-legend 2>/dev/null | awk '$1 == "strongswan.service" { found=1 } END { exit !found }'; then
     # enable --now starts an inactive unit without restarting a running one.
     systemctl enable --now strongswan.service
@@ -232,6 +242,7 @@ for module in tun wireguard ip_gre ipip geneve vxlan sit fou l2tp_core l2tp_eth 
     fi
 done
 chmod 0644 "$modules_file"
+fi # end of system dependency and service provisioning
 getent passwd tunnelmgr >/dev/null 2>&1 || useradd --system --home-dir /var/lib/tunnelmgr --create-home --shell /usr/sbin/nologin tunnelmgr
 install -d -o root -g root -m 0755 /opt/tunnelmgr/tunnelmgr /opt/tunnelmgr/web /etc/systemd/system
 install -d -o root -g root -m 0755 /opt/tunnelmgr/web/assets
@@ -263,11 +274,12 @@ install -o root -g root -m 0644 "$ROOT/tunnelmgr/mesh_ipsec.py" "$ROOT/tunnelmgr
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/tunnel_lifecycle.py" /opt/tunnelmgr/tunnelmgr/tunnel_lifecycle.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/privd.py" /opt/tunnelmgr/tunnelmgr/privd.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/haproxy_stats.py" /opt/tunnelmgr/tunnelmgr/haproxy_stats.py
-if [ -f "$ROOT/runtime/haproxy-stats.json" ]; then
+if [ "$ipsec_mode" = system ] && [ -f "$ROOT/runtime/haproxy-stats.json" ]; then
     install -d -o root -g root -m 0755 /etc/avatun
     install -o root -g root -m 0600 "$ROOT/runtime/haproxy-stats.json" /etc/avatun/haproxy-stats.json
 fi
 install -D -o root -g root -m 0644 "$ROOT/packaging/tmpfiles.d/avamesh-ike.conf" /usr/lib/tmpfiles.d/avamesh-ike.conf
+install -D -o root -g root -m 0644 "$ROOT/packaging/tmpfiles.d/avamesh-ike.conf" /opt/tunnelmgr/packaging/tmpfiles.d/avamesh-ike.conf
 systemd-tmpfiles --create /usr/lib/tmpfiles.d/avamesh-ike.conf
 install -o root -g root -m 0644 "$ROOT/packaging/systemd/tunnelmgr-privd.service" /etc/systemd/system/tunnelmgr-privd.service
 if [ "${AVATUN_UPDATER_BOOTSTRAP:-0}" = "1" ]; then
@@ -307,7 +319,8 @@ if [ ! -L /etc/backhaul ]; then
     mkdir -p /etc/backhaul
 fi
 mkdir -p /var/lib/backhaul-manager
-install -d -o root -g root -m 0755 /etc/pengutunnel/avatun /var/lib/tunnelmgr/pango /etc/swanctl/conf.d
+install -d -o root -g root -m 0755 /etc/pengutunnel/avatun /var/lib/tunnelmgr/pango
+if [ "$ipsec_mode" = system ]; then install -d -o root -g root -m 0755 /etc/swanctl/conf.d; fi
 install -d -o root -g root -m 0755 /var/lib/letsencrypt /var/log/letsencrypt /var/cache/letsencrypt /etc/tunnelmgr/mesh
 install -m 0644 "$ROOT/tunnelmgr/network.py" /opt/tunnelmgr/tunnelmgr/
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/ike_runtime.py" "$ROOT/tunnelmgr/ike_port_allocation.py" /opt/tunnelmgr/tunnelmgr/
@@ -316,7 +329,7 @@ install -m 0755 "$ROOT/tunnelmgr/socks5_connect.py" /opt/tunnelmgr/tunnelmgr/soc
 install -d -o root -g root -m 0755 /opt/tunnelmgr/scripts
 install -m 0755 "$ROOT/scripts/install-xray-core.py" /opt/tunnelmgr/scripts/install-xray-core.py
 install -d -o root -g root -m 0755 /opt/tunnelmgr/bin
-python3 /opt/tunnelmgr/scripts/install-xray-core.py "$ROOT/runtime"
+if [ "$ipsec_mode" = system ]; then python3 /opt/tunnelmgr/scripts/install-xray-core.py "$ROOT/runtime"; fi
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-xray.service" /etc/systemd/system/tunnelmgr-xray.service
 install -d -o tunnelmgr -g tunnelmgr -m 0700 /var/lib/tunnelmgr/xray /var/lib/tunnelmgr/proxy-lines
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-network@.service" /etc/systemd/system/
@@ -327,7 +340,7 @@ install -d -o root -g root -m 0700 /etc/tunnelmgr/openvpn
 install -d -o root -g root -m 0700 /etc/tunnelmgr/openconnect
 install -d -m 0700 /etc/tunnelmgr/mesh
 install -d -m 0755 /opt/tunnelmgr/scripts
-install -m 0755 "$ROOT/scripts/mesh-worker.py" "$ROOT/scripts/mesh-deploy.py" "$ROOT/scripts/github-update.py" "$ROOT/scripts/sync-dependencies.py" "$ROOT/scripts/install-preview.sh" "$ROOT/scripts/check-strongswan-preflight.sh" "$ROOT/scripts/tunnelmgr" /opt/tunnelmgr/scripts/
+install -m 0755 "$ROOT/scripts/mesh-worker.py" "$ROOT/scripts/mesh-deploy.py" "$ROOT/scripts/github-update.py" "$ROOT/scripts/sync-dependencies.py" "$ROOT/scripts/install-preview.sh" "$ROOT/scripts/update-release.sh" "$ROOT/scripts/github-update-bootstrap.sh" "$ROOT/scripts/check-strongswan-preflight.sh" "$ROOT/scripts/tunnelmgr" /opt/tunnelmgr/scripts/
 # Keep the distribution copy separate from the old bundle a service may execute.
 install -d -o root -g root -m 0755 /opt/tunnelmgr/vendor/backhaul-release/bin /opt/tunnelmgr/vendor/backhaul-release/scripts
 install -o root -g root -m 0644 "$ROOT/vendor/backhaul/bin/backhaul" /opt/tunnelmgr/vendor/backhaul-release/bin/backhaul
@@ -364,7 +377,9 @@ fi
 # Never take over an existing HAProxy configuration blindly. Validate the
 # complete primary config before starting/reloading the service. An invalid
 # pre-existing HAProxy config must not block the panel update or be rewritten.
-if command -v haproxy >/dev/null 2>&1 && [ -r /etc/haproxy/haproxy.cfg ]; then
+if [ "$ipsec_mode" = isolated-mmd ]; then
+    : # Keep the existing HAProxy, firewall and compiled runtime untouched.
+elif command -v haproxy >/dev/null 2>&1 && [ -r /etc/haproxy/haproxy.cfg ]; then
     python3 -c "import sys;sys.path.insert(0,'/opt/tunnelmgr/tunnelmgr');from privd import haproxy_apply;haproxy_apply({'action':'ensure-stats'})"
     if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
         ufw allow 18404/tcp
@@ -389,6 +404,6 @@ if [ "${AVATUN_INSTALL_DEFER_START:-0}" != "1" ]; then
     fi
     systemctl --no-pager status tunnelmgr.service
 fi
-if [ "${AVATUN_INSTALL_DEFER_BACKHAUL:-0}" != "1" ]; then
+if [ "$ipsec_mode" = system ] && [ "${AVATUN_INSTALL_DEFER_BACKHAUL:-0}" != "1" ]; then
     install_backhaul
 fi

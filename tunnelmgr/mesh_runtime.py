@@ -91,6 +91,8 @@ def mesh_ipsec_status(profile: dict) -> dict[str, bool]:
 
 def prepare_ipsec_xfrm(profile: dict, profile_name: str) -> None:
     """Load an inactive Mesh peer config before either endpoint negotiates."""
+    from ike_runtime import require_system_ike
+    require_system_ike()
     conf_path = Path("/etc/swanctl/conf.d") / f"tunnelmgr-{profile_name}.conf"
     _atomic_write(conf_path, profile["swanctl_conf"])
     _run(["/usr/bin/systemctl", "start", "strongswan.service"], check=False, timeout=30)
@@ -100,6 +102,8 @@ def prepare_ipsec_xfrm(profile: dict, profile_name: str) -> None:
 def _apply_ipsec_xfrm_locked(profile: dict, up: bool, profile_name: str) -> None:
     interface = profile["interface"]
     if_id = int(profile["if_id"])
+    from ike_runtime import require_system_ike
+    require_system_ike()
     conf_path = Path("/etc/swanctl/conf.d") / f"tunnelmgr-{profile_name}.conf"
     interface_path = Path("/sys/class/net") / interface
     if not up:

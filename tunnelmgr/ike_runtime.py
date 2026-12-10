@@ -56,6 +56,12 @@ def bundle_paths():
     for x in (daemon, ctl):root_path(x)
     return daemon, ctl, []
 
+def require_system_ike():
+    """Never send legacy profile commands to an external IPsec installation."""
+    if SYSTEM_LIB.is_symlink() and SYSTEM_LIB.resolve() != SYSTEM_LIB:
+        raise RuntimeError('Legacy AvaMesh IPsec is unavailable on this host; use a new isolated IKEv2 pair. The existing VPN was not changed.')
+
+
 def capability():
     try:bundle_paths()
     except (OSError, ValueError, RuntimeError) as error:return {'error':str(error)}

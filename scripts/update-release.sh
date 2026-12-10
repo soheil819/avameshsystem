@@ -8,7 +8,9 @@ if [ "${AVATUN_UPDATE_LOCK_HELD:-0}" != 1 ]; then
  flock -n 9
 fi
 # Check before snapshots, stopping the panel, or committing changes.
-sh "$root/scripts/check-strongswan-preflight.sh"
+ipsec_report=$(sh "$root/scripts/check-strongswan-preflight.sh")
+ipsec_mode=system
+if printf '%s\n' "$ipsec_report" | grep -Fxq 'AVATUN_IPSEC_MODE=isolated-mmd'; then ipsec_mode=isolated-mmd; fi
 data_dir=/var/lib/tunnelmgr
 snapshot_mfa_state(){
  snapshot=$1
@@ -374,7 +376,7 @@ if { AVATUN_INSTALL_DEFER_START=1 AVATUN_INSTALL_DEFER_BACKHAUL=1 sh "$root/scri
      sleep 2
    done && [ "$health_ok" -eq 1 ] &&
    systemctl is-active --quiet tunnelmgr-privd &&
-   sh "$root/scripts/install-preview.sh" --commit-backhaul; } 2>"$diagnostics"; then
+   { [ "$ipsec_mode" = isolated-mmd ] || sh "$root/scripts/install-preview.sh" --commit-backhaul; }; } 2>"$diagnostics"; then
  transaction_success=1
  cat "$diagnostics" >&2 || :
  printf 'Rollback snapshot: %s\n' "$backup" || :
