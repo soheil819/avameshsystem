@@ -27,37 +27,38 @@ The panel manages Backhaul TUN, Pango Core, WireGuard, OpenVPN and native Linux 
 
 [View the tunnel inventory screenshot](docs/screenshots/tunnels.jpg)
 
-## Easy install
+## Easy install with curl (no Git clone)
 
-On Debian or Ubuntu with systemd, use a regular account with sudo access. You'll need Python 3.11+ from APT, `curl`, and `ssh-keygen` with signature verification support. Choose an exact tag from [GitHub Releases](https://github.com/soheil819/avameshsystem/releases).
+On Debian or Ubuntu with systemd, use Bash as a regular user with sudo access. You'll need `curl`, `tar`, `ssh-keygen` with signature verification support, and Python 3.11+ from APT.
 
-1. From a **separately trusted checkout** that already pins the release signing key, run the download-and-verify helper without sudo (example tag):
-
-   ```bash
-   bash scripts/install-from-github.sh epsilon.02
-   ```
-
-2. If verification succeeds, the helper prints the exact install command. Review the extracted files, then run that command. The helper does not install anything on its own.
-
-**First install without a trusted checkout?** Obtain the release signer's `avaTUN-release-allowed-signers` file from a trusted source independent of the download. Then use the manual steps below. Do not trust a key from the archive you are verifying, and do not run a script downloaded from mutable `main`.
-
-<details>
-<summary>Manual verification and install</summary>
-
-Download the archive and its detached signature from the same [GitHub Release](https://github.com/soheil819/avameshsystem/releases). In the download directory, run the following as a regular user. Replace the signer file path with the path to your independently trusted copy.
+1. Get `avaTUN-release-allowed-signers` from an independently trusted source, or use the copy you pinned previously. Change the `signers` path below to point to that file. Do not fetch a signing key from the release you are verifying.
+2. Paste this block. It downloads the signed release, verifies it, and prints the install command. It does not install anything.
 
 ```bash
-read -r -p 'Exact release tag: ' tag
-archive="avameshsystem-$tag.tar.gz"
-ssh-keygen -Y verify -f /path/to/trusted/avaTUN-release-allowed-signers \
-  -I release@avameshsystem -n avaTUN-release@avameshsystem \
-  -s "$archive.sig" < "$archive" &&
-  release_dir=$(mktemp -d) &&
-  tar -xzf "$archive" --no-same-owner --no-same-permissions -C "$release_dir" &&
-  sudo bash "$release_dir/avameshsystem-$tag/install.sh"
+(
+  set -e
+  umask 077
+  tag=epsilon.02
+  signers=/path/to/trusted/avaTUN-release-allowed-signers
+  if [[ ! -f "$signers" || ! -r "$signers" ]]; then
+    printf 'Set signers to your independently trusted allowed-signers file.\n' >&2
+    exit 1
+  fi
+  work=$(mktemp -d)
+  archive="avameshsystem-$tag.tar.gz"
+  url="https://github.com/soheil819/avameshsystem/releases/download/$tag/$archive"
+  curl -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive" "$url"
+  curl -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive.sig" "$url.sig"
+  ssh-keygen -Y verify -f "$signers" -I release@avameshsystem \
+    -n avaTUN-release@avameshsystem -s "$work/$archive.sig" < "$work/$archive"
+  tar -xzf "$work/$archive" --no-same-owner --no-same-permissions -C "$work"
+  installer="$work/avameshsystem-$tag/install.sh"
+  test -f "$installer"
+  printf 'Signature verified. Review the files, then run:\nsudo bash %q\n' "$installer"
+)
 ```
 
-</details>
+3. Review the extracted files, then run the printed `sudo bash` command. To install a different version, replace `epsilon.02` with its exact tag from [GitHub Releases](https://github.com/soheil819/avameshsystem/releases). Never pipe a script from the mutable `main` branch into a privileged shell.
 
 The installer upgrades APT packages, installs runtime dependencies, and starts the panel on TCP 8765. Save the randomly generated initial `admin` password shown in the terminal. Linux amd64 builds include the Backhaul and Pango cores.
 
