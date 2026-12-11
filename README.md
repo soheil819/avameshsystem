@@ -11,7 +11,7 @@
   <p><a href="https://github.com/soheil819/avameshsystem/releases/tag/delta.01">delta.01 — official release</a> · <a href="CHANGELOG.md">Changelog</a></p>
 </div>
 
-![avameshsystem gamma.33 Atlas overview showing tunnel health and server resource cards with sample data](docs/screenshots/overview.jpg)
+![Preview of the redesigned AvaMeshSystem Mesh panel, showing sample server nodes and links](docs/screenshots/mesh-preview.png)
 
 *The local gamma.33 release candidate in Atlas mode with synthetic servers, tunnels and metrics.*
 
