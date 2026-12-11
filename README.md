@@ -11,9 +11,7 @@
   <p><a href="https://github.com/soheil819/avameshsystem/releases/tag/delta.01">delta.01 — official release</a> · <a href="CHANGELOG.md">Changelog</a></p>
 </div>
 
-![AvaMeshSystem epsilon.01 dashboard with the network globe and Mesh overview](docs/screenshots/overview-epsilon.01.png)
-
-*The local gamma.33 release candidate in Atlas mode with synthetic servers, tunnels and metrics.*
+![AvaMeshSystem epsilon.02 dashboard with the network globe and Mesh overview](docs/screenshots/overview-epsilon.01.png)
 
 ## What you can manage
 
