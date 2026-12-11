@@ -27,11 +27,24 @@ The panel manages Backhaul TUN, Pango Core, WireGuard, OpenVPN and native Linux 
 
 [View the tunnel inventory screenshot](docs/screenshots/tunnels.jpg)
 
-## Quick install
+## Easy install
 
-On Debian or Ubuntu with systemd, download the **archive and detached signature** for a specific release from [GitHub Releases](https://github.com/soheil819/avameshsystem/releases). Never pipe a script from the mutable `main` branch into a privileged shell.
+On Debian or Ubuntu with systemd, use a regular account with sudo access. You'll need Python 3.11+ from APT, `curl`, and `ssh-keygen` with signature verification support. Choose an exact tag from [GitHub Releases](https://github.com/soheil819/avameshsystem/releases).
 
-Run the following as a regular user, using the release's exact tag and an **independently trusted or previously pinned** copy of `avaTUN-release-allowed-signers`. Do not use a key taken from the archive you are verifying.
+1. From a **separately trusted checkout** that already pins the release signing key, run the download-and-verify helper without sudo (example tag):
+
+   ```bash
+   bash scripts/install-from-github.sh epsilon.02
+   ```
+
+2. If verification succeeds, the helper prints the exact install command. Review the extracted files, then run that command. The helper does not install anything on its own.
+
+**First install without a trusted checkout?** Obtain the release signer's `avaTUN-release-allowed-signers` file from a trusted source independent of the download. Then use the manual steps below. Do not trust a key from the archive you are verifying, and do not run a script downloaded from mutable `main`.
+
+<details>
+<summary>Manual verification and install</summary>
+
+Download the archive and its detached signature from the same [GitHub Release](https://github.com/soheil819/avameshsystem/releases). In the download directory, run the following as a regular user. Replace the signer file path with the path to your independently trusted copy.
 
 ```bash
 read -r -p 'Exact release tag: ' tag
@@ -44,9 +57,9 @@ ssh-keygen -Y verify -f /path/to/trusted/avaTUN-release-allowed-signers \
   sudo bash "$release_dir/avameshsystem-$tag/install.sh"
 ```
 
-The installer upgrades APT packages, installs runtime dependencies and starts the panel on TCP 8765. Save the randomly generated initial `admin` password shown in the terminal. The optional [download-and-verify helper](scripts/install-from-github.sh) must itself come from a trusted checkout; it runs without sudo and never starts installation.
+</details>
 
-Use a Debian or Ubuntu host with systemd, Python 3.11+ from APT, and root or sudo access. Linux amd64 includes the bundled Backhaul and Pango cores. The guides cover signed archive installation, HTTPS, account security, SSH enrollment, firewall rules, Telegram setup and updates.
+The installer upgrades APT packages, installs runtime dependencies, and starts the panel on TCP 8765. Save the randomly generated initial `admin` password shown in the terminal. Linux amd64 builds include the Backhaul and Pango cores.
 
 - [English operator guide](docs/guides/en.md)
 - [راهنمای فارسی](docs/guides/fa.md)
