@@ -60,14 +60,18 @@ export function renderSharedServerRows(view: SharedServerView): string {
   }
   const pill = (value: boolean | null | undefined, positive: string, negative: string) =>
     value === true ? `<span class="pill up">${positive}</span>` :
-    value === false ? `<span class="pill warn">${negative}</span>` : 'نامشخص';
+    value === false ? `<span class="pill warn">${negative}</span>` : '<span class="pill">نامشخص</span>';
   return [...listed.values()].map(node => {
     const central = node.id === 'local';
     const local = !central && node.id === view.recipient_id;
-    const marker = local ? '<br><small class="pill">این سرور</small>' : '';
+    const roleBadge = central
+      ? '<span class="pill server-role-badge is-core">Core · مرکزی</span>'
+      : '<span class="pill server-role-badge is-slave">اسلیو</span>';
+    const marker = local ? '<span class="pill up server-self-badge">این سرور</span>' : '';
     const count = node.tunnel_count === undefined && (central || node.reachable === true)
       ? counts.get(node.id) ?? 0 : Number.isInteger(node.tunnel_count) ? node.tunnel_count : '—';
-    return `<tr><td>${escapeHtml(central ? 'سرور مرکزی' : node.name || node.id)}${marker}</td><td class="code">${escapeHtml(node.host || '—')}</td><td>${central ? '—' : pill(node.reachable, 'SSH متصل', 'دردسترس نیست')}</td><td>${pill(node.panel_active, 'فعال', 'بررسی شود')}</td><td>${count}</td><td><span class="pill">${escapeHtml(node.app_version || 'نامشخص')}</span></td><td>—</td><td>فقط مشاهده</td></tr>`;
+    const rowClass = central ? 'server-row server-row-core' : 'server-row server-row-slave';
+    return `<tr class="${rowClass}"><td data-label="شناسه"><div class="server-id-cell"><bdi class="server-id-name">${escapeHtml(central ? 'سرور مرکزی' : node.name || node.id)}</bdi><div class="server-meta-tags">${roleBadge}${marker}</div></div></td><td data-label="میزبان" class="code"><bdi dir="ltr">${escapeHtml(node.host || '—')}</bdi></td><td data-label="SSH">${central ? '<span class="server-muted-dash">محلی</span>' : pill(node.reachable, 'SSH متصل', 'دردسترس نیست')}</td><td data-label="سرویس پنل">${pill(node.panel_active, 'فعال', 'بررسی شود')}</td><td>${count}</td><td data-label="نسخه"><span class="pill server-version-pill"><bdi dir="ltr">${escapeHtml(node.app_version || 'نامشخص')}</bdi></span></td><td data-label="گزارش تلگرام"><span class="server-muted-dash">—</span></td><td data-label="عملیات"><span class="server-readonly-tag">فقط مشاهده</span></td></tr>`;
   }).join('') || '<tr><td colspan="8" class="empty">هنوز فهرستی از سرور مرکزی دریافت نشده است.</td></tr>';
 }
 
@@ -120,32 +124,41 @@ export function createServerRenderer(state: ServerRenderState, panelVersion: () 
 
     const update = state.panelUpdateStatus;
     const updateLabel = update?.update_available ? `به‌روزرسانی پنل به ${escapeHtml(update.latest_version || '')}` : 'بررسی و به‌روزرسانی پنل';
-    const localAction = isAdmin ? `<button class="ghost" data-panel-action="update" ${update?.state === 'installing' ? 'disabled' : ''}>${updateLabel}</button>` : 'سرور اصلی پنل';
+    const localAction = isAdmin
+      ? `<div class="server-actions"><div class="server-actions-main"><button class="ghost" data-panel-action="update" ${update?.state === 'installing' ? 'disabled' : ''}>${updateLabel}</button></div></div>`
+      : '<span class="server-readonly-tag">سرور اصلی پنل</span>';
     const reportButton = (id: string, item?: ServerStatus): string => {
       const metrics = item?.telegram_resource_metrics || ['cpu', 'memory', 'swap', 'disk', 'network'];
-      return isAdmin ? `<button class="ghost resource-report-button" data-resource-config="${escapeHtml(id)}">گزارش تلگرام · ${item?.telegram_resources_enabled === false ? 'خاموش' : 'فعال'} · ${metrics.length} شاخص</button>` : '—';
+      const enabled = item?.telegram_resources_enabled !== false;
+      return isAdmin
+        ? `<button class="ghost resource-report-button" data-resource-config="${escapeHtml(id)}"><span class="resource-report-title">گزارش تلگرام</span><small class="resource-report-meta">${enabled ? `فعال · ${metrics.length} شاخص` : 'خاموش'}</small></button>`
+        : '<span class="server-muted-dash">—</span>';
     };
     const localReport = reportButton('local', local);
-    const localRow = `<tr><td>local</td><td>سرور مرکزی · پنل</td><td>—</td><td>${localServicesActive ? '<span class="pill up">فعال</span>' : '<span class="pill warn">بررسی شود</span>'}</td><td>${localTunnelCount}</td><td><span class="pill">${escapeHtml(local?.app_version || currentVersion)}${update?.update_available ? ' · نسخهٔ جدید موجود است' : ''}</span></td><td>${localReport}</td><td>${localAction}</td></tr>`;
+    const localVersion = local?.app_version || currentVersion;
+    const localVersionCell = `<div class="server-version-stack"><span class="pill server-version-pill"><bdi dir="ltr">${escapeHtml(localVersion)}</bdi></span>${update?.update_available ? `<span class="pill warn">نسخهٔ جدید: <bdi dir="ltr">${escapeHtml(update.latest_version || '')}</bdi></span>` : ''}</div>`;
+    const localRow = `<tr class="server-row server-row-core"><td data-label="شناسه"><div class="server-id-cell"><bdi dir="ltr" class="server-id-name">local</bdi><span class="pill server-role-badge is-core">Core · مرکزی</span></div></td><td data-label="میزبان"><div class="server-host-cell"><strong>سرور مرکزی پنل</strong><small class="server-meta-line">میزبان اصلی مدیریت شبکه</small></div></td><td data-label="SSH"><span class="server-muted-dash">محلی</span></td><td data-label="سرویس پنل">${localServicesActive ? '<span class="pill up">فعال</span>' : '<span class="pill warn">بررسی شود</span>'}</td><td data-label="تونل‌ها" class="server-count-cell">${localTunnelCount}</td><td data-label="نسخه">${localVersionCell}</td><td data-label="گزارش تلگرام">${localReport}</td><td data-label="عملیات">${localAction}</td></tr>`;
     const remoteRows = state.servers.map((server) => {
       const status = statusById.get(server.id);
       const servicesActive = status?.services?.every((service) => service === 'active');
       const location = server.location === 'iran' ? 'ایران' : 'خارج از ایران';
       const report = reportButton(server.id, status);
       const updateProgress = state.serverUpdateProgress[server.id];
-      const proxyRoute = server.proxy_server_id ? `<br><small>از مسیر SSH ${escapeHtml(server.proxy_server_id)}</small>` : '';
-      const proxyLine = server.proxy_line_id ? `<br><small>از خط Xray ${escapeHtml(server.proxy_line_id)}</small>` : '';
+      const proxyRoute = server.proxy_server_id ? `<span class="server-route-chip">از مسیر SSH <bdi dir="ltr">${escapeHtml(server.proxy_server_id)}</bdi></span>` : '';
+      const proxyLine = server.proxy_line_id ? `<span class="server-route-chip">از خط Xray <bdi dir="ltr">${escapeHtml(server.proxy_line_id)}</bdi></span>` : '';
       const rewriteInfo = server.host_rewrite;
       const rewrite = rewriteInfo?.state === 'pending'
-        ? `<br><small>IP قبلی: <span class="code">${escapeHtml(rewriteInfo.old_host || '—')}</span> ← IP جدید: <span class="code">${escapeHtml(rewriteInfo.new_host || server.host)}</span></small><br><span class="pill warn">بازنویسی معوق · سرویس تأییدنشده</span><small> مرحله: ${escapeHtml(rewritePhaseLabel(rewriteInfo.phase))}</small>${rewriteInfo.error ? `<br><small>خطا: ${escapeHtml(rewriteInfo.error)}</small>` : ''}<small> · تلاش‌ها: ${Number.isFinite(rewriteInfo.attempts) ? rewriteInfo.attempts : 0}</small>` : '';
+        ? `<div class="server-rewrite-box"><div class="server-rewrite-head"><span class="pill warn">بازنویسی معوق · سرویس تأییدنشده</span><small>تلاش‌ها: ${Number.isFinite(rewriteInfo.attempts) ? rewriteInfo.attempts : 0}</small></div><small class="server-rewrite-ips">IP قبلی: <bdi dir="ltr">${escapeHtml(rewriteInfo.old_host || '—')}</bdi> ← IP جدید: <bdi dir="ltr">${escapeHtml(rewriteInfo.new_host || server.host)}</bdi></small><small class="server-rewrite-phase">مرحله: ${escapeHtml(rewritePhaseLabel(rewriteInfo.phase))}</small>${rewriteInfo.error ? `<small class="server-rewrite-error">خطا: <bdi dir="auto">${escapeHtml(rewriteInfo.error)}</bdi></small>` : ''}</div>` : '';
       const actions = isAdmin
-        ? `${rewriteInfo?.state === 'pending' ? `<button class="ghost" data-server-action="host-rewrite-retry" data-id="${escapeHtml(server.id)}">تلاش دوبارهٔ بازنویسی (${Number.isFinite(rewriteInfo.attempts) ? rewriteInfo.attempts : 0})</button> ` : ''}<button class="ghost" data-server-action="test" data-id="${escapeHtml(server.id)}">تست SSH</button> <button class="ghost" data-server-action="ipsec-preflight" data-id="${escapeHtml(server.id)}">بررسی IPsec</button> <button class="ghost server-install-btn${updateProgress?.phase === 'running' ? ' is-running' : ''}" data-server-action="install" data-id="${escapeHtml(server.id)}" data-idle-label="${escapeHtml(updateProgress?.idleLabel || `به‌روزرسانی به ${currentVersion}`)}" ${updateProgress ? 'disabled' : ''}><span class="server-install-fill" aria-hidden="true"${updateProgress?.phase === 'done' ? ` style="width:100%;${updateProgress.succeeded ? 'background:linear-gradient(90deg,#087f78,#20b89f)' : 'background:linear-gradient(90deg,#a83d44,#e35c64)'}"` : ''}></span><span class="server-install-label">${escapeHtml(updateProgress?.label || `به‌روزرسانی به ${currentVersion}`)}</span></button> <button class="ghost" data-server-action="edit" data-id="${escapeHtml(server.id)}">ویرایش اتصال</button> <button class="danger" data-server-action="delete" data-id="${escapeHtml(server.id)}">حذف</button>`
-        : 'فقط مشاهده';
+        ? `<div class="server-actions"><div class="server-actions-main">${rewriteInfo?.state === 'pending' ? `<button class="ghost" data-server-action="host-rewrite-retry" data-id="${escapeHtml(server.id)}">تلاش دوبارهٔ بازنویسی (${Number.isFinite(rewriteInfo.attempts) ? rewriteInfo.attempts : 0})</button>` : ''}<button class="ghost" data-server-action="test" data-id="${escapeHtml(server.id)}">تست SSH</button><button class="ghost" data-server-action="ipsec-preflight" data-id="${escapeHtml(server.id)}">بررسی IPsec</button><button class="ghost server-install-btn${updateProgress?.phase === 'running' ? ' is-running' : ''}" data-server-action="install" data-id="${escapeHtml(server.id)}" data-idle-label="${escapeHtml(updateProgress?.idleLabel || `به‌روزرسانی به ${currentVersion}`)}" ${updateProgress ? 'disabled' : ''}><span class="server-install-fill" aria-hidden="true"${updateProgress?.phase === 'done' ? ` style="width:100%;${updateProgress.succeeded ? 'background:linear-gradient(90deg,#087f78,#20b89f)' : 'background:linear-gradient(90deg,#a83d44,#e35c64)'}"` : ''}></span><span class="server-install-label">${escapeHtml(updateProgress?.label || `به‌روزرسانی به ${currentVersion}`)}</span></button><button class="ghost" data-server-action="edit" data-id="${escapeHtml(server.id)}">ویرایش اتصال</button></div><div class="server-actions-danger"><button class="danger" data-server-action="delete" data-id="${escapeHtml(server.id)}">حذف</button></div></div>`
+        : '<span class="server-readonly-tag">فقط مشاهده</span>';
       const appVersion = status?.app_version || 'نامشخص';
-      const updateNotice = status?.app_version && status.app_version !== currentVersion ? ' · نیاز به به‌روزرسانی' : '';
-      const serviceLabel = server.host_rewrite?.state === 'pending' ? '<span class="pill warn">وضعیت runtime تأییدنشده</span>' : servicesActive ? '<span class="pill up">فعال</span>' : status?.reachable ? '<span class="pill warn">بررسی شود</span>' : '—';
-      const sshLabel = status?.reachable ? '<span class="pill up">SSH متصل</span>' : '<span class="pill down">دردسترس نیست</span>';
-      return `<tr><td>${escapeHtml(server.id)}</td><td class="code">${escapeHtml(server.user || 'root')}@${escapeHtml(server.host)}<br><small class="pill">${location}</small>${proxyRoute}${proxyLine}${rewrite}</td><td>${sshLabel}</td><td>${serviceLabel}</td><td>${status?.tunnels?.length ?? '—'}</td><td><span class="pill">${escapeHtml(appVersion)}${updateNotice}</span></td><td>${report}</td><td>${actions}</td></tr>`;
+      const needsUpdate = Boolean(status?.app_version && status.app_version !== currentVersion);
+      const versionCell = `<div class="server-version-stack"><span class="pill server-version-pill"><bdi dir="ltr">${escapeHtml(appVersion)}</bdi></span>${needsUpdate ? '<span class="pill warn">نیاز به به‌روزرسانی</span>' : ''}</div>`;
+      const serviceLabel = server.host_rewrite?.state === 'pending' ? '<span class="pill warn">وضعیت runtime تأییدنشده</span>' : servicesActive ? '<span class="pill up">فعال</span>' : status?.reachable ? '<span class="pill warn">بررسی شود</span>' : '<span class="server-muted-dash">—</span>';
+      const sshLabel = status?.reachable === true ? '<span class="pill up">SSH متصل</span>' : status?.reachable === false ? '<span class="pill down">دردسترس نیست</span>' : '<span class="pill">در انتظار بررسی</span>';
+      const rowClasses = ['server-row', 'server-row-slave', status?.reachable === false ? 'is-offline' : '', rewriteInfo?.state === 'pending' ? 'is-pending-rewrite' : ''].filter(Boolean).join(' ');
+      return `<tr class="${rowClasses}"><td data-label="شناسه"><div class="server-id-cell"><bdi dir="ltr" class="server-id-name">${escapeHtml(server.id)}</bdi><span class="pill server-role-badge is-slave">اسلیو</span></div></td><td data-label="میزبان"><div class="server-host-cell"><bdi dir="ltr" class="server-host-addr">${escapeHtml(server.user || 'root')}@${escapeHtml(server.host)}</bdi><div class="server-meta-tags"><span class="pill server-loc-pill">${location}</span>${proxyRoute}${proxyLine}</div>${rewrite}</div></td><td data-label="SSH">${sshLabel}</td><td data-label="سرویس پنل">${serviceLabel}</td><td data-label="تونل‌ها" class="server-count-cell">${status?.tunnels?.length ?? '—'}</td><td data-label="نسخه">${versionCell}</td><td data-label="گزارش تلگرام">${report}</td><td data-label="عملیات">${actions}</td></tr>`;
     }).join('');
     const rows = element<HTMLTableSectionElement>('#serverRows');
     if (rows) rows.innerHTML = localRow + (remoteRows || '<tr><td colspan="8" class="empty">هنوز سرور مدیریت‌شده‌ای ثبت نشده است.</td></tr>');

@@ -6,12 +6,13 @@ on:
       - 'beta.*'
       - 'gamma.*'
       - 'delta.*'
+      - 'epsilon.*'
 
 permissions: {}
 
 jobs:
   archive:
-    if: startsWith(github.ref_name, 'beta.') || startsWith(github.ref_name, 'gamma.') || startsWith(github.ref_name, 'delta.')
+    if: startsWith(github.ref_name, 'beta.') || startsWith(github.ref_name, 'gamma.') || startsWith(github.ref_name, 'delta.') || startsWith(github.ref_name, 'epsilon.')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -68,10 +69,13 @@ jobs:
             }
             found { print }
           ' CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
-          if [[ "$RELEASE_TAG" = "gamma.33" || "$RELEASE_TAG" = delta.* ]]; then
+          if [[ "$RELEASE_TAG" = "gamma.33" || "$RELEASE_TAG" = delta.* || "$RELEASE_TAG" = epsilon.* ]]; then
             release_flags="--prerelease=false --latest"
           else
             release_flags="--prerelease --latest=false"
+          fi
+          if [[ "$RELEASE_TAG" = epsilon.* ]]; then
+            : > "$RUNNER_TEMP/release-notes.md"
           fi
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "dist/avameshsystem-${RELEASE_TAG}.tar.gz" "dist/avameshsystem-${RELEASE_TAG}.tar.gz.sig" "dist/avaTUN-${RELEASE_TAG}.tar.gz" "dist/avaTUN-${RELEASE_TAG}.tar.gz.sig" --clobber

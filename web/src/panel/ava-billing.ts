@@ -42,8 +42,10 @@ export function createAvaBilling(host:HTMLElement,api:Api,path:string,canView:()
  for(const [key,copy] of [['all','همهٔ وضعیت‌ها'],['pending','در انتظار بررسی'],['approved','تأییدشده'],['rejected','ردشده']])
   filter.add(new Option(copy,key));
  filter.onchange=renderRows;
+ const search=make('input');search.type='search';search.placeholder='جست‌وجوی نام کاربری…';search.setAttribute('aria-label','جست‌وجوی درخواست‌های تمدید');
+ search.oninput=renderRows;
  const toolbar=make('div');toolbar.className='ava-billing-toolbar';
- toolbar.append(field('فیلتر وضعیت',filter),refreshButton);
+ toolbar.append(field('جست‌وجو',search),field('فیلتر وضعیت',filter),refreshButton);
  disclosure.append(intro,notice,form,toolbar,list);
 
  const dialog=make('dialog');dialog.className='card ava-billing-dialog';
@@ -151,9 +153,15 @@ export function createAvaBilling(host:HTMLElement,api:Api,path:string,canView:()
  function renderRows(){
   list.replaceChildren();
   if(!current)return;
-  const rows=current.requests.filter(row=>filter.value==='all'||row.status===filter.value||
-   (filter.value==='pending'&&(row.status==='review'||row.status==='applying')));
-  if(!rows.length)list.append(make('p',filter.value==='all'?'فعلاً رسیدی برای این حساب ثبت نشده.':'فاکتوری با این وضعیت پیدا نشد.'));
+  const q=search.value.trim().toLocaleLowerCase();
+  const rows=current.requests.filter(row=>(filter.value==='all'||row.status===filter.value||
+   (filter.value==='pending'&&(row.status==='review'||row.status==='applying')))
+   &&(!q||`${row.username} ${row.rejection_reason||''}`.toLocaleLowerCase().includes(q)));
+  if(!rows.length){
+   const empty=make('p',filter.value==='all'&&!q?'فعلاً رسیدی برای این حساب ثبت نشده.':'فاکتوری با این فیلتر پیدا نشد.');
+   empty.className='empty';
+   list.append(empty);
+  }
   for(const row of rows){
    const item=make('div');item.className='ava-billing-row';
    const copy=make('div');copy.className='ava-billing-copy';
@@ -167,7 +175,7 @@ export function createAvaBilling(host:HTMLElement,api:Api,path:string,canView:()
   }
  }
  function close(){
-  clearDialog(true);host.hidden=true;if(disclosure instanceof HTMLDetailsElement)disclosure.open=false;notice.textContent='';list.replaceChildren();form.reset();filter.value='all';
+  clearDialog(true);host.hidden=true;if(disclosure instanceof HTMLDetailsElement)disclosure.open=false;notice.textContent='';list.replaceChildren();form.reset();filter.value='all';search.value='';
   dirty=false;current=undefined;
  }
  return {render,close};

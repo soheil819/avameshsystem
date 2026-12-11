@@ -45,8 +45,30 @@ export function createPasarGuardDirectory(
     const retry = section.querySelector<HTMLButtonElement>('[data-directory-retry]')!;
     const sortGroup = section.querySelector<HTMLElement>('[data-directory-sort-group]');
     const sortButtons = Array.from(sortGroup?.querySelectorAll<HTMLButtonElement>('[data-directory-sort]') ?? []);
+    const searchInput = kind === 'users' ? section.querySelector<HTMLInputElement>('#pasarGuardUsersSearch') : null;
+    const statusFilter = kind === 'users' ? section.querySelector<HTMLSelectElement>('#pasarGuardUsersStatusFilter') : null;
+    const filterEmpty = kind === 'users' ? section.querySelector<HTMLElement>('#pasarGuardUsersFilterEmpty') : null;
     let sort: SortKey = 'username';
     let direction: SortDirection = 'asc';
+    const applyClientFilter = () => {
+      if (kind !== 'users' || (!searchInput && !statusFilter)) return;
+      const query = (searchInput?.value || '').trim().toLocaleLowerCase();
+      const wantedStatus = statusFilter?.value || 'all';
+      const rows = Array.from(list.children) as HTMLElement[];
+      let visible = 0;
+      for (const row of rows) {
+        const hay = row.dataset.search || '';
+        const rowStatus = row.dataset.status || 'unknown';
+        const match = (!query || hay.includes(query)) && (wantedStatus === 'all' || rowStatus === wantedStatus);
+        row.hidden = !match;
+        if (match) visible += 1;
+      }
+      if (filterEmpty) {
+        filterEmpty.hidden = list.hidden || rows.length === 0 || visible > 0;
+      }
+    };
+    searchInput?.addEventListener('input', applyClientFilter);
+    statusFilter?.addEventListener('change', applyClientFilter);
     const renderSort = () => {
       const t = document.documentElement.lang.startsWith('en') ? sortCopy.en : sortCopy.fa;
       sortGroup?.setAttribute('aria-label', t.group);
@@ -79,6 +101,7 @@ export function createPasarGuardDirectory(
       list.inert = false;
       list.hidden = true;
       actions.hidden = true;
+      if (filterEmpty) filterEmpty.hidden = true;
       nextOffset = null;
     };
     const clear = () => {
@@ -137,7 +160,10 @@ export function createPasarGuardDirectory(
         const rows = document.createDocumentFragment();
         for (const item of response.items) {
           if (kind === 'users') {
-            rows.append(createDirectoryUserRow(item, openLink));
+            const userRow = createDirectoryUserRow(item, openLink);
+            userRow.dataset.search = `${item.username || ''} ${item.id ?? ''} ${item.operator || ''}`.toLocaleLowerCase();
+            userRow.dataset.status = item.status || 'unknown';
+            rows.append(userRow);
             continue;
           }
           const row = document.createElement('li');
@@ -167,6 +193,7 @@ export function createPasarGuardDirectory(
         if (html !== list.innerHTML) list.replaceChildren(rows);
         list.inert = false;
         list.hidden = response.items.length === 0;
+        applyClientFilter();
         message.textContent = response.items.length
           ? `${target + 1} تا ${target + response.items.length} از ${response.total}`
           : 'حسابی برای نمایش در این صفحه نیست.';

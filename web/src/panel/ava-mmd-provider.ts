@@ -37,6 +37,8 @@ export function createMmdProvider(api:Api,canViewUsers:()=>boolean,openUsersPage
  const mmdTab=element<HTMLButtonElement>('avaUsersMmd'),pasarTab=element<HTMLButtonElement>('avaUsersPasarGuard');
  const table=element('avaMmdUserTable'),rows=element('avaMmdUsers'),pages=element('avaMmdPages');
  const status=element('avaMmdUsersStatus'),reload=element<HTMLButtonElement>('avaMmdReload');
+ const searchInput=document.querySelector<HTMLInputElement>('#avaMmdUsersSearch');
+ const filterEmpty=document.querySelector<HTMLElement>('#avaMmdUsersFilterEmpty');
  const next=element<HTMLButtonElement>('avaMmdNext'),prev=element<HTMLButtonElement>('avaMmdPrev');
  const dialog=element<HTMLDialogElement>('avaMmdLinkDialog'),output=element<HTMLInputElement>('avaMmdAvaLink');
  const linkStatus=element('avaMmdLinkStatus'),canvas=element<HTMLCanvasElement>('avaMmdQrCanvas');
@@ -102,22 +104,40 @@ export function createMmdProvider(api:Api,canViewUsers:()=>boolean,openUsersPage
  function cell(row:HTMLTableRowElement,content:string){
   const td=row.insertCell();td.textContent=content;return td;
  }
+ function applyMmdFilter(){
+  if(!searchInput)return;
+  const q=searchInput.value.trim().toLocaleLowerCase();
+  const trs=Array.from(rows.children) as HTMLTableRowElement[];
+  let visible=0;
+  for(const tr of trs){
+   const match=!q||(tr.dataset.search||'').includes(q);
+   tr.hidden=!match;
+   if(match)visible++;
+  }
+  if(filterEmpty)filterEmpty.hidden=table.hidden||trs.length===0||visible>0;
+ }
+ searchInput?.addEventListener('input',applyMmdFilter);
  function renderUsers(data:Directory){
   rows.replaceChildren();
   table.hidden=!data.users.length;nextPage=data.next_offset;
   pages.hidden=page===0&&nextPage===null;
+  if(filterEmpty)filterEmpty.hidden=true;
   status.textContent=!data.configured?'ابتدا اتصال MMD را در تنظیمات ثبت کن.'
       : (data.users.length?'فهرست MMD · ':'کاربری برای نمایش نیست. ')+syncStatus(data);
   for(const entry of data.users){
    const row=document.createElement('tr');
+   const stateText=entry.revoked?'لینک لغو شده':entry.enabled?'فعال':'غیرفعال';
+   row.dataset.search=`${entry.name} ${stateText}`.toLocaleLowerCase();
    const name=cell(row,'');
-   const identity=document.createElement('bdi');identity.textContent=entry.name;name.append(identity);
+   const identity=document.createElement('bdi');identity.dir='ltr';identity.textContent=entry.name;name.append(identity);
    const badge=document.createElement('span');
-   badge.className='pill '+(entry.enabled&&!entry.revoked?'up':'');
-   badge.textContent=entry.revoked?'لینک لغو شده':entry.enabled?'فعال':'غیرفعال';
+   badge.className='pill '+(entry.revoked?'down':entry.enabled?'up':'warn');
+   badge.textContent=stateText;
    cell(row,'').append(badge);
    const quota=entry.quota_bytes===0?'نامحدود':entry.quota_bytes==null?'—':bytes(entry.quota_bytes);
-   cell(row,(entry.used_bytes==null?'—':bytes(entry.used_bytes))+' / '+quota);
+   const usageTd=cell(row,'');
+   const usageBdi=document.createElement('bdi');usageBdi.dir='ltr';usageBdi.textContent=(entry.used_bytes==null?'—':bytes(entry.used_bytes))+' / '+quota;
+   usageTd.append(usageBdi);
    cell(row,entry.expiry_ms===0?'بدون انقضا':entry.expiry_ms==null?'—':entry.expiry_ms<0
        ?'از اولین اتصال':new Date(entry.expiry_ms).toLocaleDateString('fa-IR'));
    const container=document.createElement('div');container.className='ava-mmd-table-action';
@@ -131,7 +151,7 @@ export function createMmdProvider(api:Api,canViewUsers:()=>boolean,openUsersPage
    }
    cell(row,'').append(container);rows.append(row);
   }
-  directoryReady=true;directoryControls();
+  directoryReady=true;directoryControls();applyMmdFilter();
  }
  async function refreshUsers(offset=0,passive=false){
   if(!viewing())return;

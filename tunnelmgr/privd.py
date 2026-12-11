@@ -829,6 +829,27 @@ def handle(c):
             raise ValueError('invalid panel TLS action')
         if op=='telegram-config':
             action=req.get('action');path=Path('/etc/avatun/telegram.json')
+            if action in ('ava-service-status','ava-service-save'):
+                from telegram_miniapp import load_config, load_service_grants, validate_service_grant_membership
+                access=path.with_name('telegram-miniapp-service.json')
+                if action=='ava-service-status':
+                    return send(c,{'ok':True,**load_service_grants(access)})
+                config=load_config(path)
+                grants=validate_service_grant_membership(config,req.get('grants'))
+                descriptor, name=tempfile.mkstemp(prefix='.miniapp-service-',dir=path.parent)
+                tmp=Path(name)
+                try:
+                    with os.fdopen(descriptor,'w') as stream:
+                        json.dump(grants,stream,separators=(',',':'));stream.write('\n')
+                        os.fchown(stream.fileno(),0,pwd.getpwnam('tunnelmgr').pw_gid)
+                        os.fchmod(stream.fileno(),0o640)
+                        stream.flush();os.fsync(stream.fileno())
+                    os.replace(tmp,access)
+                    directory=os.open(path.parent,os.O_RDONLY)
+                    try:os.fsync(directory)
+                    finally:os.close(directory)
+                finally:tmp.unlink(missing_ok=True)
+                return send(c,{'ok':True,**grants})
             if action=='status':
                 config=json.loads(path.read_text()) if path.is_file() else {}
                 admins=config.get('admins',[])

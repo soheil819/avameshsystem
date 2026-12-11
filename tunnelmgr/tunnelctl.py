@@ -36,7 +36,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="delta.31"
+APP_VERSION="epsilon.01"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -5093,6 +5093,7 @@ def server(host,port):
     from ava_subscriptions import MANAGER_LOGIN, MANAGER_PORTAL, MANAGER_ROLE, MANAGER_USERS, MANAGER_WALLETS
     from ava_billing import ACTIONS as BILLING_ACTIONS, MAX_BODY as BILLING_MAX_BODY
     from ava_topups import ADMIN_ACTIONS as TOPUP_ACTIONS, SUBMIT as TOPUP_SUBMIT
+    import telegram_miniapp as tg_mini
     from ava_wallet import WalletError
     manager_attempts={}
     manager_attempts_lock=threading.Lock()
@@ -5486,10 +5487,84 @@ def server(host,port):
             except (MmdError,AvaFailure) as error:return self.send(error.status,{'error':str(error)})
             except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
             finally:mmd_provider.downloads.release()
+        def telegram_service(self, suffix, *, post=False, query=''):
+            def reject(status, message):
+                if post:return self.reject_ava_customer_post(status,message)
+                return self.send(status,{'error':message})
+            if not self.is_secure() or (post and not self.same_origin_ava()) or (self.headers.get('Origin') and not self.same_origin_ava()):
+                return reject(403,'درخواست HTTPS از همین پنل لازم است.')
+            entry=self.session() or {}
+            if not entry.get('telegram_id'):
+                return reject(401,'ورود از مینی‌اپ تلگرام لازم است.')
+            role=self.role()
+            if role not in ('admin','viewer'):
+                return reject(401,'نشست مینی‌اپ تلگرام معتبر نیست.')
+            if not server_rows():
+                return reject(404,'این سرویس فقط روی پنل مرکزی در دسترس است.')
+            try:
+                config=load_telegram_miniapp_config()
+                grants=tg_mini.load_service_grants()
+                caps=tg_mini.service_entitlements(config,grants,entry,role)
+            except (OSError,ValueError,TypeError,KeyError):
+                return reject(403,'دسترسی سرویس مینی‌اپ قابل تأیید نیست.')
+            if suffix=='/capabilities' and not post and not query:
+                return self.send(200,{'ok':True,**caps})
+            directory=tg_mini.DIRECTORIES.get(suffix)
+            provider=tg_mini.BILLING_ROUTES.get(suffix)
+            if directory is not None and not post:
+                if not caps['directory']:return reject(403,'دسترسی فهرست کاربران فعال نیست.')
+                try:
+                    return self.send(200,tg_mini.service_directory(*directory,query,ava_subscriptions,mmd_provider))
+                except (AvaFailure,MmdError,tg_mini.ServiceError) as error:
+                    return reject(error.status,str(error))
+                except (sqlite3.Error,OSError,CredentialStorageError):
+                    return reject(503,'سرویس موقتاً در دسترس نیست.')
+            if provider is None:
+                return reject(404,'عملیات سرویس پیدا نشد.')
+            if not caps['billing']:return reject(403,'دسترسی بررسی تمدید فعال نیست یا نشست نیاز به تازه‌سازی دارد.')
+            if query:return reject(400,'درخواست تمدید نامعتبر است.')
+            slots=mmd_provider.downloads if provider=='mmd' else ava_subscriptions.slots
+            if not slots.acquire(blocking=False):
+                return reject(503,'سرویس مشغول است.')
+            try:
+                if not post:return self.send(200,tg_mini.service_billing_portal(provider,ava_subscriptions,mmd_billing))
+                payload=self.ava_body()
+                result=tg_mini.service_billing_action(provider,payload,entry['telegram_id'],ava_subscriptions,mmd_billing)
+                self.log_message("Telegram service billing action actor=%d provider=%s action=%s",
+                                 entry['telegram_id'],provider,payload['action'])
+                return self.send(200,result)
+            except (AvaFailure,MmdError,tg_mini.ServiceError) as error:
+                # The request body has already been consumed at this point.
+                return self.send(error.status,{'error':str(error)})
+            except (sqlite3.Error,OSError,CredentialStorageError,WalletError):
+                return self.send(503,{'error':'سرویس موقتاً در دسترس نیست.'})
+            finally:slots.release()
+        def telegram_service_settings(self, *, post=False, query=''):
+            if not self.ava_service_admin(self.role()) or (post and not self.same_origin_ava()):
+                if post:return self.reject_ava_customer_post(403,'مدیر کل وب با درخواست HTTPS از همین پنل لازم است.')
+                return self.send(403,{'error':'مدیر کل وب با HTTPS لازم است.'})
+            if not server_rows() or query:
+                if post:return self.reject_ava_customer_post(404,'فقط پنل مرکزی')
+                return self.send(404,{'error':'فقط پنل مرکزی'})
+            request={'op':'telegram-config','id':'telegram-config',
+                     'action':'ava-service-save' if post else 'ava-service-status'}
+            try:
+                if post:request['grants']=tg_mini.service_grants(self.ava_body())
+                result=privileged(request)
+                if not result.get('ok'):return self.send(400,{'error':result.get('error','دسترسی‌ها ذخیره نشدند.')})
+                return self.send(200,result)
+            except (ValueError,AvaFailure):
+                return self.send(400,{'error':'فهرست شناسه‌های دسترسی معتبر نیست.'})
+            except (OSError,TypeError):
+                return self.send(503,{'error':'سرویس موقتاً در دسترس نیست.'})
         def do_GET(self):
             from urllib.parse import urlsplit, parse_qs
             request=urlsplit(self.path)
             route=request.path
+            if route.startswith(tg_mini.SERVICE_ROOT+'/'):
+                return self.telegram_service(route[len(tg_mini.SERVICE_ROOT):],query=request.query)
+            if route==tg_mini.SERVICE_SETTINGS:
+                return self.telegram_service_settings(query=request.query)
             if route==MMD_REP+'/session':
                 if not self.is_secure() or request.query or not server_rows():
                     return self.send(404,{'error':'Not found'})
@@ -5780,7 +5855,10 @@ def server(host,port):
                 local=[dict(item,server_id="local",health=health.get(item["id"],{"state":"unknown"}),traffic=traffic.get(item['id'])) for item in rows()]
                 remote=[dict(tunnel,server_id=status["id"],traffic=traffic.get(tunnel['id'])) for status in statuses if status["id"]!="local" for tunnel in status.get("tunnels",[])]
                 servers=[{k:v for k,v in server.items() if k!="identity"}|{"has_identity":bool(server.get("identity"))} for server in server_rows()]
-                return self.send(200,{"servers":servers,"statuses":statuses,"tunnels":[*local,*remote],"resources":resources})
+                mesh=shared_mesh_view_snapshot()
+                # Share exactly the central panel’s rendered inventory and saved positions, not configuration.
+                topology={key:mesh[key] for key in ('nodes','links','positions')}
+                return self.send(200,{"servers":servers,"statuses":statuses,"tunnels":[*local,*remote],"resources":resources,"topology":topology})
             if route=="/api/v1/forwards":
                 if role!="admin":return self.send(403,{"error":"admin role required"})
                 from urllib.parse import parse_qs
@@ -5939,6 +6017,13 @@ def server(host,port):
                 except Exception as e:return self.send(502,{"error":str(e)})
             return self.send(404,{"error":"not found"})
         def do_POST(self):
+            if self.path.startswith((tg_mini.SERVICE_ROOT+'/',tg_mini.SERVICE_SETTINGS)):
+                from urllib.parse import urlsplit
+                route=urlsplit(self.path)
+                if route.path==tg_mini.SERVICE_SETTINGS:
+                    return self.telegram_service_settings(post=True,query=route.query)
+                if route.path.startswith(tg_mini.SERVICE_ROOT+'/'):
+                    return self.telegram_service(route.path[len(tg_mini.SERVICE_ROOT):],post=True,query=route.query)
             if self.path in (MMD_BILLING_CUSTOMER,MMD_BILLING_ADMIN,MMD_REP+'/billing'):
                 return self.mmd_billing_request(self.path,post=True)
             if self.path in (MMD_REP+'/login',MMD_REP+'/logout'):
@@ -6040,7 +6125,9 @@ def server(host,port):
                     user_id=verified['user_id'];mini_role=telegram_miniapp_role(config,user_id)
                     if mini_role is None:return self.send(403,{'error':'این حساب تلگرام برای Mini App مجاز نیست.'})
                     token=_new_session('avatun-telegram',mini_role,True)
-                    SESSIONS[token].update({'telegram_id':user_id,'telegram_role':mini_role})
+                    SESSIONS[token].update({'telegram_id':user_id,'telegram_role':mini_role,
+                                            'telegram_auth_date':verified['auth_date'],
+                                            'telegram_service_binding':tg_mini.service_token_binding(config)})
                     self.send_response(200);self.send_header('Content-Type','application/json; charset=utf-8');self.send_header('Cache-Control','no-store');self.session_cookie(token)
                     payload=json.dumps({'ok':True,'role':mini_role,'telegram_id':user_id,'display_name':str((verified.get('user') or {}).get('first_name') or '')[:80]},ensure_ascii=False).encode();self.send_header('Content-Length',str(len(payload)));self.end_headers();self.wfile.write(payload);return
                 except (OSError,ValueError,KeyError,TypeError,json.JSONDecodeError) as e:
@@ -6252,9 +6339,12 @@ def server(host,port):
                     return self.send(202,result)
                 except Exception as e:return self.send(400,{'error':str(e)})
             if self.path=="/api/v1/settings/telegram":
-                if role!="admin":return self.send(403,{"error":"admin role required"})
+                # A bot token can mint Telegram identity. Never let a Telegram
+                # session acquire ownership of that token or its own allowlist.
+                if not self.ava_service_admin(role) or not self.same_origin_ava():
+                    return self.reject_ava_customer_post(403,'مدیر کل وب با درخواست HTTPS از همین پنل لازم است.')
                 try:
-                    data=self.body()
+                    data=self.ava_body()
                     result=privileged({'op':'telegram-config','id':'telegram-config','action':'save',
                         'bot_token':data.get('bot_token',''),'admin_ids':data.get('admin_ids')})
                     if result.get('error'):return self.send(400,result)
@@ -6525,6 +6615,9 @@ def server(host,port):
                 if self.path=="/api/v1/admin/accounts":
                     data=self.body()
                     action=data.get("action")
+                    entry=self.session() or {}
+                    if action!="list" and (entry.get('telegram_id') or entry.get('name')=='avatun-telegram'):
+                        return self.send(403,{'error':'Telegram sessions cannot change web accounts'})
                     with db() as c:
                         if action=="list":return self.send(200,{"items":[dict(r) for r in c.execute("SELECT name,role,totp_enabled FROM accounts ORDER BY name")]})
                         name=data.get("name","")

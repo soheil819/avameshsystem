@@ -1,33 +1,1229 @@
 <!doctype html>
-<html lang="fa" dir="rtl">
+<html lang="fa" dir="rtl" data-layout-theme="neon">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<meta name="theme-color" content="#07111f">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1118">
 <title>avameshsystem · Mini App</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
-@font-face{font-family:Yekan;src:url('/assets/Yekan.woff2') format('woff2');font-display:swap}
-:root{--bg:#07111f;--bg2:#0b192b;--card:rgba(18,35,57,.82);--card2:rgba(24,47,73,.8);--ink:#f3f8ff;--muted:#8ca4be;--line:rgba(151,184,216,.16);--cyan:#53e6d1;--blue:#65a8ff;--violet:#a784ff;--pink:#ff83c6;--red:#ff697f;--amber:#ffce76;--shadow:0 18px 70px rgba(0,0,0,.28);--radius:24px}
-*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:radial-gradient(900px 500px at 90% -10%,#163b61 0%,transparent 60%),radial-gradient(700px 450px at -10% 35%,#23315d 0%,transparent 55%),var(--bg);color:var(--ink);font-family:Yekan,"B Yekan",Tahoma,sans-serif}body{padding:env(safe-area-inset-top) 0 calc(84px + env(safe-area-inset-bottom));overflow-x:hidden}button,input,select{font:inherit}button{border:0;color:inherit;cursor:pointer}button:disabled{opacity:.45;cursor:default}.app{width:min(100%,720px);margin:auto;padding:16px 16px 0}.topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:22px}.brand{display:flex;align-items:center;gap:11px}.brand img{width:46px;height:46px;border-radius:16px;box-shadow:0 0 30px #52e6d122}.brand strong{display:block;font-size:19px;letter-spacing:.2px}.brand small{display:block;color:var(--muted);font-size:11px;margin-top:2px}.top-actions{display:flex;gap:8px}.icon-btn{width:40px;height:40px;border-radius:14px;background:var(--card);border:1px solid var(--line);display:grid;place-items:center;font-size:17px}.live{display:inline-flex;align-items:center;gap:6px;color:var(--cyan);font-size:11px;background:#53e6d112;border:1px solid #53e6d12b;padding:7px 10px;border-radius:999px}.live i{width:7px;height:7px;border-radius:50%;background:var(--cyan);box-shadow:0 0 12px var(--cyan)}.hero{position:relative;overflow:hidden;border:1px solid var(--line);border-radius:30px;padding:22px;background:linear-gradient(135deg,#163858dd,#172447c9 56%,#31204dc9);box-shadow:var(--shadow);margin-bottom:14px}.hero:after{content:"";position:absolute;width:190px;height:190px;border-radius:50%;right:-70px;top:-85px;background:radial-gradient(circle,#53e6d14d,transparent 68%);pointer-events:none}.eyebrow{color:var(--cyan);font-size:11px;letter-spacing:1.4px}.hero h1{font-size:28px;line-height:1.2;margin:8px 0 8px}.hero p{color:#c3d4e8;margin:0;max-width:450px;font-size:13px}.hero-row{display:flex;align-items:end;justify-content:space-between;gap:12px;position:relative;z-index:1}.hero-badge{font-size:12px;color:#dfeaff;background:#ffffff0d;border:1px solid #ffffff16;border-radius:14px;padding:10px 12px;white-space:nowrap}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:9px;margin:14px 0}.stat{min-width:0;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:13px 11px;box-shadow:0 10px 35px #00000012}.stat span{display:block;color:var(--muted);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.stat b{display:block;font-family:Arial,sans-serif;font-size:24px;margin-top:5px}.stat .ok{color:var(--cyan)}.stat .bad{color:var(--red)}.stat .warn{color:var(--amber)}.view{display:none}.view.active{display:block;animation:rise .22s ease both}@keyframes rise{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}.section-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:22px 2px 10px}.section-head h2{font-size:16px;margin:0}.section-head span{color:var(--muted);font-size:11px}.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px;box-shadow:var(--shadow);margin-bottom:12px}.quick-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}.quick{min-height:92px;text-align:right;border-radius:20px;padding:15px;background:linear-gradient(145deg,#173553cc,#142341cc);border:1px solid var(--line);position:relative;overflow:hidden}.quick:before{content:"";position:absolute;width:90px;height:90px;border-radius:50%;left:-30px;bottom:-45px;background:#53e6d115}.quick b{display:block;font-size:14px;position:relative}.quick span{display:block;color:var(--muted);font-size:11px;margin-top:4px;position:relative}.quick em{display:block;font-style:normal;font-size:21px;margin-bottom:8px;position:relative}.list{display:grid;gap:9px}.item{border:1px solid var(--line);border-radius:19px;padding:13px;background:linear-gradient(145deg,#172e48aa,#101f36aa)}.item-main{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}.item-title{font-size:14px;font-weight:700;overflow-wrap:anywhere}.item-sub{color:var(--muted);font-size:11px;margin-top:4px;line-height:1.7}.item-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:11px}.pill{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:5px 8px;font-size:10px;white-space:nowrap}.pill.ok{color:var(--cyan);background:#53e6d116}.pill.bad{color:var(--red);background:#ff697f16}.pill.warn{color:var(--amber);background:#ffce7616}.pill.neutral{color:var(--muted);background:#ffffff0b}.dot{width:6px;height:6px;border-radius:50%;background:currentColor}.action{background:#ffffff0c;border:1px solid var(--line);border-radius:11px;padding:7px 10px;font-size:11px}.action.primary{background:linear-gradient(135deg,#3ecdb9,#4b9cf6);color:#061421;border-color:transparent;font-weight:700}.action.danger{color:var(--red)}.action.ghost{color:var(--muted)}.progress{height:7px;border-radius:8px;background:#ffffff0b;overflow:hidden;margin-top:8px}.progress i{display:block;height:100%;border-radius:8px;background:linear-gradient(90deg,var(--cyan),var(--blue));width:0}.metric-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:9px}.metric{padding:11px;border:1px solid var(--line);border-radius:15px;background:#ffffff06}.metric-row{display:flex;justify-content:space-between;gap:8px;font-size:11px}.metric-row b{font-family:Arial,sans-serif}.metric small{display:block;color:var(--muted);font-size:10px;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.empty{text-align:center;color:var(--muted);padding:24px 10px;font-size:12px}.notice{border-radius:16px;padding:12px 13px;background:#ffce7613;border:1px solid #ffce762b;color:#ffe4a7;font-size:12px}.error{background:#ff697f13;border-color:#ff697f2b;color:#ffafba}.modal-layer{position:fixed;inset:0;background:#020810bb;backdrop-filter:blur(14px);z-index:20;display:none;align-items:end;padding:14px}.modal-layer.open{display:flex}.modal{width:min(100%,680px);max-height:90vh;overflow:auto;margin:auto;border:1px solid var(--line);border-radius:28px;background:#0b1a2ced;padding:19px;box-shadow:0 30px 100px #0009}.modal h3{margin:0 0 14px;font-size:17px}.form-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}.field{display:grid;gap:5px}.field.full{grid-column:1/-1}.field label{font-size:11px;color:var(--muted)}.field input,.field select{width:100%;border:1px solid var(--line);border-radius:12px;background:#ffffff0a;color:var(--ink);padding:10px;outline:none}.field input:focus,.field select:focus{border-color:var(--cyan)}.modal-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}.bottom-nav{position:fixed;z-index:10;bottom:0;right:0;left:0;padding:9px 12px calc(9px + env(safe-area-inset-bottom));background:#07111fe8;border-top:1px solid var(--line);backdrop-filter:blur(18px);display:flex;justify-content:center}.bottom-inner{width:min(100%,720px);display:grid;grid-template-columns:repeat(5,1fr);gap:5px}.tab{background:transparent;color:var(--muted);padding:7px 2px;border-radius:14px;font-size:10px}.tab span{display:block;font-size:18px;margin-bottom:2px}.tab.active{background:#53e6d112;color:var(--cyan)}.toast{position:fixed;z-index:30;bottom:95px;right:16px;left:16px;display:none;justify-content:center;pointer-events:none}.toast span{background:#142944f5;border:1px solid var(--line);border-radius:14px;padding:10px 14px;font-size:12px;box-shadow:var(--shadow)}.boot{min-height:100vh;display:grid;place-items:center;padding:30px;text-align:center}.boot-card{max-width:320px}.boot-card img{width:72px;border-radius:22px;margin-bottom:16px}.boot-card h1{font-size:22px;margin:0 0 8px}.boot-card p{color:var(--muted);font-size:12px;line-height:1.8}.spinner{width:26px;height:26px;border:3px solid #ffffff16;border-top-color:var(--cyan);border-radius:50%;margin:18px auto;animation:spin .8s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
-[hidden]{display:none!important}@media(max-width:380px){.stats{grid-template-columns:repeat(2,1fr)}.hero h1{font-size:24px}.form-grid{grid-template-columns:1fr}.field.full{grid-column:auto}}
+@font-face{font-family:"B Yekan";src:url("/assets/Yekan.woff2") format("woff2");font-style:normal;font-weight:400;font-display:swap}
+:root{
+  color-scheme:dark;
+  --tg-safe-top:0px;
+  --tg-safe-bottom:0px;
+  --bg:#0b1118;
+  --paper:#111b25;
+  --paper-alt:#15222c;
+  --paper-raised:#192834;
+  --field:#0e171f;
+  --ink:#e7f0f3;
+  --muted:#8b9da6;
+  --line:#263944;
+  --line-strong:#35505b;
+  --accent:#168f83;
+  --accent-strong:#19a18e;
+  --accent-soft:#183d39;
+  --accent-ink:#f5ffff;
+  --ok:#4bd4a2;
+  --ok-bg:#15382d;
+  --ok-border:#285b46;
+  --bad:#ef7479;
+  --bad-bg:#3b2327;
+  --bad-border:#62363b;
+  --warn:#e9bb68;
+  --warn-bg:#392f1c;
+  --warn-border:#5d4a27;
+  --neutral-bg:#1b2931;
+  --radius-card:14px;
+  --radius-ctl:10px;
+  --radius-pill:999px;
+  --shadow:0 12px 30px rgba(2,8,12,.34);
+  --nav-bg:rgba(11,17,24,.94);
+  --hero-bg:linear-gradient(125deg,#112b37 0%,#153940 55%,#12493f 100%);
+  --hero-border:#275351;
+  --hero-ink:#f1f8f8;
+  --hero-sub:#b8cfd4;
+  --focus:#38d3a2;
+}
+html[data-layout-theme="atlas"]{
+  color-scheme:light;
+  --bg:#eeeee7;
+  --paper:#f5f4ed;
+  --paper-alt:#ecebe3;
+  --paper-raised:#e5e4db;
+  --field:#faf9f3;
+  --ink:#1b201d;
+  --muted:#545b50;
+  --line:#c9cabe;
+  --line-strong:#777d6f;
+  --accent:#345d4b;
+  --accent-strong:#294b3c;
+  --accent-soft:#e4ece4;
+  --accent-ink:#fffaf3;
+  --ok:#355941;
+  --ok-bg:#e4ece4;
+  --ok-border:#9db8a3;
+  --bad:#8b392e;
+  --bad-bg:#f2e3dc;
+  --bad-border:#c99084;
+  --warn:#6c481c;
+  --warn-bg:#f2e7d2;
+  --warn-border:#c8a876;
+  --neutral-bg:#e5e4db;
+  --radius-card:4px;
+  --radius-ctl:3px;
+  --radius-pill:999px;
+  --shadow:none;
+  --nav-bg:rgba(229,229,220,.96);
+  --hero-bg:#1b2420;
+  --hero-border:#1b2420;
+  --hero-ink:#f3f0e5;
+  --hero-sub:#c8d0c5;
+  --focus:#345d4b;
+}
+
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{
+  margin:0;
+  min-height:100%;
+  background:var(--bg);
+  color:var(--ink);
+  font:14px/1.6 "B Yekan","B Yekan+",Vazirmatn,Tahoma,-apple-system,BlinkMacSystemFont,sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+html[dir="ltr"] body{
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif;
+}
+body{
+  padding-top:calc(env(safe-area-inset-top,0px) + var(--tg-safe-top));
+  padding-bottom:calc(82px + env(safe-area-inset-bottom,0px) + var(--tg-safe-bottom));
+  overflow-x:clip;
+}
+button,input,select,textarea{font:inherit;color:inherit}
+button{
+  border:1px solid transparent;
+  cursor:pointer;
+  background:transparent;
+  min-height:44px;
+  border-radius:var(--radius-ctl);
+  transition:background-color .15s ease,border-color .15s ease,color .15s ease,opacity .15s ease;
+}
+button:disabled{opacity:.5;cursor:not-allowed}
+:is(button,input,select,textarea,[tabindex="0"]):focus-visible{
+  outline:2px solid var(--focus);
+  outline-offset:2px;
+}
+
+.app{
+  width:min(100%,760px);
+  margin-inline:auto;
+  padding:12px 12px 16px;
+}
+
+/* Header */
+.topbar{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  margin-bottom:12px;
+  padding-bottom:10px;
+  border-bottom:1px solid var(--line);
+}
+.brand{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  min-width:0;
+}
+.brand img{
+  width:38px;
+  height:38px;
+  border-radius:10px;
+  object-fit:contain;
+  flex:none;
+  background:#091118;
+  border:1px solid var(--line);
+}
+.brand-copy{min-width:0}
+.brand strong{
+  display:block;
+  font-size:15px;
+  line-height:1.25;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.brand small{
+  display:flex;
+  align-items:center;
+  gap:5px;
+  color:var(--muted);
+  font-size:11px;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.top-actions{
+  display:flex;
+  align-items:center;
+  gap:6px;
+  flex:none;
+}
+.live-pill{
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  padding:5px 9px;
+  border-radius:var(--radius-pill);
+  font-size:11px;
+  font-weight:700;
+  background:var(--ok-bg);
+  color:var(--ok);
+  border:1px solid var(--ok-border);
+  white-space:nowrap;
+}
+.live-pill i{
+  width:6px;
+  height:6px;
+  border-radius:50%;
+  background:currentColor;
+}
+.top-btn{
+  min-width:40px;
+  min-height:40px;
+  padding:0 9px;
+  border:1px solid var(--line);
+  background:var(--paper);
+  color:var(--ink);
+  font-size:12px;
+  font-weight:700;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+}
+.top-btn:hover{border-color:var(--line-strong);background:var(--paper-alt)}
+
+/* Hero & KPI Strip */
+.hero{
+  border:1px solid var(--hero-border);
+  border-radius:var(--radius-card);
+  padding:16px;
+  background:var(--hero-bg);
+  color:var(--hero-ink);
+  margin-bottom:12px;
+}
+.hero-row{
+  display:flex;
+  align-items:flex-start;
+  justify-content:space-between;
+  gap:10px;
+}
+.eyebrow{
+  font-size:10px;
+  font-weight:800;
+  letter-spacing:.08em;
+  color:var(--ok);
+}
+html[data-layout-theme="atlas"] .eyebrow{color:#aab9a8}
+.hero h1{
+  margin:4px 0 4px;
+  font-size:19px;
+  line-height:1.3;
+  color:var(--hero-ink);
+}
+.hero p{
+  margin:0;
+  font-size:12px;
+  color:var(--hero-sub);
+  line-height:1.55;
+}
+.hero-time{
+  flex:none;
+  font-size:11px;
+  font-variant-numeric:tabular-nums;
+  padding:5px 9px;
+  border-radius:var(--radius-ctl);
+  background:rgba(255,255,255,.08);
+  border:1px solid rgba(255,255,255,.16);
+  color:var(--hero-ink);
+  white-space:nowrap;
+}
+
+.stats{
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:8px;
+  margin-bottom:14px;
+}
+.stat{
+  min-width:0;
+  background:var(--paper);
+  border:1px solid var(--line);
+  border-radius:var(--radius-card);
+  padding:11px 10px;
+}
+.stat span{
+  display:block;
+  color:var(--muted);
+  font-size:11px;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.stat b{
+  display:block;
+  margin-top:4px;
+  font-size:21px;
+  line-height:1.2;
+  font-variant-numeric:tabular-nums;
+}
+.stat b small{font-size:12px;color:var(--muted);font-weight:500}
+.stat b.role-val{font-size:14px;margin-top:8px}
+.stat .ok{color:var(--ok)}
+.stat .bad{color:var(--bad)}
+.stat .warn{color:var(--warn)}
+
+/* Views & Section Headings */
+.view{display:none}
+.view.active{display:block}
+.section-head{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  margin:16px 0 9px;
+  flex-wrap:wrap;
+}
+.section-head:first-child{margin-top:4px}
+.section-head h2{
+  margin:0;
+  font-size:15px;
+  font-weight:800;
+}
+.section-head span{
+  color:var(--muted);
+  font-size:11px;
+}
+
+/* Segmented Sub-navigation */
+.subnav{
+  display:grid;
+  grid-auto-flow:column;
+  grid-auto-columns:minmax(0,1fr);
+  gap:6px;
+  padding:5px;
+  margin-bottom:12px;
+  background:var(--paper-alt);
+  border:1px solid var(--line);
+  border-radius:var(--radius-card);
+}
+.subnav button{
+  min-height:40px;
+  padding:6px 8px;
+  font-size:12px;
+  font-weight:700;
+  color:var(--muted);
+  border-radius:var(--radius-ctl);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.subnav button.active{
+  background:var(--accent);
+  color:var(--accent-ink);
+}
+html[data-layout-theme="atlas"] .subnav button.active{
+  background:#1b201d;
+  color:#f3f0e5;
+}
+
+/* Quick Actions */
+.quick-grid{
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:8px;
+}
+.quick{
+  text-align:start;
+  padding:13px;
+  min-height:84px;
+  background:var(--paper);
+  border:1px solid var(--line);
+  border-radius:var(--radius-card);
+  display:grid;
+  align-content:start;
+  gap:3px;
+}
+.quick:hover{border-color:var(--line-strong);background:var(--paper-alt)}
+.quick b{font-size:13px;color:var(--ink)}
+.quick span{font-size:11px;color:var(--muted);line-height:1.45}
+.quick-kicker{
+  font-size:10px;
+  font-weight:800;
+  color:var(--accent-strong);
+  letter-spacing:.03em;
+}
+
+/* Cards & Lists */
+.list{display:grid;gap:9px}
+.card,.item,.gate-card,.empty-card{
+  background:var(--paper);
+  border:1px solid var(--line);
+  border-radius:var(--radius-card);
+  padding:13px;
+  box-shadow:var(--shadow);
+}
+.empty-card{
+  text-align:center;
+  color:var(--muted);
+  padding:20px 14px;
+  font-size:12px;
+  display:grid;
+  gap:10px;
+  justify-items:center;
+}
+.gate-card{
+  padding:18px 15px;
+  border-style:dashed;
+  border-color:var(--line-strong);
+}
+.gate-card h3{margin:0 0 6px;font-size:15px}
+.item.is-alert{border-inline-start:3px solid var(--bad)}
+.server-card.is-core{border-inline-start:3px solid var(--ok)}
+.server-card.is-slave{border-inline-start:3px solid var(--line-strong)}
+
+.item-main{
+  display:flex;
+  align-items:flex-start;
+  justify-content:space-between;
+  gap:10px;
+}
+.item-head-stack{min-width:0;display:grid;gap:3px}
+.item-title-row{
+  display:flex;
+  align-items:center;
+  gap:6px;
+  flex-wrap:wrap;
+}
+.item-title{
+  font-size:14px;
+  font-weight:800;
+  overflow-wrap:anywhere;
+}
+.item-sub{
+  color:var(--muted);
+  font-size:12px;
+  line-height:1.55;
+  overflow-wrap:anywhere;
+  margin-top:4px;
+}
+.item-meta-chips{
+  display:flex;
+  gap:6px;
+  flex-wrap:wrap;
+  margin-top:8px;
+}
+.badge-chip,.role-badge{
+  display:inline-flex;
+  align-items:center;
+  padding:2px 8px;
+  border-radius:var(--radius-pill);
+  font-size:11px;
+  font-weight:700;
+  background:var(--neutral-bg);
+  color:var(--muted);
+  border:1px solid var(--line);
+}
+.role-badge.is-core{
+  background:var(--ok-bg);
+  color:var(--ok);
+  border-color:var(--ok-border);
+}
+
+/* Semantic Pills */
+.pill{
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  border-radius:var(--radius-pill);
+  padding:4px 9px;
+  font-size:11px;
+  font-weight:700;
+  white-space:nowrap;
+  border:1px solid transparent;
+  flex:none;
+}
+.pill.ok{color:var(--ok);background:var(--ok-bg);border-color:var(--ok-border)}
+.pill.bad{color:var(--bad);background:var(--bad-bg);border-color:var(--bad-border)}
+.pill.warn{color:var(--warn);background:var(--warn-bg);border-color:var(--warn-border)}
+.pill.neutral{color:var(--muted);background:var(--neutral-bg);border-color:var(--line)}
+.dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+
+/* Action Bars (Operational vs Destructive separated) */
+.action-bar{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  flex-wrap:wrap;
+  margin-top:11px;
+  padding-top:10px;
+  border-top:1px solid var(--line);
+}
+.action-bar-main,.action-bar-danger{
+  display:flex;
+  align-items:center;
+  gap:6px;
+  flex-wrap:wrap;
+}
+.action-bar-danger{
+  padding-inline-start:8px;
+  border-inline-start:1px solid var(--line);
+}
+.action{
+  min-height:44px;
+  padding:8px 12px;
+  font-size:12px;
+  font-weight:700;
+  border:1px solid var(--line-strong);
+  background:var(--paper-alt);
+  color:var(--ink);
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:5px;
+}
+.action:hover{background:var(--paper-raised)}
+.action.primary{
+  background:var(--accent);
+  border-color:var(--accent);
+  color:var(--accent-ink);
+}
+.action.primary:hover{background:var(--accent-strong)}
+.action.danger{
+  background:var(--bad-bg);
+  border-color:var(--bad-border);
+  color:var(--bad);
+}
+.action.ghost{
+  background:transparent;
+  border-color:var(--line);
+  color:var(--muted);
+}
+
+/* Metrics, Progress & Traffic */
+.metric-grid{
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:8px;
+  margin-top:10px;
+}
+.metric{
+  padding:9px 10px;
+  border:1px solid var(--line);
+  border-radius:var(--radius-ctl);
+  background:var(--paper-alt);
+  min-width:0;
+}
+.metric-row{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  font-size:12px;
+  font-variant-numeric:tabular-nums;
+}
+.metric small{
+  display:block;
+  margin-top:5px;
+  color:var(--muted);
+  font-size:10px;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.progress{
+  height:7px;
+  border-radius:999px;
+  background:var(--neutral-bg);
+  overflow:hidden;
+  margin-top:6px;
+}
+.progress i{
+  display:block;
+  height:100%;
+  border-radius:999px;
+  background:var(--ok);
+}
+.progress i.mid{background:var(--warn)}
+.progress i.high{background:var(--bad)}
+
+.item-traffic{margin-top:9px}
+.traffic-summary{display:grid;gap:5px}
+.traffic-nums{
+  display:flex;
+  flex-wrap:wrap;
+  gap:8px 12px;
+  font-size:11px;
+  color:var(--muted);
+  font-variant-numeric:tabular-nums;
+}
+.traffic-split-bar{
+  display:flex;
+  height:5px;
+  border-radius:999px;
+  overflow:hidden;
+  background:var(--neutral-bg);
+}
+.traffic-split-bar .rx{background:var(--ok)}
+.traffic-split-bar .tx{background:var(--accent-strong)}
+
+.quota-block{margin-top:9px;display:grid;gap:4px}
+.expiry-tag{font-size:11px;color:var(--muted)}
+.redacted-note{
+  font-size:11px;
+  color:var(--muted);
+  padding:4px 0;
+}
+
+/* Filters, Search & Sort */
+.toolbar{
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(120px,auto);
+  gap:8px;
+  margin-bottom:9px;
+}
+.toolbar input,.toolbar select,.field input,.field select,.field textarea,.link-field{
+  width:100%;
+  min-height:44px;
+  padding:9px 11px;
+  border:1px solid var(--line-strong);
+  border-radius:var(--radius-ctl);
+  background:var(--field);
+  color:var(--ink);
+}
+.sort-bar{
+  display:flex;
+  gap:6px;
+  flex-wrap:wrap;
+  margin-bottom:9px;
+}
+.sort-chip{
+  min-height:38px;
+  padding:5px 10px;
+  font-size:11px;
+  font-weight:700;
+  border:1px solid var(--line);
+  background:var(--paper);
+  color:var(--muted);
+  border-radius:var(--radius-pill);
+}
+.sort-chip.active{
+  background:var(--accent-soft);
+  border-color:var(--accent);
+  color:var(--ink);
+}
+.pager{
+  display:flex;
+  justify-content:space-between;
+  gap:8px;
+  margin-top:10px;
+}
+.status-line{
+  font-size:11px;
+  color:var(--muted);
+  margin:0 0 9px;
+  min-height:18px;
+}
+
+/* Topology SVG */
+.topo-wrap{
+  background:var(--paper);
+  border:1px solid var(--line);
+  border-radius:var(--radius-card);
+  padding:10px;
+  display:grid;
+  gap:8px;
+}
+.topo-summary-strip{
+  display:flex;
+  gap:10px;
+  flex-wrap:wrap;
+  font-size:11px;
+  color:var(--muted);
+  font-variant-numeric:tabular-nums;
+}
+.topo-summary-strip .is-ok{color:var(--ok);font-weight:700}
+/* Use the panel Mesh canvas coordinate system; scroll on narrow Telegram webviews. */
+.topo-canvas{width:100%;direction:ltr;overflow:auto;touch-action:pan-x pan-y;border:1px solid var(--line);border-radius:var(--radius-ctl);background:radial-gradient(var(--line-strong) 1px,transparent 1px),radial-gradient(ellipse at center,var(--paper-alt),var(--paper));background-size:22px 22px,100% 100%}
+.topo-canvas svg{display:block;width:100%;min-width:660px;height:auto}
+.topo-wrap.is-compact .topo-canvas svg{min-width:0}
+.topo-edge{fill:none;stroke-width:3;stroke:var(--line-strong)}
+.topo-edge-hit{fill:none;stroke:transparent;stroke-width:22;pointer-events:stroke}
+.topo-edge.is-up{stroke:var(--ok);stroke-dasharray:12 8}
+.topo-edge.is-down{stroke:var(--bad);stroke-dasharray:8 8}
+.topo-edge.is-partial{stroke:var(--warn);stroke-dasharray:10 6}
+.topo-edge-pill{fill:var(--paper);stroke:var(--line-strong);stroke-width:1.6}
+.topo-edge-pill.is-up{stroke:var(--ok)}
+.topo-edge-pill.is-down{stroke:var(--bad)}
+.topo-edge-pill.is-partial{stroke:var(--warn)}
+.topo-edge-text{fill:var(--ink);font-size:15px;font-weight:700;text-anchor:middle;dominant-baseline:middle}
+.topo-node-art{pointer-events:none}
+.topo-node.is-selected .topo-node-art,.topo-node:focus-visible .topo-node-art{filter:drop-shadow(0 0 10px var(--accent-strong))}
+.topo-edge-group.is-selected .topo-edge-pill,.topo-edge-group:focus-visible .topo-edge-pill{stroke:var(--accent-strong);stroke-width:3}
+.topo-node-dot.is-up{fill:var(--ok)}
+.topo-node-dot.is-down{fill:var(--bad)}
+.topo-node-dot.is-unknown{fill:var(--warn)}
+.topo-node-title{fill:var(--ink);font-size:18px;font-weight:800;text-anchor:middle}
+.topo-node-host{fill:var(--muted);font-size:13px;font-family:ui-monospace,monospace;text-anchor:middle}
+.topo-node-meta{fill:var(--muted);font-size:12px;text-anchor:middle}
+.topo-node,.topo-edge-group{cursor:pointer}
+.topo-inspector{
+  padding:10px 11px;
+  border:1px solid var(--line);
+  border-radius:var(--radius-ctl);
+  background:var(--paper-alt);
+  display:grid;
+  gap:4px;
+  font-size:12px;
+}
+.topo-inspector.is-hint{color:var(--muted);font-size:11px}
+.topo-inspector-main{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.topo-inspector-meta{color:var(--muted);font-size:11px}
+
+/* Notices & Skeletons */
+.notice{
+  border-radius:var(--radius-ctl);
+  padding:10px 12px;
+  background:var(--warn-bg);
+  border:1px solid var(--warn-border);
+  color:var(--warn);
+  font-size:12px;
+  margin:8px 0;
+}
+.notice.error{
+  background:var(--bad-bg);
+  border-color:var(--bad-border);
+  color:var(--bad);
+}
+.notice.info{
+  background:var(--paper-alt);
+  border-color:var(--line);
+  color:var(--muted);
+}
+.skeleton-card{
+  height:84px;
+  border-radius:var(--radius-card);
+  border:1px solid var(--line);
+  background:linear-gradient(90deg,var(--paper) 25%,var(--paper-alt) 50%,var(--paper) 75%);
+  background-size:200% 100%;
+  animation:shimmer 1.4s ease infinite;
+}
+@keyframes shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+
+/* More / User Manager / Permissions */
+.account-row,.cap-row{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  padding:10px 0;
+  border-bottom:1px solid var(--line);
+}
+.account-row:last-of-type,.cap-row:last-of-type{border-bottom:0}
+.account-ident{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
+.choice-row{
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:8px;
+  margin-top:8px;
+}
+.choice-row button{
+  border:1px solid var(--line-strong);
+  background:var(--paper-alt);
+  font-weight:700;
+  font-size:12px;
+}
+.choice-row button.active{
+  background:var(--accent);
+  border-color:var(--accent);
+  color:var(--accent-ink);
+}
+
+/* Modal / Bottom Sheet */
+.modal-layer{
+  position:fixed;
+  inset:0;
+  background:rgba(2,8,12,.72);
+  backdrop-filter:blur(6px);
+  z-index:30;
+  display:none;
+  align-items:flex-end;
+  justify-content:center;
+  padding:12px;
+}
+.modal-layer.open{display:flex}
+.modal{
+  width:min(100%,640px);
+  max-height:90vh;
+  overflow:auto;
+  border:1px solid var(--line-strong);
+  border-radius:var(--radius-card);
+  background:var(--paper);
+  padding:16px;
+  box-shadow:0 24px 70px rgba(0,0,0,.45);
+}
+.modal-stack{display:grid;gap:10px}
+.modal-head{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+}
+.modal-head h3{margin:0;font-size:16px}
+.form-grid{
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:10px;
+  margin-top:10px;
+}
+.field{display:grid;gap:5px;min-width:0}
+.field.full{grid-column:1/-1}
+.field label{font-size:11px;color:var(--muted);font-weight:700}
+.modal-foot{
+  display:flex;
+  justify-content:flex-end;
+  gap:8px;
+  flex-wrap:wrap;
+  margin-top:8px;
+}
+.qr-canvas{
+  display:block;
+  width:min(240px,100%);
+  height:auto;
+  margin:4px auto;
+  border-radius:8px;
+  border:1px solid var(--line);
+  image-rendering:pixelated;
+}
+.receipt-img{
+  display:block;
+  max-width:100%;
+  max-height:46vh;
+  object-fit:contain;
+  margin:4px auto;
+  border-radius:var(--radius-ctl);
+  border:1px solid var(--line);
+  background:var(--paper-alt);
+}
+.reject-form{
+  display:grid;
+  gap:8px;
+  padding-top:8px;
+  border-top:1px solid var(--line);
+}
+
+/* Bottom Navigation */
+.bottom-nav{
+  position:fixed;
+  z-index:20;
+  bottom:0;
+  inset-inline:0;
+  padding:6px 8px calc(6px + env(safe-area-inset-bottom,0px) + var(--tg-safe-bottom));
+  background:var(--nav-bg);
+  border-top:1px solid var(--line);
+  backdrop-filter:blur(14px);
+  display:flex;
+  justify-content:center;
+}
+.bottom-inner{
+  width:min(100%,760px);
+  display:grid;
+  grid-template-columns:repeat(5,minmax(0,1fr));
+  gap:4px;
+}
+.bottom-nav .tab{
+  position:relative;
+  min-height:52px;
+  padding:5px 2px;
+  border-radius:var(--radius-ctl);
+  color:var(--muted);
+  font-size:11px;
+  font-weight:700;
+  display:grid;
+  place-items:center;
+  gap:2px;
+}
+.bottom-nav .tab svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.bottom-nav .tab.active{
+  background:var(--accent-soft);
+  color:var(--ok);
+}
+html[data-layout-theme="atlas"] .bottom-nav .tab.active{
+  background:#1b201d;
+  color:#f3f0e5;
+}
+.nav-badge{
+  position:absolute;
+  top:4px;
+  inset-inline-end:10px;
+  min-width:18px;
+  height:18px;
+  padding:0 5px;
+  border-radius:999px;
+  background:var(--bad);
+  color:#fff;
+  font-size:10px;
+  font-weight:800;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  font-variant-numeric:tabular-nums;
+}
+
+/* Toast & Boot */
+.toast{
+  position:fixed;
+  z-index:40;
+  bottom:calc(78px + env(safe-area-inset-bottom,0px));
+  inset-inline:12px;
+  display:none;
+  justify-content:center;
+  pointer-events:none;
+}
+.toast span{
+  background:var(--paper-raised);
+  color:var(--ink);
+  border:1px solid var(--line-strong);
+  border-radius:var(--radius-ctl);
+  padding:9px 14px;
+  font-size:12px;
+  font-weight:700;
+  box-shadow:var(--shadow);
+}
+.boot{
+  min-height:100vh;
+  display:grid;
+  place-items:center;
+  padding:24px;
+  text-align:center;
+}
+.boot-card{max-width:320px;display:grid;justify-items:center;gap:10px}
+.boot-card img{width:64px;height:64px;border-radius:16px}
+.boot-card h1{margin:0;font-size:19px}
+.boot-card p{margin:0;color:var(--muted);font-size:12px}
+.spinner{
+  width:24px;
+  height:24px;
+  border:3px solid var(--line);
+  border-top-color:var(--ok);
+  border-radius:50%;
+  animation:spin .8s linear infinite;
+}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+@media (max-width:520px){
+  .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .toolbar{grid-template-columns:1fr}
+  .form-grid{grid-template-columns:1fr}
+  .field.full{grid-column:auto}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{
+    animation-duration:.01ms!important;
+    animation-iteration-count:1!important;
+    transition-duration:.01ms!important;
+    scroll-behavior:auto!important;
+  }
+}
 </style>
 </head>
 <body>
-<div class="boot" id="boot"><div class="boot-card"><img src="/assets/avatun-logo.png" alt="avameshsystem"><h1>مرکز کنترل avameshsystem</h1><div class="spinner"></div><p id="bootText">در حال احراز هویت با تلگرام…</p></div></div>
+<div class="boot" id="boot">
+  <div class="boot-card">
+    <img src="/assets/avatun-logo.png" alt="avameshsystem">
+    <h1 data-i18n="boot.title">مرکز کنترل avameshsystem</h1>
+    <div class="spinner" aria-hidden="true"></div>
+    <p id="bootText" data-i18n="boot.authenticating">در حال احراز هویت با تلگرام…</p>
+  </div>
+</div>
+
 <main class="app" id="app" hidden>
-  <header class="topbar"><div class="brand"><img src="/assets/avatun-logo.png" alt="avameshsystem"><div><strong>avameshsystem</strong><small>مرکز کنترل شبکه · <span id="roleLabel">—</span></small></div></div><div class="top-actions"><span class="live"><i></i> زنده</span><button class="icon-btn" id="refreshBtn" aria-label="تازه‌سازی">↻</button></div></header>
-  <section class="hero"><div class="hero-row"><div><div class="eyebrow">TELEGRAM MINI APP</div><h1>همه‌چیز زیر کنترل تو.</h1><p id="greeting">وضعیت شبکه، تونل‌ها و سرورها را یک‌جا ببین و عملیات را با چند لمس انجام بده.</p></div><div class="hero-badge" id="lastUpdated">—</div></div></section>
-  <section class="stats" id="stats"></section>
-  <section class="view active" data-view="home" id="homeView"><div class="section-head"><h2>دسترسی سریع</h2><span>کنترل‌های مهم</span></div><div class="quick-grid"><button class="quick" data-tab="servers"><em>◈</em><b>سرورها</b><span>اتصال و سلامت میزبان‌ها</span></button><button class="quick" data-tab="tunnels"><em>⌁</em><b>تونل‌ها</b><span>وضعیت و راه‌اندازی مجدد</span></button><button class="quick" data-tab="resources"><em>◒</em><b>منابع</b><span>CPU، RAM و ترافیک</span></button><button class="quick" data-tab="activity"><em>✦</em><b>عملیات</b><span>گزارش و به‌روزرسانی</span></button></div><div class="section-head"><h2>هشدارهای مهم</h2><span id="alertCount">—</span></div><div id="alerts" class="list"></div></section>
-  <section class="view" data-view="servers"><div class="section-head"><h2>سرورها</h2><button class="action primary" id="addServerBtn">＋ افزودن</button></div><div id="serversList" class="list"></div></section>
-  <section class="view" data-view="tunnels"><div class="section-head"><h2>تونل‌ها</h2><span id="tunnelCount"></span></div><div id="tunnelsList" class="list"></div></section>
-  <section class="view" data-view="resources"><div class="section-head"><h2>منابع زنده</h2><span>آخرین نمونه‌ها</span></div><div id="resourcesList" class="list"></div></section>
-  <section class="view" data-view="activity"><div class="section-head"><h2>عملیات و گزارش</h2><span>مدیریت سریع</span></div><div id="activityList" class="list"></div><div class="section-head"><h2>فورواردرها</h2><button class="action primary" id="addForwardBtn">＋ قانون جدید</button></div><div id="forwardsList" class="list"></div></section>
-  <section class="view" data-view="more"><div class="section-head"><h2>بیشتر</h2><span>تنظیمات Mini App</span></div><div class="card"><div class="item-main"><div><div class="item-title">پوسته‌ی avameshsystem</div><div class="item-sub">تم تیره‌ی سایبری برای کار طولانی و خوانایی بهتر طراحی شده است.</div></div><button class="action" id="themeBtn">تغییر تم</button></div></div><div class="card"><div class="item-title">دسترسی</div><div class="item-sub" id="accessText">—</div></div><div class="card"><div class="item-title">نسخه و به‌روزرسانی</div><div class="item-sub" id="versionText">برای دریافت وضعیت نسخه، دکمه‌ی بررسی را بزن.</div><div class="item-actions"><button class="action primary" id="checkUpdateBtn">بررسی نسخه</button><button class="action danger" id="applyUpdateBtn" hidden>نصب نسخه</button></div></div></section>
+  <header class="topbar">
+    <div class="brand">
+      <img src="/assets/avatun-logo.png" alt="avameshsystem">
+      <div class="brand-copy">
+        <strong>avameshsystem</strong>
+        <small><span data-i18n="brand.subtitle">مرکز کنترل شبکه</span> · <span id="roleLabel">—</span></small>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span class="live-pill"><i aria-hidden="true"></i><span id="liveBadgeText">زنده</span></span>
+      <button type="button" class="top-btn" id="langToggleBtn" aria-label="Language">EN</button>
+      <button type="button" class="top-btn" id="themeToggleBtn" aria-label="Theme">Atlas</button>
+      <button type="button" class="top-btn" id="refreshBtn" data-i18n-aria="action.refresh" aria-label="تازه‌سازی">↻</button>
+    </div>
+  </header>
+
+  <!-- HOME VIEW -->
+  <section class="view active" data-view="home" id="homeView">
+    <section class="hero">
+      <div class="hero-row">
+        <div>
+          <div class="eyebrow" data-i18n="home.eyebrow">TELEGRAM MINI APP</div>
+          <h1 data-i18n="home.title">پایش سریع شبکه و سرویس‌ها</h1>
+          <p id="greeting"></p>
+        </div>
+        <div class="hero-time" id="lastUpdated">—</div>
+      </div>
+    </section>
+
+    <section class="stats" id="stats" aria-live="polite"></section>
+
+    <div class="section-head">
+      <h2 data-i18n="home.quick.title">دسترسی سریع</h2>
+      <span data-i18n="home.quick.sub">اقدامات پرکاربرد</span>
+    </div>
+    <div class="quick-grid">
+      <button type="button" class="quick" data-nav-target="network:servers">
+        <span class="quick-kicker">01 · CORE / SLAVE</span>
+        <b data-i18n="home.quick.servers">سرورها</b>
+        <span data-i18n="home.quick.serversSub">وضعیت مرکزی و اسلیوها</span>
+      </button>
+      <button type="button" class="quick" data-nav-target="network:tunnels">
+        <span class="quick-kicker">02 · LINKS</span>
+        <b data-i18n="home.quick.tunnels">تونل‌ها</b>
+        <span data-i18n="home.quick.tunnelsSub">سلامت، ترافیک و کنترل</span>
+      </button>
+      <button type="button" class="quick" data-nav-target="services:pg-users">
+        <span class="quick-kicker">03 · DIRECTORY</span>
+        <b data-i18n="home.quick.services">کاربران سرویس</b>
+        <span data-i18n="home.quick.servicesSub">پاسارگارد و MMD</span>
+      </button>
+      <button type="button" class="quick" data-nav-target="billing:pasarguard">
+        <span class="quick-kicker">04 · RECEIPTS</span>
+        <b data-i18n="home.quick.billing">صف تمدید و رسید</b>
+        <span data-i18n="home.quick.billingSub">بررسی و تأیید پرداخت</span>
+      </button>
+    </div>
+
+    <div class="section-head">
+      <h2 data-i18n="home.alerts.title">هشدارهای مهم</h2>
+      <span id="alertCount">—</span>
+    </div>
+    <div id="alerts" class="list"></div>
+
+    <div class="section-head">
+      <h2 data-i18n="home.topology.title">نمای توپولوژی شبکه</h2>
+      <button type="button" class="action ghost" style="min-height:34px;padding:4px 10px" data-nav-target="network:topology" data-i18n="home.topology.open">نمای کامل</button>
+    </div>
+    <div id="homeTopology"></div>
+  </section>
+
+  <!-- NETWORK VIEW -->
+  <section class="view" data-view="network" id="networkView">
+    <div class="subnav" role="tablist">
+      <button type="button" data-network-sub="servers" data-i18n="network.servers">سرورها</button>
+      <button type="button" data-network-sub="tunnels" data-i18n="network.tunnels">تونل‌ها</button>
+      <button type="button" data-network-sub="topology" data-i18n="network.topology">توپولوژی</button>
+      <button type="button" data-network-sub="resources" data-i18n="network.resources">منابع و فوروارد</button>
+    </div>
+
+    <div data-network-pane="servers">
+      <div class="section-head">
+        <h2 data-i18n="network.servers">سرورها</h2>
+        <button type="button" class="action primary" id="addServerBtn" data-i18n="network.addServer">افزودن سرور</button>
+      </div>
+      <div id="serversList" class="list"></div>
+    </div>
+
+    <div data-network-pane="tunnels" hidden>
+      <div class="section-head">
+        <h2 data-i18n="network.tunnels">تونل‌ها</h2>
+        <span id="tunnelCount"></span>
+      </div>
+      <div id="tunnelsList" class="list"></div>
+    </div>
+
+    <div data-network-pane="topology" hidden>
+      <div class="section-head">
+        <h2 data-i18n="home.topology.title">نمای توپولوژی شبکه</h2>
+      </div>
+      <div id="networkTopology"></div>
+    </div>
+
+    <div data-network-pane="resources" hidden>
+      <div class="section-head">
+        <h2 data-i18n="network.resourcesTitle">منابع زنده سرورها</h2>
+      </div>
+      <div id="resourcesList" class="list"></div>
+
+      <div class="section-head">
+        <h2 data-i18n="network.forwardsTitle">فورواردرها</h2>
+        <button type="button" class="action primary" id="addForwardBtn" data-i18n="network.addForward">قانون جدید</button>
+      </div>
+      <div id="forwardsList" class="list"></div>
+    </div>
+  </section>
+
+  <!-- SERVICES VIEW -->
+  <section class="view" data-view="services" id="servicesView">
+    <div id="servicesGate" hidden></div>
+    <div id="servicesContent">
+      <div class="subnav" role="tablist">
+        <button type="button" data-services-sub="pg-users" data-i18n="services.pgUsers">کاربران پاسارگارد</button>
+        <button type="button" data-services-sub="mmd-users" data-i18n="services.mmdUsers">کاربران MMD</button>
+        <button type="button" data-services-sub="pg-admins" data-i18n="services.pgAdmins">مدیران پاسارگارد</button>
+      </div>
+
+      <div data-service-pane="pg-users">
+        <div class="toolbar">
+          <input id="pgUsersSearch" type="search" data-i18n-placeholder="services.searchPlaceholder" placeholder="جست‌وجوی نام کاربری…">
+          <select id="pgUsersStatusFilter">
+            <option value="all" data-i18n="services.allStatuses">همه وضعیت‌ها</option>
+            <option value="active" data-i18n="services.user.active">فعال</option>
+            <option value="limited" data-i18n="services.user.limited">سقف مصرف</option>
+            <option value="expired" data-i18n="services.user.expired">منقضی</option>
+            <option value="on_hold" data-i18n="services.user.on_hold">در انتظار</option>
+            <option value="disabled" data-i18n="services.user.disabled">غیرفعال</option>
+          </select>
+        </div>
+        <div id="pgUsersSort" class="sort-bar"></div>
+        <p id="pgUsersStatus" class="status-line" role="status"></p>
+        <div id="pgUsersList" class="list"></div>
+        <div id="pgUsersPager" class="pager" hidden></div>
+      </div>
+
+      <div data-service-pane="mmd-users" hidden>
+        <div class="toolbar">
+          <input id="mmdUsersSearch" type="search" data-i18n-placeholder="services.searchPlaceholder" placeholder="جست‌وجوی نام کاربری…">
+          <select id="mmdUsersStatusFilter">
+            <option value="all" data-i18n="services.allStatuses">همه وضعیت‌ها</option>
+            <option value="active" data-i18n="services.user.active">فعال</option>
+            <option value="disabled" data-i18n="services.user.disabled">غیرفعال</option>
+            <option value="revoked" data-i18n="services.user.revoked">لغوشده</option>
+          </select>
+        </div>
+        <p id="mmdUsersStatus" class="status-line" role="status"></p>
+        <div id="mmdUsersList" class="list"></div>
+        <div id="mmdUsersPager" class="pager" hidden></div>
+      </div>
+
+      <div data-service-pane="pg-admins" hidden>
+        <p id="pgAdminsStatus" class="status-line" role="status"></p>
+        <div id="pgAdminsList" class="list"></div>
+        <div id="pgAdminsPager" class="pager" hidden></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- BILLING VIEW -->
+  <section class="view" data-view="billing" id="billingView">
+    <div id="billingGate" hidden></div>
+    <div id="billingContent">
+      <div class="section-head">
+        <h2 data-i18n="billing.title">تمدیدها و صف رسید</h2>
+        <button type="button" class="action" id="billingRefreshBtn" data-i18n="action.refresh">تازه‌سازی</button>
+      </div>
+      <div class="subnav" role="tablist">
+        <button type="button" id="billingTabPg" data-billing-provider="pasarguard">پاسارگارد</button>
+        <button type="button" id="billingTabMmd" data-billing-provider="mmd">MMD</button>
+      </div>
+      <div class="notice info" data-i18n="billing.panelOnlyNotice">تنظیمات شماره کارت، تعرفه و کلیدهای سرویس در Mini App نمایش داده نمی‌شوند و فقط از پنل وب اصلی مدیریت می‌شوند.</div>
+      <div class="toolbar">
+        <input id="billingSearch" type="search" data-i18n-placeholder="billing.searchPlaceholder" placeholder="جست‌وجوی نام کاربری یا دلیل…">
+        <select id="billingStatusFilter">
+          <option value="all" data-i18n="billing.filter.all">همه وضعیت‌ها</option>
+          <option value="pending" data-i18n="billing.filter.pending">در انتظار / بررسی</option>
+          <option value="approved" data-i18n="billing.filter.approved">تأییدشده</option>
+          <option value="rejected" data-i18n="billing.filter.rejected">ردشده</option>
+        </select>
+      </div>
+      <p id="billingStatus" class="status-line" role="status"></p>
+      <div id="billingList" class="list"></div>
+    </div>
+  </section>
+
+  <!-- MORE / ACCESS & USER MANAGER VIEW -->
+  <section class="view" data-view="more" id="moreView">
+    <div class="section-head">
+      <h2 data-i18n="more.title">مدیریت دسترسی و تنظیمات</h2>
+    </div>
+
+    <div class="card">
+      <div class="item-title" data-i18n="more.userManagerTitle">مدیریت مدیران پنل (User Manager)</div>
+      <div class="item-sub" data-i18n="more.userManagerSub">حساب‌های ورود به پنل مدیریت آوامش؛ کاملاً مجزا از کاربران سرویس و مدیران پاسارگارد.</div>
+      <div id="panelAdminsList" style="margin-top:10px"></div>
+    </div>
+
+    <div class="card">
+      <div class="item-title" data-i18n="more.permissionsTitle">محدودیت‌های نقش و مجوز نشست</div>
+      <div id="permissionsMatrix" style="margin-top:8px"></div>
+    </div>
+
+    <div class="card">
+      <div class="item-title" data-i18n="more.appearanceTitle">ظاهر و زبان</div>
+      <div class="item-sub" data-i18n="more.themeLabel">پوسته بصری</div>
+      <div class="choice-row">
+        <button type="button" data-set-theme="neon" data-i18n="more.theme.neon">Neon (تیره)</button>
+        <button type="button" data-set-theme="atlas" data-i18n="more.theme.atlas">Atlas (روشن)</button>
+      </div>
+      <div class="item-sub" style="margin-top:12px" data-i18n="more.langLabel">زبان رابط</div>
+      <div class="choice-row">
+        <button type="button" data-set-locale="fa">فارسی (RTL)</button>
+        <button type="button" data-set-locale="en">English (LTR)</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="item-title" data-i18n="more.updatesTitle">نسخه و به‌روزرسانی</div>
+      <div class="item-sub" id="versionText">—</div>
+      <div class="action-bar">
+        <div class="action-bar-main">
+          <button type="button" class="action primary" id="checkUpdateBtn" data-i18n="more.updatesCheck">بررسی نسخه</button>
+        </div>
+        <div class="action-bar-danger">
+          <button type="button" class="action danger" id="applyUpdateBtn" hidden data-i18n="more.updatesApply">نصب به‌روزرسانی</button>
+        </div>
+      </div>
+    </div>
+  </section>
 </main>
-<nav class="bottom-nav" id="bottomNav" hidden><div class="bottom-inner"><button class="tab active" data-tab="home"><span>⌂</span>خانه</button><button class="tab" data-tab="servers"><span>◈</span>سرورها</button><button class="tab" data-tab="tunnels"><span>⌁</span>تونل‌ها</button><button class="tab" data-tab="resources"><span>◒</span>منابع</button><button class="tab" data-tab="more"><span>•••</span>بیشتر</button></div></nav>
-<div class="modal-layer" id="modalLayer"><div class="modal" id="modal"></div></div><div class="toast" id="toast"><span></span></div>
+
+<nav class="bottom-nav" id="bottomNav" hidden aria-label="Main navigation">
+  <div class="bottom-inner">
+    <button type="button" class="tab active" data-tab="home">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+      <span data-i18n="nav.home">خانه</span>
+    </button>
+    <button type="button" class="tab" data-tab="network">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M7.3 11L16.7 7M7.3 13l9.4 4"/></svg>
+      <span data-i18n="nav.network">شبکه</span>
+    </button>
+    <button type="button" class="tab" data-tab="services">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 19a6 6 0 0 1 12 0"/><circle cx="17" cy="9" r="2.5"/><path d="M15.5 19a4.5 4.5 0 0 1 5.5 0"/></svg>
+      <span data-i18n="nav.services">سرویس‌ها</span>
+    </button>
+    <button type="button" class="tab" data-tab="billing">
+      <span class="nav-badge" id="billingNavBadge" hidden>0</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16l-3-2-2 2-2-2-2 2-2-2-3 2z"/><path d="M9 9h6M9 13h4"/></svg>
+      <span data-i18n="nav.billing">تمدیدها</span>
+    </button>
+    <button type="button" class="tab" data-tab="more">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>
+      <span data-i18n="nav.more">بیشتر</span>
+    </button>
+  </div>
+</nav>
+
+<div class="modal-layer" id="modalLayer" aria-hidden="true">
+  <div class="modal" id="modal" role="dialog" aria-modal="true"></div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"><span></span></div>
+
 <script type="module" src="/assets/telegram-miniapp.js"></script>
 </body>
 </html>

@@ -53,7 +53,7 @@ export function transferTrafficCell(
     ? new Date(traffic.checked_at * 1000).toLocaleTimeString('fa-IR')
     : '—';
 
-  return `<span class="traffic-counter" title="شمارندهٔ ${server} · آخرین نمونه ${sampledAt}"><span>${receivedLabel} ${escapeHtml(received)}</span><span>${sentLabel} ${escapeHtml(sent)}</span><small>جمع ${escapeHtml(total)}</small></span>`;
+  return `<span class="traffic-counter" title="شمارندهٔ ${server} · آخرین نمونه ${sampledAt}"><span>${receivedLabel} <bdi dir="ltr">${escapeHtml(received)}</bdi></span><span>${sentLabel} <bdi dir="ltr">${escapeHtml(sent)}</bdi></span><small>جمع <bdi dir="ltr">${escapeHtml(total)}</bdi></small></span>`;
 }
 
 export function resourceMeter(icon: string, label: string, percentage: unknown, detail: string): string {
