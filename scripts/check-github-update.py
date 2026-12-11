@@ -368,5 +368,42 @@ except RuntimeError as error:
         self.assertIn('Do not impose subprocess.run(timeout=...)', updater_source)
 
 
+class PrivilegedUpdaterEnvironmentTests(unittest.TestCase):
+    def test_service_and_bootstrap_use_root_owned_cache_and_isolated_python(self):
+        root = pathlib.Path(__file__).resolve().parents[1]
+        service = (root / 'packaging/systemd/tunnelmgr-github-update.service').read_text()
+        self.assertIn('User=root\nGroup=root\n', service)
+        self.assertIn('RuntimeDirectory=tunnelmgr-github-update\n', service)
+        self.assertIn('RuntimeDirectoryMode=0700\n', service)
+        self.assertIn('Environment=HOME=/root\n', service)
+        self.assertIn('Environment=XDG_CACHE_HOME=/run/tunnelmgr-github-update\n', service)
+        self.assertIn('Environment=PYTHONNOUSERSITE=1\n', service)
+        self.assertIn('ExecStart=/usr/bin/python3 -I /opt/tunnelmgr/scripts/github-update.py install', service)
+
+        for name in ('update-release.sh', 'github-update-bootstrap.sh'):
+            source = (root / 'scripts' / name).read_text()
+            with self.subTest(name=name):
+                self.assertNotIn('HOME=/var/lib/tunnelmgr', source)
+                self.assertIn('unset PYTHONHOME PYTHONPATH PYTHONUSERBASE PYTHONSTARTUP', source)
+                self.assertIn('export HOME PYTHONNOUSERSITE=1', source)
+                self.assertNotRegex(source, r'(?<!/)\bpython3 (?=- |"\$stage/github-update\.py")')
+                self.assertNotRegex(source, r'/usr/bin/python3 (?!-I )')
+                self.assertRegex(source, r'/usr/bin/python3 -I - ')
+        release = (root / 'scripts/update-release.sh').read_text()
+        self.assertIn('--property=RuntimeDirectory=tunnelmgr-github-update-bootstrap', release)
+        self.assertIn('--property=RuntimeDirectoryMode=0700', release)
+        self.assertIn('--property=Environment=XDG_CACHE_HOME=/run/tunnelmgr-github-update-bootstrap', release)
+        self.assertIn('--property=Environment=HOME=/root', release)
+        self.assertIn('--property=Environment=PYTHONNOUSERSITE=1', release)
+
+    def test_isolated_python_keeps_user_site_and_python_environment_disabled(self):
+        result = subprocess.run(
+            [sys.executable, '-I', '-c',
+             'import site, sys; assert sys.flags.isolated and sys.flags.ignore_environment '
+             'and sys.flags.no_user_site; assert not site.ENABLE_USER_SITE'],
+            check=True, capture_output=True, text=True)
+        self.assertEqual(result.stdout, '')
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -31,19 +31,22 @@ The panel manages Backhaul TUN, Pango Core, WireGuard, OpenVPN and native Linux 
 
 ## Quick install
 
-On a Debian or Ubuntu server with systemd, run the installer as root. It fetches the latest published signed release, verifies its signature, installs dependencies and starts the panel:
+On Debian or Ubuntu with systemd, download the **archive and detached signature** for a specific release from [GitHub Releases](https://github.com/soheil819/avameshsystem/releases). Never pipe a script from the mutable `main` branch into a privileged shell.
+
+Run the following as a regular user, using the release's exact tag and an **independently trusted or previously pinned** copy of `avaTUN-release-allowed-signers`. Do not use a key taken from the archive you are verifying.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/soheil819/avameshsystem/main/install.sh | sudo bash
+read -r -p 'Exact release tag: ' tag
+archive="avameshsystem-$tag.tar.gz"
+ssh-keygen -Y verify -f /path/to/trusted/avaTUN-release-allowed-signers \
+  -I release@avameshsystem -n avaTUN-release@avameshsystem \
+  -s "$archive.sig" < "$archive" &&
+  release_dir=$(mktemp -d) &&
+  tar -xzf "$archive" --no-same-owner --no-same-permissions -C "$release_dir" &&
+  sudo bash "$release_dir/avameshsystem-$tag/install.sh"
 ```
 
-The installer upgrades APT packages, installs runtime dependencies and starts the panel on TCP 8765. Save the randomly generated initial `admin` password shown in the terminal. If you prefer to review the code first, clone the pinned release and run its installer:
-
-```bash
-git clone --branch delta.01 --depth 1 https://github.com/soheil819/avameshsystem.git
-cd avameshsystem
-sudo ./install.sh
-```
+The installer upgrades APT packages, installs runtime dependencies and starts the panel on TCP 8765. Save the randomly generated initial `admin` password shown in the terminal. The optional [download-and-verify helper](scripts/install-from-github.sh) must itself come from a trusted checkout; it runs without sudo and never starts installation.
 
 Use a Debian or Ubuntu host with systemd, Python 3.11+ from APT, and root or sudo access. Linux amd64 includes the bundled Backhaul and Pango cores. The guides cover signed archive installation, HTTPS, account security, SSH enrollment, firewall rules, Telegram setup and updates.
 

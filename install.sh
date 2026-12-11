@@ -1,20 +1,16 @@
 #!/bin/sh
 set -eu
 
-if [ "$(id -u)" -ne 0 ]; then
-    echo "Run this installer as root: sudo $0" >&2
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if [ ! -f "$ROOT/tunnelmgr/tunnelctl.py" ] || [ ! -f "$ROOT/scripts/install-preview.sh" ] ||    [ ! -f "$ROOT/vendor/backhaul/bin/backhaul" ] || [ ! -f "$ROOT/vendor/backhaul/SHA256SUMS" ]; then
+    echo 'Incomplete install tree. Download and verify the signed release archive before running the installer.' >&2
+    echo 'See https://github.com/soheil819/avameshsystem#quick-install' >&2
     exit 1
 fi
 
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-if [ ! -f "$ROOT/tunnelmgr/tunnelctl.py" ] || [ ! -f "$ROOT/scripts/install-preview.sh" ] || \
-   [ ! -f "$ROOT/vendor/backhaul/bin/backhaul" ] || [ ! -f "$ROOT/vendor/backhaul/SHA256SUMS" ]; then
-    command -v curl >/dev/null 2>&1 || { echo 'curl is required for the online installer.' >&2; exit 1; }
-    echo 'No complete source checkout found; starting the verified GitHub release installer...' >&2
-    BOOTSTRAP=$(mktemp)
-    trap 'rm -f "$BOOTSTRAP"' EXIT HUP INT TERM
-    curl -fsSL https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/install-from-github.sh -o "$BOOTSTRAP"
-    exec /bin/bash "$BOOTSTRAP"
+if [ "$(id -u)" -ne 0 ]; then
+    echo "Run the verified installer as root: sudo $ROOT/install.sh" >&2
+    exit 1
 fi
 
 if [ ! -r /etc/os-release ]; then

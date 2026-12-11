@@ -2,6 +2,14 @@
 # Keep a rollback copy of the managed application and unit files.
 set -eu
 [ "$(id -u)" -eq 0 ]
+# Never carry a service-user Python environment into root-owned update steps.
+HOME=/root
+case "${XDG_CACHE_HOME-}" in
+ /run/tunnelmgr-github-update|/run/tunnelmgr-github-update-bootstrap) ;;
+ *) unset XDG_CACHE_HOME ;;
+esac
+export HOME PYTHONNOUSERSITE=1
+unset PYTHONHOME PYTHONPATH PYTHONUSERBASE PYTHONSTARTUP
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 if [ "${AVATUN_UPDATE_LOCK_HELD:-0}" != 1 ]; then
  exec 9>/run/lock/tunnelmgr-update.lock
@@ -21,7 +29,7 @@ data_dir=/var/lib/tunnelmgr
 snapshot_mfa_state(){
  snapshot=$1
  install -d -m 0700 "$snapshot"
- python3 - "$data_dir/state.sqlite3" "$snapshot/accounts.json" <<'PY'
+ /usr/bin/python3 -I - "$data_dir/state.sqlite3" "$snapshot/accounts.json" <<'PY'
 import json,os,sqlite3,sys
 database,output=sys.argv[1:]
 fields=('name','totp_secret','totp_pending','totp_pending_at','totp_enabled','totp_last_step','recovery_codes')
@@ -39,7 +47,7 @@ fd=os.open(output,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
 with os.fdopen(fd,'w') as stream:json.dump(rows,stream,separators=(',',':'))
 PY
  if [ -f "$data_dir/mfa.key" ]; then cp -a "$data_dir/mfa.key" "$snapshot/mfa.key"; fi
-requires_key=$(python3 - "$snapshot/accounts.json" <<'PY'
+requires_key=$(/usr/bin/python3 -I - "$snapshot/accounts.json" <<'PY'
 import json,sys
 rows=json.load(open(sys.argv[1]))
 print(sum(bool(row.get('totp_enabled') or row.get('totp_secret') or row.get('totp_pending')) for row in rows))
@@ -56,7 +64,7 @@ restore_mfa_state(){
  if [ -f "$snapshot/mfa.key" ]; then
    install -o tunnelmgr -g tunnelmgr -m 0600 "$snapshot/mfa.key" "$data_dir/mfa.key" || return 1
  fi
- python3 - "$data_dir/state.sqlite3" "$snapshot/accounts.json" <<'PY' || return 1
+ /usr/bin/python3 -I - "$data_dir/state.sqlite3" "$snapshot/accounts.json" <<'PY' || return 1
 import json,os,sqlite3,sys
 database,snapshot=sys.argv[1:]
 if not os.path.isfile(database):
@@ -86,7 +94,7 @@ PY
 }
 publish_rollback_backhaul_notice(){
  # Older handlers serve this file unchanged, even after their next version check.
- python3 - /opt/tunnelmgr/web/index.html /opt/tunnelmgr-backhaul-upgrade-skipped <<'PY'
+ /usr/bin/python3 -I - /opt/tunnelmgr/web/index.html /opt/tunnelmgr-backhaul-upgrade-skipped <<'PY'
 import os
 import pathlib
 import sys
@@ -228,7 +236,7 @@ queue_legacy_updater_bootstrap(){
    echo 'Could not stage the verified updater bootstrap.' >&2
    return 1
  fi
- if ! python3 - "$stage/recovery-update.service" <<'PY'
+ if ! /usr/bin/python3 -I - "$stage/recovery-update.service" <<'PY'
 import pathlib, re, sys
 path=pathlib.Path(sys.argv[1])
 lines=path.read_text().splitlines()
@@ -271,9 +279,12 @@ PY
  if systemd-run --unit="$bootstrap_unit" --no-block --collect \
       --property=Type=oneshot --property=TimeoutStartSec=2700 \
       --property=TimeoutStopSec=900 --property=PrivateTmp=true \
-      --property=ProtectHome=true --property=Environment=HOME=/var/lib/tunnelmgr \
+      --property=ProtectHome=true --property=Environment=HOME=/root \
       --property=After=tunnelmgr-github-update.service \
-      --property=Environment=XDG_CACHE_HOME=/var/lib/tunnelmgr/.cache \
+      --property=RuntimeDirectory=tunnelmgr-github-update-bootstrap \
+      --property=RuntimeDirectoryMode=0700 \
+      --property=Environment=XDG_CACHE_HOME=/run/tunnelmgr-github-update-bootstrap \
+      --property=Environment=PYTHONNOUSERSITE=1 \
       --property='RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_PACKET' \
       /bin/sh "$stage/run.sh" "$stage"; then
    bootstrap_handoff=1
@@ -322,7 +333,7 @@ report_update_failure(){
    # The delta.18 updater keeps only a bounded part of the installer error.
    # Put the marker-derived notice first, followed by the last diagnostic.
    printf 'Backhaul upgrade skipped: existing runtime preserved.\n' >&2
-   python3 - "$diagnostics" <<'PY' >&2
+   /usr/bin/python3 -I - "$diagnostics" <<'PY' >&2
 import pathlib,sys
 with pathlib.Path(sys.argv[1]).open(encoding='utf-8',errors='replace') as stream:
     detail=stream.read().rstrip()[-220:].lstrip()

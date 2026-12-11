@@ -7,9 +7,12 @@ Wants=network-online.target
 Type=oneshot
 User=root
 Group=root
-Environment=HOME=/var/lib/tunnelmgr
-Environment=XDG_CACHE_HOME=/var/lib/tunnelmgr/.cache
-ExecStart=/usr/bin/python3 /opt/tunnelmgr/scripts/github-update.py install
+RuntimeDirectory=tunnelmgr-github-update
+RuntimeDirectoryMode=0700
+Environment=HOME=/root
+Environment=XDG_CACHE_HOME=/run/tunnelmgr-github-update
+Environment=PYTHONNOUSERSITE=1
+ExecStart=/usr/bin/python3 -I /opt/tunnelmgr/scripts/github-update.py install
 # 2700s for metadata, install, and the 208s maximum health loop. Known bounded
 # metadata/download/signature work uses at most 510s; 900s stop window lets the
 # installer restore its snapshot after SIGTERM if the start deadline expires.

@@ -25,6 +25,12 @@ jobs:
       - name: Verify release tag matches runtime version
         run: python3 scripts/check-release-version.py "$GITHUB_REF_NAME"
 
+      - name: Verify installer and VPN security boundaries
+        run: |
+          python3 scripts/check-github-update.py
+          python3 scripts/check-openvpn-pem.py
+          python3 scripts/check-signed-install.py
+
       - name: Verify new IKEv2 pair management
         run: |
           python3 scripts/check-ike-port-allocation.py

@@ -1,6 +1,14 @@
 #!/bin/sh
 # Continue a delta.19 updater handoff in its own systemd service and deadline.
 set -u
+# Never carry a service-user Python environment into root-owned update steps.
+HOME=/root
+case "${XDG_CACHE_HOME-}" in
+ /run/tunnelmgr-github-update|/run/tunnelmgr-github-update-bootstrap) ;;
+ *) unset XDG_CACHE_HOME ;;
+esac
+export HOME PYTHONNOUSERSITE=1
+unset PYTHONHOME PYTHONPATH PYTHONUSERBASE PYTHONSTARTUP
 stage=${1:?bootstrap stage required}
 child=
 result=0
@@ -39,7 +47,7 @@ finish() {
    printf 'Updater unit recovery failed; protected recovery files remain in %s.\n' "$stage" >&2
  fi
  if [ "$finish_result" -ne 0 ]; then
-   python3 - /var/lib/tunnelmgr/github-update.json <<'PY' || finish_result=1
+   /usr/bin/python3 -I - /var/lib/tunnelmgr/github-update.json <<'PY' || finish_result=1
 import json, os, pathlib, pwd, sys, tempfile, time
 path=pathlib.Path(sys.argv[1])
 try:
@@ -89,13 +97,13 @@ export AVATUN_UPDATER_BOOTSTRAP=1
 # The old updater records the queued child as an error before its systemd unit
 # exits. Once this runner has started after that unit, restore a live status
 # before doing network work so the panel can continue following the handoff.
-if ! python3 "$stage/github-update.py" handoff-started; then
+if ! /usr/bin/python3 -I "$stage/github-update.py" handoff-started; then
  result=1
  exit "$result"
 fi
 
 set +e
-python3 "$stage/github-update.py" install &
+/usr/bin/python3 -I "$stage/github-update.py" install &
 child=$!
 wait "$child"
 result=$?

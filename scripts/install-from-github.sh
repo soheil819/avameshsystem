@@ -1,70 +1,84 @@
 #!/usr/bin/env bash
+# Run only from a separately trusted checkout. This helper never installs.
 set -euo pipefail
+umask 077
 
 REPOSITORY=soheil819/avameshsystem
 SIGNER_IDENTITY=release@avameshsystem
 SIGNATURE_NAMESPACE=avaTUN-release@avameshsystem
 ALLOWED_SIGNER='release@avameshsystem ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINozjFsul9xmeh7IFwyXHUkaEGyjsJOFsAlDDCIsmQuR release@avameshsystem'
 
-if [[ "$(id -u)" -ne 0 ]]; then
-    echo 'Run as root, for example: sudo bash scripts/install-from-github.sh' >&2
+if [[ "$(id -u)" -eq 0 ]]; then
+    echo 'Download and verify the release as a regular user, without sudo.' >&2
     exit 1
 fi
-if [[ ! -r /etc/os-release ]]; then echo 'Could not identify this Linux distribution.' >&2; exit 1; fi
-. /etc/os-release
-case "${ID:-}" in debian|ubuntu|linuxmint|pop) ;; *) echo 'The online installer supports Debian and Ubuntu (including compatible derivatives).' >&2; exit 1 ;; esac
-command -v apt-get >/dev/null 2>&1 || { echo 'apt-get is required for the online installer.' >&2; exit 1; }
-export DEBIAN_FRONTEND=noninteractive
-apt-get update
-apt-get install -y ca-certificates curl python3 openssh-client
+if [[ $# -ne 1 || ! "$1" =~ ^((beta|gamma|delta|epsilon)\.[0-9]{2}|[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?)$ ]]; then
+    echo "Usage: $0 RELEASE_TAG" >&2
+    exit 1
+fi
+tag=$1
+for tool in curl python3 ssh-keygen; do
+    command -v "$tool" >/dev/null 2>&1 || { printf 'Missing prerequisite: %s\n' "$tool" >&2; exit 1; }
+done
 
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/avatun-install.XXXXXX")
-trap 'python3 -c "from pathlib import Path; import shutil; shutil.rmtree(Path(\"$WORK\"),ignore_errors=True)"' EXIT HUP INT TERM
-ARCHIVE="$WORK/avaTUN-release.tar.gz"
-SIGNATURE="$WORK/avaTUN-release.tar.gz.sig"
-TAG_FILE="$WORK/tag"
-python3 - "$REPOSITORY" "$ARCHIVE" "$SIGNATURE" "$TAG_FILE" <<'PY'
-import json,sys,urllib.parse,urllib.request
-repo,archive,signature,tag_file=sys.argv[1:]
-api='https://api.github.com/repos/'+repo
-headers={'Accept':'application/vnd.github+json','User-Agent':'avaTUN-installer','X-GitHub-Api-Version':'2026-03-10'}
-class Redirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self,request,response,code,message,headers,new_url):
-        old=urllib.parse.urlsplit(request.full_url);new=urllib.parse.urlsplit(new_url);host=(new.hostname or '').lower()
-        if new.scheme!='https' or not (host in ('api.github.com','github.com') or host.endswith('.githubusercontent.com')) or new.username or new.password:
-            raise urllib.error.URLError('GitHub returned an untrusted download redirect.')
-        redirected=super().redirect_request(request,response,code,message,headers,new_url)
-        if redirected and old.hostname!=new.hostname:redirected.remove_header('Authorization')
-        return redirected
-http=urllib.request.build_opener(Redirect())
-def get(url,api_request=False):
-    request=urllib.request.Request(url,headers=headers if api_request else {'User-Agent':'avaTUN-installer','Accept':'application/octet-stream'})
-    with http.open(request,timeout=180) as response:return response.read()
-phases=('alpha','beta','gamma','delta','epsilon','zeta','eta','theta','iota','kappa','lambda','mu','nu','xi','omicron','pi','rho','sigma','tau','upsilon','phi','chi','psi','omega')
-def version_key(tag):
-    import re
-    phase=re.fullmatch(r'([a-z]+)\.(\d{2})',tag)
-    if phase and phase.group(1) in phases:return (1,phases.index(phase.group(1)),int(phase.group(2)))
-    stable=re.fullmatch(r'(\d+(?:\.\d+){2,3})',tag)
-    if stable:return (0,*map(int,stable.group(1).split('.')))
-    return None
-releases=json.loads(get(api+'/releases?per_page=100',True))
-candidates=[item for item in releases if not item.get('draft') and version_key(item.get('tag_name','')) is not None]
-if not candidates:raise SystemExit('No published avameshsystem release was found.')
-release=max(candidates,key=lambda item:version_key(item['tag_name']));tag=release['tag_name']
-assets={item.get('name'):item.get('url') for item in release.get('assets',[])}
-urls=(assets.get('avameshsystem-'+tag+'.tar.gz') or assets.get('avaTUN-'+tag+'.tar.gz'),assets.get('avameshsystem-'+tag+'.tar.gz.sig') or assets.get('avaTUN-'+tag+'.tar.gz.sig'))
-for url in urls:
-    parsed=urllib.parse.urlsplit(url or '')
-    if parsed.scheme!='https' or parsed.hostname!='api.github.com' or not parsed.path.startswith('/repos/'+repo+'/releases/assets/'):
-        raise SystemExit('The signed release archive is missing from the public GitHub release.')
-open(archive,'wb').write(get(urls[0]))
-open(signature,'wb').write(get(urls[1]))
-open(tag_file,'w').write(tag)
-PY
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/avameshsystem-install.XXXXXX")
+keep=0
+cleanup() { if [[ "$keep" == 0 ]]; then rm -rf -- "$WORK"; fi; }
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' HUP TERM
+ARCHIVE="$WORK/avameshsystem-$tag.tar.gz"
+SIGNATURE="$ARCHIVE.sig"
+url="https://github.com/$REPOSITORY/releases/download/$tag/avameshsystem-$tag.tar.gz"
+download() {
+    curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+        --connect-timeout 15 --max-time "$4" --max-filesize "$3" --output "$2" "$1"
+}
+download "$url" "$ARCHIVE" 536870912 900
+download "$url.sig" "$SIGNATURE" 65536 60
 printf '%s\n' "$ALLOWED_SIGNER" > "$WORK/allowed-signers"
 ssh-keygen -Y verify -f "$WORK/allowed-signers" -I "$SIGNER_IDENTITY" -n "$SIGNATURE_NAMESPACE" -s "$SIGNATURE" < "$ARCHIVE"
-mkdir -p "$WORK/source"
-tar -xzf "$ARCHIVE" --strip-components=1 -C "$WORK/source"
-[[ -f "$WORK/source/install.sh" ]] || { echo 'Verified release archive is missing install.sh.' >&2; exit 1; }
-bash "$WORK/source/install.sh"
+
+# Use the verified tag's archive without importing or executing code from it.
+python3 -I - "$ARCHIVE" "$WORK/source" "$tag" <<'PY'
+import pathlib
+import re
+import shutil
+import sys
+import tarfile
+
+archive, output, tag = sys.argv[1:]
+destination = pathlib.Path(output)
+destination.mkdir(mode=0o700)
+prefix = f"avameshsystem-{tag}"
+seen = set()
+with tarfile.open(archive, "r:gz") as bundle:
+    members = bundle.getmembers()
+    for member in members:
+        path = pathlib.PurePosixPath(member.name)
+        parts = path.parts
+        if not parts or parts[0] != prefix or ".." in parts or parts in seen:
+            raise SystemExit("Unexpected path in the signed archive.")
+        if not (member.isdir() or member.isfile()):
+            raise SystemExit("Unsupported file type in the signed archive.")
+        seen.add(parts)
+    for member in members:
+        relative = pathlib.PurePosixPath(member.name).parts[1:]
+        path = destination.joinpath(*relative)
+        if member.isdir():
+            path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        else:
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with bundle.extractfile(member) as source, path.open("xb") as target:
+                shutil.copyfileobj(source, target)
+            path.chmod(0o700 if member.mode & 0o111 else 0o600)
+    app = destination / "tunnelmgr" / "tunnelctl.py"
+    if not app.is_file() or not (destination / "install.sh").is_file():
+        raise SystemExit("Verified archive is missing installer files.")
+    version = re.findall(r'^APP_VERSION="([^"]+)"$', app.read_text(encoding="utf-8"), re.MULTILINE)
+    if version != [tag]:
+        raise SystemExit("Archive runtime version does not match the requested tag.")
+PY
+keep=1
+printf 'Verified %s and extracted into: %s\n' "$tag" "$WORK/source"
+printf 'Only after reviewing the verified files, install explicitly with:\n  sudo bash %q\n' "$WORK/source/install.sh"

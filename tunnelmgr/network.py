@@ -1,4 +1,6 @@
 """Apply static, administrator-owned Linux tunnel and mesh route profiles."""
+import base64
+import binascii
 import errno
 import ipaddress as ip
 import json
@@ -15,6 +17,68 @@ NETWORK_PROFILE_DIR=pathlib.Path('/etc/tunnelmgr/network')
 MESH_RUNTIME_DIR=pathlib.Path('/run/tunnelmgr-netstate')
 IPV4_FORWARD_KNOB=pathlib.Path('/proc/sys/net/ipv4/ip_forward')
 IPV4_RPF_ROOT=pathlib.Path('/proc/sys/net/ipv4/conf')
+
+_OPENVPN_PEM_MAX = 256 * 1024
+_OPENVPN_CERT_LABELS = {"CERTIFICATE"}
+_OPENVPN_KEY_LABELS = {"PRIVATE KEY", "ENCRYPTED PRIVATE KEY", "RSA PRIVATE KEY",
+                       "EC PRIVATE KEY", "DSA PRIVATE KEY"}
+
+
+def _openvpn_pem(value, labels, field, *, bundle=False):
+    """Return canonical PEM blocks; never put the original text in a config."""
+    error = f"Invalid OpenVPN PEM material: {field}"
+    if not isinstance(value, str) or not 1 <= len(value) <= _OPENVPN_PEM_MAX:
+        raise ValueError(error)
+    lines = iter(value.replace("\r\n", "\n").split("\n"))
+    blocks = []
+    for line in lines:
+        if not line.strip(" \t"):
+            continue
+        header = re.fullmatch(r"-----BEGIN ([A-Z ]+)-----", line.strip(" \t"))
+        if not header or header[1] not in labels or (blocks and not bundle):
+            raise ValueError(error)
+        label = header[1]
+        footer = f"-----END {label}-----"
+        chunks = []
+        for raw in lines:
+            part = raw.strip(" \t")
+            if part == footer:
+                break
+            if not re.fullmatch(r"[A-Za-z0-9+/=]+", part):
+                raise ValueError(error)
+            chunks.append(part)
+        else:
+            raise ValueError(error)
+        encoded = "".join(chunks)
+        try:
+            decoded = base64.b64decode(encoded, validate=True)
+        except (binascii.Error, ValueError):
+            raise ValueError(error) from None
+        if not decoded or base64.b64encode(decoded).decode("ascii") != encoded:
+            raise ValueError(error)
+        blocks.extend((f"-----BEGIN {label}-----",
+                       *(encoded[i:i+64] for i in range(0, len(encoded), 64)),
+                       footer))
+    if not blocks:
+        raise ValueError(error)
+    return "\n".join(blocks)
+
+
+def openvpn_material(profile):
+    """Check all blocks at ingress and again before rendering a saved profile."""
+    return (
+        _openvpn_pem(profile.get("ca_cert"), _OPENVPN_CERT_LABELS, "ca_cert", bundle=True),
+        _openvpn_pem(profile.get("cert"), _OPENVPN_CERT_LABELS, "cert", bundle=True),
+        _openvpn_pem(profile.get("private_key_pem"), _OPENVPN_KEY_LABELS, "private_key_pem"),
+    )
+
+
+def openvpn_common_name(value):
+    if (not isinstance(value, str) or value in {".", ".."} or
+            not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", value)):
+        raise ValueError("Invalid OpenVPN certificate name")
+    return value
+
 
 def run(*args):
     result=subprocess.run(['/usr/sbin/ip', *args],capture_output=True,text=True)
@@ -333,7 +397,14 @@ def apply(profile, up, profile_name=None):
             private_key_path.unlink(missing_ok=True);psk.unlink(missing_ok=True)
     elif kind=='openvpn':
         name=iface(profile['interface']);ident=profile_name or name
-        base=pathlib.Path('/etc/tunnelmgr/openvpn');base.mkdir(mode=0o700,parents=True,exist_ok=True)
+        if up:
+            ca_cert, cert, private_key = openvpn_material(profile)
+            cn = openvpn_common_name(profile.get('peer_common_name'))
+            role = profile.get('role')
+            if role not in ('server', 'client'):
+                raise ValueError('OpenVPN role must be server or client')
+        base=pathlib.Path('/etc/tunnelmgr/openvpn')
+        base.mkdir(mode=0o700,parents=True,exist_ok=True)
         config=base/(ident+'.conf');ccd=base/('ccd-'+ident);unit='tunnelmgr-openvpn@'+ident+'.service'
         if not up:
             stop_tunnel_unit(unit)
@@ -349,15 +420,14 @@ def apply(profile, up, profile_name=None):
             verify_tunnel_link(name,'openvpn')
             raise ValueError('The requested OpenVPN TUN interface is already in use')
         local=ip.IPv4Interface(profile['inner_local']).ip;peer=ip.IPv4Interface(profile['inner_peer']).ip
-        role=profile['role'];cn=profile.get('peer_common_name','tunnelmgr-peer')
-        lines=['dev '+name,'dev-type tun','proto udp','port '+str(int(profile['port'])),'topology p2p','tun-mtu '+str(int(profile.get('mtu',1400))),'persist-key','persist-tun','keepalive 10 60','verb 3','auth SHA256','data-ciphers AES-256-GCM:AES-128-GCM','tls-version-min 1.2','remote-cert-tls '+('client' if role=='server' else 'server'),'verify-x509-name '+profile['peer_common_name']+' name']
+        lines=['dev '+name,'dev-type tun','proto udp','port '+str(int(profile['port'])),'topology p2p','tun-mtu '+str(int(profile.get('mtu',1400))),'persist-key','persist-tun','keepalive 10 60','verb 3','auth SHA256','data-ciphers AES-256-GCM:AES-128-GCM','tls-version-min 1.2','remote-cert-tls '+('client' if role=='server' else 'server'),'verify-x509-name '+cn+' name']
         if role=='server':
             lines += ['mode server','tls-server','ifconfig '+str(local)+' '+str(peer),'push "topology p2p"','client-config-dir '+str(ccd)]
         else:
-            endpoint=str(profile['outer_peer'])
+            endpoint=str(ip.ip_address(profile['outer_peer']))
             if ':' in endpoint and not endpoint.startswith('['):endpoint='['+endpoint+']'
             lines += ['client','tls-client','remote '+endpoint+' '+str(int(profile['port'])),'nobind']
-        lines += ['<ca>',profile['ca_cert'].strip(),'</ca>','<cert>',profile['cert'].strip(),'</cert>','<key>',profile['private_key_pem'].strip(),'</key>']
+        lines += ['<ca>',ca_cert,'</ca>','<cert>',cert,'</cert>','<key>',private_key,'</key>']
         content='\n'.join(lines)+'\n'
         fd=os.open(config,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
         with os.fdopen(fd,'w') as f:f.write(content)

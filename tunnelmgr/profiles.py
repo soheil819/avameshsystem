@@ -10,7 +10,8 @@ import tempfile
 import time
 
 import ike_runtime
-from network import apply, iface, private, verify_tunnel_link, remove_managed_link
+from network import (apply, iface, openvpn_common_name, openvpn_material, private,
+                     verify_tunnel_link, remove_managed_link)
 from topology import mesh_plan
 from mesh_bgp import render_bird_config
 from mesh_ipsec import render_mesh_ipsec_profile
@@ -180,10 +181,9 @@ def validate(group, cfg):
         if local.network!=peer.network or local.ip==peer.ip:raise ValueError('OpenVPN peer addresses must be distinct hosts in one private subnet')
         ipaddress.IPv4Address(cfg['outer_local']);ipaddress.IPv4Address(cfg['outer_peer'])
         if not 1<=int(cfg.get('port',0))<=65535:raise ValueError('OpenVPN UDP port must be 1..65535')
-        for field,marker in (('ca_cert','BEGIN CERTIFICATE'),('cert','BEGIN CERTIFICATE'),('private_key_pem','PRIVATE KEY')):
-            if marker not in cfg.get(field,''):raise ValueError('OpenVPN certificate material is incomplete')
+        openvpn_material(cfg)
         for field in ('common_name','peer_common_name'):
-            if not re.fullmatch(r'[A-Za-z0-9_.-]{1,64}',cfg.get(field,'')):raise ValueError('invalid OpenVPN certificate name')
+            openvpn_common_name(cfg.get(field))
     elif kind=='openconnect':
         if cfg.get('role') not in ('server','client'):raise ValueError('OpenConnect role must be server or client')
         local=ipaddress.IPv4Interface(cfg['inner_local']);peer=ipaddress.IPv4Interface(cfg['inner_peer'])
