@@ -323,7 +323,7 @@ UMask=0077
             peer_ns=namespaces["lab-peer"]
             ns_ip(peer_ns,"link","add","legacy-xfrm","type","xfrm","dev","base","if_id","171")
             try:
-                panel.mesh_wireguard_static_apply_process(([],{}),False,lambda phase:None)
+                panel.mesh_apply_process(([],{}),False,lambda phase:None)
             except MeshWireGuardApplyError as err:
                 assert err.phase=="preflight" and not err.incomplete
             else:
@@ -333,7 +333,7 @@ UMask=0077
             first(peer_ns,"-details","link","show","dev","legacy-xfrm")
             ns_ip(peer_ns,"link","del","legacy-xfrm")
             try:
-                panel.mesh_wireguard_static_apply_process(([],{}),False,lambda phase:None)
+                panel.mesh_apply_process(([],{}),False,lambda phase:None)
             except MeshWireGuardApplyError as err:
                 assert err.phase=="stage_links" and not err.incomplete
             else:
@@ -347,7 +347,7 @@ UMask=0077
             fail[0]=False
             fail_selector[0]=True
             try:
-                panel.mesh_wireguard_static_apply_process(([],{}),False,lambda phase:None)
+                panel.mesh_apply_process(([],{}),False,lambda phase:None)
             except MeshWireGuardApplyError as err:
                 assert err.phase=="activate_static_routes" and not err.incomplete,err
             else:
@@ -355,15 +355,16 @@ UMask=0077
             assert states=={"local":{},"lab-peer":{"rmesh-ipsec-lab":legacy}}
             esp_after_rollback=assert_esp_advanced(esp_after_rollback)
             fail_selector[0]=False
-            result=panel.mesh_wireguard_static_apply_process(([],{}),False,lambda phase:None)
-            assert result=={"ok":True,"nodes":2,"link_endpoints":2,"legacy_retired":1,"legacy_retained":[]}
+            result=panel.mesh_apply_process(([],{}),False,lambda phase:None)
+            assert result=={"ok":True,"nodes":2,"link_endpoints":2,"legacy_retired":1,"legacy_retained":[],
+                            "links":1,"backend":"wireguard-static","forwarding_verified":True,"cleanup_warnings":[]}
             for sid in nodes:
                 assert (sid,("static",)) in seen,(sid,seen)
                 assert {"rmesh-wg-route-address","rmesh-wg-route-select"} <= set(states[sid])
                 assert not any(row.get("kind")=="mesh-bgp" for row in states[sid].values())
             assert "rmesh-ipsec-lab" not in states["lab-peer"]
             assert_esp_advanced(esp_after_rollback)
-        print("Static WireGuard panel Apply worker: verified forwarding over untouched ESP before retiring only the cold Mesh record and keeping an exact rollback copy.")
+        print("Standard panel Apply worker (static WireGuard): verified forwarding over untouched ESP before retiring only the cold Mesh record and keeping an exact rollback copy.")
 
 
 if __name__=="__main__":

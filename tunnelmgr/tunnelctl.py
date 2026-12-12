@@ -2246,7 +2246,7 @@ def _routed_mesh_live_plan_locked(data=None,progress=None,*,wireguard_only=False
 def routed_mesh_plan_async_worker(report_progress,data=None):
     """Build a live inventory preview outside the HTTP request."""
     report_progress('mesh.plan.phase.check_inventory')
-    result=routed_mesh_live_plan(data,progress=report_progress)
+    result=routed_mesh_live_plan(data,progress=report_progress,wireguard_only=True)
     report_progress('mesh.plan.phase.completed')
     return result
 
@@ -2850,10 +2850,13 @@ def _reject_legacy_mesh_on_wireguard_lab():
 
 
 def mesh_apply_process(inventory,automatic,progress):
-    global MONITOR_SERVERS,MONITOR_TUNNELS
-    MONITOR_SERVERS,MONITOR_TUNNELS=inventory
-    _reject_legacy_mesh_on_wireguard_lab()
-    return _routed_mesh_ipsec_apply_locked(auto_reconcile=automatic,progress=progress)
+    """The normal panel job never falls back to the legacy routing engine."""
+    from mesh_wg_profile import require_lab_opt_in
+    require_lab_opt_in()
+    result=mesh_wireguard_static_apply_process(inventory,automatic,progress)
+    if automatic:return result
+    return {**result,'backend':'wireguard-static','forwarding_verified':True,
+            'links':result['link_endpoints']//2,'cleanup_warnings':result.get('legacy_retained',[])}
 
 def cache_apply_result(result):
     if isinstance(result.get('status'),dict):
@@ -3148,11 +3151,12 @@ def reconcile_mesh_after_topology_change(reasons):
     if not server_rows():
         return
     from mesh_wg_profile import _GATE,require_lab_opt_in
-    job=ROUTED_MESH_APPLY_OPERATION
-    if os.path.lexists(_GATE):
-        require_lab_opt_in()
-        job=ROUTED_MESH_WG_LAB_OPERATION
-    operation=job.start('reconcile: '+', '.join(reasons)[:320],automatic=True)
+    if not os.path.lexists(_GATE):
+        # Never renew a legacy Mesh behind the operator's back.
+        return
+    require_lab_opt_in()
+    operation=ROUTED_MESH_APPLY_OPERATION.start(
+        'reconcile: '+', '.join(reasons)[:320],automatic=True)
     if operation['state']=='cancelled':return
     if operation['state']!='completed':raise RuntimeError(operation['error'])
     result=operation['result']
@@ -6529,7 +6533,7 @@ def server(host,port):
                     telegram_resources_enabled=settings.get(status['id'],True),
                     telegram_resource_metrics=metrics.get(status['id'],list(RESOURCE_REPORT_METRICS))) for status in statuses]})
             if route=="/api/v1/mesh/routed-apply-status":
-                if role!="admin":return self.send(403,{"error":"admin role required"})
+                if not self.ava_service_admin(role):return self.send(403,{"error":"HTTPS web administrator required"})
                 return self.send(200,ROUTED_MESH_APPLY_OPERATION.status())
             if route=="/api/v1/mesh/routed-status":
                 if server_rows():return self.send(200,routed_mesh_status_snapshot())
@@ -6841,6 +6845,46 @@ def server(host,port):
                 except (ValueError,TypeError):
                     return self.send(400,{'error':'Invalid credential request'})
                 return self.send(200,status)
+            if self.path in ("/api/v1/mesh/routed-apply",
+                             "/api/v1/mesh/routed-apply-status",
+                             "/api/v1/mesh/routed-apply-cancel",
+                             "/api/v1/mesh/routed-delete"):
+                try:
+                    size=int(self.headers.get('Content-Length','0'))
+                    if self.headers.get('Transfer-Encoding') or not 1<=size<=1024:
+                        raise ValueError()
+                    raw=self.rfile.read(size)
+                    if len(raw)!=size:
+                        raise ValueError()
+                except (ValueError,OSError):
+                    self.close_connection=True
+                    return self.send(400,{'error':'Invalid Mesh maintenance request'})
+                role=self.role()
+                if not role:
+                    return self.send(401,{'error':'Sign in required'})
+                if (not self.ava_service_admin(role) or not self.same_origin_ava()
+                        or self.headers.get_content_type()!='application/json'):
+                    return self.send(403,{'error':'Same-origin HTTPS web administrator required'})
+                try:
+                    body=json.loads(raw)
+                    if not isinstance(body,dict):
+                        raise ValueError('Invalid Mesh maintenance request')
+                    if self.path=="/api/v1/mesh/routed-delete":
+                        return self.send(409,{'error':'Unrestricted Mesh deletion is disabled; exact ownership and a rollback plan are required.'})
+                    if self.path.endswith(('-status','-cancel')):
+                        if set(body)-{'id'} or ('id' in body and not (
+                                isinstance(body['id'],str) and 1<=len(body['id'])<=64)):
+                            raise ValueError('Invalid Mesh job ID')
+                        if self.path.endswith('-status'):
+                            return self.send(200,ROUTED_MESH_APPLY_OPERATION.status(body.get('id')))
+                        return self.send(200,ROUTED_MESH_APPLY_OPERATION.cancel(body.get('id')))
+                    if body:
+                        raise ValueError('A server-derived Mesh topology is required')
+                    from mesh_wg_profile import require_lab_opt_in
+                    require_lab_opt_in()
+                    return self.send(202,ROUTED_MESH_APPLY_OPERATION.start(self.session()["name"]))
+                except (ValueError,TypeError,RuntimeError) as error:
+                    return self.send(400,{'error':str(error)[:250]})
             if self.path in ("/api/v1/mesh/routed-wireguard-preflight",
                              "/api/v1/mesh/routed-wireguard-apply",
                              "/api/v1/mesh/routed-wireguard-apply-status",
@@ -7312,14 +7356,6 @@ def server(host,port):
                     return self.send(202,request_mesh_status_refresh(force=True))
                 if self.path=="/api/v1/mesh/routed-status-operation":
                     return self.send(200,ROUTED_MESH_STATUS_OPERATION.status())
-                if self.path=="/api/v1/mesh/routed-apply":
-                    return self.send(202,ROUTED_MESH_APPLY_OPERATION.start(self.session()["name"]))
-                if self.path=="/api/v1/mesh/routed-apply-cancel":
-                    return self.send(200,ROUTED_MESH_APPLY_OPERATION.cancel(self.body().get("id")))
-                if self.path=="/api/v1/mesh/routed-apply-status":
-                    return self.send(200,ROUTED_MESH_APPLY_OPERATION.status(self.body().get("id")))
-                if self.path=="/api/v1/mesh/routed-delete":
-                    return self.send(202,ROUTED_MESH_DELETE_OPERATION.start(routed_mesh_delete_async_worker))
                 if self.path=="/api/v1/mesh/routed-delete-status":
                     return self.send(200,ROUTED_MESH_DELETE_OPERATION.status())
                 match=re.fullmatch(r"/api/v1/mesh/(apply|status)/([a-z0-9][a-z0-9_-]{0,47})",self.path)

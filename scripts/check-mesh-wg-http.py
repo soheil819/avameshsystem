@@ -19,6 +19,8 @@ import tunnelctl as panel
 
 running_panel=runpy.run_path(str(ROOT/"scripts/check-panel-auth-policy.py"))["running_panel"]
 PATH="/api/v1/mesh/routed-wireguard-apply"
+STANDARD="/api/v1/mesh/routed-apply"
+DELETE="/api/v1/mesh/routed-delete"
 MIGRATION="/api/v1/mesh/routed-wireguard-migration-stage"
 PAUSE="/api/v1/mesh/routed-wireguard-migration-pause"
 
@@ -61,6 +63,12 @@ class ApplyEndpoint(unittest.TestCase):
             job.start.return_value={"id":"fixture-job","state":"queued"}
             job.status.return_value={"id":"fixture-job","state":"completed"}
             stack.enter_context(patch.object(panel,"ROUTED_MESH_WG_LAB_OPERATION",job))
+            standard=Mock()
+            standard.start.return_value={"id":"standard-fixture","state":"queued"}
+            standard.status.return_value={"id":"standard-fixture","state":"completed"}
+            standard.cancel.return_value={"id":"standard-fixture","cancel_requested":True}
+            stack.enter_context(patch.object(panel,"ROUTED_MESH_APPLY_OPERATION",standard))
+            old_delete=stack.enter_context(patch.object(panel,"ROUTED_MESH_DELETE_OPERATION",Mock()))
             migration=Mock()
             migration.start.return_value={"id":"migration-fixture","state":"queued"}
             migration.status.return_value={"id":"migration-fixture","state":"completed"}
@@ -80,9 +88,24 @@ class ApplyEndpoint(unittest.TestCase):
                 self.assertGreaterEqual(disabled[0],400)
                 self.assertIn("not enabled",disabled[1]["error"])
                 job.start.assert_not_called()
+                self.assertEqual(send(port,root,STANDARD)[0],401)
+                self.assertEqual(send(port,root,STANDARD,reader)[0],403)
+                self.assertEqual(send(port,root,STANDARD,mobile)[0],403)
+                self.assertEqual(send(port,root,STANDARD,admin,origin="https://other.invalid")[0],403)
+                self.assertIn("not enabled",send(port,root,STANDARD,admin)[1]["error"])
+                standard.start.assert_not_called()
+                self.assertEqual(send(port,root,DELETE,admin)[0],409)
+                old_delete.start.assert_not_called()
                 with patch.object(mesh_wg_profile,"require_lab_opt_in"):
                     self.assertEqual(send(port,root,PATH,admin,body={"nodes":["anything"]})[0],400)
                     job.start.assert_not_called()
+                    self.assertEqual(send(port,root,STANDARD,admin,body={"backend":"ipsec"})[0],400)
+                    standard.start.assert_not_called()
+                    self.assertEqual(send(port,root,STANDARD,admin),(202,{"id":"standard-fixture","state":"queued"}))
+                    self.assertEqual(send(port,root,STANDARD+"-status",admin,body={"id":"standard-fixture"}),
+                                     (200,{"id":"standard-fixture","state":"completed"}))
+                    self.assertEqual(send(port,root,STANDARD+"-cancel",admin,body={"id":"standard-fixture"}),
+                                     (200,{"id":"standard-fixture","cancel_requested":True}))
                     self.assertEqual(send(port,root,PATH,admin),(202,{"id":"fixture-job","state":"queued"}))
                     self.assertEqual(send(port,root,PATH+"-status",admin,body={"id":"fixture-job"}),
                                      (200,{"id":"fixture-job","state":"completed"}))
@@ -107,6 +130,7 @@ class ApplyEndpoint(unittest.TestCase):
                         self.assertEqual(send(port,root,MIGRATION+"-status",admin,body={"id":"migration-fixture"}),
                                          (200,{"id":"migration-fixture","state":"completed"}))
             job.start.assert_called_once_with("admin")
+            standard.start.assert_called_once_with("admin")
             migration.start.assert_called_once_with("admin")
             pause.start.assert_called_once_with("admin")
 

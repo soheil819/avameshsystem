@@ -65,7 +65,7 @@ class PanelReconcile(unittest.TestCase):
             return {"ok":True,"config":updated}
         def start(owner,automatic):
             self.assertTrue(automatic)
-            value=panel.mesh_wireguard_static_apply_process(([],{}),automatic,lambda phase:None)
+            value=panel.mesh_apply_process(([],{}),automatic,lambda phase:None)
             results.append(value)
             return {"state":"completed","result":value}
         def on_event(reasons):
@@ -77,7 +77,7 @@ class PanelReconcile(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             gate=Path(root)/"lab"
             gate.touch()
-            with patch.object(mesh_wg_profile,"_GATE",gate),                  patch.object(mesh_wg_profile,"require_lab_opt_in",return_value=None),                  patch.object(panel,"server_rows",return_value=servers),                  patch.object(panel,"ROUTED_MESH_APPLY_OPERATION",Mock()) as legacy,                  patch.object(panel,"ROUTED_MESH_WG_LAB_OPERATION",Mock(start=start)),                  patch.object(panel,"_routed_mesh_profile_snapshot",side_effect=lambda n,*a,**k:{
+            with patch.object(mesh_wg_profile,"_GATE",gate),                  patch.object(mesh_wg_profile,"require_lab_opt_in",return_value=None),                  patch.object(panel,"server_rows",return_value=servers),                  patch.object(panel,"ROUTED_MESH_APPLY_OPERATION",Mock(start=start)),                  patch.object(panel,"_routed_mesh_ipsec_apply_locked",Mock()) as legacy,                  patch.object(panel,"_routed_mesh_profile_snapshot",side_effect=lambda n,*a,**k:{
                      ident:{"config":cfg} for ident,cfg in state[n].items()}),                  patch.object(panel,"mesh_wg_verify_host",side_effect=endpoints),                  patch.object(panel,"server_remote",side_effect=lambda server,payload:endpoints(payload["checks"])),                  patch.object(panel,"_routed_mesh_profile_call",side_effect=write):
                 runner=panel.MeshEventCoordinator(on_event,debounce_seconds=1.0,max_batch_seconds=1.2)
                 runner.start()
@@ -85,7 +85,7 @@ class PanelReconcile(unittest.TestCase):
                     runner.notify("fixture-wireguard-link-down",urgent=True)
                     self.assertTrue(done.wait(0.9),"urgent event waited for debounce")
                 finally:runner.stop()
-                legacy.start.assert_not_called()
+                legacy.assert_not_called()
         self.assertEqual(results,[dict(ok=True,nodes=3,routes_changed=2,healthy_links=2)])
         self.assertEqual([(n,prefix) for n,prefix,_ in writes],
                          [("local","10.10.0.3/32"),("c","10.10.0.1/32")])
