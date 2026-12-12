@@ -7,7 +7,9 @@
 WireGuard is the only supported encryption and forwarding backend for new
 Routed Mesh generations. Mesh Apply, periodic reconciliation, status and
 cleanup must not launch `swanctl`, use VICI, modify XFRM, or start/stop any
-strongSwan unit. No automatic fallback to legacy Mesh IPsec.
+strongSwan unit. No automatic fallback to legacy Mesh IPsec. The new design
+also removes BGP, BFD and BIRD from the Mesh runtime, not just from the UI.
+Existing non-Mesh routing services remain untouched.
 
 The registered base tunnel remains owned by its existing manager. It may
 itself use IPsec or another supported L3 tunnel. MMD, standalone VPN profiles,
@@ -16,7 +18,7 @@ first rollout retires only Mesh-managed objects with separately verified
 ownership. Unknown or active legacy objects are not presumed safe to remove.
 
 ```text
-BGP/BFD + routed customer traffic
+Controller-planned routes + customer traffic
               |
       owned WireGuard link
               |
@@ -47,13 +49,29 @@ BGP/BFD + routed customer traffic
   Check ingress against the expected device and peer endpoint as well.
 * Derive overlay MTU from the lower verified inside MTU of both base ends,
   subtracting outer WireGuard overhead. Explicitly reject paths below the
-  supported minimum. BFD or ping at small sizes is not a substitute for
+  supported minimum. A small successful probe is not a substitute for
   maximum-payload tests.
-* Run BGP and BFD over the WireGuard adjacency, using explicit import/export
-  for the Mesh address pool. No default route, management subnet, base
-  endpoint or unrelated prefixes may be exported. A link owns only its
-  device, socket, policy slot and service records. A node owns its dedicated
-  BIRD config, sockets and Mesh routes, not the host's default BIRD instance.
+* Build routes from healthy adjacencies. The controller computes per-destination
+  shortest paths with positive edge costs and a stable tie break. Install only
+  the explicitly owned Mesh /32s in a dedicated Linux table with exact
+  next hops; no default route, management subnet, base endpoint, or unrelated
+  prefixes. A terminal fail-closed lookup for the Mesh pool prevents falling
+  through to a normal/default route when no eligible Mesh path exists.
+* Determine health from bounded bidirectional inside-link probes, not from
+  WireGuard interface state or a handshake alone. Locally withdraw failed
+  next hops promptly. Switch to a backup only if its loop-free next hop is
+  precomputed and verified for the same generation; otherwise withdraw and
+  let the controller recompute. Loss of controller connectivity must not
+  leave stale failed paths or trigger a fallback through the default route.
+
+## Panel contract
+
+Show **Mesh topology**, **Base tunnel**, **Link health**, **Routes**, and
+**Preview / Apply**. Preview shows node, edge and reason for each failed
+precondition. Health shows configured, reachable and forwarding separately.
+There are no BGP, BFD, peer ASN, IPsec, XFRM or strongSwan controls or
+status labels in Mesh. Existing IPsec tunnel management remains available
+in its own section and is not changed by this migration.
 
 ## Apply, cutover and recovery
 
@@ -69,16 +87,18 @@ BGP/BFD + routed customer traffic
    phase before changes; use guarded create with ownership checks and make
    retries idempotent. Verify the newest handshake on each end and send
    traffic bidirectionally with interface-bound probes.
-3. **Prove routing:** exercise candidate BGP/BFD in an isolated routing table
-   and with reserved verification addresses before steering production
-   traffic. Verify exact expected /32 routes, next hops and live packets;
-   total route count is not evidence. Verify no public fallback under base
-   outage and working withdrawal/recovery on a redundant path.
-4. **Cutover:** do not touch current forwarding until all participating
-   nodes confirm readiness. Switch the selected routes in a bounded window
-   with a per-node saved route manifest and end-to-end checks between phases.
-   Keep the prior routes and processes available for recovery until the
-   verification window passes. A partial cutover is not success.
+3. **Prove routing:** exercise candidate WireGuard paths in a separate
+   routing table with reserved addresses. Verify exact /32s, egress devices,
+   next hops and live packets. For every destination prove that each next
+   hop strictly decreases rank. Test link withdrawal and recovery and prove
+   no public fallback under base outage.
+4. **Cutover:** verify all participating nodes before moving traffic. For
+   each destination, compute and validate a transition order in which the
+   forwarding graph stays acyclic at every intermediate step. For a failed
+   acknowledgement, stop and read kernel state before advancing. Where no
+   safe ordering exists, surface that explicitly; do not claim hitless
+   cutover or activate the candidate automatically. Keep the prior route
+   manifest and processes available until verification passes.
 5. **Rollback or retire:** roll back the route switch first, then remove
    only objects proven to belong to the failed candidate; never restart or
    reconfigure shared IPsec. If the previous backend was already down,
@@ -97,9 +117,10 @@ occurred; fetch actual owned state before retrying or rolling back.
 The draft already has a guarded WireGuard runtime and an opt-in lab Apply
 path. Two-node Linux CI exercised real WireGuard/BIRD/BFD and systemd, retained
 a pre-existing ESP/IPsec carrier through Apply and rollback, and proved
-that traffic does not fall back when the carrier fails. The draft is **not**
-the normal production Apply path; the control transport and installed
-multi-node migration are not fully verified.
+that traffic does not fall back when the carrier fails. Those tests used
+BIRD and establish the transport behavior only. The new controller-planned
+routing, cutover, and withdrawal behavior without BGP/BFD are **not implemented
+or validated**. The opt-in prototype is not a production Apply path.
 
 Next changes:
 
@@ -107,8 +128,9 @@ Next changes:
   zero writes. Separate configured/active/verified state in the UI.
 - [ ] Implement node-owned key enrollment, persistent generation identity,
   guarded transactions and controller recovery after process or SSH loss.
-- [ ] Wire BIRD candidate/cutover/rollback and disable legacy IPsec writes
-  in every Mesh entry point, including scheduled reconciliation and cleanup.
+- [ ] Replace BIRD/BFD with the route compiler, health checks, bounded
+  candidate cutover and rollback. Remove BGP/IPsec from the Mesh UI and disable
+  legacy backend writes in Mesh Apply, reconciliation and cleanup.
 - [ ] Test a signed upgrade on two staging nodes, one with an active MMD VPN,
   then a three-node topology with a redundant route. Preserve the running VPN,
   base tunnel, firewall and route policy through install, Apply and rollback.
