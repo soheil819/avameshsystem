@@ -539,18 +539,27 @@ with socket.create_connection((sys.argv[2],54321),timeout=15,source_address=(sys
                  patch.object(panel,"server_remote",side_effect=lambda server,payload:verify(server["id"],payload["checks"])), \
                  patch.object(panel,"_routed_mesh_profile_call",side_effect=write):
                 job.start.side_effect=start
-                # Drop the dedicated synthetic base path, not the existing
-                # between-server WireGuard or the unrelated client VPN.
-                ns_ip(nodes[0],"link","set","dev","base3","down")
+                # Drop reachability below the dedicated synthetic carrier.
+                # The carrier, owned routes and unrelated WireGuard stay up.
+                wire="v"+key+"3a"
+                ns_ip(nodes[0],"link","set","dev",wire,"down")
                 panel.reconcile_mesh_after_topology_change(("lab-underlay-down",))
-                assert results[-1]["routes_changed"]==2
-                assert results[-1]["healthy_links"]==2
+                assert results[-1]["routes_changed"]==2,results[-1]
+                assert results[-1]["healthy_links"]==2,results[-1]
                 same_connection(mesh_client)
                 same_connection(client)
-                ns_ip(nodes[0],"link","set","dev","base3","up")
+                ns_ip(nodes[0],"link","set","dev",wire,"up")
+                # The monitor only emits recovery after reachability is
+                # actually detected. Wait for ARP and both authenticated peers.
+                direct="amw"+hashlib.sha256(b"multihop-3").hexdigest()[:8]
+                recovered=(("local",nodes[0],"10.9.3.0","10.9.3.1"),
+                           ("lab-peer",nodes[2],"10.9.3.1","10.9.3.0"))
+                wait_for(lambda:all(verify(sid,[dict(source=source,peer=target,
+                    devices=[direct],routed=False)])["ok"] for sid,_,source,target in recovered),
+                    "The lab carrier lost its WireGuard reachability after recovery")
                 panel.reconcile_mesh_after_topology_change(("lab-underlay-up",))
-                assert results[-1]["routes_changed"]==2
-                assert results[-1]["healthy_links"]==3
+                assert results[-1]["routes_changed"]==2,results[-1]
+                assert results[-1]["healthy_links"]==3,results[-1]
                 same_connection(mesh_client)
                 same_connection(client)
             print("Panel event reconcile: underlay went down and came back; both existing TCP connections stayed up.")
