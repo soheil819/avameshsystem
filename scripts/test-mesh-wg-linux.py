@@ -179,7 +179,8 @@ def verify_native_route_stage(ends, labels, edge):
     print("BGP-free Mesh: exact routes carried live WireGuard traffic, missing routes stayed blocked.")
 
 
-def verify_static_transaction(base_checks, generation, extra_check=lambda tokens:None):
+def verify_static_transaction(base_checks, generation, extra_check=lambda tokens:None, borrowed=None):
+    borrowed=borrowed or {}
     nodes=sorted(generation)
     saved,actions={},{}
     forwarding_proven=set()
@@ -211,6 +212,8 @@ def verify_static_transaction(base_checks, generation, extra_check=lambda tokens
     def route_profile(ns,manifest,stage,up):
         kind="mesh-wg-route-address" if stage else "mesh-wg-route-select"
         cfg=dict(kind=kind,token=tokens[ns],manifest=manifest,table=54000,priority=3200)
+        if ns in borrowed:
+            cfg["borrowed"]=borrowed[ns]
         def run(body,in_service,ident):
             return mesh_wg_route_profile.execute(body,ident,in_service,
                 lambda args:ns_ip(ns,*args).stdout,lambda table:read_table(ns,table))
@@ -218,7 +221,7 @@ def verify_static_transaction(base_checks, generation, extra_check=lambda tokens
             return network.apply(cfg,up,"r"+kind)
 
     def stage(ns,manifest):
-        if ns==nodes[0]:
+        if ns==nodes[0] and ns not in borrowed:
             address=manifest["source"]+"/32"
             ns_ip(ns,"-4","addr","add",address,"dev","lo")
             try:
@@ -250,7 +253,11 @@ def verify_static_transaction(base_checks, generation, extra_check=lambda tokens
             raise AssertionError("Rollback modified a table containing a foreign route")
         ns_ip(ns,"-4","route","del","blackhole","10.254.0.1/32","table","54000")
         assert route_profile(ns,manifest,True,False)==len(manifest["routes"])+1
-        assert ns_ip(ns,"link","show","dev",actions.pop(ns),check=False).returncode
+        dev=actions.pop(ns)
+        if ns in borrowed:
+            assert dev=="lo" and first(ns,"-details","link","show","dev","lo")["ifindex"]==borrowed[ns]["ifindex"]
+        else:
+            assert ns_ip(ns,"link","show","dev",dev,check=False).returncode
         assert not route_profile(ns,manifest,True,False)
 
     def verify_links(rows):
@@ -305,9 +312,10 @@ def verify_static_transaction(base_checks, generation, extra_check=lambda tokens
                        json.loads(ns_ip(ns,"-4","-json","rule","show").stdout))
         for cfg in row["links"].values():
             assert ns_ip(ns,"link","show",cfg["interface"],check=False).returncode
-        assert all(addr.get("local")!=source for entry in
-                   json.loads(ns_ip(ns,"-4","-json","addr","show").stdout)
-                   for addr in entry.get("addr_info",[]))
+        address_count=sum(addr.get("local")==source for entry in
+                          json.loads(ns_ip(ns,"-4","-json","addr","show").stdout)
+                          for addr in entry.get("addr_info",[]))
+        assert address_count==(1 if ns in borrowed else 0)
     for ns,destination,device in base_checks:
         probe(ns,destination,device)
     print("BGP-free Mesh transaction: traffic verified, forced rollback preserved base tunnel.")
@@ -614,6 +622,86 @@ with socket.create_connection((sys.argv[2],54321),timeout=15,source_address=(sys
         assert before==carrier_state()
         print("Three-node static Mesh: existing WireGuard carrier and separate VPN unchanged; a single VPN TCP connection survived Apply and rollback.")
 
+def verify_borrowed_service(ends,generation):
+    """Keep the live legacy /32 and its existing TCP session during cutover."""
+    a,b=(end[0] for end in ends)
+    ips={ns:row["routes"]["source"] for ns,row in generation.items()}
+    borrowed={}
+    with ExitStack() as cleanup:
+        for i,(ns,wire,_,far,_,_,_,_) in enumerate(ends):
+            target=ips[ends[1-i][0]]
+            address=ips[ns]+"/32"
+            ns_ip(ns,"-4","addr","add",address,"dev","lo")
+            ns_ip(ns,"-4","route","add",target+"/32","via",far,"dev",wire,"src",ips[ns],"proto","static")
+            cleanup.callback(ns_ip,ns,"-4","addr","del",address,"dev","lo",check=False)
+            cleanup.callback(ns_ip,ns,"-4","route","del",target+"/32","via",far,"dev",wire,check=False)
+            link=first(ns,"-details","link","show","dev","lo")
+            borrowed[ns]=dict(device="lo",ifindex=link["ifindex"],source=ips[ns])
+
+        def old_path(ns,target):
+            return json.loads(ns_ip(ns,"-4","-json","route","show","table","main","exact",target+"/32").stdout)
+        old={a:old_path(a,ips[b]),b:old_path(b,ips[a])}
+        def assert_original():
+            assert old=={a:old_path(a,ips[b]),b:old_path(b,ips[a])}
+            for ns in (a,b):
+                address=first(ns,"-4","addr","show","dev","lo")
+                matches=[x for x in address["addr_info"] if x.get("local")==ips[ns]]
+                assert address["ifindex"]==borrowed[ns]["ifindex"] and len(matches)==1
+                assert matches[0]["prefixlen"]==32
+        assert_original()
+
+        def spawn(ns,code,*argv):
+            child=subprocess.Popen(["ip","netns","exec",ns,sys.executable,"-u","-c",code,*argv],
+                stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True)
+            cleanup.callback(stop_bird,child)
+            return child
+
+        def line(child):
+            ready,_,_=io_select.select([child.stdout],[],[],5)
+            if not ready:
+                raise RuntimeError("The live legacy Mesh TCP service did not respond")
+            return child.stdout.readline().strip()
+
+        listener=spawn(b,"""import socket,sys
+with socket.socket() as sock:
+    sock.bind((sys.argv[1],54322))
+    sock.listen()
+    print("ready")
+    connection,_=sock.accept()
+    with connection,connection.makefile("rb") as stream:
+        for record in stream:
+            connection.sendall(record)
+""",ips[b])
+        assert line(listener)=="ready"
+        client=spawn(a,"""import socket,sys
+with socket.create_connection((sys.argv[2],54322),timeout=10,source_address=(sys.argv[1],0)) as conn:
+    with conn.makefile("rb") as stream:
+        for record in sys.stdin.buffer:
+            conn.sendall(record)
+            print(stream.readline().decode().strip())
+""",ips[a],ips[b])
+
+        def echo():
+            payload=uuid.uuid4().hex
+            client.stdin.write(payload+"\n")
+            client.stdin.flush()
+            assert line(client)==payload, "Existing legacy Mesh TCP session was interrupted"
+
+        def check_new(_tokens):
+            assert_original()
+            row=first(a,"-4","route","get",ips[b],"from",ips[a])
+            assert str(row.get("table"))=="54000" and row["dev"].startswith("amw"),row
+            echo()
+
+        echo()
+        verify_static_transaction([(ns,peer,"base") for ns,_,_,_,_,peer,*_ in ends],generation,
+                                  extra_check=check_new,borrowed=borrowed)
+        assert_original()
+        assert first(a,"-4","route","get",ips[b],"from",ips[a])["dev"]==ends[0][1]
+        echo()
+        print("Borrowed legacy Mesh IP: the same live TCP session survived WireGuard cutover and rollback; original loopback and routes were unchanged.")
+
+
 def main():
     key = uuid.uuid4().hex[:8]
     a, b = ("am-" + side + key for side in ("a", "b"))
@@ -671,6 +759,7 @@ def main():
                   reservations={ns:dict(ready=True,udp_ports=[],slots=[],interfaces=["base"])
                                 for ns in (a,b)},existing={a:{},b:{}},static_routes=True)
         verify_static_transaction([(ns,peer,"base") for ns,_,_,_,_,peer,*_ in ends],fresh)
+        verify_borrowed_service(ends,fresh)
         compiled=profiles_for_mesh(plan,evidence={(name,ns):base[i] for i,ns in enumerate((a,b))},
                   keys={(name,ns):dict(private_key=private[i],public_key=public[i]) for i,ns in enumerate((a,b))},
                   reservations={ns:dict(ready=True,udp_ports=[],slots=[],interfaces=["base"])

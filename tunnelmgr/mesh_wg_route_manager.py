@@ -48,6 +48,8 @@ def _locked(req,ident,path):
     if verb in ("validate","create"):
         cfg=req.get("config")
         validate(cfg,ident)
+        if cfg.get("borrowed") is not None:
+            _require_saved_address(path.parent,cfg)
         if verb=="validate":
             return {"ok":True}
         if current is not None:
@@ -161,3 +163,14 @@ def _reconcile(req,path,current,pending_path):
     pending_path.unlink()
     _sync_parent(pending_path)
     return {"ok":True,"config":candidate}
+
+
+def _require_saved_address(directory,config):
+    # A caller cannot turn an arbitrary local /32 into a migration address.
+    # Require both exact managed legacy records to agree with the new lease.
+    for ident,kind in (("rmesh-bgp","mesh-bgp"),("rmesh-routes","routes")):
+        old=_read(directory/(ident+".json"))
+        if (not isinstance(old,dict) or old.get("kind")!=kind
+                or old.get("mesh_ip")!=config["manifest"]["source"]
+                or old.get("mesh_pool")!=config["manifest"]["pool"]):
+            raise ValueError("The original managed Mesh address is not attested")

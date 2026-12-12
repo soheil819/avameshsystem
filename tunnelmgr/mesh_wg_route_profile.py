@@ -6,7 +6,8 @@ import os
 import subprocess
 
 from mesh_wg_profile import _LOCK, require_lab_opt_in
-from mesh_wg_route_host import _assert_address, _identity, select_host, stage_host, unselect_host, unstage_host
+from mesh_wg_route_host import (_identity, require_host_address, select_host, stage_host,
+                                unselect_host, unstage_host, validate_borrowed)
 from mesh_wg_route_stage import update_destination_route, verify_selected_table
 
 _IDS = {"mesh-wg-route-address":"rmesh-wg-route-address",
@@ -15,11 +16,12 @@ _FIELDS = {"kind","token","manifest","table","priority"}
 
 
 def validate(config, ident):
-    if (not isinstance(config,dict) or set(config)!=_FIELDS
+    if (not isinstance(config,dict) or set(config) not in (_FIELDS,_FIELDS|{"borrowed"})
             or not isinstance(config["kind"],str) or config["kind"] not in _IDS
             or _IDS[config["kind"]]!=ident):
         raise ValueError("Invalid owned Mesh route profile")
     _identity(config["token"],config["manifest"],config["table"],config["priority"])
+    validate_borrowed(config["manifest"],config.get("borrowed"))
 
 
 def execute(config, ident, up, call, read_table):
@@ -30,7 +32,7 @@ def execute(config, ident, up, call, read_table):
         operation = stage_host if up else unstage_host
     else:
         operation = select_host if up else unselect_host
-    return operation(call,read_table=read_table,**{k:config[k] for k in _FIELDS-{"kind"}})
+    return operation(call,read_table=read_table,**{k:config[k] for k in config.keys()-{"kind"}})
 
 
 def apply(config, up, ident):
@@ -47,14 +49,14 @@ def reconcile_address_routes(previous,candidate,prefix,replacement):
     validate(previous,ident)
     validate(candidate,ident)
     require_lab_opt_in()
-    if any(previous[key]!=candidate[key] for key in ("token","table","priority")) or any(
+    if any(previous.get(key)!=candidate.get(key) for key in ("token","table","priority","borrowed")) or any(
             previous["manifest"][key]!=candidate["manifest"][key] for key in ("source","pool","terminal")):
         raise ValueError("Reconcile cannot change a leased Mesh host address")
     manifest=previous["manifest"]
     table,priority=previous["table"],previous["priority"]
-    dev,label=_identity(previous["token"],manifest,table,priority)
     with _runtime() as (call,read_table):
-        _assert_address(call,dev,label,manifest["source"],required=True)
+        require_host_address(call,token=previous["token"],manifest=manifest,table=table,
+                             priority=priority,borrowed=previous.get("borrowed"))
         if verify_selected_table(call,manifest=candidate["manifest"],table=table,
                                  priority=priority,read_table=read_table):
             return
@@ -95,8 +97,8 @@ def verify_live_generation(address,selector):
         return False
     manifest=address["manifest"]
     table,priority=address["table"],address["priority"]
-    dev,label=_identity(address["token"],manifest,table,priority)
     with _runtime() as (call,read_table):
-        _assert_address(call,dev,label,manifest["source"],required=True)
+        require_host_address(call,token=address["token"],manifest=manifest,table=table,
+                             priority=priority,borrowed=address.get("borrowed"))
         return verify_selected_table(call,manifest=manifest,table=table,
                                      priority=priority,read_table=read_table)

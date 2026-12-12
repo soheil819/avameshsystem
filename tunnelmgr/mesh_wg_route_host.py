@@ -58,16 +58,53 @@ def _assert_address(call, device, label, address, *, required):
     return True
 
 
-def stage_host(call, *, token, manifest, table, priority, read_table):
+def validate_borrowed(manifest,borrowed):
+    if borrowed is None:
+        return
+    if (not isinstance(borrowed,dict) or set(borrowed)!={"device","ifindex","source"}
+            or borrowed["device"]!="lo" or type(borrowed["ifindex"]) is not int
+            or not 1<=borrowed["ifindex"]<=2147483647
+            or borrowed["source"]!=manifest["source"]):
+        raise ValueError("Invalid legacy Mesh address attestation")
+
+
+def _assert_borrowed(call,manifest,borrowed):
+    validate_borrowed(manifest,borrowed)
+    matches=[row for row in _links(call) if row.get("ifname")=="lo"]
+    if (len(matches)!=1 or matches[0].get("ifindex")!=borrowed["ifindex"]
+            or matches[0].get("link_type")!="loopback" or "UP" not in matches[0].get("flags",[])):
+        raise ValueError("The original Mesh loopback device changed")
+    matching=[row for row in _addresses(call) if row[1]==manifest["source"]]
+    if matching!=[("lo",manifest["source"],32)]:
+        raise ValueError("The original Mesh IP is not uniquely bound to its loopback")
+
+
+def require_host_address(call,*,token,manifest,table,priority,borrowed=None):
+    dev,label=_identity(token,manifest,table,priority)
+    if borrowed is not None:
+        _assert_borrowed(call,manifest,borrowed)
+    else:
+        _assert_address(call,dev,label,manifest["source"],required=True)
+
+
+def stage_host(call, *, token, manifest, table, priority, read_table, borrowed=None):
     """Provision a fresh dummy /32 and an unselected candidate route table."""
     dev,label=_identity(token,manifest,table,priority)
     ip=str(IPv4Address(manifest["source"]))
-    if (any(row.get("ifname")==dev for row in _links(call))
-            or any(row[1]==ip for row in _addresses(call))):
-        raise ValueError("Mesh host address or device already exists")
+    if borrowed is None:
+        if (any(row.get("ifname")==dev for row in _links(call))
+                or any(row[1]==ip for row in _addresses(call))):
+            raise ValueError("Mesh host address or device already exists")
+    else:
+        _assert_borrowed(call,manifest,borrowed)
     if (read_table(table)!=[] or _rules(call,priority)
             or any(str(rule.get("table"))==str(table) for rule in _rule_inventory(call))):
         raise ValueError("Mesh candidate table or selector is not free")
+    if borrowed is not None:
+        # The legacy profile keeps ownership; neither stage nor rollback
+        # writes even one address or link property on its loopback.
+        stage_route_table(call,manifest=manifest,table=table,read_table=read_table)
+        return "lo"
     # The caller records the lease before this call. If add succeeds but its
     # reply or the next alias write is lost, rollback refuses the unlabelled
     # device instead of guessing ownership.
@@ -80,20 +117,22 @@ def stage_host(call, *, token, manifest, table, priority, read_table):
     return dev
 
 
-def select_host(call, *, token, manifest, table, priority, read_table):
-    dev,label=_identity(token,manifest,table,priority)
-    _assert_address(call,dev,label,manifest["source"],required=True)
+def select_host(call, *, token, manifest, table, priority, read_table, borrowed=None):
+    require_host_address(call,token=token,manifest=manifest,table=table,priority=priority,borrowed=borrowed)
     return activate_selector(call,manifest=manifest,table=table,priority=priority,read_table=read_table)
 
 
-def unselect_host(call, *, token, manifest, table, priority, read_table):
+def unselect_host(call, *, token, manifest, table, priority, read_table, borrowed=None):
     _identity(token,manifest,table,priority)
     return remove_selector(call,pool=manifest["pool"],table=table,priority=priority)
 
 
-def unstage_host(call, *, token, manifest, table, priority, read_table):
+def unstage_host(call, *, token, manifest, table, priority, read_table, borrowed=None):
     """Drop only leased routes and address after policy withdrawal is proven."""
     dev,label=_identity(token,manifest,table,priority)
+    if borrowed is not None:
+        validate_borrowed(manifest,borrowed)
+        return remove_candidate_table(call,manifest=manifest,table=table,read_table=read_table)
     owned=_assert_address(call,dev,label,manifest["source"],required=False)
     count=remove_candidate_table(call,manifest=manifest,table=table,read_table=read_table)
     if owned:

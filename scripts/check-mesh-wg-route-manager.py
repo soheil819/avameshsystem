@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify the gated privilege boundary without touching host systemd."""
 from pathlib import Path
+import json
 import sys
 import tempfile
 import unittest
@@ -86,6 +87,23 @@ class Manager(unittest.TestCase):
                 kernel.reset_mock()
                 self.assertEqual(self.action("mesh-route-reconcile",**args)["config"],candidate)
                 kernel.assert_called_once_with(candidate,candidate,args["prefix"],next_hop)
+
+
+    def test_existing_ip_is_borrowed_only_from_matching_legacy_records(self):
+        manifest=self.cfg["manifest"]
+        borrow={"device":"lo","ifindex":1,"source":manifest["source"]}
+        cfg={**self.cfg,"borrowed":borrow}
+        with patch.object(manager,"require_lab_opt_in"):
+            with self.assertRaisesRegex(ValueError,"not attested"):
+                self.action("create",config=cfg)
+            self.assertFalse(any(self.profile_dir.iterdir()))
+            for ident,kind in (("rmesh-routes","routes"),("rmesh-bgp","mesh-bgp")):
+                body=dict(kind=kind,mesh_ip=manifest["source"],mesh_pool=manifest["pool"])
+                (self.profile_dir/(ident+".json")).write_text(json.dumps(body))
+            with self.assertRaisesRegex(ValueError,"address attestation"):
+                self.action("create",config={**cfg,"borrowed":{**borrow,"device":"eth0"}})
+            self.assertEqual(self.action("create",config=cfg),{"ok":True})
+            self.assertEqual(self.action("read")["config"],cfg)
 
 
 
