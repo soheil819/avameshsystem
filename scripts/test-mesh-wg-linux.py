@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Root-only integration test; all network mutations are inside fresh namespaces."""
 from contextlib import ExitStack
-from dataclasses import asdict
 from unittest.mock import patch
 import json
 import os
@@ -17,7 +16,7 @@ from mesh_wg_underlay import compile_policy, verify_underlay
 from mesh_wg_link import activate, deactivate
 import mesh_wg_profile
 import network
-from mesh_bgp import render_bird_config
+from mesh_wg_plan import profiles_for_mesh
 
 
 def run(*argv, data=None, check=True):
@@ -64,17 +63,15 @@ def stop_bird(process):
             process.wait(5)
 
 
-def verify_bgp(cleanup, ends, labels, root):
+def verify_bgp(cleanup, ends, labels, root, compiled):
     a,b=(end[0] for end in ends)
     ips=("10.10.0.1","10.10.0.2")
-    asns=(4200000001,4200000002)
     bird=os.environ.get("AVAMESH_TEST_BIRD","/usr/sbin/bird")
     sockets=[]
     for i, (ns,*_,local,peer) in enumerate(ends):
         path, sock, pid=(str(root/f"{i}.{suffix}") for suffix in ("conf","ctl","pid"))
         sockets.append(sock)
-        cfg=render_bird_config(asns[i],ips[i],["10.10.0.0/16"],
-                              [{"asn":asns[1-i],"local_ip":local,"peer_ip":peer,"interface":labels[i]}])
+        cfg=compiled[ns]["rmesh-bgp"]["bird_conf"]
         Path(path).write_text(cfg)
         ns_ip(ns,"-4","addr","add",ips[i]+"/32","dev","lo")
         ns_ip(ns,"-4","route","replace",ips[i]+"/32","dev","lo","proto","static","scope","host")
@@ -133,7 +130,18 @@ def main():
         probe(a, "10.8.0.2", "base")
         private = [run("wg", "genkey").stdout.strip() for _ in ends]
         public = [run("wg", "pubkey", data=k + "\n").stdout.strip() for k in private]
-        labels = ("amw11111111", "amw22222222")
+        name="lab-link"
+        plan=dict(ready=True,nodes=[dict(id=a,mesh_ip="10.10.0.1"),dict(id=b,mesh_ip="10.10.0.2")],
+                  address_pools=dict(mesh_pool="10.10.0.0/16"),
+                  links=[dict(id=name,a=a,b=b,up=True,locals={a:"10.9.0.0",b:"10.9.0.1"},
+                              underlay={ns:dict(source=base[i].local,endpoint=base[i].peer)
+                                        for i,ns in enumerate((a,b))})])
+        compiled=profiles_for_mesh(plan,evidence={(name,ns):base[i] for i,ns in enumerate((a,b))},
+                  keys={(name,ns):dict(private_key=private[i],public_key=public[i]) for i,ns in enumerate((a,b))},
+                  reservations={ns:dict(ready=True,udp_ports=[],slots=[],interfaces=["base"])
+                                for ns in (a,b)},existing={a:{},b:{}})
+        profile_ids=[compiled[ns]["rmesh-routes"]["requires"][0] for ns in (a,b)]
+        labels=tuple(compiled[ns][profile_ids[i]]["interface"] for i,ns in enumerate((a,b)))
         for i, (ns, _, _, _, local, peer, overlay, other) in enumerate(ends):
             def command(program, args, data=None):
                 if program == "ip":
@@ -154,10 +162,7 @@ def main():
                     raise AssertionError("controlled failure must not activate overlay")
                 assert ns_ip(ns,"link","show",labels[i],check=False).returncode
                 probe(ns,peer,"base")
-            cfg=dict(kind="mesh-wireguard",interface=labels[i],
-                     base_local=asdict(base[i]),base_peer=asdict(base[1-i]),
-                     inner_local=overlay+"/31",inner_peer=other+"/31",mesh_pool="10.10.0.0/16",
-                     slot=1,listen_port=52618,peer_port=52618,private_key=private[i],peer_key=public[1-i])
+            cfg=compiled[ns][profile_ids[i]]
             with patch.object(mesh_wg_profile,"apply",
                               side_effect=lambda config,up,ident: mesh_wg_profile.execute(config,ident,up,command)):
                 network.apply(cfg,True,"rmesh-wg-"+labels[i][3:])
@@ -169,7 +174,7 @@ def main():
                          "mark", hex(policy.fwmark), check=False).returncode
         probe(a, "10.9.0.1", labels[0])
         probe(b, "10.9.0.0", labels[1])
-        verify_withdrawal=verify_bgp(cleanup,ends,labels,root)
+        verify_withdrawal=verify_bgp(cleanup,ends,labels,root,compiled)
         ns_ip(a, "link", "del", "base")
         verify_withdrawal()
         policy = compile_policy(base[0], 1)
