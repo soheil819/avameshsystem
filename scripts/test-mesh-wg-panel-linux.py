@@ -15,6 +15,7 @@ import subprocess
 import sys
 import os
 import shlex
+import shutil
 import tempfile
 from types import SimpleNamespace
 import uuid
@@ -43,7 +44,16 @@ def main():
     use_systemd=os.environ.get('AVAMESH_LAB_REAL_SYSTEMD')=='1'
     units={}
     with ExitStack() as cleanup:
-        tmp=Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="ava-apply-")))
+        tmp=Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="ava-apply-",dir="/tmp")))
+        if use_systemd:
+            # The service intentionally does not have CAP_DAC_OVERRIDE, so
+            # it cannot traverse the GitHub runner's private checkout.
+            # Use a root-owned staging tree like the production /opt layout.
+            for folder in ("scripts","tunnelmgr"):
+                (tmp/folder).mkdir(mode=0o700)
+            shutil.copyfile(ROOT/"scripts/mesh-wg-systemd-fixture.py",tmp/"scripts/mesh-wg-systemd-fixture.py")
+            for module in ("mesh_wg_profile.py","mesh_wg_link.py","mesh_wg_underlay.py"):
+                shutil.copyfile(ROOT/"tunnelmgr"/module,tmp/"tunnelmgr"/module)
         for ns in namespaces.values():
             run("ip","netns","add",ns)
             cleanup.callback(run,"ip","netns","del",ns,check=False)
@@ -106,7 +116,7 @@ def main():
                 raise RuntimeError("Reserved test unit already exists")
             with open(cfg,"w",opener=lambda file,flags:os.open(file,flags,0o600)) as stream:
                 json.dump(body,stream)
-            driver=ROOT/"scripts/mesh-wg-systemd-fixture.py"
+            driver=tmp/"scripts/mesh-wg-systemd-fixture.py"
             common=shlex.join((sys.executable,str(driver),str(cfg),ident))
             path.write_text(f"""[Unit]
 Description=Isolated AvaMesh test fixture
