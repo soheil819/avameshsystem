@@ -6,6 +6,7 @@ each supplied adjacency and map the returned edge identities to owned links.
 from __future__ import annotations
 
 import heapq
+import ipaddress
 import re
 
 _ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,47}")
@@ -116,3 +117,48 @@ def transition_order(destination, old, new):
         else:
             raise ValueError("No loop-free Mesh route transition order")
     return writes
+
+
+def route_manifest(local, node_ips, mesh_pool, routes, owned_links):
+    """Bind the plan to verified, owned WireGuard endpoints on one node.
+
+    `owned_links[edge_id]` supplies the exact remote node, interface and
+    inside peer IP from the guarded link plan. The manifest contains no
+    route writes; the installer must safely reserve its table and selector.
+    """
+    if (not _identifier(local) or not isinstance(node_ips, dict)
+            or not 2 <= len(node_ips) <= _MAX_NODES
+            or not all(_identifier(n) for n in node_ips) or local not in node_ips
+            or not isinstance(routes, dict) or not isinstance(owned_links, dict)):
+        raise ValueError("Invalid local Mesh route inventory")
+    pool = ipaddress.IPv4Network(mesh_pool, strict=True)
+    private_pools = tuple(ipaddress.IPv4Network(x) for x in
+                          ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+    if not any(pool.subnet_of(p) for p in private_pools):
+        raise ValueError("Mesh routes require a private address pool")
+    addresses = {sid: ipaddress.IPv4Address(address) for sid, address in node_ips.items()}
+    if (len(set(addresses.values())) != len(addresses)
+            or any(a not in pool for a in addresses.values())):
+        raise ValueError("Mesh addresses must be unique and inside the pool")
+
+    rows = []
+    for destination in sorted(routes):
+        if destination not in addresses or destination == local:
+            raise ValueError("Only remote Mesh host addresses are routable")
+        row = routes[destination]
+        if (not isinstance(row, dict) or set(row) != {"next_node","edge","rank"}
+                or not _identifier(row["edge"]) or row["next_node"] not in addresses
+                or row["next_node"] == local or type(row["rank"]) is not int or row["rank"] <= 0):
+            raise ValueError("Invalid Mesh next hop")
+        link = owned_links.get(row["edge"])
+        if (not isinstance(link, dict) or set(link) != {"node","interface","peer_ip"}
+                or link["node"] != row["next_node"] or not isinstance(link["interface"],str)
+                or not re.fullmatch(r"amw[a-f0-9]{8}",link["interface"])):
+            raise ValueError("Mesh route does not use a verified owned link")
+        via = ipaddress.IPv4Address(link["peer_ip"])
+        if via in pool or not any(via in p for p in private_pools):
+            raise ValueError("Invalid inside WireGuard next-hop address")
+        rows.append({"prefix":str(addresses[destination])+"/32","via":str(via),
+                     "device":link["interface"],"edge":row["edge"]})
+    return {"source":str(addresses[local]),"pool":str(pool),
+            "terminal":"unreachable","routes":rows}

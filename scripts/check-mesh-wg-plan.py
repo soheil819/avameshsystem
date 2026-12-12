@@ -6,7 +6,7 @@ import sys
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tunnelmgr"))
 from mesh_wg_plan import profiles_for_mesh
-from mesh_wg_routes import compile_next_hops, transition_order
+from mesh_wg_routes import compile_next_hops, route_manifest, transition_order
 from mesh_wg_underlay import Underlay
 
 
@@ -76,6 +76,20 @@ class BgpFreeRoutes(unittest.TestCase):
                       [("ab","a","b",0)],[("ab","a","b",1),("ab","b","a",2)]):
             with self.subTest(edges=edges),self.assertRaises(ValueError):
                 compile_next_hops(("a","b"),edges)
+
+    def test_manifest_binds_exact_host_routes_to_owned_links(self):
+        plan=compile_next_hops(("a","b","c"),[("a-b","a","b",1)])
+        addresses={"a":"10.10.0.1","b":"10.10.0.2","c":"10.10.0.3"}
+        links={"a-b":{"node":"b","interface":"amw12345678","peer_ip":"10.9.0.1"}}
+        result=route_manifest("a",addresses,"10.10.0.0/16",plan["a"],links)
+        self.assertEqual(result["routes"],[{"prefix":"10.10.0.2/32","via":"10.9.0.1",
+                                           "device":"amw12345678","edge":"a-b"}])
+        self.assertEqual(result["terminal"],"unreachable")
+        with self.assertRaises(ValueError):
+            route_manifest("a",addresses,"10.10.0.0/16",plan["a"],{})
+        links["a-b"]["interface"]="eth0"
+        with self.assertRaises(ValueError):
+            route_manifest("a",addresses,"10.10.0.0/16",plan["a"],links)
 
     def test_switch_avoids_transient_loop_and_can_withdraw(self):
         old={"a":"d","b":"a"}; new={"a":"b","b":"d"}
