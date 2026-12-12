@@ -2,7 +2,10 @@
 """Check that Core dependency verification fails closed without touching host services."""
 from pathlib import Path
 import ast
+import re
+import shutil
 import subprocess
+import tempfile
 import sys
 import unittest
 
@@ -62,6 +65,30 @@ ROOT=/nonexistent
                 self.assertEqual(result.returncode,rc,result.stderr)
                 self.assertEqual("apt-call" in result.stdout,apt)
                 self.assertEqual("ufw-write" in result.stderr,write)
+
+    def test_staged_mesh_runtime_imports_without_the_source_checkout(self):
+        # Stage only Python files named by the installer, not the checkout.
+        # This catches new runtime imports missing from the shipping manifest.
+        sources=set(re.findall(r'["]\$ROOT/tunnelmgr/([a-z0-9_]+[.]py)["]',src))
+        with tempfile.TemporaryDirectory(prefix="ava-shipping-check-") as root:
+            staged=Path(root)
+            for name in sorted(sources):
+                shutil.copyfile(ROOT/"tunnelmgr"/name,staged/name)
+            python = """
+import importlib
+from pathlib import Path
+import sys
+staged=Path(sys.argv[1]).resolve()
+sys.path.insert(0,str(staged))
+for name in ("network","profiles","tunnelctl","mesh_wg_cold_boot","mesh_wg_reconcile"):
+    module=importlib.import_module(name)
+    assert Path(module.__file__).resolve().parent==staged,name
+"""
+            result=subprocess.run([sys.executable,"-I","-B","-c",python,str(staged)],
+                                  cwd=staged,capture_output=True,text=True,timeout=20)
+            self.assertEqual(result.returncode,0,result.stderr)
+        expected={p.name for p in (ROOT/"tunnelmgr").glob("mesh_wg_*.py")}
+        self.assertFalse(expected-sources,expected-sources)
 
     def test_live_package_check(self):
         if not LIVE:
