@@ -25,9 +25,7 @@ jobs:
       - name: Verify the isolated UDP overlay with real Linux packets
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends wireguard-tools
+          sudo env NEEDRESTART_MODE=l apt-get install -y --no-install-recommends wireguard-tools bird2
           sudo modprobe ipip
           sudo modprobe wireguard
-          bird_dir="$(mktemp -d)"
-          (cd "$bird_dir"; apt-get download bird2; dpkg-deb -x bird2*.deb .)
-          sudo env AVAMESH_TEST_BIRD="$bird_dir/usr/sbin/bird" python3 -B scripts/test-mesh-wg-linux.py
+          sudo python3 -B scripts/test-mesh-wg-linux.py
