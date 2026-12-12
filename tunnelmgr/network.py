@@ -255,6 +255,9 @@ def apply(profile, up, profile_name=None):
     if kind=='mesh-wireguard':
         from mesh_wg_profile import apply as apply_mesh_wireguard
         return apply_mesh_wireguard(profile,up,profile_name)
+    if kind in ('mesh-wg-route-address','mesh-wg-route-select'):
+        from mesh_wg_route_profile import apply as apply_mesh_routes
+        return apply_mesh_routes(profile,up,profile_name)
     if kind=='mesh-bgp':
         apply_mesh_bgp(profile,up)
         return

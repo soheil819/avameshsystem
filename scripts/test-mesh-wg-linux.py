@@ -22,7 +22,7 @@ import network
 from mesh_wg_plan import profiles_for_mesh
 from mesh_wg_apply import MeshWireGuardApplyError
 from mesh_wg_static_apply import apply_static_generation
-from mesh_wg_route_host import stage_host, select_host, unselect_host, unstage_host
+import mesh_wg_route_profile
 
 
 def run(*argv, data=None, check=True):
@@ -204,18 +204,21 @@ def verify_static_transaction(base_checks, generation):
         mesh_wg_profile.execute(config,ident,False,call_for(ns))
         del saved[ns,ident]
 
-    def host_args(ns,manifest):
-        return dict(call=lambda args: ns_ip(ns,*args).stdout,token=tokens[ns],
-                    manifest=manifest,table=54000,priority=3200,
-                    read_table=lambda table:read_table(ns,table))
+    def route_profile(ns,manifest,stage,up):
+        kind="mesh-wg-route-address" if stage else "mesh-wg-route-select"
+        cfg=dict(kind=kind,token=tokens[ns],manifest=manifest,table=54000,priority=3200)
+        def run(body,in_service,ident):
+            return mesh_wg_route_profile.execute(body,ident,in_service,
+                lambda args:ns_ip(ns,*args).stdout,lambda table:read_table(ns,table))
+        with patch.object(mesh_wg_route_profile,"apply",side_effect=run):
+            return network.apply(cfg,up,"r"+kind)
 
     def stage(ns,manifest):
-        args=host_args(ns,manifest)
         if ns==nodes[0]:
             address=manifest["source"]+"/32"
             ns_ip(ns,"-4","addr","add",address,"dev","lo")
             try:
-                stage_host(**args)
+                route_profile(ns,manifest,True,True)
             except ValueError as error:
                 assert "already exists" in str(error),error
                 assert read_table(ns,54000)==[]
@@ -224,28 +227,27 @@ def verify_static_transaction(base_checks, generation):
             else:
                 raise AssertionError("Candidate staged over an unrelated address")
             ns_ip(ns,"-4","addr","del",address,"dev","lo")
-        actions[ns]=stage_host(**args)
+        actions[ns]=route_profile(ns,manifest,True,True)
 
     def select(ns,manifest):
-        return select_host(**host_args(ns,manifest))
+        return route_profile(ns,manifest,False,True)
 
     def unselect(ns,manifest):
-        return unselect_host(**host_args(ns,manifest))
+        return route_profile(ns,manifest,False,False)
 
     def unstage(ns,manifest):
-        args=host_args(ns,manifest)
         ns_ip(ns,"-4","route","add","blackhole","10.254.0.1/32","table","54000")
         try:
-            unstage_host(**args)
+            route_profile(ns,manifest,True,False)
         except ValueError:
             assert len(read_table(ns,54000))==len(manifest["routes"])+2
             assert first(ns,"-details","link","show","dev",actions[ns])["ifname"]==actions[ns]
         else:
             raise AssertionError("Rollback modified a table containing a foreign route")
         ns_ip(ns,"-4","route","del","blackhole","10.254.0.1/32","table","54000")
-        assert unstage_host(**args)==len(manifest["routes"])+1
+        assert route_profile(ns,manifest,True,False)==len(manifest["routes"])+1
         assert ns_ip(ns,"link","show","dev",actions.pop(ns),check=False).returncode
-        assert not unstage_host(**args)
+        assert not route_profile(ns,manifest,True,False)
 
     def verify_links(rows):
         for ns,row in rows.items():
