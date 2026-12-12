@@ -146,6 +146,17 @@ WantedBy=multi-user.target
     else:
         raise AssertionError("A different lease token changed reboot policy")
     assert manage(request,ident)=={"ok":True,"armed":True,"token":address["token"]}
+    if lease=="borrowed":
+        names=("rmesh-bgp.json","rmesh-routes.json")
+        original={name:(NETWORK/name).read_bytes() for name in names}
+        assert boot._boot_operation(NETWORK,"archive-routing")=={
+            "ok":True,"routing_retired":True,"rollback_saved":True}
+        assert not any((NETWORK/name).exists() for name in names)
+        assert boot._boot_operation(NETWORK,"restore-routing-files")=={
+            "ok":True,"routing_files_restored":True}
+        assert {name:(NETWORK/name).read_bytes() for name in names}==original
+        assert boot._boot_operation(NETWORK,"archive-routing")["routing_retired"]
+        assert not any((NETWORK/name).exists() for name in names)
     check(before=True)
 
 
@@ -167,7 +178,10 @@ def check(before=False):
     places=[(link["ifname"],row["prefixlen"]) for link in json.loads(ip("-json","-4","addr","show"))
             for row in link["addr_info"] if row["local"]==LOCAL]
     assert places==[(expected,32)],places
-    if not address.get("borrowed"):
+    if address.get("borrowed"):
+        assert not (NETWORK/"rmesh-bgp.json").exists() and not (NETWORK/"rmesh-routes.json").exists()
+        assert (CFG/"mesh-wireguard-retired"/"routing-archive.json").is_file()
+    else:
         dummy=json.loads(ip("-json","-details","link","show","dev",expected))[0]
         assert dummy["linkinfo"]["info_kind"]=="dummy" and dummy["ifalias"]=="avamesh-address:"+address["token"]
         assert not (NETWORK/"rmesh-bgp.json").exists() and not (NETWORK/"rmesh-routes.json").exists()

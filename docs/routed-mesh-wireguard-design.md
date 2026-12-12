@@ -164,3 +164,18 @@ Next changes:
 
 Evidence: [two-node ESP test](https://github.com/soheil819/avameshsystem/actions/runs/49005659964)
 and [cold legacy status regression](https://github.com/soheil819/avameshsystem/actions/runs/49008569832).
+
+### Paused routing archive (isolated migration test only)
+
+Once the node's borrowed WireGuard lease is armed for reboot, the dedicated old
+routing units are confirmed inactive and disabled, the replacement routes and
+original address are verified, and the old XFRM records are already retired,
+the cold recovery module's root-only `archive-routing` action can remove the
+two old Mesh routing JSON files from live inventory. It makes no systemd or
+kernel changes and refuses any other old Mesh profile. It writes and checks
+private byte-exact copies and a lease-bound SHA-256 receipt before unlinking
+either original. Recovery verifies that receipt and both copies after a reboot,
+including after an interrupted archive. `restore-routing-files` restores the
+exact files without changing routing or enabling any service. Do this before
+disarming. The copies are not a claim that the old XFRM transport can be safely
+reactivated. This is not yet a production-wide automatic cutover.

@@ -1,16 +1,19 @@
 """Reconstruct an attested Mesh lease after a cold start, in the lab only."""
 import argparse
 import fcntl
+import hashlib
+import os
 import json
 from pathlib import Path
 import re
+import tempfile
 
 from mesh_wg_legacy_switch import (
     _BGP, _BIRD, _ROUTES, _LOCK as PAUSE_LOCK, _old_profiles, _receipt_path, _state,
 )
 from mesh_wg_route_manager import _durable_replace, _run
 from mesh_wg_profile import _require_marker, require_lab_opt_in, require_legacy_pause_opt_in, validate as validate_link
-from mesh_wg_retirement import _read
+from mesh_wg_retirement import _archive, _fsync_dir, _read
 from mesh_wg_route_host import (
     _addresses, _identity, _links, require_host_address, select_host, stage_host,
 )
@@ -24,6 +27,7 @@ _FORWARD=Path('/proc/sys/net/ipv4/ip_forward')
 _RECOVERY="tunnelmgr-mesh-wireguard-recovery.service"
 _SWITCH=(_ROUTES,_BGP,_RECOVERY)
 _TARGET={_ROUTES:"disabled",_BGP:"disabled",_RECOVERY:"enabled"}
+_OLD_ROUTING={"bgp":"rmesh-bgp","routes":"rmesh-routes"}
 
 
 def _unit_file_state(unit):
@@ -144,6 +148,99 @@ def _disarm(address,path):
     return {"ok":True,"armed":False}
 
 
+def _paused_receipt(directory,address):
+    path=_receipt_path(directory)
+    receipt=json.loads(_read(path))
+    if (not isinstance(receipt,dict) or set(receipt)!={"old","phase","token"}
+            or receipt["phase"]!="paused" or receipt["token"]!=address["token"]
+            or not isinstance(receipt["old"],dict) or set(receipt["old"])!=set(_OLD_ROUTING)):
+        raise ValueError("An exact paused legacy Mesh receipt is required")
+    manifest=address["manifest"]
+    if any(not isinstance(p,dict) or p.get("mesh_ip")!=manifest["source"]
+           or p.get("mesh_pool")!=manifest["pool"] for p in receipt["old"].values()):
+        raise ValueError("The boot lease would change a previous Mesh IP")
+    return receipt,path.with_name("routing-archive.json")
+
+
+def _archive_records(directory,address,receipt,path):
+    try:
+        archived=json.loads(_read(path))
+    except FileNotFoundError:
+        return None
+    if (not isinstance(archived,dict) or set(archived)!={"token","digests"}
+            or archived["token"]!=address["token"] or not isinstance(archived["digests"],dict)
+            or set(archived["digests"])!=set(_OLD_ROUTING)):
+        raise ValueError("The archived Mesh routing receipt does not match the boot lease")
+    records={}
+    for key,ident in _OLD_ROUTING.items():
+        digest=archived["digests"][key]
+        if not isinstance(digest,str) or not re.fullmatch(r"[a-f0-9]{64}",digest):
+            raise ValueError("Invalid archived Mesh routing digest")
+        raw=_read(path.parent/(ident+"."+digest+".json"))
+        if hashlib.sha256(raw).hexdigest()!=digest or json.loads(raw)!=receipt["old"][key]:
+            raise ValueError("The archived Mesh routing record failed verification")
+        live=directory/(ident+".json")
+        if (live.exists() or live.is_symlink()) and _read(live)!=raw:
+            raise ValueError("A live Mesh routing record disagrees with the archive")
+        records[live]=raw
+    return records
+
+
+def _archive_routing(directory,address):
+    receipt,path=_paused_receipt(directory,address)
+    # Never try to shut down or retire a live or unrecognized XFRM profile here.
+    if any(p.stem not in _OLD_ROUTING.values()
+           and not re.fullmatch(r"rmesh-wg-(?:[a-f0-9]{8}|route-address|route-select)",p.stem)
+           for p in directory.glob("rmesh-*.json")):
+        raise ValueError("Other legacy Mesh records must be verified cold and retired separately")
+    records=_archive_records(directory,address,receipt,path)
+    if records is None:
+        raw_by_kind={key:_read(directory/(ident+".json")) for key,ident in _OLD_ROUTING.items()}
+        if {key:json.loads(raw) for key,raw in raw_by_kind.items()}!=receipt["old"]:
+            raise ValueError("Legacy Mesh profiles disagree with the pause receipt")
+        for key,ident in _OLD_ROUTING.items():
+            _archive(path.parent,ident,raw_by_kind[key])
+        # Persist the independent boot witness before removing either old file.
+        _durable_replace(path,{"token":address["token"],
+                               "digests":{key:hashlib.sha256(raw).hexdigest()
+                                          for key,raw in raw_by_kind.items()}})
+        records=_archive_records(directory,address,receipt,path)
+        if records is None:raise RuntimeError("The routing archive could not be verified")
+    for live,raw in records.items():
+        try:
+            if _read(live)!=raw:
+                raise ValueError("Legacy Mesh profile changed during archive")
+        except FileNotFoundError:
+            continue
+        live.unlink()
+        _fsync_dir(directory)
+    return {"ok":True,"routing_retired":True,"rollback_saved":True}
+
+
+def _restore_routing_files(directory,address):
+    receipt,path=_paused_receipt(directory,address)
+    records=_archive_records(directory,address,receipt,path)
+    if records is None:
+        if _old_profiles(directory)!=receipt["old"]:
+            raise ValueError("Original Mesh routing profiles do not match")
+        return {"ok":True,"routing_files_restored":True}
+    for live,raw in records.items():
+        if not (live.exists() or live.is_symlink()):
+            with tempfile.NamedTemporaryFile("wb",dir=directory,delete=False) as pending:
+                try:
+                    pending.write(raw)
+                    pending.flush()
+                    os.fsync(pending.fileno())
+                    try:os.link(pending.name,live)
+                    except FileExistsError:pass
+                finally:
+                    Path(pending.name).unlink(missing_ok=True)
+        if _read(live)!=raw:
+            raise ValueError("A live Mesh routing profile prevents an exact restore")
+    _fsync_dir(directory)
+    return {"ok":True,"routing_files_restored":True}
+
+
 def _load_lease(directory):
     address=json.loads(_read(directory/"rmesh-wg-route-address.json"))
     selector=json.loads(_read(directory/"rmesh-wg-route-select.json"))
@@ -159,16 +256,10 @@ def _load_lease(directory):
                 for p in directory.glob("rmesh-*.json"))):
             raise ValueError("Fresh Mesh boot cannot coexist with an unretired legacy Mesh")
         return address
-    receipt=json.loads(_read(pause))
-    if (not isinstance(receipt,dict) or set(receipt)!={"old","phase","token"}
-            or receipt["phase"]!="paused" or _old_profiles(directory)!=receipt["old"]):
+    receipt,path=_paused_receipt(directory,address)
+    archived=_archive_records(directory,address,receipt,path)
+    if archived is None and _old_profiles(directory)!=receipt["old"]:
         raise ValueError("An exact paused legacy Mesh receipt is required")
-    if address["token"]!=receipt["token"]:
-        raise ValueError("The boot lease does not match the previous Mesh pause")
-    manifest=address["manifest"]
-    if any(p.get("mesh_ip")!=manifest["source"] or p.get("mesh_pool")!=manifest["pool"]
-           for p in receipt["old"].values()):
-        raise ValueError("The boot lease would change a previous Mesh IP")
     return address
 
 
@@ -188,13 +279,34 @@ def _boot_operation(directory,action,*,expected_token=None):
             if action=="arm":
                 return _enroll(directory,address,path,call,read_table)
             if action=="disarm":
+                if address.get("borrowed"):
+                    receipt,_=_paused_receipt(directory,address)
+                    try:
+                        old=_old_profiles(directory)
+                    except FileNotFoundError:
+                        old=None
+                    if old!=receipt["old"]:
+                        raise ValueError("Restore the exact old routing records before disarming")
                 return _disarm(address,path)
             journal=_load_enrollment(path,address)
             if not journal or journal["phase"]!="armed" or _boot_status()!=_TARGET:
                 raise ValueError("The exact WireGuard Mesh boot policy is not armed")
             _preflight()
+            if action=="restore-routing-files":
+                if not address.get("borrowed"):
+                    raise ValueError("This operation requires an exact borrowed Mesh address")
+                return _restore_routing_files(directory,address)
             _check_forwarding()
             _check_boot_links(directory,address)
+            if action=="archive-routing":
+                if not address.get("borrowed"):
+                    raise ValueError("This operation requires an exact borrowed Mesh address")
+                args={key:address[key] for key in ("token","manifest","table","priority","borrowed")}
+                require_host_address(call,**args)
+                if not verify_selected_table(call,manifest=args["manifest"],table=args["table"],
+                                             priority=args["priority"],read_table=read_table):
+                    raise ValueError("The replacement WireGuard routing is not selected")
+                return _archive_routing(directory,address)
             return reconstruct(address,call,read_table)
 
 
@@ -280,6 +392,6 @@ def reconstruct(address,call,read_table):
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action",choices=("arm","disarm","recover"),nargs="?",default="recover")
+    parser.add_argument("action",choices=("arm","disarm","recover","archive-routing","restore-routing-files"),nargs="?",default="recover")
     result=_boot_operation(Path("/etc/tunnelmgr/network"),parser.parse_args().action)
     print(json.dumps(result))

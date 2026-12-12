@@ -71,7 +71,7 @@ class Boot(unittest.TestCase):
             directory=Path(root)/"network"
             directory.mkdir()
             backup=directory.parent/"mesh-wireguard-retired"
-            backup.mkdir()
+            backup.mkdir(mode=0o700)
             paths={directory/"rmesh-wg-route-address.json":self.address,
                    directory/"rmesh-wg-route-select.json":{**self.address,"kind":"mesh-wg-route-select"}}
             master=dict(mesh_ip=self.ip,mesh_pool="10.10.0.0/16")
@@ -87,6 +87,53 @@ class Boot(unittest.TestCase):
             self.assertEqual(boot._load_lease(directory),self.address)
             receipt.write_text(json.dumps({**paths[receipt],"phase":"restored"}))
             with self.assertRaisesRegex(ValueError,"exact paused"):
+                boot._load_lease(directory)
+
+    def test_routing_archive_survives_partial_removal_and_restores_exact_private_bytes(self):
+        with tempfile.TemporaryDirectory() as root:
+            directory=Path(root)/"network"
+            directory.mkdir(mode=0o700)
+            backup=directory.parent/"mesh-wireguard-retired"
+            backup.mkdir(mode=0o700)
+            old={"bgp":dict(kind="mesh-bgp",bird_conf="fixture"),
+                 "routes":dict(kind="routes",requires=["rmesh-ipsec-fixture"],routes=[])}
+            for row in old.values():
+                row.update(mesh_ip=self.ip,mesh_pool="10.10.0.0/16")
+            records={"rmesh-bgp.json":old["bgp"],"rmesh-routes.json":old["routes"]}
+            for name,body in {**records,"rmesh-wg-route-address.json":self.address,
+                              "rmesh-wg-route-select.json":{**self.address,"kind":"mesh-wg-route-select"}}.items():
+                file=directory/name
+                file.write_bytes((json.dumps(body,indent=2)+"\n").encode())
+                file.chmod(0o600)
+            receipt=backup/"routing-pause.json"
+            receipt.write_text(json.dumps(dict(old=old,phase="paused",token=self.address["token"])))
+            receipt.chmod(0o600)
+            other=directory/"mmd-vpn-wireguard.json"
+            other.write_bytes(b"untouched")
+            other.chmod(0o600)
+            blocked=directory/"rmesh-ipsec-fixture.json"
+            blocked.touch()
+            with self.assertRaisesRegex(ValueError,"verified cold"):
+                boot._archive_routing(directory,self.address)
+            self.assertFalse((backup/"routing-archive.json").exists())
+            blocked.unlink()
+            originals={directory/name:(directory/name).read_bytes() for name in records}
+            with patch.object(boot,"_fsync_dir",side_effect=OSError("interrupted")):
+                with self.assertRaises(OSError):
+                    boot._archive_routing(directory,self.address)
+            self.assertEqual(sum(f.exists() for f in originals),1)
+            self.assertEqual(boot._load_lease(directory),self.address)
+            self.assertEqual(boot._archive_routing(directory,self.address),
+                             {"ok":True,"routing_retired":True,"rollback_saved":True})
+            self.assertFalse(any(f.exists() for f in originals))
+            self.assertEqual(boot._load_lease(directory),self.address)
+            self.assertEqual(boot._restore_routing_files(directory,self.address),
+                             {"ok":True,"routing_files_restored":True})
+            self.assertEqual({f:f.read_bytes() for f in originals},originals)
+            self.assertEqual(other.read_bytes(),b"untouched")
+            bundle=next(backup.glob("rmesh-bgp.*.json"))
+            bundle.write_bytes(bundle.read_bytes()+b" ")
+            with self.assertRaisesRegex(ValueError,"failed verification"):
                 boot._load_lease(directory)
 
     def test_boot_rpc_accepts_only_the_exact_typed_request(self):
