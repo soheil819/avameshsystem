@@ -50,6 +50,7 @@ const en: LocaleDefinition = {
     'mesh.status.phase.starting': 'Starting Mesh status read',
     'mesh.status.phase.waiting_for_lock': 'Waiting for the current Mesh operation to finish',
     'mesh.status.phase.check_topology': 'Checking Mesh topology',
+    'mesh.status.phase.wireguard_probe': 'Testing WireGuard Mesh links and routes',
     'mesh.status.phase.list_profiles': 'Reading profiles on {server}',
     'mesh.status.phase.read_profile': 'Reading profile {profile} from {server}',
     'mesh.status.phase.completed': 'Mesh status read completed',

@@ -2570,13 +2570,106 @@ def _routed_mesh_wireguard_status_legacy():
     cache_shared_mesh_status(result)
     return result
 
+def _routed_mesh_static_status(progress=None):
+    """Report only installed static Mesh; never ask old IPsec or BIRD for status."""
+    from mesh_wg_reconcile import compute_updates,installed_generation
+
+    def report(phase):
+        if progress is not None:progress(phase)
+
+    servers={row['id']:row for row in server_rows()}
+    node_ids=('local',*sorted(servers))
+    def inventory(sid):
+        rows=_routed_mesh_profile_snapshot(sid,servers,include_status=False,phase='status.read_profiles')
+        return sid,{ident:entry['config'] for ident,entry in rows.items()}
+
+    report('mesh.status.phase.check_topology')
+    with ThreadPoolExecutor(max_workers=min(8,len(node_ids))) as pool:
+        snapshots=dict(pool.map(inventory,node_ids))
+    mesh_rows={sid:{ident:cfg for ident,cfg in rows.items() if ident.startswith('rmesh-wg-')}
+               for sid,rows in snapshots.items()}
+    legacy=[{'server':sid,'id':ident} for sid,rows in snapshots.items()
+            for ident in sorted(rows) if ident not in mesh_rows[sid]]
+    result=dict(empty_routed_mesh_status({}),backend='wireguard-static',legacy_profiles=len(legacy),
+                forwarding_verified=False,routing_verified=False)
+    if not any(mesh_rows.values()):
+        if legacy:
+            result.update(installed=True,state='legacy',stale_profiles=legacy,
+                          nodes=[{'id':sid,'active':None} for sid in node_ids],node_count=len(node_ids))
+        else:
+            result.update(state='absent')
+        return result
+
+    try:
+        configs,members=installed_generation(mesh_rows)
+        if not configs or set(configs)!=set(node_ids):
+            raise ValueError('Missing WireGuard address leases')
+        # This is a read-only consistency check: no update is applied here.
+        compute_updates(configs,members,set(members))
+        if any(cfg['table']!=54000 for cfg in configs.values()):
+            raise ValueError('Unknown WireGuard routing table')
+    except ValueError:
+        result.update(installed=True,state='unknown',stale_profiles=legacy,
+                      nodes=[{'id':sid,'active':None} for sid in node_ids],node_count=len(node_ids))
+        return result
+
+    def verify(sid,checks):
+        try:
+            reply=mesh_wg_verify_host(checks) if sid=='local' else server_remote(
+                servers[sid],{'op':'mesh-wg-verify','checks':checks})
+        except (RuntimeError,OSError,subprocess.TimeoutExpired):
+            return None
+        return reply['ok'] if isinstance(reply,dict) and type(reply.get('ok')) is bool else None
+
+    def inspect_link(item):
+        ident,ends=item
+        a,b=sorted(ends)
+        def local_ip(cfg):return cfg['inner_local'].split('/')[0]
+        ready=[]
+        for sid,config in sorted(ends.items()):
+            ready.append(verify(sid,[dict(source=local_ip(config),peer=config['inner_peer'].split('/')[0],
+                                          devices=[config['interface']],routed=False)]))
+        return {'id':ident,'a':a,'b':b,'active':False if False in ready else (True if all(ready) else None),'configured':True,
+                'locals':{sid:local_ip(cfg) for sid,cfg in ends.items()}}
+
+    def inspect_routes(sid):
+        manifest=configs[sid]['manifest']
+        rows=manifest['routes']
+        destinations={cfg['manifest']['source']+'/32' for other,cfg in configs.items() if other!=sid}
+        complete={row['prefix'] for row in rows}==destinations
+        verified=bool(rows) and verify(sid,[dict(source=manifest['source'],peer=row['prefix'].split('/')[0],
+                                                devices=[row['device']],routed='static') for row in rows])
+        return {'id':sid,'mesh_ip':manifest['source'],'active':complete and verified,
+                'configured':complete,'routes':len(rows),'verified_routes':len(rows) if verified else 0}
+
+    report('mesh.status.phase.wireguard_probe')
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        links=list(pool.map(inspect_link,sorted(members.items())))
+        nodes=list(pool.map(inspect_routes,node_ids))
+    forwarding=all(node['active'] is True for node in nodes)
+    inactive=[row['id'] for row in links if row['active'] is False]
+    unknown=any(row['active'] is None for row in nodes+links)
+    result.update(installed=True,ready=not unknown,applied=forwarding and not legacy and not unknown,
+                  state='mixed' if legacy else ('unknown' if unknown else ('verified' if forwarding else 'degraded')),
+                  forwarding_verified=forwarding,routing_verified=forwarding,
+                  nodes=nodes,links=links,stale_profiles=legacy,
+                  retryable_links=inactive,node_count=len(nodes),link_count=len(links),
+                  active_link_count=sum(row['active'] is True for row in links),
+                  route_count=sum(node['routes'] for node in nodes),
+                  verified_route_count=sum(node['verified_routes'] for node in nodes),
+                  address_pools={'mesh_pool':configs['local']['manifest']['pool']})
+    return result
+
+
 def routed_mesh_status(progress=None):
-    """Report live IPsec underlay, BFD/BGP adjacency, and installed routes."""
+    """Read static WireGuard Mesh status under the same lock as Apply."""
     if progress is not None:progress('mesh.status.phase.waiting_for_lock')
     if not ROUTED_MESH_APPLY_LOCK.acquire(timeout=ROUTED_MESH_STATUS_LOCK_WAIT_SECONDS):
         raise RuntimeError('Mesh is busy with another operation; live status read stopped after waiting four minutes.')
     try:
-        return _routed_mesh_ipsec_status(progress=progress)
+        result=_routed_mesh_static_status(progress=progress)
+        cache_shared_mesh_status(result)
+        return result
     finally:
         ROUTED_MESH_APPLY_LOCK.release()
 
@@ -3121,7 +3214,7 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
         # ever deleting old profiles. Stale inventory is not a traffic failure.
         report('mesh.apply.phase.final_check')
         with _mesh_phase_scope('apply.final_check'):
-            status=routed_mesh_status(progress=report)
+            status=_routed_mesh_ipsec_status(progress=report)
         if not status.get('routing_verified'):
             failures=verification_failures(dict(status,stale_profiles=[]))
             raise RuntimeError('Mesh final verification failed: '+
@@ -3315,7 +3408,7 @@ def mesh_reconcile_loop():
             if ROUTED_MESH_APPLY_OPERATION.status()['state'] in ('running','queued'):continue
             # A status read includes the current plan and installed profiles.
             status=routed_mesh_status()
-            if not status.get('ready') or not any(node.get('active') for node in status.get('nodes',[])):
+            if status.get('state') not in ('verified','degraded') or not status.get('ready'):
                 continue
             if not (status.get('applied') or status.get('routing_verified')) or status.get('retryable_links'):
                 queue_mesh_reconcile('stable-topology-drift')

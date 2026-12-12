@@ -17,6 +17,7 @@ import sys
 import os
 import shutil
 import tempfile
+import threading
 from types import SimpleNamespace
 import uuid
 from unittest.mock import patch
@@ -297,12 +298,13 @@ UMask=0077
             return {"ok":True}
 
         actual_verify=panel.mesh_wg_verify_host
+        verify_lock=threading.Lock()
         def verify(sid,checks):
             ns=namespaces[sid]
             seen.append((sid,tuple(row["routed"] for row in checks)))
             def probe(argv,**kwargs):
                 return ns_run(ns,*argv,check=False)
-            with patch.object(panel,"ip_json",side_effect=lambda *args:json.loads(ns_ip(ns,"-json",*args).stdout)), \
+            with verify_lock, patch.object(panel,"ip_json",side_effect=lambda *args:json.loads(ns_ip(ns,"-json",*args).stdout)), \
                  patch.object(panel,"subprocess",SimpleNamespace(run=probe)):
                 return actual_verify(checks)
 
@@ -311,6 +313,7 @@ UMask=0077
             return verify(server["id"],payload["checks"])
 
         with patch.object(mesh_wg_profile,"require_lab_opt_in"), \
+             patch.object(panel,"server_rows",return_value=list(servers.values())), \
              patch.object(panel,"routed_mesh_wireguard_preflight",return_value=(plan,servers,facts,reservations)), \
              patch.object(panel,"_routed_mesh_profile_snapshot",side_effect=lambda sid,*args,**kw:{
                  k:{"config":v} for k,v in states[sid].items()}), \
@@ -363,6 +366,12 @@ UMask=0077
                 assert {"rmesh-wg-route-address","rmesh-wg-route-select"} <= set(states[sid])
                 assert not any(row.get("kind")=="mesh-bgp" for row in states[sid].values())
             assert "rmesh-ipsec-lab" not in states["lab-peer"]
+            changes=len(mutations)
+            status=panel.routed_mesh_status()
+            assert status["backend"]=="wireguard-static" and status["state"]=="verified",status
+            assert status["forwarding_verified"] and status["active_link_count"]==1,status
+            assert status["verified_route_count"]==2,status
+            assert len(mutations)==changes,mutations
             assert_esp_advanced(esp_after_rollback)
         print("Standard panel Apply worker (static WireGuard): verified forwarding over untouched ESP before retiring only the cold Mesh record and keeping an exact rollback copy.")
 
