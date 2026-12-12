@@ -4,6 +4,7 @@ from contextlib import ExitStack
 from unittest.mock import patch
 import json
 import os
+import select as io_select
 import tempfile
 import time
 from pathlib import Path
@@ -176,10 +177,11 @@ def verify_native_route_stage(ends, labels, edge):
     print("BGP-free Mesh: exact routes carried live WireGuard traffic, missing routes stayed blocked.")
 
 
-def verify_static_transaction(base_checks, generation):
+def verify_static_transaction(base_checks, generation, extra_check=lambda:None):
     nodes=sorted(generation)
     saved,actions={},{}
     forwarding_proven=set()
+    extra_proven=False
     tokens={ns:uuid.uuid4().hex[:24] for ns in nodes}
 
     def call_for(ns):
@@ -256,6 +258,7 @@ def verify_static_transaction(base_checks, generation):
         return True
 
     def verify_then_interrupt(rows):
+        nonlocal extra_proven
         for ns,row in rows.items():
             source=row["routes"]["source"]
             for route in row["routes"]["routes"]:
@@ -271,6 +274,8 @@ def verify_static_transaction(base_checks, generation):
             else:
                 raise AssertionError("Rollback removed a table while it was selected")
             forwarding_proven.add(ns)
+        extra_check()
+        extra_proven=True
         # Simulate the controller rejecting final health after successful traffic.
         return False
 
@@ -288,7 +293,7 @@ def verify_static_transaction(base_checks, generation):
         assert error.phase=="verify_forwarding" and not error.incomplete,error
     else:
         raise AssertionError("A failed final test did not trigger rollback")
-    assert forwarding_proven==set(nodes), "Traffic did not pass before rollback"
+    assert forwarding_proven==set(nodes) and extra_proven, "Traffic did not pass before rollback"
     assert not saved and not actions
     for ns in nodes:
         row=generation[ns]
@@ -372,16 +377,75 @@ def verify_static_three_node_mesh():
             result={}
             for ns,device in wg_base:
                 link=first(ns,"-details","link","show","dev",device)
-                result[ns]=(tuple(link[k] for k in ("ifindex","ifalias","mtu","flags")),
+                result[ns,device]=(tuple(link[k] for k in ("ifindex","ifalias","mtu","flags")),
                     tuple(ns_run(ns,"wg","show",device,field).stdout for field in
                           ("public-key","listen-port","fwmark","peers","endpoints","allowed-ips",
                            "persistent-keepalive")),
                     first(ns,"-4","addr","show","dev",device)["addr_info"])
             return result
+        mmd=("wg-mmd-fixture","10.77.0.1","10.77.0.2")
+        ip_list=mmd[1:]
+        vpn_peers=nodes[1:]
+        private=[run("wg","genkey").stdout.strip() for _ in vpn_peers]
+        public=[run("wg","pubkey",data=k+"\n").stdout.strip() for k in private]
+        for j,ns in enumerate(vpn_peers):
+            iface=mmd[0]
+            other=1-j
+            ns_ip(ns,"link","add",iface,"type","wireguard")
+            ns_ip(ns,"link","set","dev",iface,"alias","unrelated-mmd-wireguard-fixture")
+            conf=(f"[Interface]\nPrivateKey = {private[j]}\nListenPort = 51820\n"
+                  f"[Peer]\nPublicKey = {public[other]}\nAllowedIPs = {ip_list[other]}/32\n"
+                  f"Endpoint = 192.0.2.{9+other}:51820\n")
+            ns_run(ns,"wg","setconf",iface,"/dev/stdin",data=conf)
+            ns_ip(ns,"-4","addr","add",ip_list[j]+"/30","dev",iface)
+            ns_ip(ns,"link","set","dev",iface,"mtu","1360","up")
+            wg_base.append((ns,iface))
+            checks.append((ns,ip_list[other],iface))
+        probe(vpn_peers[0],ip_list[1],mmd[0])
+
+        def spawn(ns,code,*argv):
+            child=subprocess.Popen(["ip","netns","exec",ns,sys.executable,"-u","-c",code,*argv],
+                stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True)
+            cleanup.callback(stop_bird,child)
+            return child
+
+        def line(child):
+            ready,_,_=io_select.select([child.stdout],[],[],5)
+            if not ready:
+                raise RuntimeError("VPN fixture TCP connection did not respond")
+            return child.stdout.readline().strip()
+
+        echo_server="""import socket,sys
+with socket.socket() as sock:
+    sock.bind((sys.argv[1],54321))
+    sock.listen()
+    print("ready")
+    connection,_=sock.accept()
+    with connection,connection.makefile("rb") as source:
+        for record in source:
+            connection.sendall(record)
+"""
+        echo_client="""import socket,sys
+with socket.create_connection((sys.argv[2],54321),timeout=15,source_address=(sys.argv[1],0)) as sock:
+    with sock.makefile("rb") as source:
+        for record in sys.stdin.buffer:
+            sock.sendall(record)
+            print(source.readline().decode().strip())
+"""
+        listener=spawn(vpn_peers[1],echo_server,ip_list[1])
+        assert line(listener)=="ready"
+        client=spawn(vpn_peers[0],echo_client,*ip_list)
+        def same_connection():
+            payload=uuid.uuid4().hex
+            client.stdin.write(payload+"\n")
+            client.stdin.flush()
+            assert line(client)==payload, "Existing VPN TCP connection was interrupted"
+        same_connection()
         before=carrier_state()
-        verify_static_transaction(checks,generation)
+        verify_static_transaction(checks,generation,extra_check=same_connection)
+        same_connection()
         assert before==carrier_state()
-        print("Three-node BGP-free Mesh: traffic and rollback passed; existing WireGuard carrier settings and IP were unchanged.")
+        print("Three-node static Mesh: existing WireGuard carrier and separate VPN unchanged; a single VPN TCP connection survived Apply and rollback.")
 
 def main():
     key = uuid.uuid4().hex[:8]
