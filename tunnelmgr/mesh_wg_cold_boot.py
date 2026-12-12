@@ -1,10 +1,14 @@
 """Reconstruct an attested Mesh lease after a cold start, in the lab only."""
+import argparse
 import fcntl
 import json
 from pathlib import Path
 
-from mesh_wg_legacy_switch import _BGP, _BIRD, _ROUTES, _LOCK as PAUSE_LOCK, _old_profiles, _state
-from mesh_wg_profile import _require_marker, require_legacy_pause_opt_in
+from mesh_wg_legacy_switch import (
+    _BGP, _BIRD, _ROUTES, _LOCK as PAUSE_LOCK, _old_profiles, _receipt_path, _state,
+)
+from mesh_wg_route_manager import _durable_replace, _run
+from mesh_wg_profile import _require_marker, require_legacy_pause_opt_in, validate as validate_link
 from mesh_wg_retirement import _read
 from mesh_wg_route_host import (
     _addresses, _links, require_host_address, select_host, stage_host,
@@ -14,6 +18,119 @@ from mesh_wg_route_stage import _matching_routes, _rule_inventory, _rules, route
 
 _BOOT_GATE=Path('/etc/tunnelmgr/mesh-wireguard-cold-recovery-experimental')
 _FORWARD=Path('/proc/sys/net/ipv4/ip_forward')
+_RECOVERY="tunnelmgr-mesh-wireguard-recovery.service"
+_SWITCH=(_ROUTES,_BGP,_RECOVERY)
+_TARGET={_ROUTES:"disabled",_BGP:"disabled",_RECOVERY:"enabled"}
+
+
+def _unit_file_state(unit):
+    return _run("show","-p","UnitFileState","--value",unit)
+
+
+def _boot_status():
+    return {unit:_unit_file_state(unit) for unit in _SWITCH}
+
+
+def _load_enrollment(path,address):
+    try:
+        journal=json.loads(_read(path))
+    except FileNotFoundError:
+        return None
+    if (not isinstance(journal,dict) or set(journal)!={"token","before","phase"}
+            or journal["token"]!=address["token"]
+            or journal["phase"] not in ("pending","armed","disarming","restored")
+            or not isinstance(journal["before"],dict)
+            or set(journal["before"])!=set(_SWITCH)
+            or journal["before"][_RECOVERY]!="disabled"
+            or any(value not in ("enabled","disabled") for value in journal["before"].values())):
+        raise ValueError("The WireGuard Mesh boot journal does not match this lease")
+    return journal
+
+
+def _check_boot_links(directory,address):
+    if (directory/"rmesh-wg-route-address.pending").exists():
+        raise ValueError("Complete the pending Mesh route change before boot enrollment or recovery")
+    for route_id in ("rmesh-wg-route-address","rmesh-wg-route-select"):
+        if _unit_file_state("tunnelmgr-network@"+route_id+".service")!="disabled":
+            raise ValueError("The independent route test units must not run at boot")
+    for device in sorted({r["device"] for r in address["manifest"]["routes"]}):
+        ident="rmesh-wg-"+device.removeprefix("amw")
+        profile=json.loads(_read(directory/(ident+".json")))
+        validate_link(profile,ident)
+        unit="tunnelmgr-network@"+ident+".service"
+        if (_unit_file_state(unit)!="enabled" or _state(unit)!="active"):
+            raise ValueError("An owned WireGuard link is not ready and enabled for boot")
+
+
+def _preflight():
+    if any(_state(unit)!="inactive" for unit in (_BGP,_ROUTES,_BIRD)):
+        raise ValueError("Dedicated legacy routing is not paused")
+    if _unit_file_state(_BIRD)!="disabled":
+        raise ValueError("Dedicated legacy BIRD is not disabled at boot")
+
+
+def _check_forwarding():
+    if _FORWARD.read_text().strip()!="1":
+        raise ValueError("Mesh startup needs existing IPv4 forwarding; system settings were not changed")
+
+
+def _set_states(target):
+    # Enable recovery before disabling the legacy wrappers; reverse that ordering
+    # when restoring. Never start, stop, mask or modify any runtime service.
+    order=(_RECOVERY,_ROUTES,_BGP) if target[_RECOVERY]=="enabled" else _SWITCH
+    for unit in order:
+        observed=_unit_file_state(unit)
+        if observed not in ("enabled","disabled"):
+            raise ValueError("Unexpected Mesh unit enablement; the boot journal was kept")
+        if observed!=target[unit]:
+            _run("enable" if target[unit]=="enabled" else "disable",unit)
+    if _boot_status()!=target:
+        raise RuntimeError("The selected Mesh boot policy was not verified")
+
+
+def _enroll(directory,address,path,call,read_table):
+    journal=_load_enrollment(path,address)
+    if journal and journal["phase"] in ("pending","disarming"):
+        raise ValueError("Finish the interrupted Mesh boot transaction using disarm first")
+    _preflight()
+    _check_forwarding()
+    _check_boot_links(directory,address)
+    args={key:address[key] for key in ("token","manifest","table","priority","borrowed")}
+    require_host_address(call,**args)
+    if not verify_selected_table(call,manifest=args["manifest"],table=args["table"],
+                                 priority=args["priority"],read_table=read_table):
+        raise ValueError("The replacement WireGuard routing is not selected")
+    before=_boot_status()
+    if journal and journal["phase"]=="armed":
+        if before!=_TARGET:
+            raise ValueError("The armed Mesh boot policy changed")
+        return {"ok":True,"armed":True}
+    if (before[_RECOVERY]!="disabled"
+            or any(value not in ("enabled","disabled") for value in before.values())):
+        raise ValueError("Mesh boot units are missing or configured unexpectedly")
+    journal={"token":address["token"],"before":before,"phase":"pending"}
+    _durable_replace(path,journal)
+    try:
+        _set_states(_TARGET)
+        _durable_replace(path,{**journal,"phase":"armed"})
+    except Exception:
+        try:
+            _set_states(before)
+            _durable_replace(path,{**journal,"phase":"restored"})
+        except Exception:
+            raise RuntimeError("Mesh boot enrollment failed; use disarm to recover its journal") from None
+        raise RuntimeError("Mesh boot enrollment failed; original boot policy restored") from None
+    return {"ok":True,"armed":True}
+
+
+def _disarm(address,path):
+    journal=_load_enrollment(path,address)
+    if journal is None or journal["phase"]=="restored":
+        return {"ok":True,"armed":False}
+    _durable_replace(path,{**journal,"phase":"disarming"})
+    _set_states(journal["before"])
+    _durable_replace(path,{**journal,"phase":"restored"})
+    return {"ok":True,"armed":False}
 
 
 def _load_lease(directory):
@@ -35,18 +152,29 @@ def _load_lease(directory):
     return address
 
 
-def recover(directory):
+def _boot_operation(directory,action):
     require_legacy_pause_opt_in()
     _require_marker(_BOOT_GATE,"The WireGuard Mesh cold recovery")
     with PAUSE_LOCK.open("a") as pause_lock:
         fcntl.flock(pause_lock,fcntl.LOCK_EX)
         with _runtime() as (call,read_table):
             address=_load_lease(directory)
-            if any(_state(unit)!="inactive" for unit in (_BGP,_ROUTES,_BIRD)):
-                raise ValueError("Dedicated legacy routing is not paused")
-            if _FORWARD.read_text().strip()!="1":
-                raise ValueError("Mesh startup needs existing IPv4 forwarding; system settings were not changed")
+            path=_receipt_path(directory).with_name("wireguard-boot.json")
+            if action=="arm":
+                return _enroll(directory,address,path,call,read_table)
+            if action=="disarm":
+                return _disarm(address,path)
+            journal=_load_enrollment(path,address)
+            if not journal or journal["phase"]!="armed" or _boot_status()!=_TARGET:
+                raise ValueError("The exact WireGuard Mesh boot policy is not armed")
+            _preflight()
+            _check_forwarding()
+            _check_boot_links(directory,address)
             return reconstruct(address,call,read_table)
+
+
+def recover(directory):
+    return _boot_operation(directory,"recover")
 
 
 def reconstruct(address,call,read_table):
@@ -98,4 +226,7 @@ def reconstruct(address,call,read_table):
 
 
 if __name__=="__main__":
-    recover(Path("/etc/tunnelmgr/network"))
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action",choices=("arm","disarm","recover"),nargs="?",default="recover")
+    result=_boot_operation(Path("/etc/tunnelmgr/network"),parser.parse_args().action)
+    print(json.dumps(result))

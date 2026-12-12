@@ -969,9 +969,49 @@ def verify_mesh_cold_recovery(saved,node_ns,runtime,ips):
             return ns_ip(ns,*args).stdout if program=="ip" else ns_run(ns,program,*args,data=data).stdout
         return command
 
+    states={}
+    def invoke(node,action):
+        ns=node_ns[node]
+        root=runtime[ns]["profile_root"]
+        forward=root/"forward"
+        forward.write_text(ns_run(ns,"cat","/proc/sys/net/ipv4/ip_forward").stdout)
+        def launch(args):
+            assert not (args[:2]==("link","del") or args[:3]==("-4","addr","del")),args
+            return ns_ip(ns,*args).stdout
+        files,active=states[node]
+        def systemd(action,unit):
+            assert unit in boot._SWITCH and action in ("enable","disable"),(action,unit)
+            files[unit]=action+"d"
+        with patch.object(boot,"PAUSE_LOCK",root/"lock"), \
+             patch.object(boot,"require_legacy_pause_opt_in"), \
+             patch.object(boot,"_require_marker"), \
+             patch.object(boot,"_FORWARD",forward), \
+             patch.object(boot,"_state",side_effect=active.__getitem__), \
+             patch.object(boot,"_unit_file_state",side_effect=files.__getitem__), \
+             patch.object(boot,"_run",side_effect=systemd), \
+             patch.object(boot,"_runtime",side_effect=lambda:nullcontext(
+                 (launch,lambda n:inventory(ns,n)))):
+            return boot._boot_operation(root/"network",action)
+
     before={}
     for node,ns in node_ns.items():
         before[node]=first(ns,"-details","link","show","dev","base")
+        # Existing forwarding belongs to the fixture, not the recovery service.
+        ns_run(ns,"sysctl","-qw","net.ipv4.ip_forward=1")
+        files={boot._ROUTES:"enabled",boot._BGP:"enabled",boot._RECOVERY:"disabled",
+               boot._BIRD:"disabled"}
+        active={unit:"inactive" for unit in (boot._ROUTES,boot._BGP,boot._BIRD)}
+        for ident,cfg in saved[node].items():
+            unit="tunnelmgr-network@"+ident+".service"
+            if cfg["kind"]=="mesh-wireguard":
+                files[unit]="enabled"
+                active[unit]="active"
+            elif ident in ("rmesh-wg-route-address","rmesh-wg-route-select"):
+                files[unit]="disabled"
+        states[node]=(files,active)
+        assert invoke(node,"arm")=={"ok":True,"armed":True}
+        assert invoke(node,"arm")=={"ok":True,"armed":True}
+        assert {k:files[k] for k in boot._SWITCH}==boot._TARGET
         for ident in ("rmesh-wg-route-select","rmesh-wg-route-address"):
             mesh_wg_route_profile.execute(saved[node][ident],ident,False,ipwrap(ns),lambda n:inventory(ns,n))
         for ident,cfg in saved[node].items():
@@ -988,24 +1028,11 @@ def verify_mesh_cold_recovery(saved,node_ns,runtime,ips):
             if cfg["kind"]=="mesh-wireguard":
                 mesh_wg_profile.execute(cfg,ident,True,runner(ns))
     for node,ns in node_ns.items():
-        root=runtime[ns]["profile_root"]
-        forward=root/"forward"
-        # This isolated namespace has pre-existing Mesh forwarding by the
-        # earlier fixture; the recovery entry must not manage the sysctl.
-        ns_run(ns,"sysctl","-qw","net.ipv4.ip_forward=1")
-        forward.write_text(ns_run(ns,"cat","/proc/sys/net/ipv4/ip_forward").stdout)
-        def launch(args):
-            assert not (args[:2]==("link","del") or args[:3]==("-4","addr","del")),args
-            return ns_ip(ns,*args).stdout
-        with patch.object(boot,"PAUSE_LOCK",root/"lock"), \
-             patch.object(boot,"require_legacy_pause_opt_in"), \
-             patch.object(boot,"_require_marker"), \
-             patch.object(boot,"_FORWARD",forward), \
-             patch.object(boot,"_state",return_value="inactive"), \
-             patch.object(boot,"_runtime",side_effect=lambda:nullcontext(
-                 (launch,lambda n:inventory(ns,n)))):
-            assert boot.recover(root/"network")=={"ok":True,"recovered":True}
-            assert boot.recover(root/"network")=={"ok":True,"recovered":False}
+        assert invoke(node,"recover")=={"ok":True,"recovered":True}
+        assert invoke(node,"recover")=={"ok":True,"recovered":False}
+        assert invoke(node,"disarm")=={"ok":True,"armed":False}
+        files,_=states[node]
+        assert [files[k] for k in boot._SWITCH]==["enabled","enabled","disabled"]
         assert first(ns,"-details","link","show","dev","base")==before[node]
         lo=first(ns,"-4","addr","show","dev","lo")
         assert any(row["local"]==ips[ns] and row["prefixlen"]==32 for row in lo["addr_info"])

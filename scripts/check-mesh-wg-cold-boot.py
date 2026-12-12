@@ -89,6 +89,44 @@ class Boot(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"exact paused"):
                 boot._load_lease(directory)
 
+    def test_enable_failure_restores_only_owned_boot_units(self):
+        for interrupt in (False,True):
+            with self.subTest(interrupt=interrupt), tempfile.TemporaryDirectory() as root:
+                path=Path(root)/"boot.json"
+                before={boot._ROUTES:"enabled",boot._BGP:"enabled",boot._RECOVERY:"disabled"}
+                states=dict(before)
+                operations=[]
+
+                def systemd(action,unit):
+                    self.assertIn(unit,boot._SWITCH)
+                    self.assertIn(action,("enable","disable"))
+                    operations.append((action,unit))
+                    states[unit]=action+"d"
+                    if (action,unit)==("disable",boot._BGP):
+                        if interrupt:
+                            raise KeyboardInterrupt
+                        raise RuntimeError("lost reply after applying")
+
+                with patch.object(boot,"_preflight"),patch.object(boot,"_check_forwarding"), \
+                     patch.object(boot,"_check_boot_links"),patch.object(boot,"require_host_address"), \
+                     patch.object(boot,"verify_selected_table",return_value=True), \
+                     patch.object(boot,"_unit_file_state",side_effect=states.__getitem__), \
+                     patch.object(boot,"_run",side_effect=systemd):
+                    with self.assertRaises(KeyboardInterrupt if interrupt else RuntimeError):
+                        boot._enroll(Path(root),self.address,path,self.call,self.read_table)
+                    journal=json.loads(path.read_text())
+                    self.assertEqual(journal["before"],before)
+                    if interrupt:
+                        self.assertEqual(journal["phase"],"pending")
+                        with self.assertRaisesRegex(ValueError,"interrupted"):
+                            boot._enroll(Path(root),self.address,path,self.call,self.read_table)
+                        boot._disarm(self.address,path)
+                    self.assertEqual(states,before)
+                    self.assertEqual(json.loads(path.read_text())["phase"],"restored")
+                    self.assertEqual(operations,[
+                        ("enable",boot._RECOVERY),("disable",boot._ROUTES),("disable",boot._BGP),
+                        ("enable",boot._ROUTES),("enable",boot._BGP),("disable",boot._RECOVERY)])
+
 
 if __name__=="__main__":
     unittest.main()

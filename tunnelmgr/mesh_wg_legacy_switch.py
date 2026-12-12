@@ -131,6 +131,13 @@ def restore(directory):
     with _LOCK.open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         receipt_path=_receipt_path(directory)
+        try:
+            boot=json.loads(_read(receipt_path.with_name("wireguard-boot.json")))
+        except FileNotFoundError:
+            pass
+        else:
+            if not isinstance(boot,dict) or boot.get("phase")!="restored":
+                raise ValueError("Disarm the WireGuard Mesh boot policy before restoring legacy routing")
         receipt=json.loads(_read(receipt_path))
         if (not isinstance(receipt,dict) or set(receipt)!={"old","token","phase"}
                 or receipt["phase"] not in {"pending","paused","restored"}):
