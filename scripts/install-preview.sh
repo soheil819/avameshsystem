@@ -357,6 +357,7 @@ install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-xray.service" /etc/systemd/sy
 install -d -o tunnelmgr -g tunnelmgr -m 0700 /var/lib/tunnelmgr/xray /var/lib/tunnelmgr/proxy-lines
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-network@.service" /etc/systemd/system/
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-mesh-routing.service" /etc/systemd/system/
+install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-mesh-wireguard-recovery.service" /etc/systemd/system/
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-openvpn@.service" /etc/systemd/system/
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-ocserv@.service" "$ROOT/packaging/systemd/tunnelmgr-openconnect@.service" /etc/systemd/system/
 install -d -o root -g root -m 0700 /etc/tunnelmgr/openvpn

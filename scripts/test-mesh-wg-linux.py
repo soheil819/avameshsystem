@@ -941,6 +941,8 @@ def verify_legacy_pause(saved,node_ns,runtime,cleanup,ips,echo,assert_original):
         address=first(ns,"-4","addr","show","dev","lo")
         assert any(row["local"]==ips[ns] and row["prefixlen"]==32 for row in address["addr_info"])
         echo()
+    verify_mesh_cold_recovery(saved,node_ns,runtime,ips)
+    echo()
     for node in node_ns:
         assert operation(node,"mesh-legacy-routing-restore")=={"ok":True,"restored":True}
     def restored():
@@ -950,6 +952,69 @@ def verify_legacy_pause(saved,node_ns,runtime,cleanup,ips,echo,assert_original):
     wait_for(restored,"The original BIRD routes were not restored")
     echo()
     print("Dedicated BIRD pause: an existing TCP session survived both legacy daemons stopping and restoring without moving its Mesh IP.")
+
+
+def verify_mesh_cold_recovery(saved,node_ns,runtime,ips):
+    """Clear just Mesh's test kernel state and start it from its saved IP lease."""
+    import mesh_wg_cold_boot as boot
+    def ipwrap(ns):
+        return lambda args:ns_ip(ns,*args).stdout
+    def inventory(ns,number):
+        raw=ns_ip(ns,"-4","-json","route","show","table",str(number),check=False)
+        if raw.returncode and "FIB table does not exist" in raw.stderr:return []
+        raw.check_returncode()
+        return json.loads(raw.stdout)
+    def runner(ns):
+        def command(program,args,data=None):
+            return ns_ip(ns,*args).stdout if program=="ip" else ns_run(ns,program,*args,data=data).stdout
+        return command
+
+    before={}
+    for node,ns in node_ns.items():
+        before[node]=first(ns,"-details","link","show","dev","base")
+        for ident in ("rmesh-wg-route-select","rmesh-wg-route-address"):
+            mesh_wg_route_profile.execute(saved[node][ident],ident,False,ipwrap(ns),lambda n:inventory(ns,n))
+        for ident,cfg in saved[node].items():
+            if cfg["kind"]=="mesh-wireguard":
+                mesh_wg_profile.execute(cfg,ident,False,runner(ns))
+        # Simulate cold loss of only Mesh kernel state. Never remove an
+        # address from any real host or from a base tunnel.
+        ns_ip(ns,"-4","addr","del",ips[ns]+"/32","dev","lo")
+        assert inventory(ns,54000)==[]
+        assert not any(addr.get("local")==ips[ns] for addr in first(
+            ns,"-4","addr","show","dev","lo")["addr_info"])
+    for node,ns in node_ns.items():
+        for ident,cfg in saved[node].items():
+            if cfg["kind"]=="mesh-wireguard":
+                mesh_wg_profile.execute(cfg,ident,True,runner(ns))
+    for node,ns in node_ns.items():
+        root=runtime[ns]["profile_root"]
+        forward=root/"forward"
+        # This isolated namespace has pre-existing Mesh forwarding by the
+        # earlier fixture; the recovery entry must not manage the sysctl.
+        ns_run(ns,"sysctl","-qw","net.ipv4.ip_forward=1")
+        forward.write_text(ns_run(ns,"cat","/proc/sys/net/ipv4/ip_forward").stdout)
+        def launch(args):
+            assert not (args[:2]==("link","del") or args[:3]==("-4","addr","del")),args
+            return ns_ip(ns,*args).stdout
+        with patch.object(boot,"PAUSE_LOCK",root/"lock"), \
+             patch.object(boot,"require_legacy_pause_opt_in"), \
+             patch.object(boot,"_require_marker"), \
+             patch.object(boot,"_FORWARD",forward), \
+             patch.object(boot,"_state",return_value="inactive"), \
+             patch.object(boot,"_runtime",side_effect=lambda:nullcontext(
+                 (launch,lambda n:inventory(ns,n)))):
+            assert boot.recover(root/"network")=={"ok":True,"recovered":True}
+            assert boot.recover(root/"network")=={"ok":True,"recovered":False}
+        assert first(ns,"-details","link","show","dev","base")==before[node]
+        lo=first(ns,"-4","addr","show","dev","lo")
+        assert any(row["local"]==ips[ns] and row["prefixlen"]==32 for row in lo["addr_info"])
+    for node,ns in node_ns.items():
+        remote=next(other for other in node_ns.values() if other!=ns)
+        observed=first(ns,"-4","route","get",ips[remote],"from",ips[ns])
+        assert observed["dev"].startswith("amw") and str(observed["table"])=="54000"
+        probe(ns,ips[remote],ips[ns])
+    print("Cold Mesh reconstruction: original service IPs recovered, WireGuard packets passed and base interfaces were unchanged.")
 
 
 def main():
