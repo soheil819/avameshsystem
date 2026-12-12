@@ -42,6 +42,10 @@ jobs:
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        mesh_lease: [borrowed, fresh]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -52,4 +56,6 @@ jobs:
           sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils ubuntu-keyring
           if [ -c /dev/kvm ]; then sudo chmod g+rw /dev/kvm; sudo chgrp "$(id -gn)" /dev/kvm; fi
       - name: Install a test-signed bundle and reboot a disposable Ubuntu guest
-        run: bash scripts/test-mesh-staged-vm.sh
+        env:
+          MESH_LEASE: ${{ matrix.mesh_lease }}
+        run: bash scripts/test-mesh-staged-vm.sh "$MESH_LEASE"

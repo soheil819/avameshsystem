@@ -73,11 +73,14 @@ def carrier():
     peer("ip","route","add",LOCAL+"/32","dev",DEVICE,"src",PEER)
 
 
-def arm():
+def arm(lease):
     os.umask(0o077)
     ROOT.mkdir(mode=0o700)
     assert not list(NETWORK.glob("rmesh-*")), "Fresh VM expected"
-    for marker in (boot._BOOT_GATE, wg._GATE, wg._MIGRATION_GATE, wg._PAUSE_GATE):
+    markers=[boot._BOOT_GATE,wg._GATE]
+    if lease=="borrowed":
+        markers.extend((wg._MIGRATION_GATE,wg._PAUSE_GATE))
+    for marker in markers:
         marker.touch(mode=0o600,exist_ok=False)
     left=dict(device=BASE,local="10.201.0.1",peer="10.201.0.2",mtu=1480)
     right=dict(device=BASE,local="10.201.0.2",peer="10.201.0.1",mtu=1480)
@@ -115,23 +118,24 @@ WantedBy=multi-user.target
     old_net=dict(mesh_ip=LOCAL,mesh_pool=POOL)
     old=dict(bgp=dict(kind="mesh-bgp",bird_conf="fixture-not-executed",**old_net),
              routes=dict(kind="routes",routes=[],requires=["rmesh-ipsec-fixture"],**old_net))
-    write(NETWORK/"rmesh-bgp.json",old["bgp"])
-    write(NETWORK/"rmesh-routes.json",old["routes"])
-    ip("addr","add",LOCAL+"/32","dev","lo")
-    lo=json.loads(ip("-json","link","show","dev","lo"))[0]
     manifest=dict(source=LOCAL,pool=POOL,terminal="unreachable",
                   routes=[dict(prefix=PEER+"/32",via="10.203.0.1",device=DEVICE,edge="vm-fixture")])
-    address=dict(kind="mesh-wg-route-address",token="a"*24,manifest=manifest,table=54004,priority=3204,
-                 borrowed=dict(device="lo",ifindex=lo["ifindex"],source=LOCAL))
+    address=dict(kind="mesh-wg-route-address",token="a"*24,manifest=manifest,table=54004,priority=3204)
+    if lease=="borrowed":
+        write(NETWORK/"rmesh-bgp.json",old["bgp"])
+        write(NETWORK/"rmesh-routes.json",old["routes"])
+        ip("addr","add",LOCAL+"/32","dev","lo")
+        lo=json.loads(ip("-json","link","show","dev","lo"))[0]
+        address["borrowed"]=dict(device="lo",ifindex=lo["ifindex"],source=LOCAL)
+        retired=CFG/"mesh-wireguard-retired"
+        retired.mkdir(mode=0o700)
+        write(retired/"routing-pause.json",dict(token=address["token"],old=old,phase="paused"))
+        cmd("systemctl","enable",boot._ROUTES,boot._BGP)
     selector={**address,"kind":"mesh-wg-route-select"}
     for cfg,ident in ((address,"rmesh-wg-route-address"),(selector,"rmesh-wg-route-select")):
         write(NETWORK/(ident+".json"),cfg)
         with _runtime() as (run,read_table):
             execute(cfg,ident,True,run,read_table)
-    retired=CFG/"mesh-wireguard-retired"
-    retired.mkdir(mode=0o700)
-    write(retired/"routing-pause.json",dict(token=address["token"],old=old,phase="paused"))
-    cmd("systemctl","enable",boot._ROUTES,boot._BGP)
     assert boot._boot_operation(NETWORK,"arm")=={"ok":True,"armed":True}
     check(before=True)
 
@@ -149,8 +153,15 @@ def check(before=False):
         assert cmd("systemctl","show",boot._RECOVERY,"-p","Result","--value")=="success"
     assert boot._boot_status()==boot._TARGET
     assert all(boot._state(unit)=="inactive" for unit in (boot._ROUTES,boot._BGP,boot._BIRD))
-    loc=json.loads(ip("-json","-4","addr","show","dev","lo"))[0]
-    assert sum(row["local"]==LOCAL and row["prefixlen"]==32 for row in loc["addr_info"])==1
+    address=boot._load_lease(NETWORK)
+    expected="lo" if address.get("borrowed") else "ama"+address["token"][:12]
+    places=[(link["ifname"],row["prefixlen"]) for link in json.loads(ip("-json","-4","addr","show"))
+            for row in link["addr_info"] if row["local"]==LOCAL]
+    assert places==[(expected,32)],places
+    if not address.get("borrowed"):
+        dummy=json.loads(ip("-json","-details","link","show","dev",expected))[0]
+        assert dummy["linkinfo"]["info_kind"]=="dummy" and dummy["ifalias"]=="avamesh-address:"+address["token"]
+        assert not (NETWORK/"rmesh-bgp.json").exists() and not (NETWORK/"rmesh-routes.json").exists()
     route=json.loads(ip("-json","-4","route","get",PEER,"from",LOCAL))[0]
     assert route["dev"]==DEVICE and str(route["table"])=="54004"
     base=json.loads(ip("-json","-4","route","get","10.201.0.2","from","10.201.0.1"))[0]
@@ -161,5 +172,6 @@ def check(before=False):
 
 
 if __name__=="__main__":
-    actions={"arm":arm,"carrier":carrier,"verify":check}
+    actions={"arm-borrowed":lambda:arm("borrowed"),"arm-fresh":lambda:arm("fresh"),
+             "carrier":carrier,"verify":check}
     actions[sys.argv[1]]()

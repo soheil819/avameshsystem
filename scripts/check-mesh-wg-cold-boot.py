@@ -89,6 +89,40 @@ class Boot(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"exact paused"):
                 boot._load_lease(directory)
 
+    def test_fresh_cold_start_uses_the_same_lease_and_refuses_a_foreign_source(self):
+        address={k:v for k,v in self.address.items() if k!="borrowed"}
+        with patch.object(boot,"stage_host") as stage, patch.object(boot,"select_host") as select:
+            result=boot.reconstruct(address,self.call,self.read_table)
+            self.assertEqual(result,{"ok":True,"recovered":True})
+            self.assertEqual(stage.call_args.kwargs["token"],address["token"])
+            self.assertEqual(stage.call_args.kwargs["manifest"]["source"],self.ip)
+            self.assertIsNone(stage.call_args.kwargs["borrowed"])
+            select.assert_called_once()
+            stage.reset_mock()
+            select.reset_mock()
+            self.addresses[0]["addr_info"].append(dict(local=self.ip,prefixlen=32))
+            with self.assertRaises(ValueError):
+                boot.reconstruct(address,self.call,self.read_table)
+            stage.assert_not_called()
+            select.assert_not_called()
+            self.assertFalse(self.changes)
+
+    def test_fresh_lease_rejects_unretired_legacy_mesh_records(self):
+        with tempfile.TemporaryDirectory() as root:
+            directory=Path(root)/"network"
+            directory.mkdir()
+            addr={k:v for k,v in self.address.items() if k!="borrowed"}
+            for file,body in (("rmesh-wg-route-address.json",addr),
+                              ("rmesh-wg-route-select.json",{**addr,"kind":"mesh-wg-route-select"})):
+                path=directory/file
+                path.write_text(json.dumps(body))
+                path.chmod(0o600)
+            (directory/"independent-wireguard.json").touch()
+            self.assertEqual(boot._load_lease(directory),addr)
+            (directory/"rmesh-ipsec-unknown.json").touch()
+            with self.assertRaisesRegex(ValueError,"unretired legacy"):
+                boot._load_lease(directory)
+
     def test_enable_failure_restores_only_owned_boot_units(self):
         for interrupt in (False,True):
             with self.subTest(interrupt=interrupt), tempfile.TemporaryDirectory() as root:

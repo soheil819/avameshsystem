@@ -4,6 +4,8 @@
 set -euo pipefail
 umask 077
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && $EUID -ne 0 ]]
+lease=${1:-borrowed}
+[[ "$lease" == borrowed || "$lease" == fresh ]]
 ROOT=$(git rev-parse --show-toplevel)
 work=$(mktemp -d)
 qemu=
@@ -120,9 +122,9 @@ second_boot=$(wait_ssh "$first_boot")
 assert_healthy
 printf '%s\n' "Full guest reboot confirmed by changed boot ID; panel and privd recovered and Mesh stayed opt-in."
 remote "sudo install -o root -g root -m 0755 verified/avameshsystem-$tag/scripts/mesh-staged-vm-fixture.py /usr/local/sbin/ava-mesh-ci-fixture"
-remote 'sudo /usr/bin/python3 -B /usr/local/sbin/ava-mesh-ci-fixture arm'
+remote "sudo /usr/bin/python3 -B /usr/local/sbin/ava-mesh-ci-fixture arm-$lease"
 remote 'sudo systemctl reboot --no-block' || true
 third_boot=$(wait_ssh "$second_boot")
 [[ "$third_boot" != "$second_boot" ]]
 remote 'sudo /usr/bin/python3 -B /usr/local/sbin/ava-mesh-ci-fixture verify'
-printf '%s\n' "Full populated guest reboot restored the original synthetic Mesh IP and bidirectional traffic."
+printf '%s\n' "Full populated guest reboot restored the same $lease Mesh IP and bidirectional traffic."

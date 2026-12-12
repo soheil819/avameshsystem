@@ -303,6 +303,8 @@ def verify_static_transaction(base_checks, generation, extra_check=lambda tokens
             verify_forwarding=verify_then_interrupt,deactivate=unselect,unstage=unstage)
     except MeshWireGuardApplyError as error:
         assert error.phase=="verify_forwarding" and not error.incomplete,error
+        if forwarding_proven!=set(nodes) or not extra_proven:
+            raise AssertionError("Traffic did not pass before rollback") from error
     else:
         raise AssertionError("A failed final test did not trigger rollback")
     assert forwarding_proven==set(nodes) and extra_proven, "Traffic did not pass before rollback"
@@ -538,14 +540,14 @@ with socket.create_connection((sys.argv[2],54321),timeout=15,source_address=(sys
                     request["previous"]["manifest"],request["prefix"],request["replacement"])
                 return {"ok":True,"config":{**request["previous"],"manifest":actual}}
             def start(_owner,automatic):
-                result=panel.mesh_wireguard_static_apply_process(([],{}),automatic,lambda _:None)
+                result=panel.mesh_apply_process(([],{}),automatic,lambda _:None)
                 results.append(result)
                 return {"state":"completed","result":result}
             with patch.object(mesh_wg_profile,"_GATE",gate), \
                  patch.object(mesh_wg_profile,"require_lab_opt_in"), \
                  patch.object(panel,"server_rows",return_value=[{"id":"lab-mid"},{"id":"lab-peer"}]), \
                  patch.object(panel,"_routed_mesh_profile_snapshot",side_effect=snap), \
-                 patch.object(panel,"ROUTED_MESH_WG_LAB_OPERATION") as job, \
+                 patch.object(panel,"ROUTED_MESH_APPLY_OPERATION") as job, \
                  patch.object(panel,"mesh_wg_verify_host",side_effect=lambda checks:verify("local",checks)), \
                  patch.object(panel,"server_remote",side_effect=lambda server,payload:verify(server["id"],payload["checks"])), \
                  patch.object(panel,"_routed_mesh_profile_call",side_effect=write):
