@@ -47,5 +47,20 @@ class HostCheck(unittest.TestCase):
             run.assert_not_called()
 
 
+    def test_final_verification_needs_owned_link_exact_route_and_real_probe(self):
+        check={"source":"10.10.0.1","peer":"10.10.0.2",
+               "devices":["amw0123abcd"],"routed":True}
+        owned=dict(ifalias="avamesh-wg:amw0123abcd",linkinfo={"info_kind":"wireguard"})
+        path=[{"dev":"amw0123abcd"}]
+        with patch.object(mesh_wg_profile,"require_lab_opt_in"), \
+             patch.object(tunnelctl,"ip_json",side_effect=[path,[owned],[]]) as ip, \
+             patch.object(tunnelctl.subprocess,"run",return_value=Mock(returncode=0)) as run:
+            self.assertEqual(tunnelctl.mesh_wg_verify_host([check]),{"ok":False})
+            run.assert_not_called()
+            ip.side_effect=[path,[owned],[{"dst":"10.10.0.2"}]]
+            self.assertEqual(tunnelctl.mesh_wg_verify_host([check]),{"ok":True})
+            self.assertEqual(run.call_args.args[0][-5:],["-I","amw0123abcd","-I","10.10.0.1","10.10.0.2"])
+
+
 if __name__=="__main__":
     unittest.main()

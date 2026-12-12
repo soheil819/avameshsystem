@@ -454,6 +454,8 @@ def manage(req, ident):
             output+='\nMESH_BGP_STATUS='+json.dumps(mesh_bgp_status(),separators=(',',':'))
         return {'ok':True,'output':output}
     if old and group=='network' and action=='delete' and old.get('kind') in NETWORK_KINDS:
+        if 'previous' in req and req['previous']!=old:
+            raise ValueError('Mesh profile changed before cleanup; no existing profile was removed')
         if old.get('kind') not in ('routes','ipsec-xfrm','mesh-bgp','mesh-wireguard','ipsec-ikev2','ipsec-esp-udp','esp','sit-6to4','sit-isatap','openvpn','openconnect'):
             verify_tunnel_link(old['interface'],old['kind'])
         # XFRM teardown can spend 12s terminating the CHILD_SA, 20s reloading
