@@ -103,14 +103,38 @@ in its own section and is not changed by this migration.
    only objects proven to belong to the failed candidate; never restart or
    reconfigure shared IPsec. If the previous backend was already down,
    report that explicitly rather than calling removal a service recovery.
-   Do not automatically delete legacy records. Retire only offline,
-   independently verified Mesh profiles after a separate operator approval.
+   After the upgrade migration has verified traffic and committed, retire
+   offline, independently verified Mesh profiles automatically using the
+   exact saved ownership manifest. Retain protected rollback copies until
+   the prescribed retention window. Never automate retirement of a live,
+   changed or unverified object.
 
 Reconciliation uses the same ownership and topology checks as Apply. It
 repairs only the committed WireGuard generation, uses bounded retries and
 reports the failing node, edge and phase without exposing keys. Missing
 control-plane acknowledgement is uncertain, not evidence that no change
 occurred; fetch actual owned state before retrying or rolling back.
+
+## Migration automatically resumed after a signed upgrade
+
+The package installer stages files and preserves network state. The upgraded
+panel starts or resumes one Mesh migration job per saved topology after its
+first successful health check, not in the installer and not on every boot.
+A missing topology, unreachable node, unrelated live route collision, or any
+legacy profile whose state cannot be proved blocks the job before destructive
+work. Suppress the old Mesh reconciler during this job; leave existing
+forwarding, base tunnel health and VPN services alone.
+
+Persist the operation ID, generations, exact per-node object inventory and
+phase acknowledgements independently of temporary process state. Restart
+recovery re-reads live state, handles already-finished steps idempotently,
+and resumes from the last verified phase. Once the new generation is the
+committed owner and has passed the forwarding verification window, retire
+only the prior generation's verified inactive Mesh objects. Save private
+rollback copies of each owned profile and restore data before removal;
+never wipe by prefix alone. If a legacy service is still active and cannot
+be retired without touching shared StrongSwan, keep it and report the exact
+blocker. Do not retry by deleting or restarting the shared service.
 
 ## Implementation and release gates
 
