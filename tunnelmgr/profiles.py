@@ -312,6 +312,11 @@ def manage(req, ident):
     if group=='network' and action=='ike-verify' and old:return ike_runtime.verify(old,ident)
     if action=='read' and old is not None:
         return {'config':old}
+    if action=='mesh-legacy-cold-check' and group=='network':
+        from mesh_wg_profile import require_lab_opt_in
+        from mesh_wg_migration import is_cold
+        require_lab_opt_in()
+        return {'ok':True,'cold':is_cold(ident,old)}
     unit = f'tunnelmgr-{group}@{ident}.service'
     if (group=='network' and action in ('validate','create','update')
             and isinstance(req.get('config'),dict) and req['config'].get('kind')=='ipsec-xfrm'):

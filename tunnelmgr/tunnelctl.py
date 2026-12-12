@@ -1602,7 +1602,7 @@ def server_remote(server,payload):
         +"   entry['status']=status"+nl
         +"  items[profile_id]=entry"+nl
         +" out={'items':items}"+nl)
-    route_ops="elif op=='mesh-keygen':"+nl+" private=subprocess.run(['/usr/bin/wg','genkey'],capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" public=subprocess.run(['/usr/bin/wg','pubkey'],input=private+'\\n',capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" out={'private_key':private,'public_key':public}"+nl+"elif op=='mesh-profile':"+nl+" request=d.get('request',{})"+nl+" profile_id=str(request.get('id',''));action=request.get('action')"+nl+" allowed=profile_id=='inventory' and action=='list' or profile_id.startswith('rmesh-') and action in ('read','status','validate','create','update','prepare','start','stop','delete')"+nl+" if request.get('op')!='profile' or request.get('group')!='network' or not allowed:raise ValueError('invalid routed mesh profile request')"+nl+" out=t.privileged(request)"+nl+"elif op=='mesh-view-store':"+nl+" snapshot=d.get('snapshot')"+nl+" if not isinstance(snapshot,dict) or snapshot.get('schema')!=1 or snapshot.get('source')!='central' or not isinstance(snapshot.get('nodes'),list) or not isinstance(snapshot.get('links'),list):raise ValueError('invalid shared Mesh view')"+nl+" raw=json.dumps(snapshot,ensure_ascii=False,separators=(',',':'))"+nl+" if len(raw.encode('utf-8'))>1000000:raise ValueError('shared Mesh view is too large')"+nl+" dest=pathlib.Path('/var/lib/tunnelmgr/shared-mesh-view.json');dest.parent.mkdir(mode=0o700,parents=True,exist_ok=True)"+nl+" tmp=dest.with_name(dest.name+'.tmp');tmp.write_text(raw,encoding='utf-8');os.chmod(tmp,0o600);os.replace(tmp,dest)"+nl+" out={'ok':True}"+nl+"elif op=='network-info':"+nl+" out=t.network_snapshot()"
+    route_ops="elif op=='mesh-keygen':"+nl+" private=subprocess.run(['/usr/bin/wg','genkey'],capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" public=subprocess.run(['/usr/bin/wg','pubkey'],input=private+'\\n',capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" out={'private_key':private,'public_key':public}"+nl+"elif op=='mesh-profile':"+nl+" request=d.get('request',{})"+nl+" profile_id=str(request.get('id',''));action=request.get('action')"+nl+" allowed=profile_id=='inventory' and action=='list' or profile_id.startswith('rmesh-') and action in ('read','status','validate','create','update','prepare','start','stop','delete','mesh-legacy-cold-check')"+nl+" if request.get('op')!='profile' or request.get('group')!='network' or not allowed:raise ValueError('invalid routed mesh profile request')"+nl+" out=t.privileged(request)"+nl+"elif op=='mesh-view-store':"+nl+" snapshot=d.get('snapshot')"+nl+" if not isinstance(snapshot,dict) or snapshot.get('schema')!=1 or snapshot.get('source')!='central' or not isinstance(snapshot.get('nodes'),list) or not isinstance(snapshot.get('links'),list):raise ValueError('invalid shared Mesh view')"+nl+" raw=json.dumps(snapshot,ensure_ascii=False,separators=(',',':'))"+nl+" if len(raw.encode('utf-8'))>1000000:raise ValueError('shared Mesh view is too large')"+nl+" dest=pathlib.Path('/var/lib/tunnelmgr/shared-mesh-view.json');dest.parent.mkdir(mode=0o700,parents=True,exist_ok=True)"+nl+" tmp=dest.with_name(dest.name+'.tmp');tmp.write_text(raw,encoding='utf-8');os.chmod(tmp,0o600);os.replace(tmp,dest)"+nl+" out={'ok':True}"+nl+"elif op=='network-info':"+nl+" out=t.network_snapshot()"
     route_ops=route_ops.replace("elif op=='mesh-profile':",batch_ops+"elif op=='mesh-profile':",1)
     code=code.replace("elif op=='network-info':"+nl+" out=t.network_snapshot()",route_ops,1)
     route_dispatch=("elif op=='mesh-route-exchange':"+nl
@@ -1757,6 +1757,19 @@ def mesh_wg_host_check(links):
                 interfaces=snapshot['interfaces'],udp_ports=snapshot['udp_ports']))
 
 
+def _mesh_wg_blocking_profiles(sid,servers,rows):
+    blocked=[]
+    for ident,row in sorted(rows.items()):
+        cfg=row.get('config')
+        if not isinstance(cfg,dict) or cfg.get('kind')!='ipsec-xfrm' or not ident.startswith('rmesh-ipsec-'):
+            blocked.append(ident)
+            continue
+        result=_routed_mesh_profile_action(sid,servers,ident,'mesh-legacy-cold-check')
+        if not isinstance(result,dict) or result.get('ok') is not True or result.get('cold') is not True:
+            blocked.append(ident)
+    return blocked
+
+
 def routed_mesh_wireguard_preflight(material=False):
     """Verify every proposed endpoint without creating profiles or keys."""
     from mesh_wg_profile import require_lab_opt_in,underlay
@@ -1776,8 +1789,9 @@ def routed_mesh_wireguard_preflight(material=False):
     evidence={}; reservations={}
     for sid,links in requests.items():
         try:
-            if _routed_mesh_profile_snapshot(sid,servers,phase='lab.preflight'):
-                raise ValueError('A separate migration is required for installed Mesh profiles')
+            previous=_routed_mesh_profile_snapshot(sid,servers,phase='lab.preflight')
+            if _mesh_wg_blocking_profiles(sid,servers,previous):
+                raise ValueError('A separate migration is required for active or unverified Mesh profiles')
             reply=mesh_wg_host_check(links) if sid=='local' else server_remote(
                 servers[sid],{'op':'mesh-wg-host-check','links':links})
             if reply.get('ok') is not True or set(reply['evidence'])!={row['id'] for row in links}:
@@ -1880,7 +1894,7 @@ def mesh_wireguard_apply_process(inventory,automatic,progress):
     def progress_adapter(phase):
         progress('mesh.apply.phase.wireguard_'+phase)
 
-    return apply_fresh_generation(configured,inventory=lambda sid:list(snapshot(sid)),
+    return apply_fresh_generation(configured,inventory=lambda sid:_mesh_wg_blocking_profiles(sid,servers,snapshot(sid)),
         validate=lambda sid,ident,cfg:do(sid,ident,'validate',cfg),
         create=lambda sid,ident,cfg:do(sid,ident,'create',cfg),
         start=lambda sid,ident:do(sid,ident,'start'),

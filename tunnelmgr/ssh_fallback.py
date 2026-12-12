@@ -11,7 +11,7 @@ def payload_is_read_only(payload: dict[str, Any]) -> bool:
     if operation == "mesh-profile":
         request = payload.get("request")
         return isinstance(request, dict) and request.get("action") in {
-            "list", "read", "status"
+            "list", "read", "status", "mesh-legacy-cold-check"
         }
     return operation in {
         "list", "probe", "resources", "network-info", "allocation-snapshot",

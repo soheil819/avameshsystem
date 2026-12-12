@@ -291,7 +291,7 @@ install -d -o root -g tunnelmgr -m 0750 /etc/avatun
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/openconnect_runner.py" /opt/tunnelmgr/tunnelmgr/openconnect_runner.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/topology.py" /opt/tunnelmgr/tunnelmgr/topology.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/mesh_routing.py" "$ROOT/tunnelmgr/mesh_underlay.py" /opt/tunnelmgr/tunnelmgr/
-install -o root -g root -m 0644 "$ROOT/tunnelmgr/mesh_wg_underlay.py" "$ROOT/tunnelmgr/mesh_wg_link.py" "$ROOT/tunnelmgr/mesh_wg_profile.py" "$ROOT/tunnelmgr/mesh_wg_plan.py" "$ROOT/tunnelmgr/mesh_wg_apply.py" /opt/tunnelmgr/tunnelmgr/
+install -o root -g root -m 0644 "$ROOT/tunnelmgr/mesh_wg_underlay.py" "$ROOT/tunnelmgr/mesh_wg_link.py" "$ROOT/tunnelmgr/mesh_wg_profile.py" "$ROOT/tunnelmgr/mesh_wg_plan.py" "$ROOT/tunnelmgr/mesh_wg_apply.py" "$ROOT/tunnelmgr/mesh_wg_migration.py" /opt/tunnelmgr/tunnelmgr/
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/pango_engine.py" "$ROOT/tunnelmgr/pango_manager.py" /opt/tunnelmgr/tunnelmgr/
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/mesh_ipsec.py" "$ROOT/tunnelmgr/mesh_bgp.py" "$ROOT/tunnelmgr/mesh_backend.py" "$ROOT/tunnelmgr/mesh_failover.py" "$ROOT/tunnelmgr/mesh_runtime.py" "$ROOT/tunnelmgr/mesh_inventory.py" "$ROOT/tunnelmgr/mesh_cleanup.py" "$ROOT/tunnelmgr/mesh_status.py" "$ROOT/tunnelmgr/mesh_operation.py" "$ROOT/tunnelmgr/mesh_apply_job.py" "$ROOT/tunnelmgr/mesh_diagnostics.py" "$ROOT/tunnelmgr/mesh_version.py" "$ROOT/tunnelmgr/mesh_systemd.py" "$ROOT/tunnelmgr/forward_mesh.py" /opt/tunnelmgr/tunnelmgr/
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/tunnel_lifecycle.py" /opt/tunnelmgr/tunnelmgr/tunnel_lifecycle.py

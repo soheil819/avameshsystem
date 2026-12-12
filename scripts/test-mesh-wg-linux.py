@@ -14,6 +14,7 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tunnelmgr"))
 from mesh_wg_underlay import compile_policy, verify_underlay
 from mesh_wg_link import activate, deactivate
+from mesh_wg_migration import is_cold
 import mesh_wg_profile
 import network
 from mesh_wg_plan import profiles_for_mesh
@@ -128,6 +129,13 @@ def main():
                 address=first(ns, "-4", "addr", "show", "dev", "base"),
                 route=first(ns, "-4", "route", "get", peer, "from", local)))
         probe(a, "10.8.0.2", "base")
+        def cold_probe(argv):
+            if argv[0].endswith("systemctl"):
+                return "ActiveState=inactive\nLoadState=loaded\nUnitFileState=disabled\n"
+            return ns_ip(a,*argv[1:]).stdout
+        assert is_cold("rmesh-ipsec-lab",dict(kind="ipsec-xfrm",interface="ipsecab",if_id=0xab),
+                       call=cold_probe,has_config=lambda path:False)
+
         private = [run("wg", "genkey").stdout.strip() for _ in ends]
         public = [run("wg", "pubkey", data=k + "\n").stdout.strip() for k in private]
         name="lab-link"
