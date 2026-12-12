@@ -10,6 +10,7 @@ on:
       - 'scripts/test-mesh-wg-panel-linux.py'
       - 'scripts/mesh-wg-systemd-fixture.py'
       - 'scripts/check-core-installer.py'
+      - 'scripts/test-mesh-staged-vm.sh'
       - '.github/workflows/mesh-regression.yml'
 permissions:
   contents: read
@@ -35,3 +36,19 @@ jobs:
           python3 -B scripts/check-core-installer.py --linux-packages
           sudo env AVAMESH_LAB_REAL_SYSTEMD=1 python3 -B scripts/test-mesh-wg-linux.py
           sudo env AVAMESH_LAB_REAL_SYSTEMD=1 python3 -B scripts/test-mesh-wg-panel-linux.py
+
+  staged-vm:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install VM test tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils ubuntu-keyring
+          if [ -c /dev/kvm ]; then sudo chmod g+rw /dev/kvm; sudo chgrp "$(id -gn)" /dev/kvm; fi
+      - name: Install a test-signed bundle and reboot a disposable Ubuntu guest
+        run: bash scripts/test-mesh-staged-vm.sh
