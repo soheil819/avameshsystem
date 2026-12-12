@@ -22,6 +22,7 @@ import network
 from mesh_wg_plan import profiles_for_mesh
 from mesh_wg_apply import MeshWireGuardApplyError
 from mesh_wg_static_apply import apply_static_generation
+from mesh_wg_route_host import stage_host, select_host, unselect_host, unstage_host
 
 
 def run(*argv, data=None, check=True):
@@ -179,7 +180,7 @@ def verify_static_transaction(base_checks, generation):
     nodes=sorted(generation)
     saved,actions={},{}
     forwarding_proven=set()
-    pool=next(iter(generation.values()))["routes"]["pool"]
+    tokens={ns:uuid.uuid4().hex[:24] for ns in nodes}
 
     def call_for(ns):
         def command(program,args,data=None):
@@ -203,35 +204,48 @@ def verify_static_transaction(base_checks, generation):
         mesh_wg_profile.execute(config,ident,False,call_for(ns))
         del saved[ns,ident]
 
+    def host_args(ns,manifest):
+        return dict(call=lambda args: ns_ip(ns,*args).stdout,token=tokens[ns],
+                    manifest=manifest,table=54000,priority=3200,
+                    read_table=lambda table:read_table(ns,table))
+
     def stage(ns,manifest):
-        ns_ip(ns,"addr","add",manifest["source"]+"/32","dev","lo")
-        actions[ns]=stage_route_table(
-            lambda args:ns_ip(ns,*args).stdout,manifest=manifest,table=54000,
-            read_table=lambda table:read_table(ns,table))
+        args=host_args(ns,manifest)
+        if ns==nodes[0]:
+            address=manifest["source"]+"/32"
+            ns_ip(ns,"-4","addr","add",address,"dev","lo")
+            try:
+                stage_host(**args)
+            except ValueError as error:
+                assert "already exists" in str(error),error
+                assert read_table(ns,54000)==[]
+                assert any(row["local"]==manifest["source"] for row in
+                           first(ns,"-4","addr","show","dev","lo")["addr_info"])
+            else:
+                raise AssertionError("Candidate staged over an unrelated address")
+            ns_ip(ns,"-4","addr","del",address,"dev","lo")
+        actions[ns]=stage_host(**args)
 
     def select(ns,manifest):
-        return activate_selector(lambda args:ns_ip(ns,*args).stdout,
-            manifest=manifest,table=54000,priority=3200,read_table=lambda table:read_table(ns,table))
+        return select_host(**host_args(ns,manifest))
 
     def unselect(ns,manifest):
-        return remove_selector(lambda args:ns_ip(ns,*args).stdout,
-                               pool=pool,table=54000,priority=3200)
+        return unselect_host(**host_args(ns,manifest))
 
     def unstage(ns,manifest):
-        # The fixture holds exclusive leases in fresh namespaces.
-        call=lambda args:ns_ip(ns,*args).stdout
-        inventory=lambda table:read_table(ns,table)
+        args=host_args(ns,manifest)
         ns_ip(ns,"-4","route","add","blackhole","10.254.0.1/32","table","54000")
         try:
-            remove_candidate_table(call,manifest=manifest,table=54000,read_table=inventory)
+            unstage_host(**args)
         except ValueError:
-            assert len(inventory(54000))==len(actions[ns])+1
+            assert len(read_table(ns,54000))==len(manifest["routes"])+2
+            assert first(ns,"-details","link","show","dev",actions[ns])["ifname"]==actions[ns]
         else:
             raise AssertionError("Rollback modified a table containing a foreign route")
         ns_ip(ns,"-4","route","del","blackhole","10.254.0.1/32","table","54000")
-        assert remove_candidate_table(call,manifest=manifest,table=54000,read_table=inventory)==len(actions.pop(ns))
-        assert not remove_candidate_table(call,manifest=manifest,table=54000,read_table=inventory)
-        ns_ip(ns,"addr","del",manifest["source"]+"/32","dev","lo")
+        assert unstage_host(**args)==len(manifest["routes"])+1
+        assert ns_ip(ns,"link","show","dev",actions.pop(ns),check=False).returncode
+        assert not unstage_host(**args)
 
     def verify_links(rows):
         for ns,row in rows.items():
@@ -283,7 +297,7 @@ def verify_static_transaction(base_checks, generation):
         for cfg in row["links"].values():
             assert ns_ip(ns,"link","show",cfg["interface"],check=False).returncode
         assert all(addr.get("local")!=source for entry in
-                   json.loads(ns_ip(ns,"-4","-json","addr","show","dev","lo").stdout)
+                   json.loads(ns_ip(ns,"-4","-json","addr","show").stdout)
                    for addr in entry.get("addr_info",[]))
     for ns,destination,device in base_checks:
         probe(ns,destination,device)
