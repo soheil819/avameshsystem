@@ -127,11 +127,23 @@ ExecStop={common} down
                 run("systemctl","daemon-reload",check=False)
             cleanup.callback(forget)
             run("systemctl","daemon-reload")
-            run("systemctl","start",unit)
+            result=run("systemctl","start",unit,check=False)
+            if result.returncode:
+                state=run("systemctl","show",unit,"-p","Result","-p","ExecMainCode",
+                          "-p","ExecMainStatus",check=False).stdout.strip()
+                logs=run("journalctl","-u",unit,"-n","15","--no-pager","-o","cat",check=False).stdout
+                print("Disposable systemd fixture refused startup:",state,logs,flush=True)
+                raise RuntimeError("The test WireGuard unit failed to start")
             assert run("systemctl","is-active",unit).stdout.strip()=="active"
 
-        def real_stop(sid):
-            unit,path=units.pop(sid)
+        def real_stop(sid,body):
+            pending=units.pop(sid,None)
+            if pending is None:
+                interfaces=json.loads(ns_ip(namespaces[sid],"-json","link","show").stdout)
+                if any(row.get("ifname")==body["interface"] for row in interfaces):
+                    raise RuntimeError("Unexpected device without an owned test unit")
+                return
+            unit,path=pending
             run("systemctl","stop",unit)
             assert run("systemctl","is-active",unit,check=False).stdout.strip()=="inactive"
             path.unlink()
@@ -167,7 +179,7 @@ ExecStop={common} down
                 body=states[sid][ident]
                 assert body==previous and body["kind"]=="mesh-wireguard"
                 if use_systemd:
-                    real_stop(sid)
+                    real_stop(sid,body)
                 else:
                     mesh_wg_profile.execute(body,ident,False,runner(sid))
                 del states[sid][ident]
