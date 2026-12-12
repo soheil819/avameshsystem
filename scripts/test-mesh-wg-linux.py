@@ -20,6 +20,8 @@ from mesh_wg_routes import compile_next_hops, route_manifest
 from mesh_wg_route_stage import activate_selector, remove_selector, stage_route_table
 import network
 from mesh_wg_plan import profiles_for_mesh
+from mesh_wg_apply import MeshWireGuardApplyError
+from mesh_wg_static_apply import apply_static_generation
 
 
 def run(*argv, data=None, check=True):
@@ -173,6 +175,101 @@ def verify_native_route_stage(ends, labels, edge):
     print("BGP-free Mesh: exact routes carried live WireGuard traffic, missing routes stayed blocked.")
 
 
+def verify_static_transaction(ends, generation):
+    nodes=sorted(generation)
+    by_node={end[0]:end for end in ends}
+    saved,actions={},{}
+    pool=next(iter(generation.values()))["routes"]["pool"]
+
+    def call_for(ns):
+        def command(program,args,data=None):
+            if program=="ip":
+                return ns_ip(ns,*args).stdout
+            return ns_run(ns,program,*args,data=data).stdout
+        return command
+
+    def read_table(ns,table):
+        raw=ns_ip(ns,"-4","-json","route","show","table",str(table),check=False)
+        if raw.returncode and "FIB table does not exist" in raw.stderr:
+            return []
+        raw.check_returncode()
+        return json.loads(raw.stdout)
+
+    def start(ns,ident):
+        mesh_wg_profile.execute(saved[ns,ident],ident,True,call_for(ns))
+
+    def delete(ns,ident,config):
+        assert saved[ns,ident]==config
+        mesh_wg_profile.execute(config,ident,False,call_for(ns))
+        del saved[ns,ident]
+
+    def stage(ns,manifest):
+        ns_ip(ns,"addr","add",manifest["source"]+"/32","dev","lo")
+        actions[ns]=stage_route_table(
+            lambda args:ns_ip(ns,*args).stdout,manifest=manifest,table=54000,
+            read_table=lambda table:read_table(ns,table))
+
+    def select(ns,manifest):
+        return activate_selector(lambda args:ns_ip(ns,*args).stdout,
+            manifest=manifest,table=54000,priority=3200,read_table=lambda table:read_table(ns,table))
+
+    def unselect(ns,manifest):
+        return remove_selector(lambda args:ns_ip(ns,*args).stdout,
+                               pool=pool,table=54000,priority=3200)
+
+    def unstage(ns,manifest):
+        # The fixture holds exclusive leases in fresh namespaces.
+        for spec in reversed(actions.pop(ns)):
+            ns_ip(ns,"-4","route","del",*spec)
+        ns_ip(ns,"addr","del",manifest["source"]+"/32","dev","lo")
+
+    def verify_links(rows):
+        for ns,row in rows.items():
+            for cfg in row["links"].values():
+                probe(ns,cfg["inner_peer"].split("/")[0],cfg["interface"])
+        return True
+
+    def verify_then_interrupt(rows):
+        for ns,row in rows.items():
+            source=row["routes"]["source"]
+            for route in row["routes"]["routes"]:
+                dest=route["prefix"].split("/")[0]
+                assert first(ns,"-4","route","get",dest,"from",source)["dev"]==route["device"]
+                probe(ns,dest,source)
+            assert ns_ip(ns,"-4","route","get","10.10.99.99","from",source,check=False).returncode
+        # Simulate the controller rejecting final health after successful traffic.
+        return False
+
+    def create(ns,ident,cfg):
+        assert (ns,ident) not in saved
+        saved[ns,ident]=cfg
+
+    try:
+        apply_static_generation(generation,inventory=lambda ns:[],
+            validate=lambda ns,ident,cfg:mesh_wg_profile.validate(cfg,ident),
+            create=create,start=start,read=lambda ns,ident:saved.get((ns,ident)),delete=delete,
+            verify_links=verify_links,stage=stage,activate=select,
+            verify_forwarding=verify_then_interrupt,deactivate=unselect,unstage=unstage)
+    except MeshWireGuardApplyError as error:
+        assert error.phase=="verify_forwarding" and not error.incomplete,error
+    else:
+        raise AssertionError("A failed final test did not trigger rollback")
+    assert not saved and not actions
+    for ns in nodes:
+        row=generation[ns]
+        source=row["routes"]["source"]
+        assert read_table(ns,54000)==[]
+        assert not any(rule.get("priority")==3200 for rule in
+                       json.loads(ns_ip(ns,"-4","-json","rule","show").stdout))
+        for cfg in row["links"].values():
+            assert ns_ip(ns,"link","show",cfg["interface"],check=False).returncode
+        assert all(addr.get("local")!=source for entry in
+                   json.loads(ns_ip(ns,"-4","-json","addr","show","dev","lo").stdout)
+                   for addr in entry.get("addr_info",[]))
+        probe(ns,by_node[ns][5],"base")
+    print("BGP-free Mesh transaction: traffic verified, forced rollback preserved base tunnel.")
+
+
 def main():
     key = uuid.uuid4().hex[:8]
     a, b = ("am-" + side + key for side in ("a", "b"))
@@ -225,6 +322,11 @@ def main():
                   links=[dict(id=name,a=a,b=b,up=True,locals={a:"10.9.0.0",b:"10.9.0.1"},
                               underlay={ns:dict(source=base[i].local,endpoint=base[i].peer)
                                         for i,ns in enumerate((a,b))})])
+        fresh=profiles_for_mesh(plan,evidence={(name,ns):base[i] for i,ns in enumerate((a,b))},
+                  keys={(name,ns):dict(private_key=private[i],public_key=public[i]) for i,ns in enumerate((a,b))},
+                  reservations={ns:dict(ready=True,udp_ports=[],slots=[],interfaces=["base"])
+                                for ns in (a,b)},existing={a:{},b:{}},static_routes=True)
+        verify_static_transaction(ends,fresh)
         compiled=profiles_for_mesh(plan,evidence={(name,ns):base[i] for i,ns in enumerate((a,b))},
                   keys={(name,ns):dict(private_key=private[i],public_key=public[i]) for i,ns in enumerate((a,b))},
                   reservations={ns:dict(ready=True,udp_ports=[],slots=[],interfaces=["base"])
