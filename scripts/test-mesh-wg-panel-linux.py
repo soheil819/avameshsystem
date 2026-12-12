@@ -104,7 +104,7 @@ def main():
             cfg=tmp/f"{sid}-wireguard.json"
             if path.exists() or sid in units:
                 raise RuntimeError("Reserved test unit already exists")
-            with cfg.open("w",opener=lambda file,flags:os.open(file,flags,0o600)) as stream:
+            with open(cfg,"w",opener=lambda file,flags:os.open(file,flags,0o600)) as stream:
                 json.dump(body,stream)
             driver=ROOT/"scripts/mesh-wg-systemd-fixture.py"
             common=shlex.join((sys.executable,str(driver),str(cfg),ident))
