@@ -30,6 +30,39 @@ class CoreInstaller(unittest.TestCase):
         self.assertNotEqual(result.returncode,0)
         self.assertIn("BIRD 2 could not parse",result.stderr)
 
+    def test_mmd_install_preserves_firewall_and_does_not_run_apt(self):
+        installer=(ROOT/"install.sh").read_text()
+        # Evaluate the real shell branches with recording stand-ins. No need
+        # for root, a network connection, or touching the host firewall.
+        setup=installer.split("ipsec_report=$(sh",1)[1]
+        setup="ipsec_report=$(sh"+setup.split("python3 -c ",1)[0]
+        firewall=installer.split("# A panel-only installation",1)[1]
+        firewall=firewall[firewall.index("if ["):].split("\nfi\n",1)[0]+"\nfi\n"
+        fake=r'''
+sh() { printf '%s\n' "$MODE_REPORT"; }
+apt-get() { printf '%s\n' apt-call; }
+ufw() {
+    case "$1" in
+      status) printf '%s\n' ufw-status 'Status: active' ;;
+      allow) printf '%s\n' ufw-write >&2 ;;
+      *) return 2 ;;
+    esac
+}
+ROOT=/nonexistent
+'''
+        for report,expect,rc,apt,write in (
+            ("AVATUN_IPSEC_MODE=isolated-mmd","0",0,False,False),
+            ("AVATUN_IPSEC_PREFLIGHT_OK","1",78,False,False),
+            ("AVATUN_IPSEC_PREFLIGHT_OK","0",0,True,True),
+        ):
+            with self.subTest(report=report,expect=expect):
+                result=subprocess.run(["sh","-eu","-c",
+                    'MODE_REPORT=$1; AVATUN_INSTALL_EXPECT_ISOLATED=$2;\n'+fake+setup+firewall,
+                    "test",report,expect],capture_output=True,text=True)
+                self.assertEqual(result.returncode,rc,result.stderr)
+                self.assertEqual("apt-call" in result.stdout,apt)
+                self.assertEqual("ufw-write" in result.stderr,write)
+
     def test_live_package_check(self):
         if not LIVE:
             self.skipTest("Use --linux-packages on a disposable Linux runner")

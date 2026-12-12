@@ -23,9 +23,14 @@ case "${ID:-}" in
     *) echo 'Supported systems: Debian and Ubuntu (including compatible derivatives).' >&2; exit 1 ;;
 esac
 ipsec_report=$(sh "$ROOT/scripts/check-strongswan-preflight.sh")
+ipsec_mode=system
 if printf '%s\n' "$ipsec_report" | grep -Fxq 'AVATUN_IPSEC_MODE=isolated-mmd'; then
+    ipsec_mode=isolated-mmd
     # The installer must not upgrade packages or restart the external VPN.
     export AVATUN_INSTALL_EXPECT_ISOLATED=1
+elif [ "${AVATUN_INSTALL_EXPECT_ISOLATED:-0}" = "1" ]; then
+    echo 'IPsec layout changed; refusing to run package installation.' >&2
+    exit 78
 else
     command -v apt-get >/dev/null 2>&1 || { echo 'apt-get is required.' >&2; exit 1; }
     export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
@@ -68,7 +73,8 @@ if [ -z "$PANEL_HOST" ]; then
     PANEL_HOST=$(hostname -f 2>/dev/null || hostname)
 fi
 
-if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
+# A panel-only installation must leave the existing host firewall unchanged.
+if [ "$ipsec_mode" = system ] && command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
     ufw allow 8765/tcp >/dev/null
 fi
 
