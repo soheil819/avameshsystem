@@ -7,6 +7,7 @@ on:
       - 'install.sh'
       - 'scripts/check-mesh-*.py'
       - 'scripts/test-mesh-wg-linux.py'
+      - 'scripts/test-mesh-wg-panel-linux.py'
       - 'scripts/check-core-installer.py'
       - '.github/workflows/mesh-regression.yml'
 permissions:
@@ -32,3 +33,4 @@ jobs:
           sudo modprobe wireguard
           python3 -B scripts/check-core-installer.py --linux-packages
           sudo python3 -B scripts/test-mesh-wg-linux.py
+          sudo python3 -B scripts/test-mesh-wg-panel-linux.py

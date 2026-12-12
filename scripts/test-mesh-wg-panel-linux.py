@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Exercise the actual panel Apply worker with two isolated Linux nodes.
+
+The SSH and systemd adapters are fixtures. The panel transaction, profile
+compiler, WireGuard runtime, BIRD configuration, exact route and ICMP checks
+are real. No system service outside these fresh network namespaces is touched.
+"""
+from contextlib import ExitStack
+from dataclasses import asdict
+from pathlib import Path
+import ipaddress
+import json
+import runpy
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+import uuid
+from unittest.mock import patch
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"tunnelmgr"))
+import mesh_wg_profile
+import tunnelctl as panel
+from mesh_wg_apply import MeshWireGuardApplyError
+from mesh_wg_underlay import verify_underlay
+
+util=runpy.run_path(str(ROOT/"scripts/test-mesh-wg-linux.py"))
+run, ns_ip, ns_run, first, stop_bird = (util[k] for k in ("run","ns_ip","ns_run","first","stop_bird"))
+
+
+def main():
+    key=uuid.uuid4().hex[:8]
+    nodes=("local","lab-peer")
+    namespaces={sid:"aw-"+str(i)+key for i,sid in enumerate(nodes)}
+    wire={sid:"ax"+str(i)+key for i,sid in enumerate(nodes)}
+    states={sid:{} for sid in nodes}
+    legacy={"kind":"ipsec-xfrm","interface":"ipsecab","if_id":171}
+    states["lab-peer"]["rmesh-ipsec-lab"]=legacy
+    base={}; keys={}; seen=[]
+    with ExitStack() as cleanup:
+        tmp=Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="ava-apply-")))
+        for ns in namespaces.values():
+            run("ip","netns","add",ns)
+            cleanup.callback(run,"ip","netns","del",ns,check=False)
+            ns_ip(ns,"link","set","lo","up")
+        a,b=nodes
+        run("ip","link","add",wire[a],"netns",namespaces[a],"type","veth",
+            "peer","name",wire[b],"netns",namespaces[b])
+        for i,sid in enumerate(nodes):
+            ns=namespaces[sid]
+            wan,far=f"192.0.2.{i+1}",f"192.0.2.{2-i}"
+            local,peer=f"10.8.0.{i+1}",f"10.8.0.{2-i}"
+            ns_ip(ns,"addr","add",wan+"/24","dev",wire[sid])
+            ns_ip(ns,"link","set",wire[sid],"up")
+            ns_ip(ns,"route","add","default","via",far)
+            ns_ip(ns,"link","add","base","type","ipip","local",wan,"remote",far)
+            ns_ip(ns,"addr","add",local+"/30","dev","base")
+            ns_ip(ns,"link","set","base","mtu","1380","up")
+            base[sid]=verify_underlay("base",local,peer,
+                link=first(ns,"-details","link","show","dev","base"),
+                address=first(ns,"-4","addr","show","dev","base"),
+                route=first(ns,"-4","route","get",peer,"from",local))
+            private=run("wg","genkey").stdout.strip()
+            keys[sid]=dict(private_key=private,public_key=run("wg","pubkey",data=private+"\n").stdout.strip())
+        link="lab-link"
+        facts={(link,sid):base[sid] for sid in nodes}
+        servers={"lab-peer":{"id":"lab-peer"}}
+        plan=dict(ready=True,nodes=[dict(id=sid,mesh_ip=f"10.10.0.{i+1}") for i,sid in enumerate(nodes)],
+                  address_pools=dict(mesh_pool="10.10.0.0/16"),
+                  links=[dict(id=link,a=a,b=b,up=True,locals={a:"10.9.0.0",b:"10.9.0.1"},
+                              underlay={sid:dict(source=base[sid].local,endpoint=base[sid].peer)
+                                        for sid in nodes})])
+        reservations={sid:dict(ready=True,udp_ports=[],slots=[],interfaces=["base"]) for sid in nodes}
+
+        def runner(sid):
+            ns=namespaces[sid]
+            def command(program,args,data=None):
+                if program=="ip":
+                    return ns_ip(ns,*args).stdout
+                return ns_run(ns,program,*args,data=data).stdout
+            return command
+
+        def start_bird(sid,cfg):
+            ns=namespaces[sid]
+            path,socket,pid=(str(tmp/f"{sid}.{suffix}") for suffix in ("conf","ctl","pid"))
+            Path(path).write_text(cfg["bird_conf"])
+            address=cfg["mesh_ip"]+"/32"
+            ns_ip(ns,"-4","addr","add",address,"dev","lo")
+            ns_ip(ns,"-4","route","replace",address,"dev","lo","proto","static","scope","host")
+            ns_run(ns,"/usr/sbin/bird","-p","-c",path)
+            process=subprocess.Popen(["ip","netns","exec",ns,"/usr/sbin/bird","-f","-c",path,
+                                      "-s",socket,"-P",pid],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            cleanup.callback(stop_bird,process)
+
+        fail=[True]
+        def action(sid,_servers,ident,verb,cfg=None,previous=None):
+            if verb=="mesh-legacy-cold-check":
+                assert sid=="lab-peer" and ident=="rmesh-ipsec-lab"
+                return {"ok":True,"cold":True}
+            if verb=="validate":
+                if cfg["kind"]=="mesh-wireguard":
+                    mesh_wg_profile.validate(cfg,ident)
+            elif verb=="create":
+                assert ident not in states[sid]
+                states[sid][ident]=cfg
+            elif verb=="start":
+                body=states[sid][ident]
+                if body["kind"]=="mesh-wireguard":
+                    mesh_wg_profile.execute(body,ident,True,runner(sid))
+                    if fail[0] and sid=="lab-peer":
+                        raise RuntimeError("Simulated lost start acknowledgement")
+                elif body["kind"]=="mesh-bgp":
+                    start_bird(sid,body)
+                elif body["kind"]=="routes":
+                    assert body["routes"]==[]
+                else:
+                    raise RuntimeError("Unexpected lab profile")
+            elif verb=="delete":
+                body=states[sid][ident]
+                assert body==previous and body["kind"]=="mesh-wireguard"
+                mesh_wg_profile.execute(body,ident,False,runner(sid))
+                del states[sid][ident]
+            else:
+                raise RuntimeError("Unexpected lab action")
+            return {"ok":True}
+
+        actual_verify=panel.mesh_wg_verify_host
+        def verify(sid,checks):
+            ns=namespaces[sid]
+            seen.append((sid,tuple(row["routed"] for row in checks)))
+            def probe(argv,**kwargs):
+                return ns_run(ns,*argv,check=False)
+            with patch.object(panel,"ip_json",side_effect=lambda *args:json.loads(ns_ip(ns,"-json",*args).stdout)), \
+                 patch.object(panel,"subprocess",SimpleNamespace(run=probe)):
+                return actual_verify(checks)
+
+        def remote(server,payload):
+            assert payload["op"]=="mesh-wg-verify"
+            return verify(server["id"],payload["checks"])
+
+        with patch.object(mesh_wg_profile,"require_lab_opt_in"), \
+             patch.object(panel,"routed_mesh_wireguard_preflight",return_value=(plan,servers,facts,reservations)), \
+             patch.object(panel,"_routed_mesh_profile_snapshot",side_effect=lambda sid,*args,**kw:{
+                 k:{"config":v} for k,v in states[sid].items()}), \
+             patch.object(panel,"_routed_mesh_keypair",side_effect=lambda sid,servers:keys[sid]), \
+             patch.object(panel,"_routed_mesh_profile_action",side_effect=action), \
+             patch.object(panel,"mesh_wg_verify_host",side_effect=lambda checks:verify("local",checks)), \
+             patch.object(panel,"server_remote",side_effect=remote):
+            try:
+                panel.mesh_wireguard_apply_process(([],{}),False,lambda phase:None)
+            except MeshWireGuardApplyError as err:
+                assert err.phase=="stage_links" and not err.incomplete
+            else:
+                raise AssertionError("A lost start acknowledgement must roll back")
+            assert states=={"local":{},"lab-peer":{"rmesh-ipsec-lab":legacy}}
+            for ns in namespaces.values():
+                links=json.loads(ns_ip(ns,"-json","link","show").stdout)
+                assert not any(row["ifname"].startswith("amw") for row in links)
+                util["probe"](ns,base[next(sid for sid in nodes if namespaces[sid]==ns)].peer,"base")
+            fail[0]=False
+            result=panel.mesh_wireguard_apply_process(([],{}),False,lambda phase:None)
+            assert result=={"ok":True,"nodes":2,"link_endpoints":2}
+            for sid in nodes:
+                assert (sid,(True,)) in seen,(sid,seen)
+            assert states["lab-peer"]["rmesh-ipsec-lab"] is legacy
+        print("Panel Apply worker: exact Linux BGP routes and traffic verified; a lost start ACK rolled back only new links.")
+
+
+if __name__=="__main__":
+    main()
