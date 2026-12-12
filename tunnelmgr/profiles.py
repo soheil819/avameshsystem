@@ -309,6 +309,11 @@ def manage(req, ident):
     if action=='read' and old is not None:
         return {'config':old}
     unit = f'tunnelmgr-{group}@{ident}.service'
+    if (group=='network' and action in ('validate','create','update')
+            and isinstance(req.get('config'),dict) and req['config'].get('kind')=='ipsec-xfrm'):
+        # Refuse the legacy Mesh backend before any profile writes on an MMD
+        # host. The private runtime for base IKEv2 is not a Mesh backend.
+        ike_runtime.require_system_ike()
     if action=='validate' and group=='network':
         cfg=req['config'];validate(group,cfg)
         if cfg.get('kind') not in ('routes','mesh-bgp','ipsec-xfrm','ipsec-ikev2','ipsec-esp-udp','esp','sit-6to4','sit-isatap'):

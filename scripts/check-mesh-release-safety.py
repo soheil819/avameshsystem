@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tunnelmgr"))
 
 import mesh_runtime
+import profiles
 from mesh_diagnostics import classify_mesh_snapshot_error, has_mesh_host_routes
 from mesh_routing import replan_mesh_routes, routed_mesh_plan
 
@@ -43,6 +44,24 @@ class MeshSafety(unittest.TestCase):
         self.assertEqual(classify_mesh_snapshot_error(
             "/usr/sbin/swanctl: error while loading shared libraries: fixture"),
             "legacy_ipsec_runtime_unavailable")
+
+    def test_external_ipsec_preflight_blocks_profile_writes_and_commands(self):
+        for action in ("validate", "create", "update"):
+            with self.subTest(action=action), patch.object(
+                    profiles, "Path"
+            ) as path, patch.object(
+                    profiles.ike_runtime, "require_system_ike", side_effect=RuntimeError(
+                        "Legacy AvaMesh IPsec is unavailable")
+            ), patch.object(profiles, "validate") as validate, patch.object(
+                    profiles, "subprocess"
+            ) as commands, patch.object(profiles, "tempfile") as tmp:
+                path.return_value.__truediv__.return_value.__truediv__.return_value.exists.return_value = False
+                with self.assertRaisesRegex(RuntimeError, "Legacy AvaMesh IPsec"):
+                    profiles.manage(dict(group="network", action=action,
+                                         config=dict(kind="ipsec-xfrm")), "rmesh-incident-fixture")
+                validate.assert_not_called()
+                self.assertEqual(commands.mock_calls, [])
+                self.assertEqual(tmp.mock_calls, [])
 
     def test_replan_discards_failed_device_even_with_parallel_paths(self):
         def edge(name, a, b, host):
