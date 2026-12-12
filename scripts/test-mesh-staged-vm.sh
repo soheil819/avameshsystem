@@ -119,3 +119,10 @@ second_boot=$(wait_ssh "$first_boot")
 [[ "$second_boot" != "$first_boot" ]]
 assert_healthy
 printf '%s\n' "Full guest reboot confirmed by changed boot ID; panel and privd recovered and Mesh stayed opt-in."
+remote "sudo install -o root -g root -m 0755 verified/avameshsystem-$tag/scripts/mesh-staged-vm-fixture.py /usr/local/sbin/ava-mesh-ci-fixture"
+remote 'sudo /usr/bin/python3 -B /usr/local/sbin/ava-mesh-ci-fixture arm'
+remote 'sudo systemctl reboot --no-block' || true
+third_boot=$(wait_ssh "$second_boot")
+[[ "$third_boot" != "$second_boot" ]]
+remote 'sudo /usr/bin/python3 -B /usr/local/sbin/ava-mesh-ci-fixture verify'
+printf '%s\n' "Full populated guest reboot restored the original synthetic Mesh IP and bidirectional traffic."

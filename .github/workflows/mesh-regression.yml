@@ -11,6 +11,7 @@ on:
       - 'scripts/mesh-wg-systemd-fixture.py'
       - 'scripts/check-core-installer.py'
       - 'scripts/test-mesh-staged-vm.sh'
+      - 'scripts/mesh-staged-vm-fixture.py'
       - '.github/workflows/mesh-regression.yml'
 permissions:
   contents: read
