@@ -11,6 +11,8 @@ from pathlib import Path
 import ipaddress
 import json
 import runpy
+import re
+import secrets
 import subprocess
 import sys
 import os
@@ -61,6 +63,9 @@ def main():
         a,b=nodes
         run("ip","link","add",wire[a],"netns",namespaces[a],"type","veth",
             "peer","name",wire[b],"netns",namespaces[b])
+        # Simulate another manager's already installed IPsec with real ESP
+        # transport SAs on the IPIP carrier. No swanctl or MMD installer runs.
+        esp_keys=[secrets.token_hex(20) for _ in nodes]
         for i,sid in enumerate(nodes):
             ns=namespaces[sid]
             wan,far=f"192.0.2.{i+1}",f"192.0.2.{2-i}"
@@ -71,12 +76,42 @@ def main():
             ns_ip(ns,"link","add","base","type","ipip","local",wan,"remote",far)
             ns_ip(ns,"addr","add",local+"/30","dev","base")
             ns_ip(ns,"link","set","base","mtu","1380","up")
+            for direction,src,dst,k in (("out",wan,far,i),("in",far,wan,1-i)):
+                ns_ip(ns,"xfrm","state","add","src",src,"dst",dst,"proto","esp",
+                      "spi",str(0x410+k),"mode","transport","reqid",str(410+k),
+                      "aead","rfc4106(gcm(aes))","0x"+esp_keys[k],"128")
+                ns_ip(ns,"xfrm","policy","add","dir",direction,
+                      "src",src+"/32","dst",dst+"/32","proto","4","tmpl",
+                      "src",src,"dst",dst,"proto","esp","reqid",str(410+k),
+                      "mode","transport","level","required")
             base[sid]=verify_underlay("base",local,peer,
                 link=first(ns,"-details","link","show","dev","base"),
                 address=first(ns,"-4","addr","show","dev","base"),
                 route=first(ns,"-4","route","get",peer,"from",local))
             private=run("wg","genkey").stdout.strip()
             keys[sid]=dict(private_key=private,public_key=run("wg","pubkey",data=private+"\n").stdout.strip())
+        esp_inventory={ns:(ns_ip(ns,"xfrm","state","list","nokeys").stdout,
+                           ns_ip(ns,"xfrm","policy","list").stdout) for ns in namespaces.values()}
+
+        def esp_counters():
+            counters={}
+            for ns,(state,policy) in esp_inventory.items():
+                assert ns_ip(ns,"xfrm","state","list","nokeys").stdout==state
+                assert ns_ip(ns,"xfrm","policy","list").stdout==policy
+                stats=ns_ip(ns,"-s","xfrm","state","list","nokeys").stdout
+                counts=[int(n) for n in re.findall(r"(\d+)\(packets\)",stats)]
+                assert len(counts)==2,(ns,len(counts))
+                counters[ns]=counts
+            return counters
+
+        def assert_esp_advanced(before):
+            after=esp_counters()
+            assert all(new>old for ns in before for new,old in zip(after[ns],before[ns]))
+            return after
+
+        initial=esp_counters()
+        util["probe"](namespaces[a],base[a].peer,"base")
+        esp_before_apply=assert_esp_advanced(initial)
         link="lab-link"
         facts={(link,sid):base[sid] for sid in nodes}
         servers={"lab-peer":{"id":"lab-peer"}}
@@ -262,13 +297,15 @@ UMask=0077
                 links=json.loads(ns_ip(ns,"-json","link","show").stdout)
                 assert not any(row["ifname"].startswith("amw") for row in links)
                 util["probe"](ns,base[next(sid for sid in nodes if namespaces[sid]==ns)].peer,"base")
+            esp_after_rollback=assert_esp_advanced(esp_before_apply)
             fail[0]=False
             result=panel.mesh_wireguard_apply_process(([],{}),False,lambda phase:None)
             assert result=={"ok":True,"nodes":2,"link_endpoints":2}
             for sid in nodes:
                 assert (sid,(True,)) in seen,(sid,seen)
             assert states["lab-peer"]["rmesh-ipsec-lab"] is legacy
-        print("Panel Apply worker: live XFRM blocks all writes; cold legacy kept; exact BGP routes, traffic and rollback verified.")
+            assert_esp_advanced(esp_after_rollback)
+        print("Panel Apply worker: pre-existing ESP carried traffic across Apply and rollback; original XFRM state and policy kept.")
 
 
 if __name__=="__main__":
