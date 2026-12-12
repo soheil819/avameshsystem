@@ -1,0 +1,91 @@
+"""Experimental service adapter for the owned Mesh WireGuard backend."""
+from __future__ import annotations
+
+import fcntl
+import ipaddress
+import re
+import stat
+import subprocess
+from pathlib import Path
+
+from mesh_wg_link import _wg_key, activate, deactivate
+from mesh_wg_underlay import Underlay, _ip, compile_policy, overlay_mtu
+
+_GATE = Path("/etc/tunnelmgr/mesh-wireguard-experimental")
+_LOCK = Path("/run/tunnelmgr-netstate/mesh-ipsec-locks/mesh-wireguard.lock")
+_EXPECTED = {"kind","interface","base_local","base_peer","inner_local","inner_peer",
+             "mesh_pool","slot","listen_port","peer_port","private_key","peer_key"}
+
+
+def require_lab_opt_in():
+    try:
+        mode = _GATE.lstat()
+        parent = _GATE.parent.lstat()
+    except OSError:
+        raise ValueError("The isolated Mesh WireGuard backend is not enabled on this host") from None
+    if (not stat.S_ISREG(mode.st_mode) or mode.st_uid != 0 or mode.st_mode & 0o022
+            or not stat.S_ISDIR(parent.st_mode) or parent.st_uid != 0 or parent.st_mode & 0o022):
+        raise ValueError("The experimental Mesh WireGuard enable file is unsafe")
+
+
+def underlay(row):
+    if not isinstance(row,dict) or set(row)!={"device","local","peer","mtu"}:
+        raise ValueError("Invalid base tunnel evidence fields")
+    device,mtu=row["device"],row["mtu"]
+    if (not isinstance(device,str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}",device)
+            or device=="lo" or device.startswith("amw") or type(mtu) is not int or not 640<=mtu<=65535):
+        raise ValueError("Mesh requires an existing L3 base tunnel")
+    return Underlay(device,_ip(row["local"]),_ip(row["peer"]),mtu)
+
+
+def validate(cfg, ident=None):
+    if not isinstance(cfg,dict) or set(cfg)!=_EXPECTED or cfg["kind"]!="mesh-wireguard":
+        raise ValueError("Invalid managed Mesh WireGuard fields")
+    name=cfg["interface"]
+    if not isinstance(name,str) or not re.fullmatch(r"amw[a-f0-9]{8}",name):
+        raise ValueError("Invalid managed Mesh WireGuard interface")
+    if ident is not None and ident!="rmesh-wg-"+name[3:]:
+        raise ValueError("Mesh WireGuard profile ID and interface disagree")
+    left,right=underlay(cfg["base_local"]),underlay(cfg["base_peer"])
+    overlay_mtu(left,right)
+    compile_policy(left,cfg["slot"])
+    for value in (cfg["listen_port"],cfg["peer_port"]):
+        if type(value) is not int or not 1<=value<=65535:
+            raise ValueError("Invalid Mesh WireGuard port")
+    inner_local,inner_peer=map(ipaddress.IPv4Interface,(cfg["inner_local"],cfg["inner_peer"]))
+    pool=ipaddress.IPv4Network(cfg["mesh_pool"],strict=True)
+    for address in (inner_local.ip,inner_peer.ip,pool.network_address,pool.broadcast_address):
+        _ip(str(address))
+    if (inner_local.network!=inner_peer.network or inner_local.network.prefixlen!=31
+            or inner_local.ip==inner_peer.ip or pool.overlaps(inner_local.network)
+            or any(ipaddress.IPv4Address(peer) in pool for peer in (left.local,left.peer))):
+        raise ValueError("Invalid Mesh WireGuard address allocation")
+    for value in (cfg["private_key"],cfg["peer_key"]):
+        _wg_key(value)
+    return left,right
+
+
+def execute(cfg, ident, up, call):
+    """Apply one owned overlay; privileged service wrapper supplies the runner."""
+    left,right=validate(cfg,ident)
+    if up:
+        return activate(call=call,overlay_id=cfg["interface"],left=left,right=right,
+                        **{key:cfg[key] for key in ("inner_local","inner_peer","mesh_pool","slot",
+                                                   "listen_port","peer_port","private_key","peer_key")})
+    return deactivate(call=call,overlay_id=cfg["interface"],left=left,slot=cfg["slot"])
+
+
+def apply(cfg, up, ident):
+    if up:
+        require_lab_opt_in()
+
+    def call(program,args,data=None):
+        path={"ip":"/usr/sbin/ip","wg":"/usr/bin/wg"}[program]
+        result=subprocess.run([path,*args],input=data,capture_output=True,text=True,timeout=12)
+        if result.returncode:
+            raise RuntimeError(f"Mesh WireGuard command failed ({program}, exit {result.returncode})")
+        return result.stdout
+
+    with _LOCK.open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        return execute(cfg,ident,up,call)

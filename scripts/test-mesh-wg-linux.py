@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Root-only integration test; all network mutations are inside fresh namespaces."""
 from contextlib import ExitStack
+from dataclasses import asdict
+from unittest.mock import patch
 import json
 import os
 import tempfile
@@ -13,6 +15,8 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tunnelmgr"))
 from mesh_wg_underlay import compile_policy, verify_underlay
 from mesh_wg_link import activate, deactivate
+import mesh_wg_profile
+import network
 from mesh_bgp import render_bird_config
 
 
@@ -150,11 +154,13 @@ def main():
                     raise AssertionError("controlled failure must not activate overlay")
                 assert ns_ip(ns,"link","show",labels[i],check=False).returncode
                 probe(ns,peer,"base")
-            activate(call=command, overlay_id=labels[i], left=base[i], right=base[1-i],
-                     inner_local=overlay + "/31",
-                     inner_peer=other + "/31",
-                     mesh_pool="10.10.0.0/16", slot=1, listen_port=52618, peer_port=52618,
-                     private_key=private[i], peer_key=public[1-i])
+            cfg=dict(kind="mesh-wireguard",interface=labels[i],
+                     base_local=asdict(base[i]),base_peer=asdict(base[1-i]),
+                     inner_local=overlay+"/31",inner_peer=other+"/31",mesh_pool="10.10.0.0/16",
+                     slot=1,listen_port=52618,peer_port=52618,private_key=private[i],peer_key=public[1-i])
+            with patch.object(mesh_wg_profile,"apply",
+                              side_effect=lambda config,up,ident: mesh_wg_profile.execute(config,ident,up,command)):
+                network.apply(cfg,True,"rmesh-wg-"+labels[i][3:])
             policy = compile_policy(base[i], 1)
             marked = first(ns, "-4", "route", "get", peer, "mark", hex(policy.fwmark))
             assert marked.get("dev") == "base" and marked.get("prefsrc") == local, marked
