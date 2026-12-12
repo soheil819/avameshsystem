@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Root-only integration test; all network mutations are inside fresh namespaces."""
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from unittest.mock import patch
 import hashlib
 import json
@@ -24,6 +24,7 @@ import network
 from mesh_wg_plan import profiles_for_mesh
 from mesh_wg_apply import MeshWireGuardApplyError
 from mesh_wg_static_apply import apply_static_generation
+import mesh_wg_route_manager
 import mesh_wg_route_profile
 
 
@@ -178,7 +179,7 @@ def verify_native_route_stage(ends, labels, edge):
     print("BGP-free Mesh: exact routes carried live WireGuard traffic, missing routes stayed blocked.")
 
 
-def verify_static_transaction(base_checks, generation, extra_check=lambda:None):
+def verify_static_transaction(base_checks, generation, extra_check=lambda tokens:None):
     nodes=sorted(generation)
     saved,actions={},{}
     forwarding_proven=set()
@@ -275,7 +276,7 @@ def verify_static_transaction(base_checks, generation, extra_check=lambda:None):
             else:
                 raise AssertionError("Rollback removed a table while it was selected")
             forwarding_proven.add(ns)
-        extra_check()
+        extra_check(tokens)
         extra_proven=True
         # Simulate the controller rejecting final health after successful traffic.
         return False
@@ -442,7 +443,9 @@ with socket.create_connection((sys.argv[2],54321),timeout=15,source_address=(sys
             process.stdin.flush()
             assert line(process)==payload, "Existing TCP connection was interrupted"
 
-        def live_mesh_cutover():
+        route_fixtures=Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="ava-reconcile-")))
+
+        def live_mesh_cutover(tokens):
             left,_,right=nodes
             source,dest="10.10.0.1","10.10.0.3"
             server=spawn(right,echo_server,dest)
@@ -473,13 +476,13 @@ with socket.create_connection((sys.argv[2],54321),timeout=15,source_address=(sys
                     finally:
                         ns_ip(ns,"-4","route","del","blackhole","10.254.0.1/32","table","54000")
                     assert first(ns,"-4","route","get",target,"from",manifest["source"])["dev"]==current["device"]
-                observed[ns]=replace_in_namespace(ns,manifest,prefix,via_middle)
+                observed[ns]=replace_with_receipt(ns,tokens[ns],manifest,prefix,via_middle,miss_ack=ns==left)
                 assert first(ns,"-4","route","get",target,"from",manifest["source"])["dev"]==via_middle["device"]
                 changes.append((ns,prefix,current))
                 same_connection(mesh_client)
                 same_connection(client)
             for ns,prefix,old in reversed(changes):
-                observed[ns]=replace_in_namespace(ns,observed[ns],prefix,old)
+                observed[ns]=replace_with_receipt(ns,tokens[ns],observed[ns],prefix,old)
                 expected=generation[ns]["routes"]
                 assert observed[ns]["source"]==expected["source"]
                 assert {r["prefix"]:r for r in observed[ns]["routes"]}=={r["prefix"]:r for r in expected["routes"]}
@@ -491,6 +494,44 @@ with socket.create_connection((sys.argv[2],54321),timeout=15,source_address=(sys
             return update_destination_route(lambda args:ns_ip(ns,*args).stdout,manifest=manifest,
                 table=54000,priority=3200,prefix=prefix,replacement=route,
                 read_table=lambda table:json.loads(ns_ip(ns,"-4","-json","route","show","table",str(table)).stdout))
+
+        def replace_with_receipt(ns,token,manifest,prefix,route,*,miss_ack=False):
+            name="rmesh-wg-route-address"
+            directory=route_fixtures/ns
+            directory.mkdir(exist_ok=True)
+            profile_path=directory/(name+".json")
+            old=dict(kind="mesh-wg-route-address",token=token,manifest=manifest,table=54000,priority=3200)
+            if not profile_path.exists():
+                profile_path.write_text(json.dumps(old))
+                (directory/"rmesh-wg-route-select.json").write_text(
+                    json.dumps({**old,"kind":"mesh-wg-route-select"}))
+            request=dict(action="mesh-route-reconcile",previous=old,prefix=prefix,replacement=route)
+            writes=[]
+            def call(args):
+                output=ns_ip(ns,*args).stdout
+                if args[:3]==("-4","route","replace"):
+                    writes.append(args)
+                    if miss_ack and len(writes)==1:
+                        raise OSError("fixture: lost kernel acknowledgement")
+                return output
+            def table(number):
+                return json.loads(ns_ip(ns,"-4","-json","route","show","table",str(number)).stdout)
+            receipt=directory/"rmesh-wg-route-address.pending"
+            with patch.object(mesh_wg_route_manager,"_LOCK",directory/"lock"), \
+                 patch.object(mesh_wg_route_manager,"require_lab_opt_in"), \
+                 patch.object(mesh_wg_route_profile,"require_lab_opt_in"), \
+                 patch.object(mesh_wg_route_profile,"_runtime",side_effect=lambda:nullcontext((call,table))):
+                if miss_ack:
+                    try:
+                        mesh_wg_route_manager.manage(request,name,profile_path)
+                    except OSError:
+                        assert receipt.is_file() and len(writes)==1
+                    else:
+                        raise AssertionError("Expected the kernel ACK to be lost")
+                result=mesh_wg_route_manager.manage(request,name,profile_path)
+                assert result["ok"] and not receipt.exists()
+                assert len(writes)==1, "The same kernel route was replaced twice"
+                return result["config"]["manifest"]
 
         same_connection(client)
         before=carrier_state()

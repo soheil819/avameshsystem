@@ -1,11 +1,13 @@
 """Privileged local service entry for the experimental static Mesh path."""
+from contextlib import contextmanager
 import fcntl
 import json
 import os
 import subprocess
 
 from mesh_wg_profile import _LOCK, require_lab_opt_in
-from mesh_wg_route_host import _identity, select_host, stage_host, unselect_host, unstage_host
+from mesh_wg_route_host import _assert_address, _identity, select_host, stage_host, unselect_host, unstage_host
+from mesh_wg_route_stage import update_destination_route, verify_selected_table
 
 _IDS = {"mesh-wg-route-address":"rmesh-wg-route-address",
         "mesh-wg-route-select":"rmesh-wg-route-select"}
@@ -35,6 +37,35 @@ def apply(config, up, ident):
     validate(config,ident)
     if up:
         require_lab_opt_in()
+    with _runtime() as (call,read_table):
+        return execute(config,ident,up,call,read_table)
+
+
+def reconcile_address_routes(previous,candidate,prefix,replacement):
+    """Retry a journaled route update without repeating an already-live write."""
+    ident="rmesh-wg-route-address"
+    validate(previous,ident)
+    validate(candidate,ident)
+    require_lab_opt_in()
+    if any(previous[key]!=candidate[key] for key in ("token","table","priority")) or any(
+            previous["manifest"][key]!=candidate["manifest"][key] for key in ("source","pool","terminal")):
+        raise ValueError("Reconcile cannot change a leased Mesh host address")
+    manifest=previous["manifest"]
+    table,priority=previous["table"],previous["priority"]
+    dev,label=_identity(previous["token"],manifest,table,priority)
+    with _runtime() as (call,read_table):
+        _assert_address(call,dev,label,manifest["source"],required=True)
+        if verify_selected_table(call,manifest=candidate["manifest"],table=table,
+                                 priority=priority,read_table=read_table):
+            return
+        actual=update_destination_route(call,manifest=manifest,table=table,priority=priority,
+                                        read_table=read_table,prefix=prefix,replacement=replacement)
+        if actual!=candidate["manifest"]:
+            raise RuntimeError("The kernel did not reach the journaled Mesh state")
+
+
+@contextmanager
+def _runtime():
     env={**os.environ,"LC_ALL":"C"}
     def run(args):
         return subprocess.run(("/usr/sbin/ip",*args),capture_output=True,
@@ -53,4 +84,4 @@ def apply(config, up, ident):
         return json.loads(result.stdout)
     with _LOCK.open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
-        return execute(config,ident,up,call,read_table)
+        yield call,read_table

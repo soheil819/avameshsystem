@@ -57,6 +57,37 @@ class Manager(unittest.TestCase):
                 self.action("start",name=select_id)
             run.assert_not_called()
 
+    def test_lost_kernel_ack_retains_receipt_and_retries_only_the_same_change(self):
+        select={**self.cfg,"kind":"mesh-wg-route-select"}
+        select_id="rmesh-wg-route-select"
+        next_hop={"prefix":"10.10.0.2/32","via":"10.9.0.1",
+                  "device":"amw12345678","edge":"fixture"}
+        args=dict(previous=self.cfg,prefix=next_hop["prefix"],replacement=next_hop)
+        recovery=self.profile_dir/"rmesh-wg-route-address.pending"
+        with patch.object(manager,"require_lab_opt_in"):
+            self.action("create",config=self.cfg)
+            self.action("create",name=select_id,config=select)
+            with patch.object(manager,"reconcile_address_routes",side_effect=OSError("lost ACK")):
+                with self.assertRaises(OSError):
+                    self.action("mesh-route-reconcile",**args)
+            self.assertTrue(recovery.is_file())
+            self.assertEqual(self.action("read")["config"],self.cfg)
+            with self.assertRaisesRegex(ValueError,"pending"):
+                self.action("delete",previous=self.cfg)
+            with self.assertRaisesRegex(ValueError,"different"):
+                self.action("mesh-route-reconcile",**{**args,"replacement":None})
+            with patch.object(manager,"reconcile_address_routes") as kernel:
+                candidate=self.action("mesh-route-reconcile",**args)["config"]
+                self.assertEqual(candidate["manifest"]["source"],self.cfg["manifest"]["source"])
+                self.assertEqual(candidate["manifest"]["routes"],[next_hop])
+                kernel.assert_called_once_with(self.cfg,candidate,args["prefix"],next_hop)
+                self.assertFalse(recovery.exists())
+                self.assertEqual(self.action("read",name=select_id)["config"]["manifest"],candidate["manifest"])
+                kernel.reset_mock()
+                self.assertEqual(self.action("mesh-route-reconcile",**args)["config"],candidate)
+                kernel.assert_called_once_with(candidate,candidate,args["prefix"],next_hop)
+
+
 
 if __name__=="__main__":
     unittest.main()

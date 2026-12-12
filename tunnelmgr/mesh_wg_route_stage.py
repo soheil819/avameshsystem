@@ -214,26 +214,11 @@ def update_destination_route(call, *, manifest, table, priority, read_table, pre
     ambiguous acknowledgment. The caller must re-read installed routes.
     """
     specs=route_specs(manifest,table)
-    _rule_args(priority,manifest["pool"],table)
-    rules=_rule_inventory(call)
-    users=[row for row in rules if str(row.get("table"))==str(table)]
-    at_priority=[row for row in rules if str(row.get("priority"))==str(priority)]
-    if (len(users)!=1 or users!=at_priority or not _same_rule(users[0],table,manifest["pool"])):
-        raise ValueError("Selected Mesh table ownership is uncertain")
-    network=ipaddress.IPv4Network(prefix,strict=True)
-    if (network.prefixlen!=32 or not network.subnet_of(ipaddress.IPv4Network(manifest["pool"]))
-            or ipaddress.IPv4Address(manifest["source"]) in network):
-        raise ValueError("Only a remote Mesh host destination can change")
+    _require_selected(call,manifest,table,priority)
+    candidate=destination_route_manifest(manifest,table,prefix,replacement)
+    prefix=str(ipaddress.IPv4Network(prefix,strict=True))
     current={route["prefix"]:route for route in manifest["routes"]}
-    prefix=str(network)
-    if replacement is not None and (not isinstance(replacement,dict) or replacement.get("prefix")!=prefix):
-        raise ValueError("Replacement is not for the requested Mesh host")
-    updated=dict(current)
-    if replacement is None:
-        updated.pop(prefix,None)
-    else:
-        updated[prefix]=dict(replacement)
-    candidate={**manifest,"routes":[updated[n] for n in sorted(updated)]}
+    updated={route["prefix"]:route for route in candidate["routes"]}
     candidate_specs=route_specs(candidate,table)
     if _matching_routes(read_table(table),manifest,table)!=set(range(len(specs))):
         raise ValueError("Observed Mesh table disagrees with the committed plan")
@@ -254,3 +239,43 @@ def update_destination_route(call, *, manifest, table, priority, read_table, pre
     if _matching_routes(read_table(table),candidate,table)!=set(range(len(candidate_specs))):
         raise RuntimeError("Updated Mesh route is not verified")
     return candidate
+
+
+def destination_route_manifest(manifest,table,prefix,replacement):
+    """Pure candidate state for a single owned IPv4 destination change."""
+    route_specs(manifest,table)
+    network=ipaddress.IPv4Network(prefix,strict=True)
+    if (network.prefixlen!=32 or not network.subnet_of(ipaddress.IPv4Network(manifest["pool"]))
+            or ipaddress.IPv4Address(manifest["source"]) in network):
+        raise ValueError("Only a remote Mesh host destination can change")
+    current={route["prefix"]:route for route in manifest["routes"]}
+    prefix=str(network)
+    if replacement is not None and (not isinstance(replacement,dict) or replacement.get("prefix")!=prefix):
+        raise ValueError("Replacement is not for the requested Mesh host")
+    updated=dict(current)
+    if replacement is None:
+        updated.pop(prefix,None)
+    else:
+        updated[prefix]=dict(replacement)
+    candidate={**manifest,"routes":[updated[n] for n in sorted(updated)]}
+    route_specs(candidate,table)
+    return candidate
+
+
+def _require_selected(call,manifest,table,priority):
+    _rule_args(priority,manifest["pool"],table)
+    rules=_rule_inventory(call)
+    users=[row for row in rules if str(row.get("table"))==str(table)]
+    at_priority=[row for row in rules if str(row.get("priority"))==str(priority)]
+    if (len(users)!=1 or users!=at_priority or not _same_rule(users[0],table,manifest["pool"])):
+        raise ValueError("Selected Mesh table ownership is uncertain")
+
+
+def verify_selected_table(call, *, manifest, table, priority, read_table):
+    """Return whether the exact journaled layout is selected in the kernel."""
+    specs=route_specs(manifest,table)
+    _require_selected(call,manifest,table,priority)
+    try:
+        return _matching_routes(read_table(table),manifest,table)==set(range(len(specs)))
+    except ValueError:
+        return False

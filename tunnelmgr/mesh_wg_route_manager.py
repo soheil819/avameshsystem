@@ -7,7 +7,8 @@ import subprocess
 import tempfile
 
 from mesh_wg_profile import require_lab_opt_in
-from mesh_wg_route_profile import _IDS, apply, validate
+from mesh_wg_route_profile import _IDS, apply, reconcile_address_routes, validate
+from mesh_wg_route_stage import destination_route_manifest
 
 PROFILE_IDS = frozenset(_IDS.values())
 PROFILE_KINDS = frozenset(_IDS)
@@ -41,7 +42,8 @@ def _locked(req,ident,path):
     verb=req["action"]
     current=_read(path)
     unit=f"tunnelmgr-network@{ident}.service"
-    if verb in ("validate","create","start"):
+    pending_path=path.parent/"rmesh-wg-route-address.pending"
+    if verb in ("validate","create","start","mesh-route-reconcile"):
         require_lab_opt_in()
     if verb in ("validate","create"):
         cfg=req.get("config")
@@ -63,6 +65,12 @@ def _locked(req,ident,path):
     if current is None:
         raise ValueError("Mesh route profile does not exist")
     validate(current,ident)
+    if verb=="mesh-route-reconcile":
+        if ident!="rmesh-wg-route-address":
+            raise ValueError("Only the address lease can reconcile selected routes")
+        return _reconcile(req,path,current,pending_path)
+    if verb in ("start","stop","delete") and pending_path.exists():
+        raise ValueError("Recover the pending Mesh route change first")
     if verb=="read":
         return {"config":current}
     if verb=="status":
@@ -90,3 +98,66 @@ def _locked(req,ident,path):
             path.unlink()
         return {"ok":True}
     raise ValueError("Static Mesh lab profiles cannot be edited or restarted")
+
+
+
+def _durable_replace(path,value):
+    with tempfile.NamedTemporaryFile("w",dir=path.parent,delete=False) as pending:
+        try:
+            json.dump(value,pending)
+            pending.flush()
+            os.fsync(pending.fileno())
+            os.replace(pending.name,path)
+            _sync_parent(path)
+        finally:
+            Path(pending.name).unlink(missing_ok=True)
+
+
+def _sync_parent(path):
+    directory=os.open(path.parent,os.O_RDONLY | os.O_DIRECTORY)
+    try:os.fsync(directory)
+    finally:os.close(directory)
+
+
+def _reconcile(req,path,current,pending_path):
+    if not {"previous","prefix","replacement"}<=req.keys():
+        raise ValueError("Mesh reconcile requires an exact destination change")
+    previous=req["previous"]
+    validate(previous,"rmesh-wg-route-address")
+    prefix=req.get("prefix")
+    replacement=req.get("replacement")
+    candidate={**previous,"manifest":destination_route_manifest(
+        previous["manifest"],previous["table"],prefix,replacement)}
+    receipt=dict(previous=previous,candidate=candidate,prefix=prefix,replacement=replacement)
+    pending=_read(pending_path)
+    # No other edit/remove may proceed while this receipt exists.
+    if pending is not None and pending!=receipt:
+        raise ValueError("A different Mesh route change needs recovery")
+    if current not in (previous,candidate):
+        raise ValueError("The saved Mesh route lease changed before reconcile")
+    selector=path.parent/"rmesh-wg-route-select.json"
+    old_selector={**previous,"kind":"mesh-wg-route-select"}
+    new_selector={**candidate,"kind":"mesh-wg-route-select"}
+    if _read(selector) not in (old_selector,new_selector):
+        raise ValueError("The saved Mesh selector does not match the route lease")
+    if pending is None and current==candidate and current!=previous:
+        if _read(selector)!=new_selector:
+            raise ValueError("The completed Mesh selector does not match")
+        reconcile_address_routes(candidate,candidate,prefix,replacement)
+        return {"ok":True,"config":candidate}
+    if pending is None:
+        _durable_replace(pending_path,receipt)
+    # On a lost acknowledgment the exact same request must observe and
+    # finalize an already-live change (or retry only proven old state).
+    reconcile_address_routes(previous,candidate,prefix,replacement)
+    _durable_replace(path,candidate)
+    # Keep selector configuration consistent so a later valid restart is
+    # possible. A missing or unrelated selector never gets overwritten.
+    current_selector=_read(selector)
+    if current_selector not in (old_selector,new_selector):
+        raise ValueError("The saved Mesh selector changed during reconcile")
+    if current_selector!=new_selector:
+        _durable_replace(selector,new_selector)
+    pending_path.unlink()
+    _sync_parent(pending_path)
+    return {"ok":True,"config":candidate}
