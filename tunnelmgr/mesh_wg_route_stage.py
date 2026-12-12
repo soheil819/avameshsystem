@@ -1,0 +1,73 @@
+"""Stage routes in an isolated table; this module does not steer traffic."""
+from __future__ import annotations
+
+import ipaddress
+import json
+import re
+
+_ROUTE_DEVICE = re.compile(r"amw[a-f0-9]{8}")
+_PRIVATE = tuple(ipaddress.IPv4Network(prefix) for prefix in
+                 ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+
+
+def route_specs(manifest, table):
+    """Compile explicit Linux routes for the caller's reserved candidate table."""
+    if type(table) is not int or not 54000 <= table <= 54999:
+        raise ValueError("Invalid candidate Mesh table")
+    if (not isinstance(manifest, dict) or set(manifest) != {"source","pool","terminal","routes"}
+            or manifest["terminal"] != "unreachable" or not isinstance(manifest["routes"],list)
+            or len(manifest["routes"]) > 127):
+        raise ValueError("Invalid candidate Mesh route manifest")
+    source = ipaddress.IPv4Address(manifest["source"])
+    pool = ipaddress.IPv4Network(manifest["pool"], strict=True)
+    if source not in pool or not any(pool.subnet_of(p) for p in _PRIVATE):
+        raise ValueError("Invalid candidate Mesh source or pool")
+    tail = ("table", str(table), "proto", "185")
+    specs = [("unreachable", str(pool), *tail)]
+    destinations = set()
+    for row in manifest["routes"]:
+        if (not isinstance(row,dict) or set(row)!={"prefix","via","device","edge"}
+                or not isinstance(row["device"],str) or not _ROUTE_DEVICE.fullmatch(row["device"])):
+            raise ValueError("Candidate route is not bound to a Mesh device")
+        prefix = ipaddress.IPv4Network(row["prefix"], strict=True)
+        via = ipaddress.IPv4Address(row["via"])
+        if (prefix.prefixlen != 32 or not prefix.subnet_of(pool) or source in prefix
+                or prefix in destinations or via in pool or not any(via in p for p in _PRIVATE)):
+            raise ValueError("Invalid explicit Mesh route")
+        destinations.add(prefix)
+        specs.append((str(prefix), "via", str(via), "dev", row["device"],
+                      "onlink", "src", str(source), *tail))
+    return tuple(specs)
+
+
+def stage_route_table(call, *, manifest, table, read_table):
+    """Stage an exclusively reserved empty table; caller must hold its lease.
+
+    `read_table(table)` must return the actual table's rows, or raise on
+    uncertainty. A confirmed nonempty table is never modified. The caller
+    owns rule activation, reservation persistence and ambiguous-state recovery.
+    """
+    specs = route_specs(manifest, table)
+    if read_table(table) != []:
+        raise ValueError("Candidate Mesh table is not empty")
+    for row in manifest["routes"]:
+        rows = json.loads(call(("-json","-details","link","show","dev",row["device"])))
+        if (not isinstance(rows,list) or len(rows)!=1 or rows[0].get("ifname")!=row["device"]
+                or rows[0].get("ifalias")!="avamesh-wg:"+row["device"]
+                or (rows[0].get("linkinfo") or {}).get("info_kind")!="wireguard"):
+            raise ValueError("Candidate Mesh device ownership is not verified")
+    added = []
+    try:
+        for spec in specs:
+            call(("-4","route","add",*spec))
+            added.append(spec)
+    except Exception as error:
+        failed = 0
+        for spec in reversed(added):
+            try:
+                call(("-4","route","del",*spec))
+            except Exception:
+                failed += 1
+        raise RuntimeError("Candidate Mesh route stage failed; inspect table before retrying"
+                           + ("; cleanup incomplete" if failed else "")) from error
+    return tuple(added)

@@ -16,6 +16,8 @@ from mesh_wg_underlay import compile_policy, verify_underlay
 from mesh_wg_link import activate, deactivate
 from mesh_wg_migration import is_cold
 import mesh_wg_profile
+from mesh_wg_routes import compile_next_hops, route_manifest
+from mesh_wg_route_stage import stage_route_table
 import network
 from mesh_wg_plan import profiles_for_mesh
 
@@ -98,6 +100,56 @@ def verify_bgp(cleanup, ends, labels, root, compiled):
     return lambda: wait_for(lambda: not has_route(a,ips[1],labels[0])
                                     and not has_route(b,ips[0],labels[1]),
                             "Failed base link was not withdrawn by BFD")
+
+def verify_native_route_stage(ends, labels, edge):
+    # This fixture is independent of the legacy BIRD exercise below. Only
+    # these fresh test namespaces receive the candidate selectors.
+    nodes=tuple(end[0] for end in ends)
+    ips={nodes[0]:"10.10.0.1",nodes[1]:"10.10.0.2"}
+    pool="10.10.0.0/16"
+    compiled=compile_next_hops(nodes,[(edge,*nodes,1)])
+    actions={}
+    for i,ns in enumerate(nodes):
+        address=ips[ns]+"/32"
+        peer=nodes[1-i]
+        ns_ip(ns,"addr","add",address,"dev","lo")
+        manifest=route_manifest(ns,ips,pool,compiled[ns],{
+            edge:{"node":peer,"interface":labels[i],"peer_ip":ends[i][-1]}})
+
+        def read_table(table):
+            raw=ns_ip(ns,"-4","-json","route","show","table",str(table),check=False)
+            if raw.returncode and "FIB table does not exist" in raw.stderr:
+                return []
+            raw.check_returncode()
+            return json.loads(raw.stdout)
+        call=lambda args: ns_ip(ns,*args).stdout
+        if i==0:
+            ns_ip(ns,"-4","route","add","blackhole","10.254.0.1/32","table","54000")
+            try:
+                stage_route_table(call,manifest=manifest,table=54000,read_table=read_table)
+            except ValueError:
+                assert len(read_table(54000))==1
+            else:
+                raise AssertionError("Candidate stage took an occupied route table")
+            ns_ip(ns,"-4","route","del","blackhole","10.254.0.1/32","table","54000")
+        actions[ns]=stage_route_table(call,manifest=manifest,table=54000,read_table=read_table)
+        assert len(read_table(54000))==2
+        ns_ip(ns,"-4","rule","add","priority","3200","to",pool,"lookup","54000")
+    for i,ns in enumerate(nodes):
+        target=ips[nodes[1-i]]
+        assert first(ns,"-4","route","get",target,"from",ips[ns]).get("dev")==labels[i]
+        probe(ns,target,ips[ns])
+        blocked=ns_ip(ns,"-4","route","get","10.10.99.99","from",ips[ns],check=False)
+        assert blocked.returncode
+        # Withdraw the link's host route. The remaining terminal route
+        # blocks escape even though the fixture still has a public default.
+        ns_ip(ns,"-4","route","del",*actions[ns][1])
+        assert ns_ip(ns,"-4","route","get",target,"from",ips[ns],check=False).returncode
+        ns_ip(ns,"-4","rule","del","priority","3200","to",pool,"lookup","54000")
+        ns_ip(ns,"-4","route","del",*actions[ns][0])
+        ns_ip(ns,"addr","del",ips[ns]+"/32","dev","lo")
+    print("BGP-free Mesh: exact routes carried live WireGuard traffic, missing routes stayed blocked.")
+
 
 def main():
     key = uuid.uuid4().hex[:8]
@@ -189,6 +241,7 @@ def main():
                          "mark", hex(policy.fwmark), check=False).returncode
         probe(a, "10.9.0.1", labels[0])
         probe(b, "10.9.0.0", labels[1])
+        verify_native_route_stage(ends, labels, name)
         verify_withdrawal=verify_bgp(cleanup,ends,labels,root,compiled)
         ns_ip(a, "link", "del", "base")
         verify_withdrawal()
