@@ -2,6 +2,7 @@
 """Root-only integration test; all network mutations are inside fresh namespaces."""
 from contextlib import ExitStack
 from unittest.mock import patch
+import hashlib
 import json
 import os
 import select as io_select
@@ -18,7 +19,7 @@ from mesh_wg_link import activate, deactivate
 from mesh_wg_migration import is_cold
 import mesh_wg_profile
 from mesh_wg_routes import compile_next_hops, route_manifest
-from mesh_wg_route_stage import activate_selector, remove_candidate_table, remove_selector, stage_route_table
+from mesh_wg_route_stage import activate_selector, remove_candidate_table, remove_selector, stage_route_table, update_destination_route
 import network
 from mesh_wg_plan import profiles_for_mesh
 from mesh_wg_apply import MeshWireGuardApplyError
@@ -322,7 +323,7 @@ def verify_static_three_node_mesh():
         ns_run(nodes[1],"sysctl","-qw","net.ipv4.ip_forward=1")
         checks,links,keys,evidence=[],[],{},{}
         wg_base=[]
-        for edge,(left,right) in enumerate(zip(nodes,nodes[1:]),1):
+        for edge,(left,right) in enumerate(((nodes[0],nodes[1]),(nodes[1],nodes[2]),(nodes[0],nodes[2])),1):
             ident=f"multihop-{edge}"
             transport=f"base{edge}"
             pair=(left,right)
@@ -365,9 +366,9 @@ def verify_static_three_node_mesh():
                                     for i,ns in enumerate(nodes,1)],
                   address_pools=dict(mesh_pool="10.10.0.0/16"),links=links)
         generation=profiles_for_mesh(plan,evidence=evidence,keys=keys,
-            reservations={ns:dict(ready=True,udp_ports=[],slots=[],interfaces=["base1","base2"])
+            reservations={ns:dict(ready=True,udp_ports=[],slots=[],interfaces=["base1","base2","base3"])
                           for ns in nodes},existing={ns:{} for ns in nodes},static_routes=True)
-        for i,j,neighbor in ((0,2,"multihop-1"),(2,0,"multihop-2")):
+        for i,j,neighbor in ((0,2,"multihop-3"),(2,0,"multihop-3")):
             prefix=f"10.10.0.{j+1}/32"
             routes=generation[nodes[i]]["routes"]["routes"]
             assert next(row for row in routes if row["prefix"]==prefix)["edge"]==neighbor
@@ -435,15 +436,66 @@ with socket.create_connection((sys.argv[2],54321),timeout=15,source_address=(sys
         listener=spawn(vpn_peers[1],echo_server,ip_list[1])
         assert line(listener)=="ready"
         client=spawn(vpn_peers[0],echo_client,*ip_list)
-        def same_connection():
+        def same_connection(process):
             payload=uuid.uuid4().hex
-            client.stdin.write(payload+"\n")
-            client.stdin.flush()
-            assert line(client)==payload, "Existing VPN TCP connection was interrupted"
-        same_connection()
+            process.stdin.write(payload+"\n")
+            process.stdin.flush()
+            assert line(process)==payload, "Existing TCP connection was interrupted"
+
+        def live_mesh_cutover():
+            left,_,right=nodes
+            source,dest="10.10.0.1","10.10.0.3"
+            server=spawn(right,echo_server,dest)
+            assert line(server)=="ready"
+            mesh_client=spawn(left,echo_client,source,dest)
+            same_connection(mesh_client)
+            same_connection(client)
+            observed={ns:row["routes"] for ns,row in generation.items()}
+            changes=[]
+            for ns,target,target_edge in ((left,dest,"multihop-1"),(right,source,"multihop-2")):
+                manifest=observed[ns]
+                prefix=target+"/32"
+                current=next(row for row in manifest["routes"] if row["prefix"]==prefix)
+                selected=first(ns,"-4","route","get",target,"from",manifest["source"])
+                assert selected.get("dev")==current["device"]
+                ident="rmesh-wg-"+hashlib.sha256(target_edge.encode()).hexdigest()[:8]
+                link=generation[ns]["links"][ident]
+                via_middle={"prefix":prefix,"device":link["interface"],"edge":target_edge,
+                            "via":link["inner_peer"].split("/")[0]}
+                if ns==left:
+                    ns_ip(ns,"-4","route","add","blackhole","10.254.0.1/32","table","54000")
+                    try:
+                        replace_in_namespace(ns,manifest,prefix,via_middle)
+                    except ValueError as error:
+                        assert "unrelated route" in str(error),error
+                    else:
+                        raise AssertionError("Reconcile modified a table containing a foreign route")
+                    finally:
+                        ns_ip(ns,"-4","route","del","blackhole","10.254.0.1/32","table","54000")
+                    assert first(ns,"-4","route","get",target,"from",manifest["source"])["dev"]==current["device"]
+                observed[ns]=replace_in_namespace(ns,manifest,prefix,via_middle)
+                assert first(ns,"-4","route","get",target,"from",manifest["source"])["dev"]==via_middle["device"]
+                changes.append((ns,prefix,current))
+                same_connection(mesh_client)
+                same_connection(client)
+            for ns,prefix,old in reversed(changes):
+                observed[ns]=replace_in_namespace(ns,observed[ns],prefix,old)
+                expected=generation[ns]["routes"]
+                assert observed[ns]["source"]==expected["source"]
+                assert {r["prefix"]:r for r in observed[ns]["routes"]}=={r["prefix"]:r for r in expected["routes"]}
+            same_connection(mesh_client)
+            same_connection(client)
+            print("Live static Mesh cutover: original Mesh IP and same TCP session survived both path changes and route rollback.")
+
+        def replace_in_namespace(ns,manifest,prefix,route):
+            return update_destination_route(lambda args:ns_ip(ns,*args).stdout,manifest=manifest,
+                table=54000,priority=3200,prefix=prefix,replacement=route,
+                read_table=lambda table:json.loads(ns_ip(ns,"-4","-json","route","show","table",str(table)).stdout))
+
+        same_connection(client)
         before=carrier_state()
-        verify_static_transaction(checks,generation,extra_check=same_connection)
-        same_connection()
+        verify_static_transaction(checks,generation,extra_check=live_mesh_cutover)
+        same_connection(client)
         assert before==carrier_state()
         print("Three-node static Mesh: existing WireGuard carrier and separate VPN unchanged; a single VPN TCP connection survived Apply and rollback.")
 

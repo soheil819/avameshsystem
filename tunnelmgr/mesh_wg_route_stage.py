@@ -165,7 +165,16 @@ def remove_candidate_table(call, *, manifest, table, read_table):
     specs = route_specs(manifest, table)
     if any(str(rule.get("table")) == str(table) for rule in _rule_inventory(call)):
         raise ValueError("Candidate table is still referenced by a policy rule")
-    rows = read_table(table)
+    found = _matching_routes(read_table(table),manifest,table)
+    for index in sorted(found, reverse=True):
+        call(("-4","route","del",*specs[index]))
+    if read_table(table) != []:
+        raise RuntimeError("Candidate route withdrawal is not verified")
+    return len(found)
+
+
+def _matching_routes(rows, manifest, table):
+    """Match only exact route entries from a validated manifest."""
     if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
         raise ValueError("Candidate table inventory cannot be verified")
     found = set()
@@ -194,8 +203,54 @@ def remove_candidate_table(call, *, manifest, table, read_table):
         if index in found:
             raise ValueError("Candidate table contains a duplicate route")
         found.add(index)
-    for index in sorted(found, reverse=True):
+    return found
+
+
+def update_destination_route(call, *, manifest, table, priority, read_table, prefix, replacement):
+    """Change one owned /32 in place, without touching any local IP or link.
+
+    Hold the node lease; the caller must compute a network-wide loop-free
+    order and persist it first. This operation never blindly rolls back an
+    ambiguous acknowledgment. The caller must re-read installed routes.
+    """
+    specs=route_specs(manifest,table)
+    _rule_args(priority,manifest["pool"],table)
+    rules=_rule_inventory(call)
+    users=[row for row in rules if str(row.get("table"))==str(table)]
+    at_priority=[row for row in rules if str(row.get("priority"))==str(priority)]
+    if (len(users)!=1 or users!=at_priority or not _same_rule(users[0],table,manifest["pool"])):
+        raise ValueError("Selected Mesh table ownership is uncertain")
+    network=ipaddress.IPv4Network(prefix,strict=True)
+    if (network.prefixlen!=32 or not network.subnet_of(ipaddress.IPv4Network(manifest["pool"]))
+            or ipaddress.IPv4Address(manifest["source"]) in network):
+        raise ValueError("Only a remote Mesh host destination can change")
+    current={route["prefix"]:route for route in manifest["routes"]}
+    prefix=str(network)
+    if replacement is not None and (not isinstance(replacement,dict) or replacement.get("prefix")!=prefix):
+        raise ValueError("Replacement is not for the requested Mesh host")
+    updated=dict(current)
+    if replacement is None:
+        updated.pop(prefix,None)
+    else:
+        updated[prefix]=dict(replacement)
+    candidate={**manifest,"routes":[updated[n] for n in sorted(updated)]}
+    candidate_specs=route_specs(candidate,table)
+    if _matching_routes(read_table(table),manifest,table)!=set(range(len(specs))):
+        raise ValueError("Observed Mesh table disagrees with the committed plan")
+    if current.get(prefix)==updated.get(prefix):
+        return manifest
+    if replacement is None:
+        index=next(i for i,row in enumerate(manifest["routes"],1) if row["prefix"]==prefix)
         call(("-4","route","del",*specs[index]))
-    if read_table(table) != []:
-        raise RuntimeError("Candidate route withdrawal is not verified")
-    return len(found)
+    else:
+        device=replacement["device"]
+        owned=json.loads(call(("-json","-details","link","show","dev",device)))
+        if (not isinstance(owned,list) or len(owned)!=1 or owned[0].get("ifname")!=device
+                or owned[0].get("ifalias")!="avamesh-wg:"+device
+                or (owned[0].get("linkinfo") or {}).get("info_kind")!="wireguard"):
+            raise ValueError("Replacement does not use a verified owned WireGuard device")
+        index=next(i for i,row in enumerate(candidate["routes"],1) if row["prefix"]==prefix)
+        call(("-4","route","replace" if prefix in current else "add",*candidate_specs[index]))
+    if _matching_routes(read_table(table),candidate,table)!=set(range(len(candidate_specs))):
+        raise RuntimeError("Updated Mesh route is not verified")
+    return candidate
