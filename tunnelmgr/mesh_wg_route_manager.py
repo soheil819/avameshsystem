@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from mesh_wg_profile import require_lab_opt_in
+from mesh_wg_profile import require_lab_opt_in, require_migration_opt_in
 from mesh_wg_route_profile import _IDS, apply, read_legacy_address, reconcile_address_routes, validate
 from mesh_wg_route_stage import destination_route_manifest
 
@@ -49,6 +49,7 @@ def _locked(req,ident,path):
         cfg=req.get("config")
         validate(cfg,ident)
         if cfg.get("borrowed") is not None:
+            require_migration_opt_in()
             _require_saved_address(path.parent,cfg)
         if verb=="validate":
             return {"ok":True}
@@ -78,6 +79,8 @@ def _locked(req,ident,path):
     if verb=="status":
         return {"ok":True,"output":_run("show","-p","ActiveState","-p","Result",unit)}
     if verb=="start":
+        if current.get("borrowed") is not None:
+            require_migration_opt_in()
         if ident=="rmesh-wg-route-select":
             expected={**current,"kind":"mesh-wg-route-address"}
             if _read(path.parent/"rmesh-wg-route-address.json")!=expected:
@@ -178,7 +181,7 @@ def _require_saved_address(directory,config):
 
 def attest_legacy_address(directory):
     """Return only the old Mesh IP lease; do not expose old profile contents."""
-    require_lab_opt_in()
+    require_migration_opt_in()
     with _LOCK.open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         return _attest_locked(directory)

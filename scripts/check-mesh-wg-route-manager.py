@@ -18,6 +18,7 @@ class Manager(unittest.TestCase):
         self.profile_dir=self.root/"network"
         self.profile_dir.mkdir()
         self.enterContext(patch.object(manager,"_LOCK",self.root/"lock"))
+        self.enterContext(patch.object(manager,"require_migration_opt_in"))
         self.enterContext(patch.object(profiles,"Path",side_effect=lambda path:
             self.root if str(path)=="/etc/tunnelmgr" else Path(path)))
         self.kind="mesh-wg-route-address"

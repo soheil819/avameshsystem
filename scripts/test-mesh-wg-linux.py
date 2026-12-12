@@ -706,7 +706,147 @@ with socket.create_connection((sys.argv[2],54322),timeout=10,source_address=(sys
             output=ns_run(ns,"/usr/sbin/birdc","-s",str(root/f"{i}.ctl"),"show","status").stdout
             assert "Daemon is up and running" in output
         echo()
+        verify_panel_hot_stage((a,b),generation,ips,echo,assert_original)
+        assert_original()
+        echo()
         print("Borrowed legacy Mesh IP: live TCP survived the WireGuard cutover and rollback; BIRD and its original loopback/routes remained running.")
+
+
+def verify_panel_hot_stage(namespaces,generation,ips,echo,assert_original):
+    """Run the actual panel hot-stage controller around real Linux/BIRD paths."""
+    import tunnelctl as panel
+    from dataclasses import asdict
+    from types import SimpleNamespace
+    from mesh_wg_route_host import attest_legacy_host_address
+
+    node_ns=dict(zip(("local","lab-peer"),namespaces))
+    server={"id":"lab-peer"}
+    nodes=tuple(node_ns)
+    template={node:next(iter(generation[ns]["links"].values())) for node,ns in node_ns.items()}
+    edge="lab-link"
+    pool=generation[namespaces[0]]["routes"]["pool"]
+    preview=dict(ready=True,address_pools=dict(mesh_pool=pool),
+        # Deliberately different hypothetical addresses; the hot stage must
+        # replace these with the old lease before writing anything.
+        nodes=[dict(id=node,mesh_ip=f"10.10.55.{i}") for i,node in enumerate(nodes,1)],
+        links=[dict(id=edge,a=nodes[0],b=nodes[1],up=True,
+                    locals={node:cfg["inner_local"].split("/")[0] for node,cfg in template.items()},
+                    underlay={node:dict(tunnel_id="base-tunnel",source=cfg["base_local"]["local"],
+                                        endpoint=cfg["base_local"]["peer"]) for node,cfg in template.items()})])
+    old={node:{ident:dict(kind=kind,mesh_ip=ips[ns],mesh_pool=pool)
+               for ident,kind in (("rmesh-bgp","mesh-bgp"),("rmesh-routes","routes"))}
+         for node,ns in node_ns.items()}
+    saved={node:dict(rows) for node,rows in old.items()}
+    writes=[]
+    def keys(node,_servers):
+        private=template[node]["private_key"]
+        return dict(private_key=private,public_key=run("wg","pubkey",data=private+"\n").stdout.strip())
+
+    def host_check(node,requests,static=False):
+        assert static and len(requests)==1
+        ns=node_ns[node]
+        base=template[node]["base_local"]
+        local,peer=base["local"],base["peer"]
+        assert (requests[0]["source"],requests[0]["endpoint"])==(local,peer)
+        actual=verify_underlay("base",local,peer,
+            link=first(ns,"-details","link","show","dev","base"),
+            address=first(ns,"-4","addr","show","dev","base"),
+            route=first(ns,"-4","route","get",peer,"from",local))
+        return {"ok":True,"evidence":{edge:asdict(actual)},
+                "reservations":dict(ready=True,slots=[],interfaces=["base"],udp_ports=[])}
+
+    def snapshot(node,*_args,**_kwargs):
+        return {ident:{"config":cfg} for ident,cfg in saved[node].items()}
+
+    def privileged(node,_servers,request):
+        ns=node_ns[node]
+        assert request["id"]=="rmesh-routes" and request["action"]=="mesh-legacy-address-attest"
+        source=old[node]["rmesh-routes"]["mesh_ip"]
+        manifest=dict(source=source,pool=pool,terminal="unreachable",routes=[])
+        binding=attest_legacy_host_address(lambda args:ns_ip(ns,*args).stdout,manifest)
+        return {"ok":True,"borrowed":binding,"pool":pool}
+
+    def action(node,_servers,ident,verb,cfg=None,previous=None):
+        assert ident.startswith("rmesh-wg-"), (ident,verb)
+        ns=node_ns[node]
+        def call(program,args,data=None):
+            return ns_ip(ns,*args).stdout if program=="ip" else ns_run(ns,program,*args,data=data).stdout
+        def read_table(table):
+            row=ns_ip(ns,"-4","-json","route","show","table",str(table),check=False)
+            if row.returncode and "FIB table does not exist" in row.stderr:return []
+            row.check_returncode()
+            return json.loads(row.stdout)
+        def run_profile(body,up):
+            if body["kind"]=="mesh-wireguard":
+                return mesh_wg_profile.execute(body,ident,up,call)
+            assert body["borrowed"]["source"]==ips[ns]
+            return mesh_wg_route_profile.execute(body,ident,up,lambda args:call("ip",args),read_table)
+        writes.append((node,ident,verb))
+        if verb=="validate":
+            if cfg["kind"]=="mesh-wireguard":mesh_wg_profile.validate(cfg,ident)
+            else:mesh_wg_route_profile.validate(cfg,ident)
+        elif verb=="create":
+            assert ident not in saved[node]
+            saved[node][ident]=cfg
+        elif verb=="start":
+            run_profile(saved[node][ident],True)
+        elif verb=="delete":
+            assert saved[node][ident]==previous
+            run_profile(previous,False)
+            del saved[node][ident]
+        else:
+            raise AssertionError("Hot staging attempted a legacy operation")
+        return {"ok":True}
+
+    original_verify=panel.mesh_wg_verify_host
+    def verify(node,checks):
+        ns=node_ns[node]
+        with patch.object(panel,"ip_json",side_effect=lambda *args:json.loads(ns_ip(ns,"-json",*args).stdout)), \
+             patch.object(panel,"subprocess",SimpleNamespace(run=lambda argv,**kw:ns_run(ns,*argv,check=False))):
+            return original_verify(checks)
+
+    def remote(_server,payload):
+        if payload["op"]=="mesh-wg-host-check":return host_check("lab-peer",payload["links"],payload["static"])
+        if payload["op"]=="mesh-wg-verify":return verify("lab-peer",payload["checks"])
+        raise AssertionError("Hot staging called an unexpected remote operation")
+
+    with patch.object(mesh_wg_profile,"require_lab_opt_in"), \
+         patch.object(mesh_wg_profile,"require_migration_opt_in"), \
+         patch.object(panel,"routed_mesh_live_plan",return_value=preview), \
+         patch.object(panel,"server_rows",return_value=[server]), \
+         patch.object(panel,"_routed_mesh_profile_snapshot",side_effect=snapshot), \
+         patch.object(panel,"_routed_mesh_keypair",side_effect=keys), \
+         patch.object(panel,"_routed_mesh_profile_call",side_effect=privileged), \
+         patch.object(panel,"_routed_mesh_profile_action",side_effect=action), \
+         patch.object(panel,"mesh_wg_host_check",side_effect=lambda links,static:host_check("local",links,static)), \
+         patch.object(panel,"mesh_wg_verify_host",side_effect=lambda checks:verify("local",checks)), \
+         patch.object(panel,"server_remote",side_effect=remote):
+        def confirm(phase):
+            if phase=="mesh.apply.phase.cleanup_old":
+                assert_original()
+                echo()
+                raise RuntimeError("Cancel at the last reversible checkpoint")
+        try:
+            panel.mesh_wireguard_hot_stage_process(([],{}),False,confirm)
+        except MeshWireGuardApplyError as exc:
+            assert exc.phase=="confirm_generation" and not exc.incomplete,exc
+        else:
+            raise AssertionError("The hot-stage rollback fixture did not run")
+        assert saved==old
+        assert_original()
+        echo()
+        result=panel.mesh_wireguard_hot_stage_process(([],{}),False,lambda _:None)
+        assert result=={"ok":True,"nodes":2,"link_endpoints":2,"migration_staged":True,"legacy_profiles_preserved":4}
+        assert_original()
+        echo()
+        for node in nodes:
+            for ident in ("rmesh-wg-route-select","rmesh-wg-route-address",*sorted(saved[node].keys()-old[node].keys()-{"rmesh-wg-route-select","rmesh-wg-route-address"})):
+                action(node,{},ident,"delete",previous=saved[node][ident])
+        assert saved==old
+        assert_original()
+        echo()
+    assert writes and all(ident.startswith("rmesh-wg-") for _,ident,_ in writes)
+    print("Panel hot stage: active BIRD and original Mesh TCP survived verified cutover, cancellation and rollback.")
 
 
 def main():

@@ -19,6 +19,7 @@ import tunnelctl as panel
 
 running_panel=runpy.run_path(str(ROOT/"scripts/check-panel-auth-policy.py"))["running_panel"]
 PATH="/api/v1/mesh/routed-wireguard-apply"
+MIGRATION="/api/v1/mesh/routed-wireguard-migration-stage"
 
 
 def send(port,root,path,token=None,origin="https://panel.test:8765",body=None):
@@ -59,6 +60,11 @@ class ApplyEndpoint(unittest.TestCase):
             job.start.return_value={"id":"fixture-job","state":"queued"}
             job.status.return_value={"id":"fixture-job","state":"completed"}
             stack.enter_context(patch.object(panel,"ROUTED_MESH_WG_LAB_OPERATION",job))
+            migration=Mock()
+            migration.start.return_value={"id":"migration-fixture","state":"queued"}
+            migration.status.return_value={"id":"migration-fixture","state":"completed"}
+            stack.enter_context(patch.object(panel,"ROUTED_MESH_WG_MIGRATION_OPERATION",migration))
+            stack.enter_context(patch.object(mesh_wg_profile,"_MIGRATION_GATE",root/"no-migration"))
             stack.enter_context(patch.object(mesh_wg_profile,"_GATE",root/"not-enabled"))
             with running_panel(https="0",force_totp="0",remote=False) as port:
                 self.assertEqual(send(port,root,PATH)[0],401)
@@ -75,7 +81,19 @@ class ApplyEndpoint(unittest.TestCase):
                     self.assertEqual(send(port,root,PATH,admin),(202,{"id":"fixture-job","state":"queued"}))
                     self.assertEqual(send(port,root,PATH+"-status",admin,body={"id":"fixture-job"}),
                                      (200,{"id":"fixture-job","state":"completed"}))
+                    denied=send(port,root,MIGRATION,admin)
+                    self.assertGreaterEqual(denied[0],400)
+                    self.assertIn("migration staging is not enabled",denied[1]["error"])
+                    migration.start.assert_not_called()
+                    with patch.object(mesh_wg_profile,"require_migration_opt_in"):
+                        self.assertEqual(send(port,root,MIGRATION,reader)[0],403)
+                        self.assertEqual(send(port,root,MIGRATION,admin,body={"mesh_ip":"10.1.1.1"})[0],400)
+                        self.assertEqual(send(port,root,MIGRATION,admin),
+                                         (202,{"id":"migration-fixture","state":"queued"}))
+                        self.assertEqual(send(port,root,MIGRATION+"-status",admin,body={"id":"migration-fixture"}),
+                                         (200,{"id":"migration-fixture","state":"completed"}))
             job.start.assert_called_once_with("admin")
+            migration.start.assert_called_once_with("admin")
 
 
 if __name__=="__main__":

@@ -1772,10 +1772,37 @@ def _mesh_wg_blocking_profiles(sid,servers,rows):
     return blocked
 
 
-def routed_mesh_wireguard_preflight(material=False, *, static=False):
+def _hot_stage_baseline(sid,servers,rows,expected_pool):
+    from mesh_wg_route_host import validate_borrowed
+    saved={ident:entry['config'] for ident,entry in rows.items()}
+    for ident,cfg in saved.items():
+        kind=cfg.get('kind')
+        if ((ident,kind) not in {('rmesh-routes','routes'),('rmesh-bgp','mesh-bgp')}
+                and not (ident.startswith('rmesh-ipsec-') and kind=='ipsec-xfrm')):
+            raise ValueError('The active legacy Mesh generation is mixed or already staged')
+    if not {'rmesh-routes','rmesh-bgp'}<=saved.keys():
+        raise ValueError('A complete active legacy Mesh source is required')
+    source=saved['rmesh-routes'].get('mesh_ip')
+    if any(saved[ident].get('mesh_ip')!=source or saved[ident].get('mesh_pool')!=expected_pool
+           for ident in ('rmesh-routes','rmesh-bgp')):
+        raise ValueError('Migration must use the exact legacy Mesh pool and IP')
+    receipt=_routed_mesh_profile_call(sid,servers,{'op':'profile','group':'network',
+        'id':'rmesh-routes','action':'mesh-legacy-address-attest'})
+    if not isinstance(receipt,dict) or receipt.get('ok') is not True or receipt.get('pool')!=expected_pool:
+        raise ValueError('The old Mesh address could not be attested')
+    borrowed=receipt.get('borrowed')
+    if not isinstance(borrowed,dict):
+        raise ValueError('No verified old Mesh address binding')
+    validate_borrowed({'source':source},borrowed)
+    return saved,borrowed
+
+
+def routed_mesh_wireguard_preflight(material=False, *, static=False, migrate=False):
     """Verify every proposed endpoint without creating profiles or keys."""
-    from mesh_wg_profile import require_lab_opt_in,underlay
-    require_lab_opt_in()
+    from mesh_wg_profile import require_lab_opt_in,require_migration_opt_in,underlay
+    if migrate and not static:raise ValueError('Hot staging only supports static WireGuard')
+    if migrate:require_migration_opt_in()
+    else:require_lab_opt_in()
     plan=routed_mesh_live_plan(wireguard_only=True) if static else routed_mesh_live_plan()
     if not plan.get('ready'):
         raise ValueError('Mesh topology is not connected')
@@ -1792,7 +1819,9 @@ def routed_mesh_wireguard_preflight(material=False, *, static=False):
     for sid,links in requests.items():
         try:
             previous=_routed_mesh_profile_snapshot(sid,servers,phase='lab.preflight')
-            if _mesh_wg_blocking_profiles(sid,servers,previous):
+            if migrate:
+                baseline,borrowed=_hot_stage_baseline(sid,servers,previous,plan['address_pools']['mesh_pool'])
+            elif _mesh_wg_blocking_profiles(sid,servers,previous):
                 raise ValueError('A separate migration is required for active or unverified Mesh profiles')
             if sid=='local':
                 reply=mesh_wg_host_check(links,static=True) if static else mesh_wg_host_check(links)
@@ -1802,11 +1831,20 @@ def routed_mesh_wireguard_preflight(material=False, *, static=False):
                 reply=server_remote(servers[sid],request)
             if reply.get('ok') is not True or set(reply['evidence'])!={row['id'] for row in links}:
                 raise ValueError('The node did not verify every requested base tunnel')
-            reservations[sid]=reply['reservations']
+            reservations[sid]=dict(reply['reservations'])
+            if migrate:
+                reservations[sid].update(legacy_snapshot=baseline,borrowed=borrowed)
             for ident,item in reply['evidence'].items():
                 evidence[ident,sid]=underlay(item)
         except Exception:
-            raise RuntimeError(f'{sid}: lab opt-in, empty Mesh state and verified base paths are required') from None
+            requirement=('attested unchanged legacy IP, migration opt-in and verified base paths'
+                         if migrate else 'lab opt-in, empty Mesh state and verified base paths')
+            raise RuntimeError(f'{sid}: {requirement} are required') from None
+    if migrate:
+        plan={**plan,'nodes':[{**node,'mesh_ip':reservations[node['id']]['borrowed']['source']}
+                              for node in plan['nodes']]}
+        if len({node['mesh_ip'] for node in plan['nodes']})!=len(plan['nodes']):
+            raise ValueError('Original Mesh addresses are duplicated')
     if material:
         return plan,servers,evidence,reservations
     return {'ok':True,'nodes':len(requests),'verified_endpoints':sum(map(len,requests.values()))}
@@ -1852,17 +1890,20 @@ def mesh_wg_verify_host(checks):
     return {'ok':True}
 
 
-def mesh_wireguard_apply_process(inventory,automatic,progress, *, static=False):
+def mesh_wireguard_apply_process(inventory,automatic,progress, *, static=False,migrate=False):
     from mesh_wg_apply import apply_fresh_generation
     from mesh_wg_plan import profiles_for_mesh
-    from mesh_wg_profile import require_lab_opt_in
+    from mesh_wg_profile import require_lab_opt_in,require_migration_opt_in
     global MONITOR_SERVERS,MONITOR_TUNNELS
-    require_lab_opt_in()
+    if migrate and not static:raise ValueError('Hot staging only supports static WireGuard')
+    if migrate:require_migration_opt_in()
+    else:require_lab_opt_in()
     if automatic:
         raise ValueError('Automatic reconciliation is unavailable on the Mesh WireGuard lab backend')
     MONITOR_SERVERS,MONITOR_TUNNELS=inventory
-    plan,servers,evidence,reservations=(routed_mesh_wireguard_preflight(material=True,static=True)
-        if static else routed_mesh_wireguard_preflight(material=True))
+    options={'static':True} if static else {}
+    if migrate:options['migrate']=True
+    plan,servers,evidence,reservations=routed_mesh_wireguard_preflight(material=True,**options)
     if len(servers)>7:
         raise ValueError('The laboratory Apply supports at most eight nodes')
     existing={sid:{} for sid in ('local',*servers)}
@@ -1911,6 +1952,12 @@ def mesh_wireguard_apply_process(inventory,automatic,progress, *, static=False):
     retirement={}
     def inventory(sid):
         rows=snapshot(sid)
+        if migrate:
+            baseline,borrowed=_hot_stage_baseline(sid,servers,rows,plan['address_pools']['mesh_pool'])
+            old=reservations[sid]
+            if baseline!=old['legacy_snapshot'] or borrowed!=old['borrowed']:
+                raise ValueError('The original Mesh generation changed after attestation')
+            return []
         blocked=_mesh_wg_blocking_profiles(sid,servers,rows)
         if static and not blocked:
             retirement[sid]={ident:row['config'] for ident,row in rows.items()
@@ -1933,6 +1980,7 @@ def mesh_wireguard_apply_process(inventory,automatic,progress, *, static=False):
         kind='mesh-wg-route-address' if stage else 'mesh-wg-route-select'
         ident='r'+kind
         cfg=dict(kind=kind,token=tokens[sid],table=54000,priority=3200,manifest=manifest)
+        if migrate:cfg['borrowed']=reservations[sid]['borrowed']
         if up:
             do(sid,ident,'validate',cfg)
             do(sid,ident,'create',cfg)
@@ -1956,6 +2004,10 @@ def mesh_wireguard_apply_process(inventory,automatic,progress, *, static=False):
         unstage=lambda sid,manifest:route_profile(sid,manifest,True,False),
         verify_forwarding=static_forwarding,
         confirm=lambda:progress('mesh.apply.phase.cleanup_old'))
+    if migrate:
+        # Keep every old profile, address and routing service intact at this stage.
+        return {**result,'migration_staged':True,
+                'legacy_profiles_preserved':sum(len(v['legacy_snapshot']) for v in reservations.values())}
     # The transaction returned only after all replacement paths passed.
     # Retirement failures must leave the working new generation in place.
     retired=0
@@ -2035,6 +2087,10 @@ def mesh_wireguard_reconcile_process(inventory,progress):
 def mesh_wireguard_static_apply_process(inventory,automatic,progress):
     if automatic:return mesh_wireguard_reconcile_process(inventory,progress)
     return mesh_wireguard_apply_process(inventory,automatic,progress,static=True)
+
+
+def mesh_wireguard_hot_stage_process(inventory,automatic,progress):
+    return mesh_wireguard_apply_process(inventory,automatic,progress,static=True,migrate=True)
 
 
 def routed_mesh_live_plan(data=None,progress=None,*,wireguard_only=False):
@@ -2743,6 +2799,8 @@ ROUTED_MESH_APPLY_OPERATION=MeshApplyJob(
     ROUTED_MESH_APPLY_LOCK,mesh_apply_inventory,mesh_apply_process,cache_apply_result)
 ROUTED_MESH_WG_LAB_OPERATION=MeshApplyJob(
     ROUTED_MESH_APPLY_LOCK,mesh_apply_inventory,mesh_wireguard_static_apply_process,lambda result:None)
+ROUTED_MESH_WG_MIGRATION_OPERATION=MeshApplyJob(
+    ROUTED_MESH_APPLY_LOCK,mesh_apply_inventory,mesh_wireguard_hot_stage_process,lambda result:None)
 
 
 def routed_mesh_delete(progress=None):
@@ -6719,7 +6777,10 @@ def server(host,port):
                 return self.send(200,status)
             if self.path in ("/api/v1/mesh/routed-wireguard-preflight",
                              "/api/v1/mesh/routed-wireguard-apply",
-                             "/api/v1/mesh/routed-wireguard-apply-status"):
+                             "/api/v1/mesh/routed-wireguard-apply-status",
+                             "/api/v1/mesh/routed-wireguard-migration-stage-preflight",
+                             "/api/v1/mesh/routed-wireguard-migration-stage",
+                             "/api/v1/mesh/routed-wireguard-migration-stage-status"):
                 try:
                     size=int(self.headers.get('Content-Length','0'))
                     if self.headers.get('Transfer-Encoding') or not 1<=size<=1024:
@@ -6740,17 +6801,21 @@ def server(host,port):
                     body=json.loads(raw)
                     if not isinstance(body,dict):
                         raise ValueError('Invalid WireGuard Mesh lab request')
-                    from mesh_wg_profile import require_lab_opt_in
-                    require_lab_opt_in()
+                    from mesh_wg_profile import require_lab_opt_in,require_migration_opt_in
+                    migration='-migration-stage' in self.path
+                    job=ROUTED_MESH_WG_MIGRATION_OPERATION if migration else ROUTED_MESH_WG_LAB_OPERATION
+                    if migration:require_migration_opt_in()
+                    else:require_lab_opt_in()
                     if self.path.endswith('-status'):
                         if set(body)-{'id'} or ('id' in body and not isinstance(body['id'],str)):
                             raise ValueError('Invalid WireGuard Mesh lab job')
-                        return self.send(200,ROUTED_MESH_WG_LAB_OPERATION.status(body.get('id')))
+                        return self.send(200,job.status(body.get('id')))
                     if body:
                         raise ValueError('A server-derived Mesh topology is required')
                     if self.path.endswith('-preflight'):
-                        return self.send(200,routed_mesh_wireguard_preflight(static=True))
-                    return self.send(202,ROUTED_MESH_WG_LAB_OPERATION.start(self.session()["name"]))
+                        return self.send(200,routed_mesh_wireguard_preflight(static=True,migrate=True) if migration
+                                         else routed_mesh_wireguard_preflight(static=True))
+                    return self.send(202,job.start(self.session()["name"]))
                 except (ValueError,TypeError,RuntimeError) as error:
                     return self.send(400,{'error':str(error)[:250]})
             role=self.role()

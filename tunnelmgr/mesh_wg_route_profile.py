@@ -5,7 +5,7 @@ import json
 import os
 import subprocess
 
-from mesh_wg_profile import _LOCK, require_lab_opt_in
+from mesh_wg_profile import _LOCK, require_lab_opt_in, require_migration_opt_in
 from mesh_wg_route_host import (_identity, attest_legacy_host_address, require_host_address, select_host, stage_host,
                                 unselect_host, unstage_host, validate_borrowed)
 from mesh_wg_route_stage import update_destination_route, verify_selected_table
@@ -38,7 +38,8 @@ def execute(config, ident, up, call, read_table):
 def apply(config, up, ident):
     validate(config,ident)
     if up:
-        require_lab_opt_in()
+        if config.get("borrowed") is not None:require_migration_opt_in()
+        else:require_lab_opt_in()
     with _runtime() as (call,read_table):
         return execute(config,ident,up,call,read_table)
 
@@ -105,6 +106,6 @@ def verify_live_generation(address,selector):
 
 
 def read_legacy_address(manifest):
-    require_lab_opt_in()
+    require_migration_opt_in()
     with _runtime() as (call,_):
         return attest_legacy_host_address(call,manifest)

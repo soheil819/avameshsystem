@@ -12,20 +12,30 @@ from mesh_wg_link import _wg_key, activate, deactivate
 from mesh_wg_underlay import Underlay, _ip, compile_policy, overlay_mtu
 
 _GATE = Path("/etc/tunnelmgr/mesh-wireguard-experimental")
+_MIGRATION_GATE = Path("/etc/tunnelmgr/mesh-wireguard-migration-experimental")
 _LOCK = Path("/run/tunnelmgr-netstate/mesh-ipsec-locks/mesh-wireguard.lock")
 _EXPECTED = {"kind","interface","base_local","base_peer","inner_local","inner_peer",
              "mesh_pool","slot","listen_port","peer_port","private_key","peer_key"}
 
 
-def require_lab_opt_in():
+def _require_marker(path,label):
     try:
-        mode = _GATE.lstat()
-        parent = _GATE.parent.lstat()
+        mode=path.lstat()
+        parent=path.parent.lstat()
     except OSError:
-        raise ValueError("The isolated Mesh WireGuard backend is not enabled on this host") from None
+        raise ValueError(f"{label} is not enabled on this host") from None
     if (not stat.S_ISREG(mode.st_mode) or mode.st_uid != 0 or mode.st_mode & 0o022
             or not stat.S_ISDIR(parent.st_mode) or parent.st_uid != 0 or parent.st_mode & 0o022):
-        raise ValueError("The experimental Mesh WireGuard enable file is unsafe")
+        raise ValueError(f"The enable file for {label} is unsafe")
+
+
+def require_lab_opt_in():
+    _require_marker(_GATE,"The isolated Mesh WireGuard backend")
+
+
+def require_migration_opt_in():
+    require_lab_opt_in()
+    _require_marker(_MIGRATION_GATE,"Active Mesh migration staging")
 
 
 def underlay(row):
