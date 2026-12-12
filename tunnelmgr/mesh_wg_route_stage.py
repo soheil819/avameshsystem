@@ -91,9 +91,17 @@ def _rules(call, priority):
 
 
 def _same_rule(row, table, pool):
-    return (row.get("src","all")=="all" and row.get("dst")==pool
+    # iproute2 may serialize the destination address and prefix length
+    # separately (dst + dstlen). Missing prefix lengths are not inferred.
+    destination = row.get("dst")
+    if "dstlen" in row:
+        if not isinstance(destination,str) or "/" in destination or type(row["dstlen"]) is not int:
+            return False
+        destination = f"{destination}/{row['dstlen']}"
+    return (row.get("src","all")=="all" and destination==pool
             and str(row.get("table"))==str(table) and str(row.get("protocol"))=="185"
-            and not set(row)-{"priority","src","dst","table","protocol"})
+            and row.get("flags",[])==[]
+            and not set(row)-{"priority","src","dst","dstlen","table","protocol","flags"})
 
 
 def activate_selector(call, *, manifest, table, priority, read_table):
