@@ -5,6 +5,8 @@ from pathlib import Path
 import sys
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tunnelmgr"))
+from mesh_wg_apply import MeshWireGuardApplyError
+from mesh_wg_static_apply import apply_static_generation
 from mesh_wg_plan import profiles_for_mesh
 from mesh_wg_routes import compile_next_hops, route_manifest, transition_order
 from mesh_wg_underlay import Underlay
@@ -97,6 +99,92 @@ class BgpFreeRoutes(unittest.TestCase):
         self.assertEqual(transition_order("d",new,{}),[("a",None),("b",None)])
         with self.assertRaises(ValueError):
             transition_order("d",{"a":"b","b":"a"},{})
+
+
+class StaticApply(unittest.TestCase):
+    def run_generation(self, fail=None, lost_cleanup=False, inventory=None):
+        plan,opts=fixture()
+        generation=profiles_for_mesh(plan,**opts,static_routes=True)
+        for node,row in generation.items():
+            remote="b" if node=="a" else "a"
+            self.assertEqual(set(row),{"links","routes"})
+            self.assertEqual(len(row["links"]),1)
+            ident,cfg=next(iter(row["links"].items()))
+            route=row["routes"]["routes"][0]
+            self.assertEqual(route["device"],cfg["interface"])
+            self.assertEqual(route["via"],cfg["inner_peer"].split("/")[0])
+            self.assertEqual(route["prefix"],f'10.10.0.{2 if remote=="b" else 1}/32')
+            self.assertNotIn(cfg["private_key"],str(row["routes"]))
+        self.events=[]
+        self.saved={}
+        self.staged=set()
+        self.selectors=set()
+        def create(n,i,c):
+            self.events.append(("create",n))
+            self.saved[n,i]=c
+        def delete(n,i,c):
+            self.assertEqual(self.saved[n,i],c)
+            self.events.append(("delete",n))
+            del self.saved[n,i]
+        def stage(n,m):
+            self.assertFalse(self.selectors)
+            self.events.append(("stage",n))
+            self.staged.add(n)
+        def activate(n,m):
+            self.assertEqual(self.staged,{"a","b"})
+            self.events.append(("activate",n))
+            self.selectors.add(n)
+            if fail=="activate" and n=="b":
+                raise OSError("Uncertain activation reply")
+        def deactivate(n,m):
+            self.events.append(("deactivate",n))
+            if n=="b" and lost_cleanup:
+                raise OSError("Cannot prove selector withdrawal")
+            self.selectors.discard(n)
+        def unstage(n,m):
+            self.assertNotIn(n,self.selectors)
+            self.events.append(("unstage",n))
+            self.staged.discard(n)
+        def verify_forwarding(rows):
+            self.assertEqual(self.selectors,{"a","b"})
+            return fail!="forwarding"
+        return apply_static_generation(
+            generation, inventory=inventory or (lambda n:[]),
+            validate=lambda *a:None, create=create,
+            start=lambda n,i:self.events.append(("start",n)),
+            read=lambda n,i:self.saved.get((n,i)), delete=delete,
+            verify_links=lambda rows:fail!="links", stage=stage, activate=activate,
+            verify_forwarding=verify_forwarding, deactivate=deactivate, unstage=unstage)
+
+    def test_verified_fresh_plan_uses_no_legacy_resources(self):
+        self.assertEqual(self.run_generation(),{"ok":True,"nodes":2,"link_endpoints":2})
+
+    def test_existing_or_unknown_state_is_never_mutated(self):
+        for state in (["rmesh-bgp"],None):
+            with self.assertRaisesRegex(MeshWireGuardApplyError,"preflight"):
+                self.run_generation(inventory=lambda n:state)
+            self.assertEqual(self.events,[])
+
+    def test_unverified_links_never_stage_policy(self):
+        with self.assertRaisesRegex(MeshWireGuardApplyError,"verify_links"):
+            self.run_generation(fail="links")
+        self.assertFalse(self.saved)
+        self.assertFalse(any(action=="stage" for action,_ in self.events))
+
+    def test_lost_activation_and_bad_forwarding_roll_back_in_reverse(self):
+        for failure,phase in (("activate","activate_static_routes"),("forwarding","verify_forwarding")):
+            with self.subTest(failure=failure),self.assertRaisesRegex(MeshWireGuardApplyError,phase):
+                self.run_generation(fail=failure)
+            self.assertFalse(self.saved or self.staged or self.selectors)
+            self.assertEqual(self.events[-6:],[
+                ("deactivate","b"),("deactivate","a"),("unstage","b"),("unstage","a"),
+                ("delete","b"),("delete","a")])
+
+    def test_uncertain_selector_retains_table_and_links(self):
+        with self.assertRaisesRegex(MeshWireGuardApplyError,"cleanup needs review") as error:
+            self.run_generation(fail="activate",lost_cleanup=True)
+        self.assertEqual(error.exception.incomplete,(("b","selector"),))
+        self.assertEqual((self.selectors,self.staged,len(self.saved)),({"b"},{"b"},2))
 
 
 if __name__=="__main__":

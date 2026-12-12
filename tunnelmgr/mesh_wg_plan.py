@@ -1,4 +1,4 @@
-"""Plan an isolated WireGuard/BIRD Mesh generation without mutating hosts."""
+"""Plan isolated Mesh generations without mutating hosts."""
 from dataclasses import asdict
 import hashlib
 import ipaddress
@@ -7,10 +7,11 @@ from mesh_backend import _node_asn
 from mesh_bgp import render_bird_config
 from mesh_failover import mesh_graph_connected
 from mesh_wg_profile import validate
+from mesh_wg_routes import compile_next_hops, route_manifest
 from mesh_wg_underlay import Underlay
 
 
-def profiles_for_mesh(plan, *, evidence, keys, reservations, existing):
+def profiles_for_mesh(plan, *, evidence, keys, reservations, existing, static_routes=False):
     """Compile fresh lab profiles from bidirectional, explicitly verified paths.
 
     `evidence[(link_id,node)]` is live Underlay evidence; `keys` contains
@@ -29,8 +30,8 @@ def profiles_for_mesh(plan, *, evidence, keys, reservations, existing):
     if set(reservations)!=set(nodes):
         raise ValueError("Resource inventory is missing for a Mesh node")
     pool=str(ipaddress.IPv4Network(plan["address_pools"]["mesh_pool"],strict=True))
-    node_asns={node:_node_asn(node) for node in nodes}
-    if len(set(node_asns.values()))!=len(nodes):
+    node_asns={} if static_routes else {node:_node_asn(node) for node in nodes}
+    if not static_routes and len(set(node_asns.values()))!=len(nodes):
         raise ValueError("Mesh node ASN collision")
     if len({ipaddress.IPv4Address(node["mesh_ip"]) for node in nodes.values()})!=len(nodes):
         raise ValueError("Mesh node address collision")
@@ -50,6 +51,7 @@ def profiles_for_mesh(plan, *, evidence, keys, reservations, existing):
 
     result={sid:{} for sid in nodes}
     peers={sid:[] for sid in nodes}
+    owned={sid:{} for sid in nodes}
     def reserve(used,low,high):
         free=next((x for x in range(low,high+1) if x not in used),None)
         if free is None:
@@ -97,8 +99,21 @@ def profiles_for_mesh(plan, *, evidence, keys, reservations, existing):
                         private_key=here["private_key"],peer_key=there["public_key"])
             validate(config,ident)
             result[sid][ident]=config
-            peers[sid].append(dict(asn=node_asns[remote],local_ip=edge["locals"][sid],
-                                   peer_ip=edge["locals"][remote],interface=interface))
+            if static_routes:
+                owned[sid][name]=dict(node=remote,interface=interface,peer_ip=edge["locals"][remote])
+            else:
+                peers[sid].append(dict(asn=node_asns[remote],local_ip=edge["locals"][sid],
+                                       peer_ip=edge["locals"][remote],interface=interface))
+    if static_routes:
+        # Construct only a candidate, using all configured edges at unit cost.
+        # Apply must prove each of these links forwards before staging routes.
+        paths=compile_next_hops(nodes,[(e["id"],e["a"],e["b"],1) for e in links])
+        addresses={sid:row["mesh_ip"] for sid,row in nodes.items()}
+        return {
+            sid: {"links": result[sid],
+                  "routes": route_manifest(sid,addresses,pool,paths[sid],owned[sid])}
+            for sid in sorted(nodes)
+        }
     for sid in sorted(nodes):
         node=nodes[sid]
         address=str(ipaddress.IPv4Address(node["mesh_ip"]))
