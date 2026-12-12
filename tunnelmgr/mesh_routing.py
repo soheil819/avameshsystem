@@ -241,7 +241,7 @@ def render_ospf_config(node_plan: dict, links: list[dict], mesh_interface: str =
 def routed_mesh_inventory_plan(statuses: object, snapshots: object,
                                link_pool: str = "172.29.0.0/16",
                                mesh_pool: str = "10.253.0.0/16",
-                               max_paths: int = 16) -> dict:
+                               max_paths: int = 16, *, mesh_address_book=None) -> dict:
     """Build a plan from the panel's live server/tunnel inventory.
 
     This is deliberately a read-only planning step. Existing L3 tunnel peer
@@ -295,20 +295,26 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
         if conflict:
             raise ValueError(f"{name} {pool} overlaps an existing route/address network {conflict}; choose an unused private pool")
 
-    mesh_ips = {}
-    mesh_network = pools["mesh_pool"]
-    mesh_host_count = max(0, mesh_network.num_addresses - 2)
-    used_mesh_ips = set()
-    for node in nodes:
-        if mesh_host_count < len(nodes):raise ValueError("mesh_pool is too small for all servers")
-        slot = zlib.crc32(node["id"].encode("utf-8")) % mesh_host_count
-        for _ in range(mesh_host_count):
-            address = str(mesh_network.network_address + 1 + slot)
-            if address not in used_mesh_ips:break
-            slot = (slot + 1) % mesh_host_count
-        else:raise ValueError("mesh_pool is too small for all servers")
-        used_mesh_ips.add(address);mesh_ips[node["id"]] = address
-        node["mesh_ip"] = mesh_ips[node["id"]]
+    if mesh_address_book is not None:
+        from mesh_wg_addresses import allocate_mesh_addresses
+        candidate_book=allocate_mesh_addresses(server_ids,pools["mesh_pool"],mesh_address_book)
+        for node in nodes:
+            node["mesh_ip"]=candidate_book[node["id"]]
+    else:
+        mesh_ips = {}
+        mesh_network = pools["mesh_pool"]
+        mesh_host_count = max(0, mesh_network.num_addresses - 2)
+        used_mesh_ips = set()
+        for node in nodes:
+            if mesh_host_count < len(nodes):raise ValueError("mesh_pool is too small for all servers")
+            slot = zlib.crc32(node["id"].encode("utf-8")) % mesh_host_count
+            for _ in range(mesh_host_count):
+                address = str(mesh_network.network_address + 1 + slot)
+                if address not in used_mesh_ips:break
+                slot = (slot + 1) % mesh_host_count
+            else:raise ValueError("mesh_pool is too small for all servers")
+            used_mesh_ips.add(address);mesh_ips[node["id"]] = address
+            node["mesh_ip"] = mesh_ips[node["id"]]
 
     endpoints = {}
     blockers = []
@@ -434,6 +440,8 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
             "underlay": link_underlay})
 
     plan = routed_mesh_plan(nodes, links, max_paths=max_paths)
+    if mesh_address_book is not None:
+        plan["mesh_address_book"] = candidate_book
     plan["source"] = "live-inventory"
     plan["address_pools"] = {name: str(pool) for name, pool in pools.items()}
     plan["warnings"] = blockers
