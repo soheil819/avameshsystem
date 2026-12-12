@@ -11,6 +11,8 @@ import platform
 import zlib
 import ssl, socket, urllib.request, urllib.parse, urllib.error, signal
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import contextvars
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from topology import mesh_plan
@@ -28,7 +30,20 @@ from mesh_apply_job import MeshApplyJob
 from mesh_operation import MeshApplyOperation
 import mesh_self_route
 from ssh_fallback import SSHFallbackRouter, payload_is_read_only, safe_to_retry_via_jump
-from mesh_diagnostics import verification_failures
+from mesh_diagnostics import (
+    MESH_SNAPSHOT_MAX_RETRIES_PER_READ,
+    MESH_SNAPSHOT_MAX_RETRIES_PER_SNAPSHOT,
+    MESH_SNAPSHOT_RETRY_DELAY,
+    SNAPSHOT_CATEGORY_MARKERS,
+    SNAPSHOT_SAFE_CODES,
+    MeshSnapshotError,
+    format_mesh_snapshot_error,
+    is_transient_snapshot_read_error,
+    parse_mesh_profile_status,
+    parse_remote_snapshot_error,
+    validate_mesh_profile_snapshot,
+    verification_failures,
+)
 from forward_mesh import mesh_address_nodes
 from forward_algorithms import is_balancing_algorithm
 from server_cleanup import orphaned_server_ids, plan_forward_cleanup, server_proxy_forward_ids
@@ -36,7 +51,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="epsilon.03"
+APP_VERSION="epsilon.04"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -70,6 +85,13 @@ SERVER_HOST_REWRITE_LOCKS={}
 SERVER_HOST_REWRITE_LOCKS_GUARD=threading.Lock()
 SPEEDTEST_LOCK=threading.Lock()
 ROUTED_MESH_APPLY_LOCK=threading.RLock()
+_MESH_OPERATION_PHASE=contextvars.ContextVar('mesh_operation_phase',default='')
+
+@contextmanager
+def _mesh_phase_scope(phase):
+    token=_MESH_OPERATION_PHASE.set(phase)
+    try:yield
+    finally:_MESH_OPERATION_PHASE.reset(token)
 ROUTED_MESH_STATUS_OPERATION=MeshApplyOperation(
     name='routed-mesh-status',phase_prefix='mesh.status')
 ROUTED_MESH_PLAN_OPERATION=MeshApplyOperation(
@@ -1526,17 +1548,56 @@ def server_remote(server,payload):
     code=code.replace(needle,replacement,1)
     code=code.replace("out={'items':out,'services':services}","out={'items':out,'services':services,'forward_counters':t.privileged({'op':'haproxy','id':'forwards','action':'status'}).get('forwards',{}),'app_version':getattr(t,'APP_VERSION','نامشخص')}",1)
     batch_ops=("elif op=='mesh-profile-snapshot':"+nl
-        +" listed=t.privileged({'op':'profile','group':'network','id':'inventory','action':'list'})"+nl
-        +" if listed.get('error') or not isinstance(listed.get('items'),list):raise RuntimeError('Could not safely inspect routed Mesh profile inventory')"+nl
+        +" import errno as _errno,re as _re"+nl
+        +" _snap_retries=[0]"+nl
+        +" _snap_retry_delay="+repr(float(MESH_SNAPSHOT_RETRY_DELAY))+nl
+        +" _snap_max_read="+repr(int(MESH_SNAPSHOT_MAX_RETRIES_PER_READ))+nl
+        +" _snap_max_total="+repr(int(MESH_SNAPSHOT_MAX_RETRIES_PER_SNAPSHOT))+nl
+        +" _snap_errnos=(_errno.EINTR,_errno.EAGAIN,_errno.EWOULDBLOCK,_errno.ECONNRESET,_errno.EPIPE,_errno.ECONNREFUSED)"+nl
+        +" _snap_markers=('resource temporarily unavailable','connection reset by peer','broken pipe','interrupted system call')"+nl
+        +" _snap_categories="+repr(SNAPSHOT_CATEGORY_MARKERS)+nl
+        +" _snap_codes="+repr(tuple(sorted(SNAPSHOT_SAFE_CODES - {'privileged_error','snapshot_error'})))+nl
+        +" def _snap_fail(step,pid,code,attempts,detail):"+nl
+        +"  if code not in _snap_codes:"+nl
+        +"   low=str(detail or '').lower()"+nl
+        +"   code=next((key for key,markers in _snap_categories if any(m in low for m in markers)), 'privileged_error')"+nl
+        +"  safe_pid=pid if _re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,47}', str(pid)) else 'unknown'"+nl
+        +"  raise RuntimeError('MESH_SNAPSHOT_ERR|'+step+'|'+safe_pid+'|'+code+'|'+str(attempts)+'|')"+nl
+        +" def _snap_transient(exc=None,detail=''):"+nl
+        +"  if exc is not None:return isinstance(exc,(InterruptedError,BlockingIOError,ConnectionResetError,BrokenPipeError,ConnectionRefusedError)) or (isinstance(exc,OSError) and getattr(exc,'errno',None) in _snap_errnos)"+nl
+        +"  low=str(detail or '').lower();return any(m in low for m in _snap_markers)"+nl
+        +" def _snap_call(step,pid,req):"+nl
+        +"  attempt=0"+nl
+        +"  while True:"+nl
+        +"   attempt+=1"+nl
+        +"   try:res=t.privileged(req)"+nl
+        +"   except Exception as exc:"+nl
+        +"    if attempt<=_snap_max_read and _snap_retries[0]<_snap_max_total and _snap_transient(exc=exc):"+nl
+        +"     _snap_retries[0]+=1;time.sleep(_snap_retry_delay);continue"+nl
+        +"    _snap_fail(step,pid,type(exc).__name__,attempt,f'{type(exc).__name__}: {exc}')"+nl
+        +"   if not isinstance(res,dict):"+nl
+        +"    _snap_fail(step,pid,'malformed_status_reply' if step=='status' else 'invalid_snapshot_response',attempt,'unexpected reply type '+type(res).__name__)"+nl
+        +"   if 'error' in res:"+nl
+        +"    err=res.get('error')"+nl
+        +"    if attempt<=_snap_max_read and _snap_retries[0]<_snap_max_total and _snap_transient(detail=str(err or '')):"+nl
+        +"     _snap_retries[0]+=1;time.sleep(_snap_retry_delay);continue"+nl
+        +"    _snap_fail(step,pid,'privileged_error',attempt,err or 'privileged helper returned an empty error')"+nl
+        +"   return res"+nl
+        +" listed=_snap_call('list','inventory',{'op':'profile','group':'network','id':'inventory','action':'list'})"+nl
+        +" if 'items' not in listed:_snap_fail('list','inventory','missing_inventory',1,'profile inventory reply is missing items')"+nl
+        +" if not isinstance(listed.get('items'),list) or any(not isinstance(x,str) for x in listed['items']):_snap_fail('list','inventory','malformed_inventory',1,'profile inventory items must be a list of strings')"+nl
         +" items={}"+nl
         +" for profile_id in listed['items']:"+nl
-        +"  if not isinstance(profile_id,str) or not profile_id.startswith('rmesh-'):continue"+nl
-        +"  config=t.privileged({'op':'profile','group':'network','id':profile_id,'action':'read'})"+nl
-        +"  if config.get('error') or not isinstance(config.get('config'),dict):raise RuntimeError('Could not safely read routed Mesh profile '+profile_id)"+nl
+        +"  if not profile_id.startswith('rmesh-'):continue"+nl
+        +"  config=_snap_call('read',profile_id,{'op':'profile','group':'network','id':profile_id,'action':'read'})"+nl
+        +"  if 'config' not in config or config.get('config') is None:_snap_fail('read',profile_id,'missing_config',1,'profile read reply is missing config')"+nl
+        +"  if not isinstance(config.get('config'),dict) or not config['config']:_snap_fail('read',profile_id,'malformed_config',1,'profile read reply config is malformed')"+nl
         +"  entry={'config':config['config']}"+nl
         +"  if d.get('include_status'):"+nl
-        +"   status=t.privileged({'op':'profile','group':'network','id':profile_id,'action':'status'})"+nl
-        +"   if status.get('error'):raise RuntimeError('Could not safely read routed Mesh status '+profile_id)"+nl
+        +"   status=_snap_call('status',profile_id,{'op':'profile','group':'network','id':profile_id,'action':'status'})"+nl
+        +"   if 'ok' in status and status.get('ok') is not True:_snap_fail('status',profile_id,'status_not_ok',1,'status reply reported ok='+repr(status.get('ok')))"+nl
+        +"   if 'output' not in status or status.get('output') is None:_snap_fail('status',profile_id,'missing_status_output',1,'status reply is missing output field')"+nl
+        +"   if not isinstance(status.get('output'),str) or not status['output'].strip():_snap_fail('status',profile_id,'malformed_status_output',1,'status reply output is empty or non-string')"+nl
         +"   entry['status']=status"+nl
         +"  items[profile_id]=entry"+nl
         +" out={'items':items}"+nl)
@@ -1685,14 +1746,20 @@ def _routed_mesh_live_plan_locked(data=None,progress=None):
     # Keep every unrelated interface in the collision check.
     mesh_profiles={}
     profile_requests=[('local',None)] + [(sid,server) for sid,server in servers.items()]
+    outer_phase=_MESH_OPERATION_PHASE.get()
+    plan_phase=f'{outer_phase}.plan.list_profiles' if outer_phase else 'plan.list_profiles'
     def managed_mesh_interfaces(entry):
         sid,server=entry
         report(f'mesh.plan.phase.list_profiles:{sid}')
         try:
             profile_configs={profile_id:entry['config'] for profile_id,entry
-                in _routed_mesh_profile_snapshot(sid,servers).items()}
+                in _routed_mesh_profile_snapshot(sid,servers,phase=plan_phase).items()}
+        except MeshSnapshotError:
+            raise
         except Exception as error:
-            raise RuntimeError(f'Could not safely inspect routed Mesh profiles on {sid}: {error}') from error
+            raise format_mesh_snapshot_error(
+                phase=plan_phase,node_id=sid,profile_id='inventory',
+                step='list',detail=error) from error
         return sid,managed_mesh_resources(profile_configs)
     with ThreadPoolExecutor(max_workers=min(8,max(1,len(profile_requests)))) as pool:
         mesh_profiles=dict(pool.map(managed_mesh_interfaces,profile_requests))
@@ -1727,37 +1794,98 @@ def _routed_mesh_profile_call(server_id,servers,request):
     if isinstance(result,dict) and result.get('error'):raise RuntimeError(result['error'])
     return result
 
-def _routed_mesh_profile_snapshot(server_id,servers,include_status=False):
+def _routed_mesh_profile_snapshot(server_id,servers,include_status=False,phase=None):
     """Read all managed Mesh configs (and optionally their status) in one SSH round trip."""
+    active_phase=phase or _MESH_OPERATION_PHASE.get() or 'snapshot'
     if server_id!='local':
-        result=server_remote(servers[server_id],{
-            'op':'mesh-profile-snapshot','include_status':bool(include_status)})
+        try:
+            result=server_remote(servers[server_id],{
+                'op':'mesh-profile-snapshot','include_status':bool(include_status)})
+        except MeshSnapshotError:
+            raise
+        except Exception as error:
+            parsed=parse_remote_snapshot_error(str(error))
+            if parsed is not None:
+                raise format_mesh_snapshot_error(
+                    phase=active_phase,node_id=server_id,profile_id=parsed['profile'],
+                    step=parsed['step'],detail=parsed['detail'],
+                    explicit_code=parsed['explicit_code'],attempts=parsed['attempts']) from None
+            raise format_mesh_snapshot_error(
+                phase=active_phase,node_id=server_id,profile_id='inventory',
+                step='snapshot',detail=error) from None
     else:
-        listed=privileged({'op':'profile','group':'network','id':'inventory','action':'list'},timeout=30)
-        if listed.get('error') or not isinstance(listed.get('items'),list):
-            raise RuntimeError(listed.get('error') or 'invalid profile inventory response')
+        retries=0
+        def local_call(step,profile_id,request):
+            nonlocal retries
+            attempt=0
+            while True:
+                attempt+=1
+                try:
+                    response=privileged(request,timeout=30)
+                except Exception as error:
+                    if (attempt<=MESH_SNAPSHOT_MAX_RETRIES_PER_READ
+                            and retries<MESH_SNAPSHOT_MAX_RETRIES_PER_SNAPSHOT
+                            and is_transient_snapshot_read_error(exc=error)):
+                        retries+=1
+                        time.sleep(MESH_SNAPSHOT_RETRY_DELAY)
+                        continue
+                    raise format_mesh_snapshot_error(
+                        phase=active_phase,node_id=server_id,profile_id=profile_id,
+                        step=step,detail=f'{type(error).__name__}: {error}',
+                        explicit_code=type(error).__name__,attempts=attempt) from None
+                if not isinstance(response,dict):
+                    raise format_mesh_snapshot_error(
+                        phase=active_phase,node_id=server_id,profile_id=profile_id,
+                        step=step,detail=f'unexpected reply type {type(response).__name__}',
+                        explicit_code='malformed_status_reply' if step=='status' else 'invalid_snapshot_response',
+                        attempts=attempt)
+                if 'error' in response:
+                    err=response.get('error')
+                    if (attempt<=MESH_SNAPSHOT_MAX_RETRIES_PER_READ
+                            and retries<MESH_SNAPSHOT_MAX_RETRIES_PER_SNAPSHOT
+                            and is_transient_snapshot_read_error(detail=str(err or ''))):
+                        retries+=1
+                        time.sleep(MESH_SNAPSHOT_RETRY_DELAY)
+                        continue
+                    raise format_mesh_snapshot_error(
+                        phase=active_phase,node_id=server_id,profile_id=profile_id,
+                        step=step,detail=err or 'privileged helper returned an empty error',
+                        explicit_code='privileged_error',attempts=attempt)
+                return response
+
+        listed=local_call('list','inventory',{'op':'profile','group':'network','id':'inventory','action':'list'})
+        if 'items' not in listed:
+            raise format_mesh_snapshot_error(
+                phase=active_phase,node_id=server_id,profile_id='inventory',
+                step='list',explicit_code='missing_inventory',
+                detail='profile inventory reply is missing items')
+        if not isinstance(listed.get('items'),list) or any(not isinstance(x,str) for x in listed['items']):
+            raise format_mesh_snapshot_error(
+                phase=active_phase,node_id=server_id,profile_id='inventory',
+                step='list',explicit_code='malformed_inventory',
+                detail='profile inventory items must be a list of strings')
         items={}
         for profile_id in listed['items']:
-            if not isinstance(profile_id,str) or not profile_id.startswith('rmesh-'):continue
-            config=privileged({'op':'profile','group':'network','id':profile_id,'action':'read'},timeout=30)
-            if config.get('error') or not isinstance(config.get('config'),dict):
-                raise RuntimeError(config.get('error') or f'invalid profile config for {profile_id}')
+            if not profile_id.startswith('rmesh-'):continue
+            config=local_call('read',profile_id,{'op':'profile','group':'network','id':profile_id,'action':'read'})
+            if 'config' not in config or config.get('config') is None:
+                raise format_mesh_snapshot_error(
+                    phase=active_phase,node_id=server_id,profile_id=profile_id,
+                    step='read',explicit_code='missing_config',
+                    detail='profile read reply is missing config')
+            if not isinstance(config.get('config'),dict) or not config['config']:
+                raise format_mesh_snapshot_error(
+                    phase=active_phase,node_id=server_id,profile_id=profile_id,
+                    step='read',explicit_code='malformed_config',
+                    detail='profile read reply config is malformed')
             entry={'config':config['config']}
             if include_status:
-                status=privileged({'op':'profile','group':'network','id':profile_id,'action':'status'},timeout=30)
-                if status.get('error'):raise RuntimeError(status['error'])
+                status=local_call('status',profile_id,{'op':'profile','group':'network','id':profile_id,'action':'status'})
                 entry['status']=status
             items[profile_id]=entry
         result={'items':items}
-    if not isinstance(result,dict) or not isinstance(result.get('items'),dict):
-        raise RuntimeError('invalid Mesh profile snapshot response')
-    for profile_id,entry in result['items'].items():
-        if (not isinstance(profile_id,str) or not profile_id.startswith('rmesh-')
-                or not isinstance(entry,dict) or not isinstance(entry.get('config'),dict)):
-            raise RuntimeError('invalid Mesh profile snapshot entry')
-        if include_status and not isinstance(entry.get('status'),dict):
-            raise RuntimeError(f'missing Mesh profile status for {profile_id}')
-    return result['items']
+    return validate_mesh_profile_snapshot(
+        result,node_id=server_id,phase=active_phase,include_status=bool(include_status))
 
 def _routed_mesh_validate_profiles(servers,desired,progress=None):
     """Validate every generated profile on its target before changing live Mesh state."""
@@ -1790,34 +1918,27 @@ def _routed_mesh_ipsec_status(progress=None):
         if progress is not None:progress(phase)
 
     servers={item['id']:item for item in server_rows()}
+    outer_phase=_MESH_OPERATION_PHASE.get()
+    status_scope=outer_phase or 'status'
+    status_phase=f'{status_scope}.read_profiles'
     report('mesh.status.phase.check_topology')
-    plan=routed_mesh_live_plan()
+    with _mesh_phase_scope(status_scope):
+        plan=routed_mesh_live_plan()
     node_ids={node['id'] for node in plan.get('nodes',[])}
     if node_ids!={'local',*servers}:raise RuntimeError('Mesh status does not match the registered server inventory; refresh and retry.')
     def inspect_node(server_id):
         report(f'mesh.status.phase.list_profiles:{server_id}')
         states={}
-        profile_snapshot=_routed_mesh_profile_snapshot(server_id,servers,include_status=True)
+        profile_snapshot=_routed_mesh_profile_snapshot(
+            server_id,servers,include_status=True,phase=status_phase)
         for profile_id,entry in profile_snapshot.items():
             report(f'mesh.status.phase.read_profile:{server_id}:{profile_id}')
-            status=entry['status'];config=entry['config']
-            output=status.get('output','')
-            unit_active='ActiveState=active' in output
-            ipsec_marker='MESH_IPSEC_STATUS='
-            ipsec_state=None
-            if ipsec_marker in output:
-                try:ipsec_state=json.loads(output.rsplit(ipsec_marker,1)[1].strip())
-                except ValueError:ipsec_state=None
-            active=unit_active
-            if isinstance(config,dict) and config.get('kind')=='ipsec-xfrm':
-                active=bool(unit_active and ipsec_state and ipsec_state.get('child_sa_installed') is True)
-            bird=None
-            marker='MESH_BGP_STATUS='
-            if marker in output:
-                try:bird=json.loads(output.rsplit(marker,1)[1].strip())
-                except ValueError:bird=None
-            states[profile_id]={'active':active,'unit_active':unit_active,
-                                'ipsec':ipsec_state,'config':config,'bird':bird}
+            config=entry['config']
+            parsed=parse_mesh_profile_status(
+                config,entry['status'],node_id=server_id,
+                profile_id=profile_id,phase=status_phase)
+            states[profile_id]={'active':parsed['active'],'unit_active':parsed['unit_active'],
+                                'ipsec':parsed['ipsec'],'config':config,'bird':parsed['bird']}
         return server_id,states
     with ThreadPoolExecutor(max_workers=min(8,max(1,len(node_ids)))) as pool:
         states_by_node=dict(pool.map(inspect_node,node_ids))
@@ -2324,7 +2445,8 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
 
     servers={item['id']:item for item in server_rows()}
     report('mesh.apply.phase.check_topology')
-    plan=routed_mesh_live_plan(progress=report)
+    with _mesh_phase_scope('apply.preflight'):
+        plan=routed_mesh_live_plan(progress=report)
     if not plan.get('ready'):
         raise ValueError('IPsec/BGP Mesh needs a connected graph over the existing tunnel IPs before applying.')
     node_ids={node['id'] for node in plan['nodes']}
@@ -2339,27 +2461,25 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
                 install_remote(server);upgraded.append(sid)
         if upgraded:
             report('mesh.apply.phase.recheck_topology')
-            plan=routed_mesh_live_plan(progress=report)
+            with _mesh_phase_scope('apply.recheck'):
+                plan=routed_mesh_live_plan(progress=report)
             if not plan.get('ready') or {node['id'] for node in plan['nodes']}!=all_servers:
                 raise ValueError('The tunnel topology changed while Mesh runtime packages were being installed; retry.')
 
     current={sid:{} for sid in all_servers}
     active={sid:{} for sid in all_servers}
-    for sid in all_servers:
+    preflight_phase='apply.preflight.read_profiles'
+    for sid in sorted(all_servers):
         report(f'mesh.apply.phase.read_profiles:{sid}')
-        profile_snapshot=_routed_mesh_profile_snapshot(sid,servers,include_status=True)
+        profile_snapshot=_routed_mesh_profile_snapshot(
+            sid,servers,include_status=True,phase=preflight_phase)
         for pid,entry in profile_snapshot.items():
-            config=entry['config'];status=entry['status']
-            if config:
-                current[sid][pid]=config
-                output=status.get('output','')
-                is_active='ActiveState=active' in output
-                if config.get('kind')=='ipsec-xfrm':
-                    marker='MESH_IPSEC_STATUS='
-                    try:ipsec_state=json.loads(output.rsplit(marker,1)[1].strip()) if marker in output else {}
-                    except ValueError:ipsec_state={}
-                    is_active=bool(is_active and ipsec_state.get('child_sa_installed') is True)
-                active[sid][pid]=is_active
+            config=entry['config']
+            parsed=parse_mesh_profile_status(
+                config,entry['status'],node_id=sid,
+                profile_id=pid,phase=preflight_phase)
+            current[sid][pid]=config
+            active[sid][pid]=parsed['active']
     desired=desired_mesh_profiles(plan,current)
     # Automatic reconciliation is only allowed after an administrator has
     # explicitly installed this backend at least once.
@@ -2505,7 +2625,8 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
                 except Exception as error:
                     cleanup_warnings.append({'server':sid,'profile':pid,'error':str(error)[-300:]})
         report('mesh.apply.phase.final_check')
-        status=routed_mesh_status(progress=report)
+        with _mesh_phase_scope('apply.final_check'):
+            status=routed_mesh_status(progress=report)
         if not status.get('applied') and not cleanup_warnings:
             failures=verification_failures(status)
             if not failures:failures=['live Mesh health requirements were not satisfied']

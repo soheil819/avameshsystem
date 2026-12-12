@@ -404,7 +404,7 @@ def manage(req, ident):
                 message=result.stderr.strip() or result.stdout.strip() or 'systemd could not start the tunnel service'
                 if details:message += '\nService diagnostics:\n'+details[-5000:]
                 raise ValueError(message)
-            raise ValueError(result.stderr.strip() or result.stdout.strip())
+            raise ValueError(result.stderr.strip() or result.stdout.strip() or f'systemctl {action} failed with exit code {result.returncode}')
         if action=='start':
             isolated='ike_udp_port' in old
             deadline=time.monotonic()+(100 if isolated else 20)
