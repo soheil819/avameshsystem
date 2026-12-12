@@ -13,7 +13,8 @@ import time
 
 XFRM_DELETE_TIMEOUT = 5.0
 XFRM_DELETE_POLL_INTERVAL = 0.1
-XFRM_LOCK_DIR = Path("/run/lock")
+# Shared by privd and the network unit; tmpfiles keeps lock inodes across service restarts.
+XFRM_LOCK_DIR = Path("/run/tunnelmgr-netstate/mesh-ipsec-locks")
 
 
 def _run(command: list[str], *, timeout: int = 20, check: bool = True) -> subprocess.CompletedProcess[str]:
