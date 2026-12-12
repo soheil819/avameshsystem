@@ -141,6 +141,9 @@ def verify_native_route_stage(ends, labels, edge):
         probe(ns,target,ips[ns])
         blocked=ns_ip(ns,"-4","route","get","10.10.99.99","from",ips[ns],check=False)
         assert blocked.returncode
+    # Prove both directions before withdrawing either return route.
+    for i,ns in enumerate(nodes):
+        target=ips[nodes[1-i]]
         # Withdraw the link's host route. The remaining terminal route
         # blocks escape even though the fixture still has a public default.
         ns_ip(ns,"-4","route","del",*actions[ns][1])
