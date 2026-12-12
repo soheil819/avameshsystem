@@ -18,7 +18,7 @@ _LINK = re.compile(r"rmesh-wg-[a-f0-9]{8}")
 def apply_static_generation(generation, *, inventory, validate, create, start,
                             read, delete, verify_links, stage, activate,
                             verify_forwarding, deactivate, unstage,
-                            progress=lambda phase: None):
+                            progress=lambda phase: None,confirm=lambda:None):
     """Apply a fresh generation only; no legacy/base profile writes.
 
     Link callbacks use guarded create/read/compare-delete. Before attempting
@@ -102,6 +102,8 @@ def apply_static_generation(generation, *, inventory, validate, create, start,
         progress(phase)
         if verify_forwarding(generation) is not True:
             raise RuntimeError("Static forwarding was not verified")
+        phase = "confirm_generation"
+        confirm()
         return {"ok":True,"nodes":len(nodes),"link_endpoints":len(peers)}
     except Exception:
         incomplete = []

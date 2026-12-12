@@ -1954,13 +1954,12 @@ def mesh_wireguard_apply_process(inventory,automatic,progress, *, static=False):
         activate=lambda sid,manifest:route_profile(sid,manifest,False,True),
         deactivate=lambda sid,manifest:route_profile(sid,manifest,False,False),
         unstage=lambda sid,manifest:route_profile(sid,manifest,True,False),
-        verify_forwarding=static_forwarding)
+        verify_forwarding=static_forwarding,
+        confirm=lambda:progress('mesh.apply.phase.cleanup_old'))
     # The transaction returned only after all replacement paths passed.
     # Retirement failures must leave the working new generation in place.
     retired=0
     retained=[]
-    if any(retirement.values()):
-        progress('mesh.apply.phase.cleanup_old')
     for sid,rows in sorted(retirement.items()):
         for ident,previous in sorted(rows.items()):
             try:

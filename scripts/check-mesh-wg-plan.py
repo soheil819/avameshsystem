@@ -148,13 +148,16 @@ class StaticApply(unittest.TestCase):
         def verify_forwarding(rows):
             self.assertEqual(self.selectors,{"a","b"})
             return fail!="forwarding"
+        def confirm():
+            if fail=="confirm":
+                raise RuntimeError("Cancelled at last reversible checkpoint")
         return apply_static_generation(
             generation, inventory=inventory or (lambda n:[]),
             validate=lambda *a:None, create=create,
             start=lambda n,i:self.events.append(("start",n)),
             read=lambda n,i:self.saved.get((n,i)), delete=delete,
             verify_links=lambda rows:fail!="links", stage=stage, activate=activate,
-            verify_forwarding=verify_forwarding, deactivate=deactivate, unstage=unstage)
+            verify_forwarding=verify_forwarding, deactivate=deactivate, unstage=unstage, confirm=confirm)
 
     def test_verified_fresh_plan_uses_no_legacy_resources(self):
         self.assertEqual(self.run_generation(),{"ok":True,"nodes":2,"link_endpoints":2})
@@ -177,6 +180,14 @@ class StaticApply(unittest.TestCase):
                 self.run_generation(fail=failure)
             self.assertFalse(self.saved or self.staged or self.selectors)
             self.assertEqual(self.events[-6:],[
+                ("deactivate","b"),("deactivate","a"),("unstage","b"),("unstage","a"),
+                ("delete","b"),("delete","a")])
+
+    def test_cancelled_commit_checkpoint_rolls_back_new_generation(self):
+        with self.assertRaisesRegex(MeshWireGuardApplyError,"confirm_generation"):
+            self.run_generation(fail="confirm")
+        self.assertFalse(self.saved or self.staged or self.selectors)
+        self.assertEqual(self.events[-6:],[
                 ("deactivate","b"),("deactivate","a"),("unstage","b"),("unstage","a"),
                 ("delete","b"),("delete","a")])
 
