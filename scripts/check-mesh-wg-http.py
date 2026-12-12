@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Exercise the actual panel HTTP boundary without managed hosts or network writes."""
+import contextlib
+import http.client
+import json
+from pathlib import Path
+import runpy
+import ssl
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"tunnelmgr"))
+import mesh_wg_profile
+import tunnelctl as panel
+
+running_panel=runpy.run_path(str(ROOT/"scripts/check-panel-auth-policy.py"))["running_panel"]
+PATH="/api/v1/mesh/routed-wireguard-apply"
+
+
+def send(port,root,path,token=None,origin="https://panel.test:8765",body=None):
+    tls=ssl.create_default_context(cafile=str(root/"fullchain.pem"))
+    tls.check_hostname=False
+    headers={"Host":"panel.test:8765","Content-Type":"application/json","Origin":origin}
+    if token:
+        headers["Cookie"]="tunnelmgr_session="+token
+    client=http.client.HTTPSConnection("127.0.0.1",port,context=tls,timeout=5)
+    try:
+        client.request("POST",path,json.dumps(body if body is not None else {}),headers)
+        res=client.getresponse()
+        return res.status,json.loads(res.read())
+    finally:
+        client.close()
+
+
+class ApplyEndpoint(unittest.TestCase):
+    def test_only_opted_in_same_origin_web_admin_can_start_lab_job(self):
+        with tempfile.TemporaryDirectory() as d, contextlib.ExitStack() as stack:
+            root=Path(d)
+            for name,value in (("BASE",root),("DB",root/"test.sqlite"),("PANEL_TLS_DIR",root),("SESSIONS",{})):
+                stack.enter_context(patch.object(panel,name,value))
+            subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj",
+                            "/CN=panel.test","-keyout",str(root/"privkey.pem"),"-out",str(root/"fullchain.pem")],
+                           check=True,capture_output=True)
+            with panel.db() as db:
+                for user,role in (("admin","admin"),("reader","viewer")):
+                    db.execute("INSERT INTO accounts(name,role,digest) VALUES(?,?,?)",
+                               (user,role,panel.password_digest("fixture-password")))
+            admin=panel._new_session("admin","admin")
+            reader=panel._new_session("reader","viewer")
+            mobile=panel._new_session("admin","admin")
+            panel.SESSIONS[mobile]["device_hash"]="fixture"
+            stack.enter_context(patch.object(panel,"_device_account",
+                                 return_value={"role":"admin","totp_enabled":0}))
+            job=Mock()
+            job.start.return_value={"id":"fixture-job","state":"queued"}
+            job.status.return_value={"id":"fixture-job","state":"completed"}
+            stack.enter_context(patch.object(panel,"ROUTED_MESH_WG_LAB_OPERATION",job))
+            stack.enter_context(patch.object(mesh_wg_profile,"_GATE",root/"not-enabled"))
+            with running_panel(https="0",force_totp="0",remote=False) as port:
+                self.assertEqual(send(port,root,PATH)[0],401)
+                self.assertEqual(send(port,root,PATH,reader)[0],403)
+                self.assertEqual(send(port,root,PATH,mobile)[0],403)
+                self.assertEqual(send(port,root,PATH,admin,origin="https://other.invalid")[0],403)
+                disabled=send(port,root,PATH,admin)
+                self.assertGreaterEqual(disabled[0],400)
+                self.assertIn("not enabled",disabled[1]["error"])
+                job.start.assert_not_called()
+                with patch.object(mesh_wg_profile,"require_lab_opt_in"):
+                    self.assertEqual(send(port,root,PATH,admin,body={"nodes":["anything"]})[0],400)
+                    job.start.assert_not_called()
+                    self.assertEqual(send(port,root,PATH,admin),(202,{"id":"fixture-job","state":"queued"}))
+                    self.assertEqual(send(port,root,PATH+"-status",admin,body={"id":"fixture-job"}),
+                                     (200,{"id":"fixture-job","state":"completed"}))
+            job.start.assert_called_once_with("admin")
+
+
+if __name__=="__main__":
+    unittest.main()

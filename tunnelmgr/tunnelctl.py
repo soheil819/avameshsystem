@@ -6564,6 +6564,42 @@ def server(host,port):
                 except (ValueError,TypeError):
                     return self.send(400,{'error':'Invalid credential request'})
                 return self.send(200,status)
+            if self.path in ("/api/v1/mesh/routed-wireguard-preflight",
+                             "/api/v1/mesh/routed-wireguard-apply",
+                             "/api/v1/mesh/routed-wireguard-apply-status"):
+                try:
+                    size=int(self.headers.get('Content-Length','0'))
+                    if self.headers.get('Transfer-Encoding') or not 1<=size<=1024:
+                        raise ValueError()
+                    raw=self.rfile.read(size)
+                    if len(raw)!=size:
+                        raise ValueError()
+                except (ValueError,OSError):
+                    self.close_connection=True
+                    return self.send(400,{'error':'Invalid WireGuard Mesh lab request'})
+                role=self.role()
+                if not role:
+                    return self.send(401,{'error':'Sign in required'})
+                if (not self.ava_service_admin(role) or not self.same_origin_ava()
+                        or self.headers.get_content_type()!='application/json'):
+                    return self.send(403,{'error':'Same-origin HTTPS web administrator required'})
+                try:
+                    body=json.loads(raw)
+                    if not isinstance(body,dict):
+                        raise ValueError('Invalid WireGuard Mesh lab request')
+                    from mesh_wg_profile import require_lab_opt_in
+                    require_lab_opt_in()
+                    if self.path.endswith('-status'):
+                        if set(body)-{'id'} or ('id' in body and not isinstance(body['id'],str)):
+                            raise ValueError('Invalid WireGuard Mesh lab job')
+                        return self.send(200,ROUTED_MESH_WG_LAB_OPERATION.status(body.get('id')))
+                    if body:
+                        raise ValueError('A server-derived Mesh topology is required')
+                    if self.path.endswith('-preflight'):
+                        return self.send(200,routed_mesh_wireguard_preflight())
+                    return self.send(202,ROUTED_MESH_WG_LAB_OPERATION.start(self.session()["name"]))
+                except (ValueError,TypeError,RuntimeError) as error:
+                    return self.send(400,{'error':str(error)[:250]})
             role=self.role()
             if not role:return self.send(401,{"error":"unauthorized"})
             if role==MANAGER_ROLE:
@@ -6983,14 +7019,6 @@ def server(host,port):
                     return self.send(202,request_mesh_status_refresh(force=True))
                 if self.path=="/api/v1/mesh/routed-status-operation":
                     return self.send(200,ROUTED_MESH_STATUS_OPERATION.status())
-                if self.path=="/api/v1/mesh/routed-wireguard-preflight":
-                    return self.send(200,routed_mesh_wireguard_preflight())
-                if self.path=="/api/v1/mesh/routed-wireguard-apply":
-                    from mesh_wg_profile import require_lab_opt_in
-                    require_lab_opt_in()
-                    return self.send(202,ROUTED_MESH_WG_LAB_OPERATION.start(self.session()["name"]))
-                if self.path=="/api/v1/mesh/routed-wireguard-apply-status":
-                    return self.send(200,ROUTED_MESH_WG_LAB_OPERATION.status(self.body().get("id")))
                 if self.path=="/api/v1/mesh/routed-apply":
                     return self.send(202,ROUTED_MESH_APPLY_OPERATION.start(self.session()["name"]))
                 if self.path=="/api/v1/mesh/routed-apply-cancel":
