@@ -29,6 +29,33 @@ def _if_id(value, target):
     return False
 
 
+def _xfrm_has_id(output, target):
+    """Recognize iproute2's textual XFRM dump, including an empty dump."""
+    if not output.strip():
+        return False
+    if output.lstrip().startswith("["):
+        records=json.loads(output)
+        if not isinstance(records,list) or any(not isinstance(row,dict) for row in records):
+            raise ValueError("Malformed XFRM records")
+        return _if_id(records,target)
+    records=[line for line in output.splitlines() if line.strip()]
+    if (not records[0].startswith("src ")
+            or any(not line[0].isspace() and not re.fullmatch(r"src \S+ dst \S+.*",line)
+                   for line in records)):
+        raise ValueError("Unrecognized XFRM dump")
+    for line in records:
+        words=line.split()
+        for index,word in enumerate(words):
+            if word not in {"if_id","if-id"}:
+                continue
+            value=_number(words[index+1]) if index+1<len(words) else None
+            if value is None:
+                raise ValueError("Malformed XFRM ID")
+            if value==target:
+                return True
+    return False
+
+
 def is_cold(ident, cfg, *, call=None, has_config=None):
     if (not isinstance(ident,str) or not re.fullmatch(r"rmesh-ipsec-[a-z0-9_-]{1,36}",ident)
             or not isinstance(cfg,dict) or cfg.get("kind")!="ipsec-xfrm"):
@@ -52,13 +79,13 @@ def is_cold(ident, cfg, *, call=None, has_config=None):
         if (status.get("ActiveState")!="inactive" or status.get("LoadState") not in {"loaded","masked"}
                 or status.get("UnitFileState") not in {"disabled","masked","masked-runtime"}):
             return False
-        for args in (("-json","-details","link","show"),
-                     ("-json","xfrm","state","list","nokeys"),
-                     ("-json","xfrm","policy","list")):
-            rows=json.loads(call(("/usr/sbin/ip",*args)))
-            if not isinstance(rows,list) or any(not isinstance(row,dict) for row in rows):
-                return False
-            if any(row.get("ifname")==iface for row in rows) or _if_id(rows,if_id):
+        rows=json.loads(call(("/usr/sbin/ip","-json","-details","link","show")))
+        if not isinstance(rows,list) or any(not isinstance(row,dict) for row in rows):
+            return False
+        if any(row.get("ifname")==iface for row in rows) or _if_id(rows,if_id):
+            return False
+        for args in (("xfrm","state","list","nokeys"),("xfrm","policy","list")):
+            if _xfrm_has_id(call(("/usr/sbin/ip",*args)),if_id):
                 return False
     except (OSError,ValueError,TypeError,subprocess.SubprocessError):
         return False

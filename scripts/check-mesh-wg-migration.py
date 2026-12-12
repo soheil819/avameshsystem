@@ -46,6 +46,18 @@ class ColdLegacy(unittest.TestCase):
             raise subprocess.CalledProcessError(1,argv)
         self.assertFalse(is_cold(ID,CFG,call=unsupported,has_config=lambda path:False))
 
+    def test_text_xfrm_dump_and_empty_success_are_distinguished_from_an_error(self):
+        for raw,expected in (("",True),
+                             ("src 10.1.1.1 dst 10.1.1.2\n\tdir out if_id 0xab\n",False),
+                             ("src 10.1.1.1 dst 10.1.1.2\n\tdir out if_id 0xcc\n",True),
+                             ("src 10.1.1.1 dst 10.1.1.2\n\tif_id garbage\n",False),
+                             ("unexpected iproute output",False)):
+            def fixture(argv):
+                if argv[0].endswith("systemctl"):
+                    return COLD
+                return raw if "xfrm" in argv else "[]"
+            self.assertEqual(is_cold(ID,CFG,call=fixture,has_config=lambda path:False),expected)
+
     def test_only_positively_proven_cold_xfrm_is_ignored(self):
         with patch.object(tunnelctl,"_routed_mesh_profile_action",return_value={"ok":True,"cold":True}) as check:
             result=tunnelctl._mesh_wg_blocking_profiles("local",{},{

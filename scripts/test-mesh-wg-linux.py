@@ -133,8 +133,15 @@ def main():
             if argv[0].endswith("systemctl"):
                 return "ActiveState=inactive\nLoadState=loaded\nUnitFileState=disabled\n"
             return ns_ip(a,*argv[1:]).stdout
-        assert is_cold("rmesh-ipsec-lab",dict(kind="ipsec-xfrm",interface="ipsecab",if_id=0xab),
-                       call=cold_probe,has_config=lambda path:False)
+        legacy=dict(kind="ipsec-xfrm",interface="ipsecab",if_id=0xab)
+        assert is_cold("rmesh-ipsec-lab",legacy,call=cold_probe,has_config=lambda path:False)
+        # A detached matching kernel policy must block, even with no old
+        # interface, unit or live strongSwan process. These are fixture IPs.
+        args=("dir","out","src","10.99.0.1/32","dst","10.99.0.2/32","if_id","0xab")
+        ns_ip(a,"xfrm","policy","add",*args,"action","block")
+        assert not is_cold("rmesh-ipsec-lab",legacy,call=cold_probe,has_config=lambda path:False)
+        ns_ip(a,"xfrm","policy","delete",*args)
+        assert is_cold("rmesh-ipsec-lab",legacy,call=cold_probe,has_config=lambda path:False)
 
         private = [run("wg", "genkey").stdout.strip() for _ in ends]
         public = [run("wg", "pubkey", data=k + "\n").stdout.strip() for k in private]
