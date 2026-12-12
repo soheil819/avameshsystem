@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Exercise the actual panel Apply worker with two isolated Linux nodes.
 
-The SSH and systemd adapters are fixtures. The panel transaction, profile
+SSH is simulated. The panel transaction, read-only kernel inventory, profile
 compiler, WireGuard runtime, BIRD configuration, exact route and ICMP checks
-are real. No system service outside these fresh network namespaces is touched.
+are real. An optional systemd fixture runs inside these network namespaces.
 """
 from contextlib import ExitStack
 from dataclasses import asdict
@@ -24,6 +24,7 @@ from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tunnelmgr"))
 import mesh_wg_profile
+from mesh_wg_migration import is_cold
 import tunnelctl as panel
 from mesh_wg_apply import MeshWireGuardApplyError
 from mesh_wg_underlay import verify_underlay
@@ -160,10 +161,20 @@ ExecStop={common} down
             run("systemctl","daemon-reload")
 
         fail=[True]
+        mutations=[]
         def action(sid,_servers,ident,verb,cfg=None,previous=None):
             if verb=="mesh-legacy-cold-check":
                 assert sid=="lab-peer" and ident=="rmesh-ipsec-lab"
-                return {"ok":True,"cold":True}
+                def inspect(argv):
+                    if argv[0]=="/usr/bin/systemctl":
+                        assert argv[1]=="show"
+                        return "ActiveState=inactive\nLoadState=loaded\nUnitFileState=disabled\n"
+                    assert argv[0]=="/usr/sbin/ip",argv[0]
+                    return ns_ip(namespaces[sid],*argv[1:]).stdout
+                return {"ok":True,"cold":is_cold(ident,states[sid][ident],
+                                               call=inspect,has_config=lambda _:False)}
+            if verb in {"create","start","delete"}:
+                mutations.append((sid,ident,verb))
             if verb=="validate":
                 if cfg["kind"]=="mesh-wireguard":
                     mesh_wg_profile.validate(cfg,ident)
@@ -219,6 +230,20 @@ ExecStop={common} down
              patch.object(panel,"_routed_mesh_profile_action",side_effect=action), \
              patch.object(panel,"mesh_wg_verify_host",side_effect=lambda checks:verify("local",checks)), \
              patch.object(panel,"server_remote",side_effect=remote):
+            # A matching kernel XFRM device blocks Apply even with inactive
+            # service metadata. Do not query swanctl or write/delete profiles.
+            peer_ns=namespaces["lab-peer"]
+            ns_ip(peer_ns,"link","add","legacy-xfrm","type","xfrm","dev","base","if_id","171")
+            try:
+                panel.mesh_wireguard_apply_process(([],{}),False,lambda phase:None)
+            except MeshWireGuardApplyError as err:
+                assert err.phase=="preflight" and not err.incomplete
+            else:
+                raise AssertionError("A matching live XFRM device must block Apply")
+            assert not mutations
+            assert states=={"local":{},"lab-peer":{"rmesh-ipsec-lab":legacy}}
+            first(peer_ns,"-details","link","show","dev","legacy-xfrm")
+            ns_ip(peer_ns,"link","del","legacy-xfrm")
             try:
                 panel.mesh_wireguard_apply_process(([],{}),False,lambda phase:None)
             except MeshWireGuardApplyError as err:
@@ -236,7 +261,7 @@ ExecStop={common} down
             for sid in nodes:
                 assert (sid,(True,)) in seen,(sid,seen)
             assert states["lab-peer"]["rmesh-ipsec-lab"] is legacy
-        print("Panel Apply worker: exact Linux BGP routes and traffic verified; a lost start ACK rolled back only new links.")
+        print("Panel Apply worker: live XFRM blocks all writes; cold legacy kept; exact BGP routes, traffic and rollback verified.")
 
 
 if __name__=="__main__":
