@@ -11,6 +11,7 @@ import tempfile
 from mesh_wg_legacy_switch import (
     _BGP, _BIRD, _ROUTES, _LOCK as PAUSE_LOCK, _old_profiles, _receipt_path, _state,
 )
+from mesh_wg_migration import is_cold
 from mesh_wg_route_manager import _durable_replace, _run
 from mesh_wg_profile import _require_marker, require_lab_opt_in, require_legacy_pause_opt_in, validate as validate_link
 from mesh_wg_retirement import _archive, _fsync_dir, _read
@@ -250,11 +251,14 @@ def _load_lease(directory):
         raise ValueError("The saved Mesh address and selector do not match")
     pause=directory.parent/"mesh-wireguard-retired"/"routing-pause.json"
     if not address.get("borrowed"):
-        if (pause.exists() or pause.is_symlink() or any(
-                p.name not in {"rmesh-wg-route-address.json","rmesh-wg-route-select.json"}
-                and not re.fullmatch(r"rmesh-wg-[a-f0-9]{8}[.]json",p.name)
-                for p in directory.glob("rmesh-*.json"))):
+        if pause.exists() or pause.is_symlink():
             raise ValueError("Fresh Mesh boot cannot coexist with an unretired legacy Mesh")
+        for p in directory.glob("rmesh-*.json"):
+            if p.stem in ("rmesh-wg-route-address","rmesh-wg-route-select") or re.fullmatch(r"rmesh-wg-[a-f0-9]{8}",p.stem):
+                continue
+            if (not re.fullmatch(r"rmesh-ipsec-[a-z0-9_-]{1,36}",p.stem)
+                    or not is_cold(p.stem,json.loads(_read(p)))):
+                raise ValueError("Fresh Mesh boot cannot coexist with unretired legacy routing or unverified IPsec")
         return address
     receipt,path=_paused_receipt(directory,address)
     archived=_archive_records(directory,address,receipt,path)

@@ -1964,8 +1964,6 @@ def mesh_wireguard_apply_process(inventory,automatic,progress, *, static=False,m
         if static and not blocked:
             retirement[sid]={ident:row['config'] for ident,row in rows.items()
                              if ident.startswith('rmesh-ipsec-')}
-            if enroll_fresh_boot and retirement[sid]:
-                raise ValueError('Boot enrollment requires a clean Mesh inventory; review cold legacy retirement separately')
         return blocked
 
     callbacks=dict(inventory=inventory,
@@ -2022,7 +2020,7 @@ def mesh_wireguard_apply_process(inventory,automatic,progress, *, static=False,m
         return {**result,'migration_staged':True,
                 'legacy_profiles_preserved':sum(len(v['legacy_snapshot']) for v in reservations.values())}
     if enroll_fresh_boot:
-        return {**result,'boot_enrolled':True}
+        result={**result,'boot_enrolled':True}
     # The transaction returned only after all replacement paths passed.
     # Retirement failures must leave the working new generation in place.
     retired=0

@@ -73,6 +73,10 @@ def carrier():
     peer("ip","route","add",LOCAL+"/32","dev",DEVICE,"src",PEER)
 
 
+COLD_ID="rmesh-ipsec-vm-fixture"
+COLD={"kind":"ipsec-xfrm","if_id":171,"interface":"ipsecab"}
+
+
 def arm(lease):
     os.umask(0o077)
     ROOT.mkdir(mode=0o700)
@@ -131,6 +135,10 @@ WantedBy=multi-user.target
         retired.mkdir(mode=0o700)
         write(retired/"routing-pause.json",dict(token=address["token"],old=old,phase="paused"))
         cmd("systemctl","enable",boot._ROUTES,boot._BGP)
+    if lease=="fresh":
+        # Model interruption after boot enrollment and before cold-record
+        # retirement: a genuinely inactive, never-started old profile remains.
+        write(NETWORK/(COLD_ID+".json"),COLD)
     selector={**address,"kind":"mesh-wg-route-select"}
     for cfg,ident in ((address,"rmesh-wg-route-address"),(selector,"rmesh-wg-route-select")):
         write(NETWORK/(ident+".json"),cfg)
@@ -191,6 +199,15 @@ def check(before=False):
     assert base["dev"]==BASE
     cmd("ping","-4","-n","-c","3","-W","2","-I",LOCAL,PEER)
     peer("ping","-4","-n","-c","3","-W","2","-I",PEER,LOCAL)
+    if not address.get("borrowed") and not before:
+        from mesh_wg_retirement import retire
+        cold=NETWORK/(COLD_ID+".json")
+        before_bytes=cold.read_bytes()
+        assert retire(cold,COLD_ID,COLD)=={"ok":True,"retired":True,"rollback_saved":True}
+        assert not cold.exists()
+        backups=list((CFG/"mesh-wireguard-retired").glob(COLD_ID+".*.json"))
+        assert len(backups)==1 and backups[0].read_bytes()==before_bytes
+        print("Fresh Mesh reboot tolerated the independently confirmed cold XFRM record; exact archive verified.")
     print("Exact Mesh lease and real bidirectional WireGuard traffic confirmed over the independent IPIP carrier.")
 
 

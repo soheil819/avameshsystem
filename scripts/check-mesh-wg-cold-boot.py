@@ -184,9 +184,19 @@ class Boot(unittest.TestCase):
                 path.chmod(0o600)
             (directory/"independent-wireguard.json").touch()
             self.assertEqual(boot._load_lease(directory),addr)
-            (directory/"rmesh-ipsec-unknown.json").touch()
-            with self.assertRaisesRegex(ValueError,"unretired legacy"):
-                boot._load_lease(directory)
+            legacy=directory/"rmesh-ipsec-unknown.json"
+            body=dict(kind="ipsec-xfrm",if_id=171,interface="ipsecab")
+            legacy.write_text(json.dumps(body))
+            legacy.chmod(0o600)
+            with patch.object(boot,"is_cold",return_value=False) as proof:
+                with self.assertRaisesRegex(ValueError,"unretired legacy"):
+                    boot._load_lease(directory)
+                proof.assert_called_once_with(legacy.stem,body)
+            with patch.object(boot,"is_cold",return_value=True):
+                self.assertEqual(boot._load_lease(directory),addr)
+                (directory/"rmesh-routes.json").touch()
+                with self.assertRaisesRegex(ValueError,"unretired legacy"):
+                    boot._load_lease(directory)
 
     def test_enable_failure_restores_only_owned_boot_units(self):
         for interrupt in (False,True):
