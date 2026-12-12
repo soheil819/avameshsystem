@@ -13,6 +13,8 @@ import json
 import runpy
 import subprocess
 import sys
+import os
+import shlex
 import tempfile
 from types import SimpleNamespace
 import uuid
@@ -38,6 +40,8 @@ def main():
     legacy={"kind":"ipsec-xfrm","interface":"ipsecab","if_id":171}
     states["lab-peer"]["rmesh-ipsec-lab"]=legacy
     base={}; keys={}; seen=[]
+    use_systemd=os.environ.get('AVAMESH_LAB_REAL_SYSTEMD')=='1'
+    units={}
     with ExitStack() as cleanup:
         tmp=Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="ava-apply-")))
         for ns in namespaces.values():
@@ -93,6 +97,46 @@ def main():
                                       "-s",socket,"-P",pid],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             cleanup.callback(stop_bird,process)
 
+        def real_start(sid,ident,body):
+            ns=namespaces[sid]
+            unit=f"ava-mesh-lab-{key}-{sid}.service"
+            path=Path("/run/systemd/system")/unit
+            cfg=tmp/f"{sid}-wireguard.json"
+            if path.exists() or sid in units:
+                raise RuntimeError("Reserved test unit already exists")
+            with cfg.open("w",opener=lambda file,flags:os.open(file,flags,0o600)) as stream:
+                json.dump(body,stream)
+            driver=ROOT/"scripts/mesh-wg-systemd-fixture.py"
+            common=shlex.join((sys.executable,str(driver),str(cfg),ident))
+            path.write_text(f"""[Unit]
+Description=Isolated AvaMesh test fixture
+[Service]
+Type=oneshot
+RemainAfterExit=true
+NetworkNamespacePath=/run/netns/{ns}
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+UMask=0077
+ExecStart={common} up
+ExecStop={common} down
+""")
+            units[sid]=(unit,path)
+            def forget():
+                run("systemctl","stop",unit,check=False)
+                path.unlink(missing_ok=True)
+                run("systemctl","daemon-reload",check=False)
+            cleanup.callback(forget)
+            run("systemctl","daemon-reload")
+            run("systemctl","start",unit)
+            assert run("systemctl","is-active",unit).stdout.strip()=="active"
+
+        def real_stop(sid):
+            unit,path=units.pop(sid)
+            run("systemctl","stop",unit)
+            assert run("systemctl","is-active",unit,check=False).stdout.strip()=="inactive"
+            path.unlink()
+            run("systemctl","daemon-reload")
+
         fail=[True]
         def action(sid,_servers,ident,verb,cfg=None,previous=None):
             if verb=="mesh-legacy-cold-check":
@@ -107,7 +151,10 @@ def main():
             elif verb=="start":
                 body=states[sid][ident]
                 if body["kind"]=="mesh-wireguard":
-                    mesh_wg_profile.execute(body,ident,True,runner(sid))
+                    if use_systemd:
+                        real_start(sid,ident,body)
+                    else:
+                        mesh_wg_profile.execute(body,ident,True,runner(sid))
                     if fail[0] and sid=="lab-peer":
                         raise RuntimeError("Simulated lost start acknowledgement")
                 elif body["kind"]=="mesh-bgp":
@@ -119,7 +166,10 @@ def main():
             elif verb=="delete":
                 body=states[sid][ident]
                 assert body==previous and body["kind"]=="mesh-wireguard"
-                mesh_wg_profile.execute(body,ident,False,runner(sid))
+                if use_systemd:
+                    real_stop(sid)
+                else:
+                    mesh_wg_profile.execute(body,ident,False,runner(sid))
                 del states[sid][ident]
             else:
                 raise RuntimeError("Unexpected lab action")
