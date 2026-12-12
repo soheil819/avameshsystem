@@ -1602,7 +1602,7 @@ def server_remote(server,payload):
         +"   entry['status']=status"+nl
         +"  items[profile_id]=entry"+nl
         +" out={'items':items}"+nl)
-    route_ops="elif op=='mesh-keygen':"+nl+" private=subprocess.run(['/usr/bin/wg','genkey'],capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" public=subprocess.run(['/usr/bin/wg','pubkey'],input=private+'\\n',capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" out={'private_key':private,'public_key':public}"+nl+"elif op=='mesh-profile':"+nl+" request=d.get('request',{})"+nl+" profile_id=str(request.get('id',''));action=request.get('action')"+nl+" allowed=profile_id=='inventory' and action=='list' or profile_id.startswith('rmesh-') and action in ('read','status','validate','create','update','prepare','start','stop','delete','mesh-legacy-cold-check') or profile_id.startswith('rmesh-ipsec-') and action=='mesh-legacy-cold-retire' or profile_id=='rmesh-wg-route-address' and action=='mesh-route-reconcile' or profile_id=='rmesh-routes' and action=='mesh-legacy-address-attest'"+nl+" if request.get('op')!='profile' or request.get('group')!='network' or not allowed:raise ValueError('invalid routed mesh profile request')"+nl+" out=t.privileged(request)"+nl+"elif op=='mesh-view-store':"+nl+" snapshot=d.get('snapshot')"+nl+" if not isinstance(snapshot,dict) or snapshot.get('schema')!=1 or snapshot.get('source')!='central' or not isinstance(snapshot.get('nodes'),list) or not isinstance(snapshot.get('links'),list):raise ValueError('invalid shared Mesh view')"+nl+" raw=json.dumps(snapshot,ensure_ascii=False,separators=(',',':'))"+nl+" if len(raw.encode('utf-8'))>1000000:raise ValueError('shared Mesh view is too large')"+nl+" dest=pathlib.Path('/var/lib/tunnelmgr/shared-mesh-view.json');dest.parent.mkdir(mode=0o700,parents=True,exist_ok=True)"+nl+" tmp=dest.with_name(dest.name+'.tmp');tmp.write_text(raw,encoding='utf-8');os.chmod(tmp,0o600);os.replace(tmp,dest)"+nl+" out={'ok':True}"+nl+"elif op=='network-info':"+nl+" out=t.network_snapshot()"
+    route_ops="elif op=='mesh-keygen':"+nl+" private=subprocess.run(['/usr/bin/wg','genkey'],capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" public=subprocess.run(['/usr/bin/wg','pubkey'],input=private+'\\n',capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" out={'private_key':private,'public_key':public}"+nl+"elif op=='mesh-profile':"+nl+" request=d.get('request',{})"+nl+" profile_id=str(request.get('id',''));action=request.get('action')"+nl+" allowed=profile_id=='inventory' and action=='list' or profile_id.startswith('rmesh-') and action in ('read','status','validate','create','update','prepare','start','stop','delete','mesh-legacy-cold-check') or profile_id.startswith('rmesh-ipsec-') and action=='mesh-legacy-cold-retire' or profile_id=='rmesh-wg-route-address' and action=='mesh-route-reconcile' or profile_id=='rmesh-routes' and action in ('mesh-legacy-address-attest','mesh-legacy-routing-pause','mesh-legacy-routing-restore')"+nl+" if request.get('op')!='profile' or request.get('group')!='network' or not allowed:raise ValueError('invalid routed mesh profile request')"+nl+" out=t.privileged(request)"+nl+"elif op=='mesh-view-store':"+nl+" snapshot=d.get('snapshot')"+nl+" if not isinstance(snapshot,dict) or snapshot.get('schema')!=1 or snapshot.get('source')!='central' or not isinstance(snapshot.get('nodes'),list) or not isinstance(snapshot.get('links'),list):raise ValueError('invalid shared Mesh view')"+nl+" raw=json.dumps(snapshot,ensure_ascii=False,separators=(',',':'))"+nl+" if len(raw.encode('utf-8'))>1000000:raise ValueError('shared Mesh view is too large')"+nl+" dest=pathlib.Path('/var/lib/tunnelmgr/shared-mesh-view.json');dest.parent.mkdir(mode=0o700,parents=True,exist_ok=True)"+nl+" tmp=dest.with_name(dest.name+'.tmp');tmp.write_text(raw,encoding='utf-8');os.chmod(tmp,0o600);os.replace(tmp,dest)"+nl+" out={'ok':True}"+nl+"elif op=='network-info':"+nl+" out=t.network_snapshot()"
     route_ops=route_ops.replace("elif op=='mesh-profile':",batch_ops+"elif op=='mesh-profile':",1)
     code=code.replace("elif op=='network-info':"+nl+" out=t.network_snapshot()",route_ops,1)
     route_dispatch=("elif op=='mesh-route-exchange':"+nl
@@ -2091,6 +2091,70 @@ def mesh_wireguard_static_apply_process(inventory,automatic,progress):
 
 def mesh_wireguard_hot_stage_process(inventory,automatic,progress):
     return mesh_wireguard_apply_process(inventory,automatic,progress,static=True,migrate=True)
+
+
+def mesh_wireguard_pause_legacy_process(inventory,automatic,progress):
+    """Lab only: verify all replacement paths, then pause only old routing."""
+    from mesh_wg_profile import require_legacy_pause_opt_in
+    from mesh_wg_route_profile import validate as validate_routes
+    require_legacy_pause_opt_in()
+    if automatic:raise ValueError('The lab legacy pause requires a separate request')
+    servers={row['id']:row for row in server_rows()}
+    if not 1<=len(servers)<=7:
+        raise ValueError('A registered laboratory topology is required')
+    nodes=('local',*sorted(servers))
+    manifests={}
+    for sid in nodes:
+        rows=_routed_mesh_profile_snapshot(sid,servers,phase='lab.migration.pause')
+        address=(rows.get('rmesh-wg-route-address') or {}).get('config')
+        selector=(rows.get('rmesh-wg-route-select') or {}).get('config')
+        validate_routes(address,'rmesh-wg-route-address')
+        validate_routes(selector,'rmesh-wg-route-select')
+        if address!={**selector,'kind':'mesh-wg-route-address'} or not address.get('borrowed'):
+            raise ValueError('Every node must retain its staged legacy address binding')
+        manifests[sid]=address['manifest']
+    ips={row['source']+'/32' for row in manifests.values()}
+    if len(ips)!=len(nodes) or len({row['pool'] for row in manifests.values()})!=1:
+        raise ValueError('A consistent staged Mesh address pool is required')
+    def verify_paths(step):
+        for sid,manifest in manifests.items():
+            progress('mesh.apply.phase.wireguard_migration_'+step+':'+sid)
+            if {row['prefix'] for row in manifest['routes']}!=ips-{manifest['source']+'/32'}:
+                raise ValueError('A staged node lacks a route to another original Mesh IP')
+            checks=[dict(source=manifest['source'],peer=row['prefix'].split('/')[0],
+                         devices=[row['device']],routed='static') for row in manifest['routes']]
+            reply=mesh_wg_verify_host(checks) if sid=='local' else server_remote(
+                servers[sid],{'op':'mesh-wg-verify','checks':checks})
+            if not isinstance(reply,dict) or reply.get('ok') is not True:
+                raise ValueError('End-to-end staged WireGuard traffic was not verified')
+
+    verify_paths('verify')
+
+    attempted=[]
+    progress('mesh.apply.phase.cleanup_old')
+    try:
+        for sid in nodes:
+            attempted.append(sid)
+            reply=_routed_mesh_profile_call(sid,servers,{
+                'op':'profile','group':'network','id':'rmesh-routes','action':'mesh-legacy-routing-pause'})
+            if (not isinstance(reply,dict) or reply.get('ok') is not True
+                    or reply.get('paused') is not True or reply.get('rollback_saved') is not True):
+                raise RuntimeError('A node did not confirm the dedicated legacy pause')
+        verify_paths('confirm')
+    except Exception:
+        uncertain=[]
+        for sid in reversed(attempted):
+            try:
+                reply=_routed_mesh_profile_call(sid,servers,{
+                    'op':'profile','group':'network','id':'rmesh-routes','action':'mesh-legacy-routing-restore'})
+                if not isinstance(reply,dict) or reply.get('restored') is not True:
+                    uncertain.append(sid)
+            except Exception:
+                uncertain.append(sid)
+        if uncertain:
+            raise RuntimeError('Legacy pause failed and recovery needs review on: '+', '.join(uncertain)) from None
+        raise RuntimeError('Legacy pause failed; prior routing restored') from None
+    return {'ok':True,'nodes':len(nodes),'legacy_routing_paused':True,'legacy_profiles_retained':True}
 
 
 def routed_mesh_live_plan(data=None,progress=None,*,wireguard_only=False):
@@ -2801,6 +2865,8 @@ ROUTED_MESH_WG_LAB_OPERATION=MeshApplyJob(
     ROUTED_MESH_APPLY_LOCK,mesh_apply_inventory,mesh_wireguard_static_apply_process,lambda result:None)
 ROUTED_MESH_WG_MIGRATION_OPERATION=MeshApplyJob(
     ROUTED_MESH_APPLY_LOCK,mesh_apply_inventory,mesh_wireguard_hot_stage_process,lambda result:None)
+ROUTED_MESH_WG_PAUSE_LEGACY_OPERATION=MeshApplyJob(
+    ROUTED_MESH_APPLY_LOCK,mesh_apply_inventory,mesh_wireguard_pause_legacy_process,lambda result:None)
 
 
 def routed_mesh_delete(progress=None):
@@ -6780,7 +6846,9 @@ def server(host,port):
                              "/api/v1/mesh/routed-wireguard-apply-status",
                              "/api/v1/mesh/routed-wireguard-migration-stage-preflight",
                              "/api/v1/mesh/routed-wireguard-migration-stage",
-                             "/api/v1/mesh/routed-wireguard-migration-stage-status"):
+                             "/api/v1/mesh/routed-wireguard-migration-stage-status",
+                             "/api/v1/mesh/routed-wireguard-migration-pause",
+                             "/api/v1/mesh/routed-wireguard-migration-pause-status"):
                 try:
                     size=int(self.headers.get('Content-Length','0'))
                     if self.headers.get('Transfer-Encoding') or not 1<=size<=1024:
@@ -6801,11 +6869,18 @@ def server(host,port):
                     body=json.loads(raw)
                     if not isinstance(body,dict):
                         raise ValueError('Invalid WireGuard Mesh lab request')
-                    from mesh_wg_profile import require_lab_opt_in,require_migration_opt_in
+                    from mesh_wg_profile import require_lab_opt_in,require_legacy_pause_opt_in,require_migration_opt_in
                     migration='-migration-stage' in self.path
-                    job=ROUTED_MESH_WG_MIGRATION_OPERATION if migration else ROUTED_MESH_WG_LAB_OPERATION
-                    if migration:require_migration_opt_in()
-                    else:require_lab_opt_in()
+                    pause='-migration-pause' in self.path
+                    if pause:
+                        require_legacy_pause_opt_in()
+                        job=ROUTED_MESH_WG_PAUSE_LEGACY_OPERATION
+                    elif migration:
+                        require_migration_opt_in()
+                        job=ROUTED_MESH_WG_MIGRATION_OPERATION
+                    else:
+                        require_lab_opt_in()
+                        job=ROUTED_MESH_WG_LAB_OPERATION
                     if self.path.endswith('-status'):
                         if set(body)-{'id'} or ('id' in body and not isinstance(body['id'],str)):
                             raise ValueError('Invalid WireGuard Mesh lab job')

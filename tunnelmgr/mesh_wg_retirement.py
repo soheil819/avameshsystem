@@ -22,11 +22,11 @@ def _fsync_dir(path):
     finally:os.close(fd)
 
 
-def _read(path):
+def _read(path,*,allow_group_read=False):
     fd=os.open(path,os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd,"rb") as stream:
         props=os.fstat(stream.fileno())
-        if not stat.S_ISREG(props.st_mode) or props.st_uid!=os.geteuid() or props.st_mode&0o077:
+        if not stat.S_ISREG(props.st_mode) or props.st_uid!=os.geteuid() or props.st_mode&(0o037 if allow_group_read else 0o077):
             raise ValueError("A legacy Mesh record is not private")
         raw=stream.read(_LIMIT+1)
     if len(raw)>_LIMIT:

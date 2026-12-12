@@ -20,6 +20,7 @@ import tunnelctl as panel
 running_panel=runpy.run_path(str(ROOT/"scripts/check-panel-auth-policy.py"))["running_panel"]
 PATH="/api/v1/mesh/routed-wireguard-apply"
 MIGRATION="/api/v1/mesh/routed-wireguard-migration-stage"
+PAUSE="/api/v1/mesh/routed-wireguard-migration-pause"
 
 
 def send(port,root,path,token=None,origin="https://panel.test:8765",body=None):
@@ -65,6 +66,10 @@ class ApplyEndpoint(unittest.TestCase):
             migration.status.return_value={"id":"migration-fixture","state":"completed"}
             stack.enter_context(patch.object(panel,"ROUTED_MESH_WG_MIGRATION_OPERATION",migration))
             stack.enter_context(patch.object(mesh_wg_profile,"_MIGRATION_GATE",root/"no-migration"))
+            pause=Mock()
+            pause.start.return_value={"id":"pause-fixture","state":"queued"}
+            stack.enter_context(patch.object(panel,"ROUTED_MESH_WG_PAUSE_LEGACY_OPERATION",pause))
+            stack.enter_context(patch.object(mesh_wg_profile,"_PAUSE_GATE",root/"no-legacy-pause"))
             stack.enter_context(patch.object(mesh_wg_profile,"_GATE",root/"not-enabled"))
             with running_panel(https="0",force_totp="0",remote=False) as port:
                 self.assertEqual(send(port,root,PATH)[0],401)
@@ -86,6 +91,15 @@ class ApplyEndpoint(unittest.TestCase):
                     self.assertIn("migration staging is not enabled",denied[1]["error"])
                     migration.start.assert_not_called()
                     with patch.object(mesh_wg_profile,"require_migration_opt_in"):
+                        blocked=send(port,root,PAUSE,admin)
+                        self.assertGreaterEqual(blocked[0],400)
+                        self.assertIn("routing service is not enabled",blocked[1]["error"])
+                        pause.start.assert_not_called()
+                        with patch.object(mesh_wg_profile,"require_legacy_pause_opt_in"):
+                            self.assertEqual(send(port,root,PAUSE,reader)[0],403)
+                            self.assertEqual(send(port,root,PAUSE,admin,body={"unit":"bird.service"})[0],400)
+                            self.assertEqual(send(port,root,PAUSE,admin),
+                                             (202,{"id":"pause-fixture","state":"queued"}))
                         self.assertEqual(send(port,root,MIGRATION,reader)[0],403)
                         self.assertEqual(send(port,root,MIGRATION,admin,body={"mesh_ip":"10.1.1.1"})[0],400)
                         self.assertEqual(send(port,root,MIGRATION,admin),
@@ -94,6 +108,7 @@ class ApplyEndpoint(unittest.TestCase):
                                          (200,{"id":"migration-fixture","state":"completed"}))
             job.start.assert_called_once_with("admin")
             migration.start.assert_called_once_with("admin")
+            pause.start.assert_called_once_with("admin")
 
 
 if __name__=="__main__":

@@ -297,6 +297,11 @@ def manage(req, ident):
     action = req['action']
     if action == 'list':
         return {'items': sorted(p.stem for p in directory.glob('*.json') if group=='mesh' or json.loads(p.read_text()).get('kind') in NETWORK_KINDS)}
+    if group=='network' and action in ('mesh-legacy-routing-pause','mesh-legacy-routing-restore'):
+        if ident!='rmesh-routes':
+            raise ValueError('Only the dedicated legacy Mesh routing may be paused')
+        from mesh_wg_legacy_switch import pause,restore
+        return (pause if action=='mesh-legacy-routing-pause' else restore)(directory)
     if group=='network' and action=='mesh-legacy-address-attest':
         if ident!='rmesh-routes':
             raise ValueError('Only the managed Mesh routes may attest a legacy address')

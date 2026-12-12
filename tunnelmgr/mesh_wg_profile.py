@@ -13,6 +13,7 @@ from mesh_wg_underlay import Underlay, _ip, compile_policy, overlay_mtu
 
 _GATE = Path("/etc/tunnelmgr/mesh-wireguard-experimental")
 _MIGRATION_GATE = Path("/etc/tunnelmgr/mesh-wireguard-migration-experimental")
+_PAUSE_GATE = Path("/etc/tunnelmgr/mesh-wireguard-pause-legacy-experimental")
 _LOCK = Path("/run/tunnelmgr-netstate/mesh-ipsec-locks/mesh-wireguard.lock")
 _EXPECTED = {"kind","interface","base_local","base_peer","inner_local","inner_peer",
              "mesh_pool","slot","listen_port","peer_port","private_key","peer_key"}
@@ -36,6 +37,11 @@ def require_lab_opt_in():
 def require_migration_opt_in():
     require_lab_opt_in()
     _require_marker(_MIGRATION_GATE,"Active Mesh migration staging")
+
+
+def require_legacy_pause_opt_in():
+    require_migration_opt_in()
+    _require_marker(_PAUSE_GATE,"Pausing the dedicated legacy Mesh routing service")
 
 
 def underlay(row):

@@ -72,7 +72,7 @@ def stop_bird(process):
             process.wait(5)
 
 
-def verify_bgp(cleanup, ends, labels, root, compiled):
+def verify_bgp(cleanup, ends, labels, root, compiled, runtime=None):
     a,b=(end[0] for end in ends)
     ips=("10.10.0.1","10.10.0.2")
     bird=os.environ.get("AVAMESH_TEST_BIRD","/usr/sbin/bird")
@@ -85,9 +85,11 @@ def verify_bgp(cleanup, ends, labels, root, compiled):
         ns_ip(ns,"-4","addr","add",ips[i]+"/32","dev","lo")
         ns_ip(ns,"-4","route","replace",ips[i]+"/32","dev","lo","proto","static","scope","host")
         ns_run(ns,bird,"-p","-c",path)
-        proc=subprocess.Popen(["ip","netns","exec",ns,bird,"-f","-c",path,"-s",sock,"-P",pid],
-                              stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        cmd=["ip","netns","exec",ns,bird,"-f","-c",path,"-s",sock,"-P",pid]
+        proc=subprocess.Popen(cmd,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         cleanup.callback(stop_bird,proc)
+        if runtime is not None:
+            runtime[ns]=dict(command=cmd,process=proc,config=cfg)
 
     def has_route(ns, dest, device):
         hits=json.loads(ns_ip(ns,"-4","-json","route","show","proto","bird").stdout)
@@ -637,7 +639,8 @@ def verify_borrowed_service(ends,generation):
             cleanup.callback(ns_ip,ns,"-4","route","del",address,"dev","lo","proto","static",check=False)
             legacy[ns]={"rmesh-bgp":{"bird_conf":render_bird_config(64512+i,ips[ns],
                 ["10.10.0.0/16"],[dict(asn=64513-i,local_ip=local,peer_ip=peer,interface="base")])}}
-        verify_bgp(cleanup,[(ns,local,peer) for ns,_,_,_,local,peer,*_ in ends],("base","base"),root,legacy)
+        runtime={}
+        verify_bgp(cleanup,[(ns,local,peer) for ns,_,_,_,local,peer,*_ in ends],("base","base"),root,legacy,runtime)
         for ns in (a,b):
             link=first(ns,"-details","link","show","dev","lo")
             borrowed[ns]=dict(device="lo",ifindex=link["ifindex"],source=ips[ns])
@@ -706,13 +709,13 @@ with socket.create_connection((sys.argv[2],54322),timeout=10,source_address=(sys
             output=ns_run(ns,"/usr/sbin/birdc","-s",str(root/f"{i}.ctl"),"show","status").stdout
             assert "Daemon is up and running" in output
         echo()
-        verify_panel_hot_stage((a,b),generation,ips,echo,assert_original)
+        verify_panel_hot_stage((a,b),generation,ips,echo,assert_original,runtime,cleanup)
         assert_original()
         echo()
         print("Borrowed legacy Mesh IP: live TCP survived the WireGuard cutover and rollback; BIRD and its original loopback/routes remained running.")
 
 
-def verify_panel_hot_stage(namespaces,generation,ips,echo,assert_original):
+def verify_panel_hot_stage(namespaces,generation,ips,echo,assert_original,runtime,cleanup):
     """Run the actual panel hot-stage controller around real Linux/BIRD paths."""
     import tunnelctl as panel
     from dataclasses import asdict
@@ -736,6 +739,9 @@ def verify_panel_hot_stage(namespaces,generation,ips,echo,assert_original):
     old={node:{ident:dict(kind=kind,mesh_ip=ips[ns],mesh_pool=pool)
                for ident,kind in (("rmesh-bgp","mesh-bgp"),("rmesh-routes","routes"))}
          for node,ns in node_ns.items()}
+    for node,ns in node_ns.items():
+        old[node]["rmesh-bgp"]["bird_conf"]=runtime[ns]["config"]
+        old[node]["rmesh-routes"].update(routes=[],requires=["rmesh-ipsec-fixture"])
     saved={node:dict(rows) for node,rows in old.items()}
     writes=[]
     def keys(node,_servers):
@@ -839,6 +845,7 @@ def verify_panel_hot_stage(namespaces,generation,ips,echo,assert_original):
         assert result=={"ok":True,"nodes":2,"link_endpoints":2,"migration_staged":True,"legacy_profiles_preserved":4}
         assert_original()
         echo()
+        verify_legacy_pause(saved,node_ns,runtime,cleanup,ips,echo,assert_original)
         for node in nodes:
             for ident in ("rmesh-wg-route-select","rmesh-wg-route-address",*sorted(saved[node].keys()-old[node].keys()-{"rmesh-wg-route-select","rmesh-wg-route-address"})):
                 action(node,{},ident,"delete",previous=saved[node][ident])
@@ -847,6 +854,102 @@ def verify_panel_hot_stage(namespaces,generation,ips,echo,assert_original):
         echo()
     assert writes and all(ident.startswith("rmesh-wg-") for _,ident,_ in writes)
     print("Panel hot stage: active BIRD and original Mesh TCP survived verified cutover, cancellation and rollback.")
+
+
+def verify_legacy_pause(saved,node_ns,runtime,cleanup,ips,echo,assert_original):
+    """Stop actual owned BIRD daemons through the lab pause/restore adapter."""
+    import mesh_wg_legacy_switch as switch
+    import profiles
+
+    def operation(node,verb):
+        ns=node_ns[node]
+        entry=runtime[ns]
+        root=entry.get("profile_root")
+        if root is None:
+            root=Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="ava-pause-")))
+            entry["profile_root"]=root
+            (root/"network").mkdir(mode=0o700)
+            (root/"mesh").mkdir(mode=0o700)
+            for ident,body in saved[node].items():
+                file=root/"network"/(ident+".json")
+                file.write_text(json.dumps(body))
+                file.chmod(0o600)
+            cfg=root/"mesh"/"bird.conf"
+            cfg.write_text(entry["config"])
+            cfg.chmod(0o640)
+        def state(unit):
+            if unit in (switch._BGP,switch._BIRD):
+                return "active" if entry["process"].poll() is None else "inactive"
+            return entry.get("routes","active")
+        def systemd(*args):
+            action,unit=args[0],args[-1]
+            assert unit in {switch._BGP,switch._BIRD,switch._ROUTES}
+            if action=="show":
+                return "enabled" if "UnitFileState" in args else state(unit)
+            assert unit in {switch._BGP,switch._ROUTES}
+            if unit==switch._ROUTES:
+                entry["routes"]="inactive" if action=="stop" else "active"
+                return ""
+            if action=="stop":
+                stop_bird(entry["process"])
+            elif action=="start":
+                proc=subprocess.Popen(entry["command"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                entry["process"]=proc
+                cleanup.callback(stop_bird,proc)
+            else:
+                raise AssertionError("Unexpected legacy service operation")
+            return ""
+        def table(number):
+            return json.loads(ns_ip(ns,"-4","-json","route","show","table",str(number)).stdout)
+        with patch.object(switch,"_run",side_effect=systemd), \
+             patch.object(switch,"require_legacy_pause_opt_in"), \
+             patch.object(switch,"_LOCK",root/"lock"), \
+             patch.object(profiles,"Path",side_effect=lambda path:root if str(path)=="/etc/tunnelmgr" else Path(path)), \
+             patch.object(mesh_wg_route_profile,"_runtime",side_effect=lambda:nullcontext(
+                 (lambda args:ns_ip(ns,*args).stdout,table))):
+            return profiles.manage({"group":"network","action":verb},"rmesh-routes")
+
+    import tunnelctl as panel
+    def verify(node,checks):
+        ns=node_ns[node]
+        for item in checks:
+            assert item["routed"]=="static"
+            row=first(ns,"-4","route","get",item["peer"],"from",item["source"])
+            if str(row.get("table"))!="54000" or row["dev"] not in item["devices"]:
+                return {"ok":False}
+            probe(ns,item["peer"],item["source"])
+        return {"ok":True}
+
+    def write(node,_servers,request):
+        assert request["id"]=="rmesh-routes"
+        result=operation(node,request["action"])
+        echo()
+        return result
+
+    peer={"id":"lab-peer"}
+    with patch.object(mesh_wg_profile,"require_legacy_pause_opt_in"), \
+         patch.object(panel,"server_rows",return_value=[peer]), \
+         patch.object(panel,"_routed_mesh_profile_snapshot",side_effect=lambda node,*a,**k:{
+             ident:{"config":cfg} for ident,cfg in saved[node].items()}), \
+         patch.object(panel,"mesh_wg_verify_host",side_effect=lambda checks:verify("local",checks)), \
+         patch.object(panel,"server_remote",side_effect=lambda server,payload:verify(server["id"],payload["checks"])), \
+         patch.object(panel,"_routed_mesh_profile_call",side_effect=write):
+        result=panel.mesh_wireguard_pause_legacy_process(([],{}),False,lambda _:None)
+        assert result=={"ok":True,"nodes":2,"legacy_routing_paused":True,"legacy_profiles_retained":True}
+    for ns in node_ns.values():
+        assert runtime[ns]["process"].poll() is not None
+        address=first(ns,"-4","addr","show","dev","lo")
+        assert any(row["local"]==ips[ns] and row["prefixlen"]==32 for row in address["addr_info"])
+        echo()
+    for node in node_ns:
+        assert operation(node,"mesh-legacy-routing-restore")=={"ok":True,"restored":True}
+    def restored():
+        try:assert_original()
+        except AssertionError:return False
+        return True
+    wait_for(restored,"The original BIRD routes were not restored")
+    echo()
+    print("Dedicated BIRD pause: an existing TCP session survived both legacy daemons stopping and restoring without moving its Mesh IP.")
 
 
 def main():
