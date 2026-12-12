@@ -1,0 +1,23 @@
+name: Mesh offline regression
+on:
+  pull_request:
+    paths:
+      - 'tunnelmgr/**'
+      - 'packaging/**'
+      - 'install.sh'
+      - 'scripts/check-mesh-*.py'
+      - '.github/workflows/mesh-regression.yml'
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate shell and exercise offline Mesh regression fixtures
+        run: |
+          sh -n install.sh
+          for script in scripts/check-mesh-*.py; do
+            echo "Running ${script}"
+            python3 -B "${script}"
+          done

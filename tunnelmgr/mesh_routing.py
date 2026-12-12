@@ -441,3 +441,22 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
     underlay_by_id={link["id"]:link["underlay"] for link in links}
     for link in plan["links"]:link["underlay"]=underlay_by_id[link["id"]]
     return plan
+
+
+def replan_mesh_routes(plan: dict) -> dict:
+    """Recompute routes after a planned XFRM link fails activation."""
+    inputs = []
+    for edge in plan["links"]:
+        a, b = edge["a"], edge["b"]
+        inputs.append({**edge, "interface_a": edge["interfaces"][a],
+                       "interface_b": edge["interfaces"][b],
+                       "local_a": edge["locals"][a], "local_b": edge["locals"][b],
+                       "peer_a": edge["peers"][a], "peer_b": edge["peers"][b]})
+    by_id = {edge["id"]: edge for edge in plan["links"]}
+    fresh = routed_mesh_plan([{"id": node["id"], "mesh_ip": node["mesh_ip"]}
+                              for node in plan["nodes"]], inputs, plan.get("max_paths", 16))
+    for edge in fresh["links"]:
+        previous = by_id[edge["id"]]
+        if "underlay" in previous:
+            edge["underlay"] = previous["underlay"]
+    return {**plan, **fresh}

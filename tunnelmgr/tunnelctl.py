@@ -38,6 +38,7 @@ from mesh_diagnostics import (
     SNAPSHOT_SAFE_CODES,
     MeshSnapshotError,
     format_mesh_snapshot_error,
+    has_mesh_host_routes,
     is_transient_snapshot_read_error,
     parse_mesh_profile_status,
     parse_remote_snapshot_error,
@@ -1991,7 +1992,8 @@ def _routed_mesh_ipsec_status(progress=None):
         # A node stays active when a redundant XFRM edge is unavailable. The
         # edge's own health/configuration is reported on the link row; treating
         # that one edge as a node-wide outage would defeat Mesh failover.
-        is_active=bool(route_state.get('active') and bgp_state.get('active'))
+        required={f"{peer['mesh_ip']}/32" for peer_id,peer in node_plans.items() if peer_id!=sid}
+        is_active=bool(route_state.get('active') and has_mesh_host_routes(bgp_state,required))
         nodes.append({'id':sid,'mesh_ip':node['mesh_ip'],'active':is_active,'configured':is_configured,
                       'routes':int(bgp_state.get('route_count') or 0),
                       'links':sum(sid in (link['a'],link['b']) for link in plan['links'])})
@@ -2010,11 +2012,12 @@ def _routed_mesh_ipsec_status(progress=None):
     observed={sid:(states.get('rmesh-bgp',{}).get('bird') or {})
               for sid,states in states_by_node.items()}
     healthy_links=healthy_mesh_links(node_ids,plan['links'],desired,observed)
-    applied=bool(plan.get('ready') and nodes and
+    routing_verified=bool(plan.get('ready') and nodes and
                  all(node['active'] and node['configured'] for node in nodes) and
                  all(link['configured'] for link in links) and
-                 mesh_graph_connected(node_ids,plan['links'],healthy_links) and not stale)
-    result={'ok':True,'installed':True,'applied':applied,'ready':bool(plan.get('ready')),'nodes':nodes,'links':links,
+                 mesh_graph_connected(node_ids,plan['links'],healthy_links))
+    applied=routing_verified and not stale
+    result={'ok':True,'installed':True,'applied':applied,'routing_verified':routing_verified,'ready':bool(plan.get('ready')),'nodes':nodes,'links':links,
             'node_count':len(nodes),'link_count':len(links),'active_link_count':sum(link['active'] for link in links),
             'route_count':routes,'address_pools':plan.get('address_pools',{}),'stale_profiles':stale,
             'warnings':plan.get('warnings',[]),'notices':plan.get('notices',[]),
@@ -2452,19 +2455,14 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
     node_ids={node['id'] for node in plan['nodes']}
     all_servers={'local',*servers}
     if node_ids!=all_servers:raise ValueError('The Mesh plan changed while inventory was loading; retry.')
+    # Upgrading a remote manager is a separate, potentially disruptive
+    # operation and must never precede a fail-closed Mesh snapshot.
     upgraded=[]
     if not auto_reconcile:
         for sid,server in servers.items():
             version=server_remote(server,{'op':'list'}).get('app_version')
             if mesh_manager_needs_update(version,APP_VERSION):
-                report(f'mesh.apply.phase.sync_server:{sid}')
-                install_remote(server);upgraded.append(sid)
-        if upgraded:
-            report('mesh.apply.phase.recheck_topology')
-            with _mesh_phase_scope('apply.recheck'):
-                plan=routed_mesh_live_plan(progress=report)
-            if not plan.get('ready') or {node['id'] for node in plan['nodes']}!=all_servers:
-                raise ValueError('The tunnel topology changed while Mesh runtime packages were being installed; retry.')
+                raise ValueError(f'{sid}: update the remote manager separately before applying Mesh.')
 
     current={sid:{} for sid in all_servers}
     active={sid:{} for sid in all_servers}
@@ -2495,7 +2493,9 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
         was_active=active[sid].get(pid,False)
         change_key=(sid,pid)
         if old!=config:
-            changes.append({'server':sid,'id':pid,'old':old,'active':was_active});tracked_changes.add(change_key)
+            if change_key not in tracked_changes:
+                changes.append({'server':sid,'id':pid,'old':old,'active':was_active})
+                tracked_changes.add(change_key)
             seamless_bgp=bool(was_active and old and old.get('kind')=='mesh-bgp' and config.get('kind')=='mesh-bgp')
             if was_active and not seamless_bgp:_routed_mesh_profile_action(sid,servers,pid,'stop')
             if old:_routed_mesh_profile_action(sid,servers,pid,'update',config,old)
@@ -2570,11 +2570,12 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
             plan=dict(plan)
             plan['links']=[dict(link,up=False) if link['id'] in failed_links else link
                            for link in plan['links']]
-            possible_links={link['id'] for link in plan['links'] if link.get('up')}
-            plan['ready']=mesh_graph_connected(all_servers,plan['links'],possible_links)
+            from mesh_routing import replan_mesh_routes
+            plan=replan_mesh_routes(plan)
             if not plan['ready']:
                 raise RuntimeError('An IPsec link failed and the remaining healthy tunnel paths do not connect every Mesh node.')
             desired=desired_mesh_profiles(plan,current)
+            _routed_mesh_validate_profiles(servers,desired,progress=report)
         # Install BIRD before replacing the old route profile. The old route
         # profile retains the Mesh loopback address while BGP converges.
         report('mesh.apply.phase.start_bgp')
@@ -2608,33 +2609,30 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
         # Wait until BIRD has installed the other nodes' Mesh host routes.
         deadline=time.monotonic()+15
         report('mesh.apply.phase.verify_routes')
+        mesh_hosts={node['id']:f"{node['mesh_ip']}/32" for node in plan['nodes']}
         while time.monotonic()<deadline:
-            if all(int((read_bird(sid) or {}).get('route_count') or 0)>=len(all_servers)-1 for sid in all_servers):break
+            if all(has_mesh_host_routes(read_bird(sid) or {},
+                    {prefix for peer,prefix in mesh_hosts.items() if peer!=sid})
+                    for sid in all_servers):break
             time.sleep(0.5)
         else:
             raise RuntimeError('BGP sessions are up but Mesh routes did not appear in the kernel; deployment is rolled back.')
 
-        cleanup_warnings=[]
-        # Retire old WireGuard profiles only after the new routing plane is live.
-        report('mesh.apply.phase.cleanup_old')
-        for sid in sorted(all_servers):
-            for pid in sorted(set(current[sid])-set(desired[sid])):
-                try:
-                    _routed_mesh_profile_action(sid,servers,pid,'delete')
-                    current[sid].pop(pid,None);active[sid].pop(pid,None)
-                except Exception as error:
-                    cleanup_warnings.append({'server':sid,'profile':pid,'error':str(error)[-300:]})
+        # Still reversible here: validate the new forwarding graph before
+        # ever deleting old profiles. Stale inventory is not a traffic failure.
         report('mesh.apply.phase.final_check')
         with _mesh_phase_scope('apply.final_check'):
             status=routed_mesh_status(progress=report)
-        if not status.get('applied') and not cleanup_warnings:
-            failures=verification_failures(status)
-            if not failures:failures=['live Mesh health requirements were not satisfied']
-            print('Mesh final verification failed: '+json.dumps({'failures':failures,'nodes':status.get('nodes',[]),'links':status.get('links',[]),'stale_profiles':status.get('stale_profiles',[])},ensure_ascii=False),file=sys.stderr,flush=True)
-            raise RuntimeError('Mesh final verification failed: '+'; '.join(failures)[:1000])
+        if not status.get('routing_verified'):
+            failures=verification_failures(dict(status,stale_profiles=[]))
+            raise RuntimeError('Mesh final verification failed: '+
+                               '; '.join(failures or ['new forwarding graph is not verified']))
+        # Keep obsolete profiles for explicit, separate retirement. Snapshot,
+        # audit or cleanup failures cannot trigger destructive post-commit rollback.
         return {'ok':True,'ready':True,'backend':'ipsec-bgp-bfd','nodes':len(all_servers),
                 'links':len(plan['links']),'upgraded_servers':upgraded,'status':status,
-                'cleanup_warnings':cleanup_warnings}
+                'cleanup_pending':bool(status.get('stale_profiles')),
+                'cleanup_warnings':[]}
     except Exception:
         # Roll back profile changes in reverse order. Because route profiles
         # are changed last, the old WireGuard forwarding is restored first.
@@ -2814,7 +2812,7 @@ def mesh_reconcile_loop():
             status=routed_mesh_status()
             if not status.get('ready') or not any(node.get('active') for node in status.get('nodes',[])):
                 continue
-            if not status.get('applied') or status.get('retryable_links'):
+            if not (status.get('applied') or status.get('routing_verified')) or status.get('retryable_links'):
                 queue_mesh_reconcile('stable-topology-drift')
         except Exception as error:
             print(f'routed Mesh reconciliation: {error}',file=sys.stderr,flush=True)

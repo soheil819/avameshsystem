@@ -22,13 +22,16 @@ case "${ID:-}" in
     debian|ubuntu|linuxmint|pop) ;;
     *) echo 'Supported systems: Debian and Ubuntu (including compatible derivatives).' >&2; exit 1 ;;
 esac
-command -v apt-get >/dev/null 2>&1 || { echo 'apt-get is required.' >&2; exit 1; }
-
-sh "$ROOT/scripts/check-strongswan-preflight.sh"
-export DEBIAN_FRONTEND=noninteractive
-apt-get update
-apt-get upgrade -y
-apt-get install -y ca-certificates curl iproute2 openssl python3
+ipsec_report=$(sh "$ROOT/scripts/check-strongswan-preflight.sh")
+if printf '%s\n' "$ipsec_report" | grep -Fxq 'AVATUN_IPSEC_MODE=isolated-mmd'; then
+    # The installer must not upgrade packages or restart the external VPN.
+    export AVATUN_INSTALL_EXPECT_ISOLATED=1
+else
+    command -v apt-get >/dev/null 2>&1 || { echo 'apt-get is required.' >&2; exit 1; }
+    export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
+    apt-get update
+    apt-get install -y --no-upgrade ca-certificates curl iproute2 openssl python3
+fi
 python3 -c 'import sys; sys.version_info >= (3,11) or sys.exit("avameshsystem requires Python 3.11 or newer; the configured apt repositories still provide Python %s.%s" % sys.version_info[:2])'
 command -v systemctl >/dev/null 2>&1 || { echo 'systemd is required.' >&2; exit 1; }
 
