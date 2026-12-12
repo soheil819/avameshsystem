@@ -1,0 +1,124 @@
+"""AvaMesh-owned WireGuard link transaction, independent from strongSwan.
+
+The caller supplies a privileged, checked command runner and owns a per-host
+lock. Neither the existing base device nor its routing table is mutated.
+"""
+from __future__ import annotations
+
+import base64
+import ipaddress
+import json
+import re
+from collections.abc import Callable
+
+from mesh_wg_underlay import Underlay, compile_policy, overlay_mtu, verify_underlay
+
+
+def _wg_key(key: str) -> str:
+    try:
+        raw = base64.b64decode(key, validate=True)
+        if len(raw) != 32 or base64.b64encode(raw).decode() != key:
+            raise ValueError
+    except (ValueError, TypeError):
+        raise ValueError("Invalid WireGuard key") from None
+    return key
+
+
+def activate(*, call: Callable, overlay_id: str, left: Underlay, right: Underlay,
+             inner_local: str, inner_peer: str, mesh_pool: str, slot: int, listen_port: int,
+             peer_port: int, private_key: str, peer_key: str) -> str:
+    """Create only a new owned link; never replace any existing device.
+
+    `call(program, args, data=None)` must raise on error and return stdout.
+    Inputs must come from a verified paired plan with both ends checked.
+    """
+    if not isinstance(overlay_id, str) or not re.fullmatch(r"amw[a-f0-9]{8}", overlay_id):
+        raise ValueError("Invalid managed overlay device")
+    if any(type(p) is not int or not 1 <= p <= 65535 for p in (listen_port, peer_port)):
+        raise ValueError("Invalid WireGuard UDP port")
+    private_key, peer_key = _wg_key(private_key), _wg_key(peer_key)
+    local, peer = map(ipaddress.IPv4Interface, (inner_local, inner_peer))
+    if (local.network.prefixlen != 31 or local.network != peer.network or local.ip == peer.ip
+            or not any(local.network.subnet_of(ipaddress.IPv4Network(prefix))
+                       for prefix in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))):
+        raise ValueError("Overlay needs a distinct private /31 pair")
+    pool=ipaddress.IPv4Network(mesh_pool, strict=True)
+    if (not any(pool.subnet_of(ipaddress.IPv4Network(prefix))
+                for prefix in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+            or pool.overlaps(local.network)
+            or any(ipaddress.IPv4Address(endpoint) in pool for endpoint in (left.local,left.peer))):
+        raise ValueError("Mesh pool must be private and disjoint from link endpoints")
+    mtu = overlay_mtu(left,right)
+    policy = compile_policy(left,slot)
+    label = "avamesh-wg:" + overlay_id
+
+    def ip(*args):
+        return call("ip", args)
+
+    devices = json.loads(ip("-json", "link", "show"))
+    if any(row.get("ifname") == overlay_id for row in devices):
+        raise ValueError("Overlay device already exists; preserve the active link")
+    base_link=json.loads(ip("-json","-details","link","show","dev",left.device))
+    base_addr=json.loads(ip("-json","-4","addr","show","dev",left.device))
+    base_path=json.loads(ip("-json","-4","route","get",left.peer,"from",left.local))
+    if any(len(rows)!=1 for rows in (base_link,base_addr,base_path)):
+        raise ValueError("Base tunnel needs exactly one verified path")
+    current=verify_underlay(left.device,left.local,left.peer,
+                            link=base_link[0],address=base_addr[0],route=base_path[0])
+    if current!=left:
+        raise ValueError("Base tunnel changed after the plan was formed")
+    routes = sum((json.loads(ip("-json",family,"route","show","table","all"))
+                  for family in ("-4","-6")), [])
+    rules = sum((json.loads(ip("-json",family,"rule","show"))
+                 for family in ("-4","-6")), [])
+    if any(str(row.get("table")) == str(policy.table) for row in routes+rules):
+        raise ValueError("Overlay routing table is already occupied")
+    if any(row.get("priority") == policy.priority for row in rules):
+        raise ValueError("Overlay rule priority is already occupied")
+
+    config = (f"[Interface]\nPrivateKey = {private_key}\nListenPort = {listen_port}\n"
+              f"FwMark = {policy.fwmark:#x}\n[Peer]\nPublicKey = {peer_key}\n"
+              f"AllowedIPs = {peer.ip}/32, {pool}\n"
+              f"Endpoint = {left.peer}:{peer_port}\n")
+    installed = []
+    created = False
+    try:
+        # Also deny marked IPv6. An authenticated WireGuard peer can roam
+        # and must not obtain a public IPv6 fallback path.
+        v6_deny=("route","add","prohibit","default","table",str(policy.table))
+        v6_rule=policy.install[-1]
+        for family, step, inverse in (
+            ("-6",v6_deny,("route","del",*v6_deny[2:])),
+            ("-6",v6_rule,policy.remove[0]),
+            *(("-4", step, inverse) for step, inverse in zip(policy.install, reversed(policy.remove))),
+        ):
+            ip(family, *step)
+            installed.append((family,*inverse))
+        paths = json.loads(ip("-json","-4","route","get",left.peer,"mark",hex(policy.fwmark)))
+        if len(paths)!=1 or paths[0].get("dev")!=left.device or paths[0].get("prefsrc")!=left.local:
+            raise ValueError("Marked WireGuard route does not use its base tunnel")
+        ip("link", "add", overlay_id, "type", "wireguard")
+        created = True
+        ip("link", "set", "dev", overlay_id, "alias", label)
+        call("wg", ("setconf",overlay_id,"/dev/stdin"), data=config)
+        # No private key or raw wg stderr is intentionally returned.
+        ip("-4","addr","add",str(local),"dev",overlay_id)
+        ip("link","set","dev",overlay_id,"mtu",str(mtu),"up")
+    except Exception:
+        if created:
+            try:
+                ip("link","del","dev",overlay_id)
+            except Exception:
+                # The marked device may still exist. Fail closed and preserve
+                # installed policy instead of reopening the fallback path.
+                raise RuntimeError("Overlay cleanup failed; private routing policy retained") from None
+        cleanup_failed=False
+        for inverse in reversed(installed):
+            try:
+                ip(*inverse)
+            except Exception:
+                cleanup_failed=True
+        if cleanup_failed:
+            raise RuntimeError("Overlay activation failed and policy cleanup needs attention") from None
+        raise RuntimeError("Overlay activation failed; newly created resources were removed") from None
+    return label
