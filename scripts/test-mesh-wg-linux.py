@@ -979,6 +979,11 @@ def start_cold_systemd_fixture(cleanup,namespace,config,states):
     text=packaging.read_text()
     source="/opt/tunnelmgr/tunnelmgr/mesh_wg_cold_boot.py"
     assert text.count(source)==1
+    # PID 1 checks conditions before the service's bind mounts exist.
+    marker="mesh-wireguard-cold-recovery-experimental"
+    condition="ConditionPathExists=/etc/tunnelmgr/"+marker
+    assert text.count(condition)==1
+    text=text.replace(condition,"ConditionPathExists="+str(config/marker))
     text=text.replace(source,"-B /run/tunnelmgr-netstate/scripts/mesh-wg-systemd-fixture.py recover /run/tunnelmgr-netstate/inventory.json")
     text=text.replace("[Service]\n",f"""[Service]
 NetworkNamespacePath=/run/netns/{namespace}
