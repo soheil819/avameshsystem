@@ -17,7 +17,7 @@ from mesh_wg_link import activate, deactivate
 from mesh_wg_migration import is_cold
 import mesh_wg_profile
 from mesh_wg_routes import compile_next_hops, route_manifest
-from mesh_wg_route_stage import activate_selector, remove_selector, stage_route_table
+from mesh_wg_route_stage import activate_selector, remove_candidate_table, remove_selector, stage_route_table
 import network
 from mesh_wg_plan import profiles_for_mesh
 from mesh_wg_apply import MeshWireGuardApplyError
@@ -220,8 +220,18 @@ def verify_static_transaction(ends, generation):
 
     def unstage(ns,manifest):
         # The fixture holds exclusive leases in fresh namespaces.
-        for spec in reversed(actions.pop(ns)):
-            ns_ip(ns,"-4","route","del",*spec)
+        call=lambda args:ns_ip(ns,*args).stdout
+        inventory=lambda table:read_table(ns,table)
+        ns_ip(ns,"-4","route","add","blackhole","10.254.0.1/32","table","54000")
+        try:
+            remove_candidate_table(call,manifest=manifest,table=54000,read_table=inventory)
+        except ValueError:
+            assert len(inventory(54000))==3
+        else:
+            raise AssertionError("Rollback modified a table containing a foreign route")
+        ns_ip(ns,"-4","route","del","blackhole","10.254.0.1/32","table","54000")
+        assert remove_candidate_table(call,manifest=manifest,table=54000,read_table=inventory)==len(actions.pop(ns))
+        assert not remove_candidate_table(call,manifest=manifest,table=54000,read_table=inventory)
         ns_ip(ns,"addr","del",manifest["source"]+"/32","dev","lo")
 
     def verify_links(rows):
@@ -238,6 +248,13 @@ def verify_static_transaction(ends, generation):
                 assert first(ns,"-4","route","get",dest,"from",source)["dev"]==route["device"]
                 probe(ns,dest,source)
             assert ns_ip(ns,"-4","route","get","10.10.99.99","from",source,check=False).returncode
+            try:
+                remove_candidate_table(lambda args:ns_ip(ns,*args).stdout,
+                    manifest=row["routes"],table=54000,read_table=lambda table:read_table(ns,table))
+            except ValueError as error:
+                assert "referenced" in str(error),error
+            else:
+                raise AssertionError("Rollback removed a table while it was selected")
             forwarding_proven.add(ns)
         # Simulate the controller rejecting final health after successful traffic.
         return False

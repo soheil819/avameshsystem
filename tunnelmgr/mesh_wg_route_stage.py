@@ -83,11 +83,15 @@ def _rule_args(priority, pool, table):
     return ("priority",str(priority),"to",str(network),"lookup",str(table),"protocol","185")
 
 
-def _rules(call, priority):
+def _rule_inventory(call):
     rules = json.loads(call(("-4","-json","rule","show")))
     if not isinstance(rules,list) or any(not isinstance(row,dict) for row in rules):
         raise ValueError("Cannot verify Mesh policy inventory")
-    return [row for row in rules if str(row.get("priority"))==str(priority)]
+    return rules
+
+
+def _rules(call, priority):
+    return [row for row in _rule_inventory(call) if str(row.get("priority"))==str(priority)]
 
 
 def _same_rule(row, table, pool):
@@ -149,3 +153,49 @@ def remove_selector(call, *, pool, table, priority):
     if _rules(call,priority):
         raise RuntimeError("Selector withdrawal is not verified")
     return True
+
+
+def remove_candidate_table(call, *, manifest, table, read_table):
+    """Withdraw journaled routes after the selector is removed.
+
+    Caller must hold the original lease, including an authoritative numeric
+    table inventory. A partial write/lost reply is recoverable, but foreign
+    entries or rules using the table block every delete.
+    """
+    specs = route_specs(manifest, table)
+    if any(str(rule.get("table")) == str(table) for rule in _rule_inventory(call)):
+        raise ValueError("Candidate table is still referenced by a policy rule")
+    rows = read_table(table)
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise ValueError("Candidate table inventory cannot be verified")
+    found = set()
+    for row in rows:
+        if str(row.get("protocol")) != "185" or (
+                "table" in row and str(row["table"]) != str(table)):
+            raise ValueError("Candidate table contains an unrelated route")
+        if (row.get("type") == "unreachable" and row.get("dst") == manifest["pool"]
+                and not set(row)-{"type","dst","protocol","table","flags","scope"}
+                and row.get("flags", []) == [] and row.get("scope", "global") == "global"):
+            index = 0
+        else:
+            matches = [
+                i for i, route in enumerate(manifest["routes"], 1)
+                if row.get("dst") in {route["prefix"], route["prefix"].split("/",1)[0]}
+                and row.get("type","unicast") == "unicast"
+                and row.get("gateway") == route["via"] and row.get("dev") == route["device"]
+                and row.get("prefsrc") == manifest["source"] and row.get("flags") == ["onlink"]
+                and row.get("scope","global") == "global"
+                and not set(row)-{"type","dst","gateway","dev","prefsrc","protocol",
+                                  "table","flags","scope"}
+            ]
+            if len(matches) != 1:
+                raise ValueError("Candidate table contains an unrelated route")
+            index = matches[0]
+        if index in found:
+            raise ValueError("Candidate table contains a duplicate route")
+        found.add(index)
+    for index in sorted(found, reverse=True):
+        call(("-4","route","del",*specs[index]))
+    if read_table(table) != []:
+        raise RuntimeError("Candidate route withdrawal is not verified")
+    return len(found)
