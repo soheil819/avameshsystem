@@ -1608,6 +1608,8 @@ def server_remote(server,payload):
     route_dispatch=("elif op=='mesh-route-exchange':"+nl
         +" out=t.mesh_self_route.exchange(t.BASE,d.get('offer'),d.get('receipt')) if hasattr(t,'mesh_self_route') else {'ok':True,'unsupported':True}"+nl)
     code=code.replace("elif op=='network-info':",route_dispatch+"elif op=='network-info':",1)
+    code=code.replace("elif op=='network-info':",
+        "elif op=='mesh-wg-host-check':"+nl+" out=t.mesh_wg_host_check(d.get('links'))"+nl+"elif op=='network-info':",1)
     guarded_code="import json\ntry:\n exec(compile("+repr(code)+", '<tunnelmgr-remote>', 'exec'))\nexcept Exception as exc:\n print(json.dumps({'error':str(exc)},ensure_ascii=False))"
     remote="runuser -u tunnelmgr -- env TUNNELMGR_HOME=/var/lib/tunnelmgr /usr/bin/python3 -c "+shlex.quote(guarded_code)
     return _run_server_remote(server,payload,remote)
@@ -1696,6 +1698,93 @@ def _run_server_remote(server,payload,remote):
     except json.JSONDecodeError as e:raise RuntimeError("invalid response from remote tunnel manager") from e
     if isinstance(result,dict) and result.get("error"):raise RuntimeError(result["error"])
     return result
+
+def mesh_wg_host_check(links):
+    """Read-only probes of registered base tunnels on an opted-in lab host."""
+    from dataclasses import asdict
+    from mesh_wg_profile import require_lab_opt_in
+    from mesh_wg_underlay import verify_underlay
+    require_lab_opt_in()
+    if not isinstance(links,list) or not 1<=len(links)<=128:
+        raise ValueError('Invalid Mesh base-tunnel inventory request')
+    snapshot=network_snapshot()
+    if snapshot.get('udp_inventory_ok') is not True:
+        raise RuntimeError('Mesh WireGuard requires complete UDP listener inventory')
+    if snapshot.get('tcp_inventory_ok') is not True or 179 in snapshot['tcp_ports']:
+        raise RuntimeError('Mesh lab BGP cannot reserve TCP 179')
+    slots=set()
+    for family in ('-4','-6'):
+        for row in ip_json(family,'rule','show')+ip_json(family,'route','show','table','all'):
+            try:table=int(row.get('table'))
+            except (TypeError,ValueError):table=0
+            priority=row.get('priority')
+            if 51001<=table<=53048:slots.add(table-51000)
+            if type(priority) is int and 1001<=priority<=3048:slots.add(priority-1000)
+    evidence={}
+    for requested in links:
+        if not isinstance(requested,dict) or set(requested)!={'id','tunnel','source','endpoint'}:
+            raise ValueError('Malformed Mesh link evidence request')
+        ident,tunnel=requested['id'],requested['tunnel']
+        if not all(isinstance(value,str) and ID.fullmatch(value) for value in (ident,tunnel)) or ident in evidence:
+            raise ValueError('Invalid Mesh base tunnel identity')
+        item=find(tunnel)
+        if not item:
+            raise ValueError('Base tunnel is no longer registered')
+        meta=item.get('metadata') or {}
+        device=tunnel_interface(item)
+        if (not isinstance(device,str) or not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}',device)
+                or device=='lo' or device.startswith('amw')):
+            raise ValueError('Base tunnel has no supported dedicated interface')
+        source,peer=(str(ipaddress.IPv4Address(requested[x])) for x in ('source','endpoint'))
+        declared=(meta.get('tun_local'),meta.get('tun_remote'))
+        if any(not isinstance(value,str) for value in declared) or (
+                source,peer)!=tuple(str(ipaddress.IPv4Interface(value).ip) for value in declared):
+            raise ValueError('The selected endpoints do not match the registered base tunnel')
+        facts=[ip_json('-details','link','show','dev',device),
+               ip_json('-4','addr','show','dev',device),
+               ip_json('-4','route','get',peer,'from',source)]
+        if any(len(part)!=1 for part in facts):
+            raise ValueError('A single verified base path is required')
+        found=verify_underlay(device,source,peer,link=facts[0][0],address=facts[1][0],route=facts[2][0])
+        probe=subprocess.run(['/usr/bin/ping','-4','-n','-c','1','-W','2','-I',device,peer],
+                             capture_output=True,timeout=4)
+        if probe.returncode!=0:
+            raise ValueError('Base tunnel peer did not respond through its own interface')
+        evidence[ident]=asdict(found)
+    return dict(ok=True,evidence=evidence,reservations=dict(ready=True,slots=sorted(slots),
+                interfaces=snapshot['interfaces'],udp_ports=snapshot['udp_ports']))
+
+
+def routed_mesh_wireguard_preflight():
+    """Verify every proposed endpoint without creating profiles or keys."""
+    from mesh_wg_profile import require_lab_opt_in,underlay
+    require_lab_opt_in()
+    plan=routed_mesh_live_plan()
+    if not plan.get('ready'):
+        raise ValueError('Mesh topology is not connected')
+    servers={item['id']:item for item in server_rows()}
+    requests={sid:[] for sid in ('local',*servers)}
+    for link in plan['links']:
+        if not link.get('up'):
+            continue
+        for sid in (link['a'],link['b']):
+            base=link['underlay'][sid]
+            requests[sid].append(dict(id=link['id'],tunnel=base['tunnel_id'],
+                                      source=base['source'],endpoint=base['endpoint']))
+    for sid,links in requests.items():
+        try:
+            if _routed_mesh_profile_snapshot(sid,servers,phase='lab.preflight'):
+                raise ValueError('A separate migration is required for installed Mesh profiles')
+            reply=mesh_wg_host_check(links) if sid=='local' else server_remote(
+                servers[sid],{'op':'mesh-wg-host-check','links':links})
+            if reply.get('ok') is not True or set(reply['evidence'])!={row['id'] for row in links}:
+                raise ValueError('The node did not verify every requested base tunnel')
+            for item in reply['evidence'].values():
+                underlay(item)
+        except Exception:
+            raise RuntimeError(f'{sid}: lab opt-in, empty Mesh state and verified base paths are required') from None
+    return {'ok':True,'nodes':len(requests),'verified_endpoints':sum(map(len,requests.values()))}
+
 
 def routed_mesh_live_plan(data=None,progress=None):
     """Serialize read-only Mesh planning against apply, reconcile, and delete."""
@@ -6777,6 +6866,8 @@ def server(host,port):
                     return self.send(202,request_mesh_status_refresh(force=True))
                 if self.path=="/api/v1/mesh/routed-status-operation":
                     return self.send(200,ROUTED_MESH_STATUS_OPERATION.status())
+                if self.path=="/api/v1/mesh/routed-wireguard-preflight":
+                    return self.send(200,routed_mesh_wireguard_preflight())
                 if self.path=="/api/v1/mesh/routed-apply":
                     return self.send(202,ROUTED_MESH_APPLY_OPERATION.start(self.session()["name"]))
                 if self.path=="/api/v1/mesh/routed-apply-cancel":
