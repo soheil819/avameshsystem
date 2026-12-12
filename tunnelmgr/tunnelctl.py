@@ -1609,7 +1609,7 @@ def server_remote(server,payload):
         +" out=t.mesh_self_route.exchange(t.BASE,d.get('offer'),d.get('receipt')) if hasattr(t,'mesh_self_route') else {'ok':True,'unsupported':True}"+nl)
     code=code.replace("elif op=='network-info':",route_dispatch+"elif op=='network-info':",1)
     code=code.replace("elif op=='network-info':",
-        "elif op=='mesh-wg-host-check':"+nl+" out=t.mesh_wg_host_check(d.get('links'))"+nl+
+        "elif op=='mesh-wg-host-check':"+nl+" out=t.mesh_wg_host_check(d.get('links'),static=d.get('static',False))"+nl+
         "elif op=='mesh-wg-verify':"+nl+" out=t.mesh_wg_verify_host(d.get('checks'))"+nl+
         "elif op=='network-info':",1)
     guarded_code="import json\ntry:\n exec(compile("+repr(code)+", '<tunnelmgr-remote>', 'exec'))\nexcept Exception as exc:\n print(json.dumps({'error':str(exc)},ensure_ascii=False))"
@@ -1701,7 +1701,7 @@ def _run_server_remote(server,payload,remote):
     if isinstance(result,dict) and result.get("error"):raise RuntimeError(result["error"])
     return result
 
-def mesh_wg_host_check(links):
+def mesh_wg_host_check(links, static=False):
     """Read-only probes of registered base tunnels on an opted-in lab host."""
     from dataclasses import asdict
     from mesh_wg_profile import require_lab_opt_in
@@ -1712,7 +1712,9 @@ def mesh_wg_host_check(links):
     snapshot=network_snapshot()
     if snapshot.get('udp_inventory_ok') is not True:
         raise RuntimeError('Mesh WireGuard requires complete UDP listener inventory')
-    if snapshot.get('tcp_inventory_ok') is not True or 179 in snapshot['tcp_ports']:
+    if type(static) is not bool:
+        raise ValueError('Invalid WireGuard Mesh preflight mode')
+    if not static and (snapshot.get('tcp_inventory_ok') is not True or 179 in snapshot['tcp_ports']):
         raise RuntimeError('Mesh lab BGP cannot reserve TCP 179')
     slots=set()
     for family in ('-4','-6'):
@@ -1770,11 +1772,11 @@ def _mesh_wg_blocking_profiles(sid,servers,rows):
     return blocked
 
 
-def routed_mesh_wireguard_preflight(material=False):
+def routed_mesh_wireguard_preflight(material=False, *, static=False):
     """Verify every proposed endpoint without creating profiles or keys."""
     from mesh_wg_profile import require_lab_opt_in,underlay
     require_lab_opt_in()
-    plan=routed_mesh_live_plan()
+    plan=routed_mesh_live_plan(wireguard_only=True) if static else routed_mesh_live_plan()
     if not plan.get('ready'):
         raise ValueError('Mesh topology is not connected')
     servers={item['id']:item for item in server_rows()}
@@ -1792,8 +1794,12 @@ def routed_mesh_wireguard_preflight(material=False):
             previous=_routed_mesh_profile_snapshot(sid,servers,phase='lab.preflight')
             if _mesh_wg_blocking_profiles(sid,servers,previous):
                 raise ValueError('A separate migration is required for active or unverified Mesh profiles')
-            reply=mesh_wg_host_check(links) if sid=='local' else server_remote(
-                servers[sid],{'op':'mesh-wg-host-check','links':links})
+            if sid=='local':
+                reply=mesh_wg_host_check(links,static=True) if static else mesh_wg_host_check(links)
+            else:
+                request={'op':'mesh-wg-host-check','links':links}
+                if static:request['static']=True
+                reply=server_remote(servers[sid],request)
             if reply.get('ok') is not True or set(reply['evidence'])!={row['id'] for row in links}:
                 raise ValueError('The node did not verify every requested base tunnel')
             reservations[sid]=reply['reservations']
@@ -1819,7 +1825,7 @@ def mesh_wg_verify_host(checks):
         devices=check['devices']
         if (not isinstance(devices,list) or not 1<=len(devices)<=32
                 or any(not isinstance(dev,str) or not re.fullmatch(r'amw[a-f0-9]{8}',dev) for dev in devices)
-                or type(check['routed']) is not bool):
+                or (type(check['routed']) is not bool and check['routed']!='static')):
             raise ValueError('Invalid WireGuard Mesh interface')
         rows=ip_json('-4','route','get',peer,'from',source)
         if len(rows)!=1 or rows[0].get('dev') not in devices:
@@ -1829,7 +1835,13 @@ def mesh_wg_verify_host(checks):
         if (len(owned)!=1 or owned[0].get('ifalias')!='avamesh-wg:'+device
                 or (owned[0].get('linkinfo') or {}).get('info_kind')!='wireguard'):
             return {'ok':False}
-        if check['routed']:
+        if check['routed']=='static':
+            installed=ip_json('-4','route','show','table','54000','proto','185','exact',peer+'/32')
+            if (str(rows[0].get('table'))!='54000' or len(installed)!=1
+                    or installed[0].get('dev')!=device or installed[0].get('prefsrc')!=source
+                    or installed[0].get('dst') not in {peer,peer+'/32'}):
+                return {'ok':False}
+        elif check['routed']:
             installed=ip_json('-4','route','show','proto','bird','exact',peer+'/32')
             if not any(row.get('dst') in {peer,peer+'/32'} for row in installed):
                 return {'ok':False}
@@ -1840,7 +1852,7 @@ def mesh_wg_verify_host(checks):
     return {'ok':True}
 
 
-def mesh_wireguard_apply_process(inventory,automatic,progress):
+def mesh_wireguard_apply_process(inventory,automatic,progress, *, static=False):
     from mesh_wg_apply import apply_fresh_generation
     from mesh_wg_plan import profiles_for_mesh
     from mesh_wg_profile import require_lab_opt_in
@@ -1849,12 +1861,13 @@ def mesh_wireguard_apply_process(inventory,automatic,progress):
     if automatic:
         raise ValueError('Automatic reconciliation is unavailable on the Mesh WireGuard lab backend')
     MONITOR_SERVERS,MONITOR_TUNNELS=inventory
-    plan,servers,evidence,reservations=routed_mesh_wireguard_preflight(material=True)
+    plan,servers,evidence,reservations=(routed_mesh_wireguard_preflight(material=True,static=True)
+        if static else routed_mesh_wireguard_preflight(material=True))
     if len(servers)>7:
         raise ValueError('The laboratory Apply supports at most eight nodes')
     existing={sid:{} for sid in ('local',*servers)}
     keys={(link,sid):_routed_mesh_keypair(sid,servers) for link,sid in sorted(evidence)}
-    configured=profiles_for_mesh(plan,evidence=evidence,keys=keys,reservations=reservations,existing=existing)
+    configured=profiles_for_mesh(plan,evidence=evidence,keys=keys,reservations=reservations,existing=existing,static_routes=static)
 
     def do(sid,ident,action,cfg=None,expected=None):
         result=_routed_mesh_profile_action(sid,servers,ident,action,cfg,expected)
@@ -1894,26 +1907,61 @@ def mesh_wireguard_apply_process(inventory,automatic,progress):
     def progress_adapter(phase):
         progress('mesh.apply.phase.wireguard_'+phase)
 
-    return apply_fresh_generation(configured,inventory=lambda sid:_mesh_wg_blocking_profiles(sid,servers,snapshot(sid)),
+    callbacks=dict(inventory=lambda sid:_mesh_wg_blocking_profiles(sid,servers,snapshot(sid)),
         validate=lambda sid,ident,cfg:do(sid,ident,'validate',cfg),
         create=lambda sid,ident,cfg:do(sid,ident,'create',cfg),
         start=lambda sid,ident:do(sid,ident,'start'),
         read=lambda sid,ident:(snapshot(sid).get(ident) or {}).get('config'),
         delete=lambda sid,ident,cfg:do(sid,ident,'delete',expected=cfg),
-        verify_links=links,verify_forwarding=forwarding,progress=progress_adapter)
+        progress=progress_adapter)
+    if not static:
+        return apply_fresh_generation(configured,verify_links=links,
+                                      verify_forwarding=forwarding,**callbacks)
+    from mesh_wg_static_apply import apply_static_generation
+    tokens={sid:secrets.token_hex(12) for sid in configured}
+    def route_profile(sid,manifest,stage,up):
+        kind='mesh-wg-route-address' if stage else 'mesh-wg-route-select'
+        ident='r'+kind
+        cfg=dict(kind=kind,token=tokens[sid],table=54000,priority=3200,manifest=manifest)
+        if up:
+            do(sid,ident,'validate',cfg)
+            do(sid,ident,'create',cfg)
+            do(sid,ident,'start')
+        else:
+            current=callbacks['read'](sid,ident)
+            if current is None:return
+            if current!=cfg:
+                raise RuntimeError('Static Mesh route profile changed during rollback')
+            do(sid,ident,'delete',expected=cfg)
+    def static_forwarding(generation):
+        return check({sid:[dict(source=row['routes']['source'],peer=route['prefix'].split('/')[0],
+                                devices=[route['device']],routed='static')
+                           for route in row['routes']['routes']]
+                      for sid,row in generation.items()})
+    return apply_static_generation(configured,**callbacks,
+        verify_links=lambda items:links({sid:row['links'] for sid,row in items.items()}),
+        stage=lambda sid,manifest:route_profile(sid,manifest,True,True),
+        activate=lambda sid,manifest:route_profile(sid,manifest,False,True),
+        deactivate=lambda sid,manifest:route_profile(sid,manifest,False,False),
+        unstage=lambda sid,manifest:route_profile(sid,manifest,True,False),
+        verify_forwarding=static_forwarding)
 
 
-def routed_mesh_live_plan(data=None,progress=None):
+def mesh_wireguard_static_apply_process(inventory,automatic,progress):
+    return mesh_wireguard_apply_process(inventory,automatic,progress,static=True)
+
+
+def routed_mesh_live_plan(data=None,progress=None,*,wireguard_only=False):
     """Serialize read-only Mesh planning against apply, reconcile, and delete."""
     if progress is not None:progress('mesh.plan.phase.waiting_for_lock')
     if not ROUTED_MESH_APPLY_LOCK.acquire(timeout=ROUTED_MESH_LOCK_WAIT_SECONDS):
         raise RuntimeError('Mesh is busy with another operation; wait for it to finish, then refresh.')
     try:
-        return _routed_mesh_live_plan_locked(data,progress=progress)
+        return _routed_mesh_live_plan_locked(data,progress=progress,wireguard_only=wireguard_only) if wireguard_only else _routed_mesh_live_plan_locked(data,progress=progress)
     finally:
         ROUTED_MESH_APPLY_LOCK.release()
 
-def _routed_mesh_live_plan_locked(data=None,progress=None):
+def _routed_mesh_live_plan_locked(data=None,progress=None,*,wireguard_only=False):
     """Create a read-only routed-mesh plan from the latest server inventory."""
     def report(phase):
         if progress is not None:progress(phase)
@@ -1987,7 +2035,7 @@ def _routed_mesh_live_plan_locked(data=None,progress=None):
     return routed_mesh_inventory_plan(statuses,snapshots,
         link_pool=link_pool,
         mesh_pool=mesh_pool,
-        max_paths=data.get('max_paths',16))
+        max_paths=data.get('max_paths',16),**({'wireguard_only':True} if wireguard_only else {}))
 
 def routed_mesh_plan_async_worker(report_progress,data=None):
     """Build a live inventory preview outside the HTTP request."""
@@ -2608,7 +2656,7 @@ def cache_apply_result(result):
 ROUTED_MESH_APPLY_OPERATION=MeshApplyJob(
     ROUTED_MESH_APPLY_LOCK,mesh_apply_inventory,mesh_apply_process,cache_apply_result)
 ROUTED_MESH_WG_LAB_OPERATION=MeshApplyJob(
-    ROUTED_MESH_APPLY_LOCK,mesh_apply_inventory,mesh_wireguard_apply_process,lambda result:None)
+    ROUTED_MESH_APPLY_LOCK,mesh_apply_inventory,mesh_wireguard_static_apply_process,lambda result:None)
 
 
 def routed_mesh_delete(progress=None):
@@ -6610,7 +6658,7 @@ def server(host,port):
                     if body:
                         raise ValueError('A server-derived Mesh topology is required')
                     if self.path.endswith('-preflight'):
-                        return self.send(200,routed_mesh_wireguard_preflight())
+                        return self.send(200,routed_mesh_wireguard_preflight(static=True))
                     return self.send(202,ROUTED_MESH_WG_LAB_OPERATION.start(self.session()["name"]))
                 except (ValueError,TypeError,RuntimeError) as error:
                     return self.send(400,{'error':str(error)[:250]})

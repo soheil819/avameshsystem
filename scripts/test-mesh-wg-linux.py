@@ -316,6 +316,7 @@ def verify_static_three_node_mesh():
             ns_ip(ns,"link","set","lo","up")
         ns_run(nodes[1],"sysctl","-qw","net.ipv4.ip_forward=1")
         checks,links,keys,evidence=[],[],{},{}
+        wg_base=[]
         for edge,(left,right) in enumerate(zip(nodes,nodes[1:]),1):
             ident=f"multihop-{edge}"
             transport=f"base{edge}"
@@ -326,11 +327,22 @@ def verify_static_three_node_mesh():
             link=dict(id=ident,a=left,b=right,up=True,locals={},underlay={})
             run("ip","link","add",wires[0],"netns",left,"type","veth",
                 "peer","name",wires[1],"netns",right)
+            base_private=[run("wg","genkey").stdout.strip() for _ in pair] if edge==1 else []
+            base_public=[run("wg","pubkey",data=k+"\n").stdout.strip() for k in base_private]
             for i,ns in enumerate(pair):
                 other=1-i
                 ns_ip(ns,"addr","add",outer[i]+"/30","dev",wires[i])
                 ns_ip(ns,"link","set",wires[i],"up")
-                ns_ip(ns,"link","add",transport,"type","ipip","local",outer[i],"remote",outer[other])
+                if edge==1:
+                    ns_ip(ns,"link","add",transport,"type","wireguard")
+                    ns_ip(ns,"link","set","dev",transport,"alias","existing-host-wireguard")
+                    conf=(f"[Interface]\nPrivateKey = {base_private[i]}\nListenPort = 51170\n"
+                          f"[Peer]\nPublicKey = {base_public[other]}\nAllowedIPs = {inner[other]}/32\n"
+                          f"Endpoint = {outer[other]}:51170\n")
+                    ns_run(ns,"wg","setconf",transport,"/dev/stdin",data=conf)
+                    wg_base.append((ns,transport))
+                else:
+                    ns_ip(ns,"link","add",transport,"type","ipip","local",outer[i],"remote",outer[other])
                 ns_ip(ns,"addr","add",inner[i]+"/30","dev",transport)
                 ns_ip(ns,"link","set",transport,"mtu","1380","up")
                 evidence[ident,ns]=verify_underlay(transport,inner[i],inner[other],
@@ -354,8 +366,22 @@ def verify_static_three_node_mesh():
             prefix=f"10.10.0.{j+1}/32"
             routes=generation[nodes[i]]["routes"]["routes"]
             assert next(row for row in routes if row["prefix"]==prefix)["edge"]==neighbor
+        for ns,destination,device in checks:
+            probe(ns,destination,device)
+        def carrier_state():
+            result={}
+            for ns,device in wg_base:
+                link=first(ns,"-details","link","show","dev",device)
+                result[ns]=(tuple(link[k] for k in ("ifindex","ifalias","mtu","flags")),
+                    tuple(ns_run(ns,"wg","show",device,field).stdout for field in
+                          ("public-key","listen-port","fwmark","peers","endpoints","allowed-ips",
+                           "persistent-keepalive")),
+                    first(ns,"-4","addr","show","dev",device)["addr_info"])
+            return result
+        before=carrier_state()
         verify_static_transaction(checks,generation)
-        print("Three-node BGP-free Mesh: multi-hop traffic and isolated rollback passed.")
+        assert before==carrier_state()
+        print("Three-node BGP-free Mesh: traffic and rollback passed; existing WireGuard carrier settings and IP were unchanged.")
 
 def main():
     key = uuid.uuid4().hex[:8]

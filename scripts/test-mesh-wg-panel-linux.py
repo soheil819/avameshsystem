@@ -2,7 +2,7 @@
 """Exercise the actual panel Apply worker with two isolated Linux nodes.
 
 SSH is simulated. The panel transaction, read-only kernel inventory, profile
-compiler, WireGuard runtime, BIRD configuration, exact route and ICMP checks
+compiler, WireGuard runtime, exact static route and ICMP checks
 are real. An optional systemd fixture runs inside these network namespaces.
 """
 from contextlib import ExitStack
@@ -13,7 +13,6 @@ import json
 import runpy
 import re
 import secrets
-import subprocess
 import sys
 import os
 import shutil
@@ -25,13 +24,14 @@ from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tunnelmgr"))
 import mesh_wg_profile
+import mesh_wg_route_profile
 from mesh_wg_migration import is_cold
 import tunnelctl as panel
 from mesh_wg_apply import MeshWireGuardApplyError
 from mesh_wg_underlay import verify_underlay
 
 util=runpy.run_path(str(ROOT/"scripts/test-mesh-wg-linux.py"))
-run, ns_ip, ns_run, first, stop_bird = (util[k] for k in ("run","ns_ip","ns_run","first","stop_bird"))
+run, ns_ip, ns_run, first = (util[k] for k in ("run","ns_ip","ns_run","first"))
 
 
 def main():
@@ -139,18 +139,6 @@ def main():
                 return ns_run(ns,program,*args,data=data).stdout
             return command
 
-        def start_bird(sid,cfg):
-            ns=namespaces[sid]
-            path,socket,pid=(str(tmp/f"{sid}.{suffix}") for suffix in ("conf","ctl","pid"))
-            Path(path).write_text(cfg["bird_conf"])
-            address=cfg["mesh_ip"]+"/32"
-            ns_ip(ns,"-4","addr","add",address,"dev","lo")
-            ns_ip(ns,"-4","route","replace",address,"dev","lo","proto","static","scope","host")
-            ns_run(ns,"/usr/sbin/bird","-p","-c",path)
-            process=subprocess.Popen(["ip","netns","exec",ns,"/usr/sbin/bird","-f","-c",path,
-                                      "-s",socket,"-P",pid],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-            cleanup.callback(stop_bird,process)
-
         def real_start(sid,ident,body):
             ns=namespaces[sid]
             unit=f"ava-mesh-lab-{key}-{sid}.service"
@@ -212,7 +200,19 @@ UMask=0077
             run("systemctl","daemon-reload")
 
         fail=[True]
+        fail_selector=[False]
         mutations=[]
+        def static_route(sid,ident,body,up):
+            ns=namespaces[sid]
+            def read_table(table):
+                result=ns_ip(ns,"-4","-json","route","show","table",str(table),check=False)
+                if result.returncode and "FIB table does not exist" in result.stderr:
+                    return []
+                result.check_returncode()
+                return json.loads(result.stdout)
+            return mesh_wg_route_profile.execute(body,ident,up,
+                lambda args:ns_ip(ns,*args).stdout,read_table)
+
         def action(sid,_servers,ident,verb,cfg=None,previous=None):
             if verb=="mesh-legacy-cold-check":
                 assert sid=="lab-peer" and ident=="rmesh-ipsec-lab"
@@ -229,6 +229,8 @@ UMask=0077
             if verb=="validate":
                 if cfg["kind"]=="mesh-wireguard":
                     mesh_wg_profile.validate(cfg,ident)
+                else:
+                    mesh_wg_route_profile.validate(cfg,ident)
             elif verb=="create":
                 assert ident not in states[sid]
                 states[sid][ident]=cfg
@@ -241,19 +243,22 @@ UMask=0077
                         mesh_wg_profile.execute(body,ident,True,runner(sid))
                     if fail[0] and sid=="lab-peer":
                         raise RuntimeError("Simulated lost start acknowledgement")
-                elif body["kind"]=="mesh-bgp":
-                    start_bird(sid,body)
-                elif body["kind"]=="routes":
-                    assert body["routes"]==[]
+                elif body["kind"] in {"mesh-wg-route-address","mesh-wg-route-select"}:
+                    static_route(sid,ident,body,True)
+                    if sid=="lab-peer" and fail_selector[0] and body["kind"]=="mesh-wg-route-select":
+                        raise RuntimeError("Simulated lost route selector acknowledgement")
                 else:
                     raise RuntimeError("Unexpected lab profile")
             elif verb=="delete":
                 body=states[sid][ident]
-                assert body==previous and body["kind"]=="mesh-wireguard"
-                if use_systemd:
-                    real_stop(sid,body)
+                assert body==previous
+                if body["kind"]=="mesh-wireguard":
+                    if use_systemd:
+                        real_stop(sid,body)
+                    else:
+                        mesh_wg_profile.execute(body,ident,False,runner(sid))
                 else:
-                    mesh_wg_profile.execute(body,ident,False,runner(sid))
+                    static_route(sid,ident,body,False)
                 del states[sid][ident]
             else:
                 raise RuntimeError("Unexpected lab action")
@@ -286,7 +291,7 @@ UMask=0077
             peer_ns=namespaces["lab-peer"]
             ns_ip(peer_ns,"link","add","legacy-xfrm","type","xfrm","dev","base","if_id","171")
             try:
-                panel.mesh_wireguard_apply_process(([],{}),False,lambda phase:None)
+                panel.mesh_wireguard_static_apply_process(([],{}),False,lambda phase:None)
             except MeshWireGuardApplyError as err:
                 assert err.phase=="preflight" and not err.incomplete
             else:
@@ -296,7 +301,7 @@ UMask=0077
             first(peer_ns,"-details","link","show","dev","legacy-xfrm")
             ns_ip(peer_ns,"link","del","legacy-xfrm")
             try:
-                panel.mesh_wireguard_apply_process(([],{}),False,lambda phase:None)
+                panel.mesh_wireguard_static_apply_process(([],{}),False,lambda phase:None)
             except MeshWireGuardApplyError as err:
                 assert err.phase=="stage_links" and not err.incomplete
             else:
@@ -308,13 +313,25 @@ UMask=0077
                 util["probe"](ns,base[next(sid for sid in nodes if namespaces[sid]==ns)].peer,"base")
             esp_after_rollback=assert_esp_advanced(esp_before_apply)
             fail[0]=False
-            result=panel.mesh_wireguard_apply_process(([],{}),False,lambda phase:None)
+            fail_selector[0]=True
+            try:
+                panel.mesh_wireguard_static_apply_process(([],{}),False,lambda phase:None)
+            except MeshWireGuardApplyError as err:
+                assert err.phase=="activate_static_routes" and not err.incomplete,err
+            else:
+                raise AssertionError("A lost selector acknowledgement must roll back")
+            assert states=={"local":{},"lab-peer":{"rmesh-ipsec-lab":legacy}}
+            esp_after_rollback=assert_esp_advanced(esp_after_rollback)
+            fail_selector[0]=False
+            result=panel.mesh_wireguard_static_apply_process(([],{}),False,lambda phase:None)
             assert result=={"ok":True,"nodes":2,"link_endpoints":2}
             for sid in nodes:
-                assert (sid,(True,)) in seen,(sid,seen)
+                assert (sid,("static",)) in seen,(sid,seen)
+                assert {"rmesh-wg-route-address","rmesh-wg-route-select"} <= set(states[sid])
+                assert not any(row.get("kind")=="mesh-bgp" for row in states[sid].values())
             assert states["lab-peer"]["rmesh-ipsec-lab"] is legacy
             assert_esp_advanced(esp_after_rollback)
-        print("Panel Apply worker: pre-existing ESP carried traffic across Apply and rollback; original XFRM state and policy kept.")
+        print("Static WireGuard panel Apply worker: verified forwarding and rollback over existing ESP without BGP; original XFRM state and policy kept.")
 
 
 if __name__=="__main__":

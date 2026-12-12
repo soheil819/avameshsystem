@@ -241,7 +241,7 @@ def render_ospf_config(node_plan: dict, links: list[dict], mesh_interface: str =
 def routed_mesh_inventory_plan(statuses: object, snapshots: object,
                                link_pool: str = "172.29.0.0/16",
                                mesh_pool: str = "10.253.0.0/16",
-                               max_paths: int = 16, *, mesh_address_book=None) -> dict:
+                               max_paths: int = 16, *, mesh_address_book=None, wireguard_only=False) -> dict:
     """Build a plan from the panel's live server/tunnel inventory.
 
     This is deliberately a read-only planning step. Existing L3 tunnel peer
@@ -362,7 +362,7 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
             endpoint = {"node": sid, "local": str(local_ip),
                 "peer": str(peer_ip), "transport": transport,
                 "up": active and reachable, "active": active, "reachable": reachable}
-            if transport in IPSEC_TUNNEL_TRANSPORTS:
+            if not wireguard_only and transport in IPSEC_TUNNEL_TRANSPORTS:
                 # strongSwan excludes its own IKE UDP sockets from XFRM policy
                 # processing. A second IKE_SA addressed to the inner selectors
                 # therefore cannot be carried by this same IKEv2 tunnel. Use
@@ -410,28 +410,34 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
         used_link_slots.add(slot)
         subnet = ipaddress.IPv4Network((int(link_network.network_address) + slot * 2, 31))
         suffix = format(zlib.crc32(tunnel_id.encode("utf-8")) & 0xffffff, "06x")
-        if_id = int.from_bytes(hashlib.sha256(tunnel_id.encode("utf-8")).digest()[:4], "big") or 1
-        if if_id in used_if_ids:
-            raise ValueError("deterministic XFRM interface ID collision; rename a tunnel ID")
-        iface_name = "ipsec" + format(if_id, "x")
+        link_id = "link-" + suffix
+        if wireguard_only:
+            if_id = None
+            iface_name = "amw" + hashlib.sha256(link_id.encode("utf-8")).hexdigest()[:8]
+        else:
+            if_id = int.from_bytes(hashlib.sha256(tunnel_id.encode("utf-8")).digest()[:4], "big") or 1
+            if if_id in used_if_ids:
+                raise ValueError("deterministic XFRM interface ID collision; rename a tunnel ID")
+            used_if_ids.add(if_id)
+            iface_name = "ipsec" + format(if_id, "x")
+        backend = "WireGuard" if wireguard_only else "XFRM"
         if iface_name in used_link_ids:
-            raise ValueError("deterministic XFRM interface name collision; rename a tunnel ID")
+            raise ValueError(f"deterministic {backend} interface name collision; rename a tunnel ID")
         if iface_name in used_interfaces[a] or iface_name in used_interfaces[b]:
-            raise ValueError(f"planned XFRM interface {iface_name} already exists; choose another tunnel ID or remove the conflicting interface")
+            raise ValueError(f"planned {backend} interface {iface_name} already exists; choose another tunnel ID or remove the conflicting interface")
         used_link_ids.add(iface_name)
-        used_if_ids.add(if_id)
         addresses = list(subnet)
         link_underlay = {}
         for node, endpoint in ((a, left), (b, right)):
             link_underlay[node] = {"endpoint": endpoint["peer"], "source": endpoint["local"],
                                    "tunnel_id": tunnel_id, "transport": endpoint["transport"]}
-            if endpoint["transport"] in IPSEC_TUNNEL_TRANSPORTS:
+            if not wireguard_only and endpoint["transport"] in IPSEC_TUNNEL_TRANSPORTS:
                 link_underlay[node]["ike_source"] = endpoint["ike_source"]
                 link_underlay[node]["ike_endpoint"] = endpoint["ike_endpoint"]
         is_up = bool(left["up"] and right["up"])
         if not is_up:
             blockers.append({"tunnel": tunnel_id, "reason": "tunnel is not both active and reachable; retained as a down edge"})
-        links.append({"id": "link-" + suffix, "a": a, "b": b,
+        links.append({"id": link_id, "a": a, "b": b,
             "interface_a": iface_name, "interface_b": iface_name,
             "local_a": str(addresses[0]), "peer_a": str(addresses[1]),
             "local_b": str(addresses[1]), "peer_b": str(addresses[0]),

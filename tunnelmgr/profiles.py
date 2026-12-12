@@ -18,7 +18,9 @@ from mesh_ipsec import render_mesh_ipsec_profile
 from mesh_runtime import mesh_bgp_status, mesh_ipsec_status, prepare_ipsec_xfrm
 from mesh_systemd import routes_unit_dropin
 
-NETWORK_KINDS=('gre','ipip','gretap','geneve','vxlan','sit-6to4','sit-isatap','erspan','gre-fou','ipip-fou','sit-fou','l2tpv3','ipsec-ikev2','ipsec-esp-udp','esp','wireguard','openvpn','openconnect','routes','ipsec-xfrm','mesh-bgp','mesh-wireguard')
+from mesh_wg_route_manager import PROFILE_IDS as STATIC_MESH_IDS, PROFILE_KINDS as STATIC_MESH_KINDS
+
+NETWORK_KINDS=('gre','ipip','gretap','geneve','vxlan','sit-6to4','sit-isatap','erspan','gre-fou','ipip-fou','sit-fou','l2tpv3','ipsec-ikev2','ipsec-esp-udp','esp','wireguard','openvpn','openconnect','routes','ipsec-xfrm','mesh-bgp','mesh-wireguard')+tuple(sorted(STATIC_MESH_KINDS))
 IPSEC_XFRM_RESTART_TIMEOUT=240
 
 def ensure_kernel_modules(cfg):
@@ -295,6 +297,12 @@ def manage(req, ident):
     action = req['action']
     if action == 'list':
         return {'items': sorted(p.stem for p in directory.glob('*.json') if group=='mesh' or json.loads(p.read_text()).get('kind') in NETWORK_KINDS)}
+    if group=='network' and ident in STATIC_MESH_IDS:
+        from mesh_wg_route_manager import manage as manage_static_mesh_routes
+        return manage_static_mesh_routes(req,ident,path)
+    cfg=req.get('config')
+    if isinstance(cfg,dict) and cfg.get('kind') in STATIC_MESH_KINDS:
+        raise ValueError('Static Mesh route profiles require a reserved name')
     old = json.loads(path.read_text()) if path.exists() else None
     if old and group=='network' and old.get('kind') not in NETWORK_KINDS:
         raise ValueError('Reserved network profile')
