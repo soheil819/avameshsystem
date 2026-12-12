@@ -35,12 +35,12 @@ class CoreInstaller(unittest.TestCase):
         # Evaluate the real shell branches with recording stand-ins. No need
         # for root, a network connection, or touching the host firewall.
         setup=installer.split("ipsec_report=$(sh",1)[1]
-        setup="ipsec_report=$(sh"+setup.split("python3 -c ",1)[0]
+        setup=("ipsec_report=$(sh"+setup.split("python3 -c ",1)[0]).replace("apt-get","record_apt")
         firewall=installer.split("# A panel-only installation",1)[1]
         firewall=firewall[firewall.index("if ["):].split("\nfi\n",1)[0]+"\nfi\n"
         fake=r'''
 sh() { printf '%s\n' "$MODE_REPORT"; }
-apt-get() { printf '%s\n' apt-call; }
+record_apt() { printf '%s\n' apt-call; }
 ufw() {
     case "$1" in
       status) printf '%s\n' ufw-status 'Status: active' ;;
