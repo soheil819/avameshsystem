@@ -102,7 +102,7 @@ class BgpFreeRoutes(unittest.TestCase):
 
 
 class StaticApply(unittest.TestCase):
-    def run_generation(self, fail=None, lost_cleanup=False, inventory=None):
+    def run_generation(self, fail=None, lost_cleanup=False, inventory=None, *, boot=False):
         plan,opts=fixture()
         generation=profiles_for_mesh(plan,**opts,static_routes=True)
         for node,row in generation.items():
@@ -151,8 +151,19 @@ class StaticApply(unittest.TestCase):
         def confirm():
             if fail=="confirm":
                 raise RuntimeError("Cancelled at last reversible checkpoint")
+        def arm(n):
+            self.assertEqual(self.selectors,{"a","b"})
+            self.events.append(("arm",n))
+            if n=="b" and fail=="boot":
+                raise OSError("Uncertain boot enrollment reply")
+            return True
+        def disarm(n):
+            self.assertEqual(self.selectors,{"a","b"})
+            self.events.append(("disarm",n))
+            return not (n=="b" and lost_cleanup)
+        boot_callbacks={"enroll_boot":arm,"disarm_boot":disarm} if boot else {}
         return apply_static_generation(
-            generation, inventory=inventory or (lambda n:[]),
+            generation, inventory=inventory or (lambda n:[]), **boot_callbacks,
             validate=lambda *a:None, create=create,
             start=lambda n,i:self.events.append(("start",n)),
             read=lambda n,i:self.saved.get((n,i)), delete=delete,
@@ -190,6 +201,27 @@ class StaticApply(unittest.TestCase):
         self.assertEqual(self.events[-6:],[
                 ("deactivate","b"),("deactivate","a"),("unstage","b"),("unstage","a"),
                 ("delete","b"),("delete","a")])
+
+    def test_uncertain_boot_ack_requires_verified_disarm_before_network_rollback(self):
+        for uncertain in (False,True):
+            with self.subTest(uncertain=uncertain),self.assertRaises(MeshWireGuardApplyError) as error:
+                self.run_generation(fail="boot",lost_cleanup=uncertain,boot=True)
+            self.assertEqual(error.exception.phase,"enroll_boot")
+            self.assertEqual(error.exception.incomplete,(("b","boot"),) if uncertain else ())
+            sequence=[("arm","a"),("arm","b"),("disarm","b"),("disarm","a")]
+            if uncertain:
+                self.assertEqual(self.events[-4:],sequence)
+                self.assertEqual((self.selectors,self.staged,len(self.saved)),({"a","b"},{"a","b"},2))
+                self.assertFalse(any(action in ("delete","unstage","deactivate") for action,_ in self.events))
+            else:
+                self.assertEqual(self.events[-10:-6],sequence)
+                self.assertFalse(self.saved or self.staged or self.selectors)
+
+    def test_cancellation_after_enrollment_disarms_before_touching_routes(self):
+        with self.assertRaisesRegex(MeshWireGuardApplyError,"confirm_generation"):
+            self.run_generation(fail="confirm",boot=True)
+        self.assertEqual(self.events[-10:-6],[("arm","a"),("arm","b"),("disarm","b"),("disarm","a")])
+        self.assertFalse(self.saved or self.staged or self.selectors)
 
     def test_uncertain_selector_retains_table_and_links(self):
         with self.assertRaisesRegex(MeshWireGuardApplyError,"cleanup needs review") as error:

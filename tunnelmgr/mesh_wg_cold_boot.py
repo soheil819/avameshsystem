@@ -130,7 +130,13 @@ def _enroll(directory,address,path,call,read_table):
 
 def _disarm(address,path):
     journal=_load_enrollment(path,address)
-    if journal is None or journal["phase"]=="restored":
+    if journal is None:
+        if _unit_file_state(_RECOVERY)!="disabled":
+            raise ValueError("Mesh recovery has unexpected boot enablement")
+        return {"ok":True,"armed":False}
+    if journal["phase"]=="restored":
+        if _boot_status()!=journal["before"]:
+            raise ValueError("The restored Mesh boot policy changed")
         return {"ok":True,"armed":False}
     _durable_replace(path,{**journal,"phase":"disarming"})
     _set_states(journal["before"])
@@ -166,12 +172,14 @@ def _load_lease(directory):
     return address
 
 
-def _boot_operation(directory,action):
+def _boot_operation(directory,action,*,expected_token=None):
     _require_marker(_BOOT_GATE,"The WireGuard Mesh cold recovery")
     with PAUSE_LOCK.open("a") as pause_lock:
         fcntl.flock(pause_lock,fcntl.LOCK_EX)
         with _runtime() as (call,read_table):
             address=_load_lease(directory)
+            if expected_token is not None and address["token"]!=expected_token:
+                raise ValueError("The requested boot enrollment is not this Mesh generation")
             if address.get("borrowed"):
                 require_legacy_pause_opt_in()
             else:
@@ -188,6 +196,20 @@ def _boot_operation(directory,action):
             _check_forwarding()
             _check_boot_links(directory,address)
             return reconstruct(address,call,read_table)
+
+
+def rpc(directory,request,ident):
+    """Privileged adapter: only the exact persisted generation can change boot."""
+    actions={"mesh-wg-boot-arm":"arm","mesh-wg-boot-disarm":"disarm"}
+    token=request.get("token")
+    if (ident!="rmesh-wg-route-address" or request.get("id")!=ident
+            or request.get("op")!="profile" or request.get("group")!="network"
+            or set(request)!={"op","group","id","action","token"}
+            or request.get("action") not in actions
+            or not isinstance(token,str) or not re.fullmatch(r"[a-f0-9]{24}",token)):
+        raise ValueError("An exact Mesh address lease token is required")
+    result=_boot_operation(directory,actions[request["action"]],expected_token=token)
+    return {**result,"token":token}
 
 
 def recover(directory):

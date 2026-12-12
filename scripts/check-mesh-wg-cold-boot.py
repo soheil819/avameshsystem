@@ -89,6 +89,24 @@ class Boot(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"exact paused"):
                 boot._load_lease(directory)
 
+    def test_boot_rpc_accepts_only_the_exact_typed_request(self):
+        ident="rmesh-wg-route-address"
+        request=dict(op="profile",group="network",id=ident,action="mesh-wg-boot-arm",token="a"*24)
+        with patch.object(boot,"_boot_operation",return_value={"ok":True,"armed":True}) as operation:
+            for extra in ({"token":"bogus"},{"id":"some-other-vpn"},{"unit":"bird.service"},{"group":"mesh"}):
+                with self.assertRaisesRegex(ValueError,"exact Mesh"):
+                    boot.rpc(Path("/unused"),{**request,**extra},ident)
+            operation.assert_not_called()
+            self.assertEqual(boot.rpc(Path("/unused"),request,ident),
+                             {"ok":True,"armed":True,"token":"a"*24})
+            operation.assert_called_once_with(Path("/unused"),"arm",expected_token="a"*24)
+
+    def test_disarm_without_journal_requires_confirmed_disabled_recovery(self):
+        with tempfile.TemporaryDirectory() as root:
+            with patch.object(boot,"_unit_file_state",return_value="enabled"):
+                with self.assertRaisesRegex(ValueError,"unexpected boot enablement"):
+                    boot._disarm(self.address,Path(root)/"absent.json")
+
     def test_fresh_cold_start_uses_the_same_lease_and_refuses_a_foreign_source(self):
         address={k:v for k,v in self.address.items() if k!="borrowed"}
         with patch.object(boot,"stage_host") as stage, patch.object(boot,"select_host") as select:

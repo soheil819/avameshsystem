@@ -1602,7 +1602,7 @@ def server_remote(server,payload):
         +"   entry['status']=status"+nl
         +"  items[profile_id]=entry"+nl
         +" out={'items':items}"+nl)
-    route_ops="elif op=='mesh-keygen':"+nl+" private=subprocess.run(['/usr/bin/wg','genkey'],capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" public=subprocess.run(['/usr/bin/wg','pubkey'],input=private+'\\n',capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" out={'private_key':private,'public_key':public}"+nl+"elif op=='mesh-profile':"+nl+" request=d.get('request',{})"+nl+" profile_id=str(request.get('id',''));action=request.get('action')"+nl+" allowed=profile_id=='inventory' and action=='list' or profile_id.startswith('rmesh-') and action in ('read','status','validate','create','update','prepare','start','stop','delete','mesh-legacy-cold-check') or profile_id.startswith('rmesh-ipsec-') and action=='mesh-legacy-cold-retire' or profile_id=='rmesh-wg-route-address' and action=='mesh-route-reconcile' or profile_id=='rmesh-routes' and action in ('mesh-legacy-address-attest','mesh-legacy-routing-pause','mesh-legacy-routing-restore')"+nl+" if request.get('op')!='profile' or request.get('group')!='network' or not allowed:raise ValueError('invalid routed mesh profile request')"+nl+" out=t.privileged(request)"+nl+"elif op=='mesh-view-store':"+nl+" snapshot=d.get('snapshot')"+nl+" if not isinstance(snapshot,dict) or snapshot.get('schema')!=1 or snapshot.get('source')!='central' or not isinstance(snapshot.get('nodes'),list) or not isinstance(snapshot.get('links'),list):raise ValueError('invalid shared Mesh view')"+nl+" raw=json.dumps(snapshot,ensure_ascii=False,separators=(',',':'))"+nl+" if len(raw.encode('utf-8'))>1000000:raise ValueError('shared Mesh view is too large')"+nl+" dest=pathlib.Path('/var/lib/tunnelmgr/shared-mesh-view.json');dest.parent.mkdir(mode=0o700,parents=True,exist_ok=True)"+nl+" tmp=dest.with_name(dest.name+'.tmp');tmp.write_text(raw,encoding='utf-8');os.chmod(tmp,0o600);os.replace(tmp,dest)"+nl+" out={'ok':True}"+nl+"elif op=='network-info':"+nl+" out=t.network_snapshot()"
+    route_ops="elif op=='mesh-keygen':"+nl+" private=subprocess.run(['/usr/bin/wg','genkey'],capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" public=subprocess.run(['/usr/bin/wg','pubkey'],input=private+'\\n',capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" out={'private_key':private,'public_key':public}"+nl+"elif op=='mesh-profile':"+nl+" request=d.get('request',{})"+nl+" profile_id=str(request.get('id',''));action=request.get('action')"+nl+" allowed=profile_id=='inventory' and action=='list' or profile_id.startswith('rmesh-') and action in ('read','status','validate','create','update','prepare','start','stop','delete','mesh-legacy-cold-check') or profile_id.startswith('rmesh-ipsec-') and action=='mesh-legacy-cold-retire' or profile_id=='rmesh-wg-route-address' and action in ('mesh-route-reconcile','mesh-wg-boot-arm','mesh-wg-boot-disarm') or profile_id=='rmesh-routes' and action in ('mesh-legacy-address-attest','mesh-legacy-routing-pause','mesh-legacy-routing-restore')"+nl+" if request.get('op')!='profile' or request.get('group')!='network' or not allowed:raise ValueError('invalid routed mesh profile request')"+nl+" out=t.privileged(request)"+nl+"elif op=='mesh-view-store':"+nl+" snapshot=d.get('snapshot')"+nl+" if not isinstance(snapshot,dict) or snapshot.get('schema')!=1 or snapshot.get('source')!='central' or not isinstance(snapshot.get('nodes'),list) or not isinstance(snapshot.get('links'),list):raise ValueError('invalid shared Mesh view')"+nl+" raw=json.dumps(snapshot,ensure_ascii=False,separators=(',',':'))"+nl+" if len(raw.encode('utf-8'))>1000000:raise ValueError('shared Mesh view is too large')"+nl+" dest=pathlib.Path('/var/lib/tunnelmgr/shared-mesh-view.json');dest.parent.mkdir(mode=0o700,parents=True,exist_ok=True)"+nl+" tmp=dest.with_name(dest.name+'.tmp');tmp.write_text(raw,encoding='utf-8');os.chmod(tmp,0o600);os.replace(tmp,dest)"+nl+" out={'ok':True}"+nl+"elif op=='network-info':"+nl+" out=t.network_snapshot()"
     route_ops=route_ops.replace("elif op=='mesh-profile':",batch_ops+"elif op=='mesh-profile':",1)
     code=code.replace("elif op=='network-info':"+nl+" out=t.network_snapshot()",route_ops,1)
     route_dispatch=("elif op=='mesh-route-exchange':"+nl
@@ -1890,11 +1890,13 @@ def mesh_wg_verify_host(checks):
     return {'ok':True}
 
 
-def mesh_wireguard_apply_process(inventory,automatic,progress, *, static=False,migrate=False):
+def mesh_wireguard_apply_process(inventory,automatic,progress, *, static=False,migrate=False,enroll_fresh_boot=False):
     from mesh_wg_apply import apply_fresh_generation
     from mesh_wg_plan import profiles_for_mesh
     from mesh_wg_profile import require_lab_opt_in,require_migration_opt_in
     global MONITOR_SERVERS,MONITOR_TUNNELS
+    if enroll_fresh_boot and (migrate or not static):
+        raise ValueError('Fresh Mesh boot enrollment needs a fresh static generation')
     if migrate and not static:raise ValueError('Hot staging only supports static WireGuard')
     if migrate:require_migration_opt_in()
     else:require_lab_opt_in()
@@ -1962,6 +1964,8 @@ def mesh_wireguard_apply_process(inventory,automatic,progress, *, static=False,m
         if static and not blocked:
             retirement[sid]={ident:row['config'] for ident,row in rows.items()
                              if ident.startswith('rmesh-ipsec-')}
+            if enroll_fresh_boot and retirement[sid]:
+                raise ValueError('Boot enrollment requires a clean Mesh inventory; review cold legacy retirement separately')
         return blocked
 
     callbacks=dict(inventory=inventory,
@@ -1996,7 +2000,16 @@ def mesh_wireguard_apply_process(inventory,automatic,progress, *, static=False,m
                                 devices=[route['device']],routed='static')
                            for route in row['routes']['routes']]
                       for sid,row in generation.items()})
-    result=apply_static_generation(configured,**callbacks,
+    def set_boot(sid,arm):
+        token=tokens[sid]
+        result=_routed_mesh_profile_call(sid,servers,{
+            'op':'profile','group':'network','id':'rmesh-wg-route-address',
+            'action':'mesh-wg-boot-arm' if arm else 'mesh-wg-boot-disarm','token':token})
+        return (isinstance(result,dict) and result.get('ok') is True
+                and result.get('token')==token and result.get('armed') is arm)
+    boot_callbacks=dict(enroll_boot=lambda sid:set_boot(sid,True),
+                        disarm_boot=lambda sid:set_boot(sid,False)) if enroll_fresh_boot else {}
+    result=apply_static_generation(configured,**callbacks,**boot_callbacks,
         verify_links=lambda items:links({sid:row['links'] for sid,row in items.items()}),
         stage=lambda sid,manifest:route_profile(sid,manifest,True,True),
         activate=lambda sid,manifest:route_profile(sid,manifest,False,True),
@@ -2008,6 +2021,8 @@ def mesh_wireguard_apply_process(inventory,automatic,progress, *, static=False,m
         # Keep every old profile, address and routing service intact at this stage.
         return {**result,'migration_staged':True,
                 'legacy_profiles_preserved':sum(len(v['legacy_snapshot']) for v in reservations.values())}
+    if enroll_fresh_boot:
+        return {**result,'boot_enrolled':True}
     # The transaction returned only after all replacement paths passed.
     # Retirement failures must leave the working new generation in place.
     retired=0
@@ -2084,9 +2099,9 @@ def mesh_wireguard_reconcile_process(inventory,progress):
             'healthy_links':len(members)-len(unhealthy)}
 
 
-def mesh_wireguard_static_apply_process(inventory,automatic,progress):
+def mesh_wireguard_static_apply_process(inventory,automatic,progress,*,enroll_fresh_boot=False):
     if automatic:return mesh_wireguard_reconcile_process(inventory,progress)
-    return mesh_wireguard_apply_process(inventory,automatic,progress,static=True)
+    return mesh_wireguard_apply_process(inventory,automatic,progress,static=True,enroll_fresh_boot=enroll_fresh_boot)
 
 
 def mesh_wireguard_hot_stage_process(inventory,automatic,progress):
@@ -2853,7 +2868,10 @@ def mesh_apply_process(inventory,automatic,progress):
     """The normal panel job never falls back to the legacy routing engine."""
     from mesh_wg_profile import require_lab_opt_in
     require_lab_opt_in()
-    result=mesh_wireguard_static_apply_process(inventory,automatic,progress)
+    from mesh_wg_cold_boot import _BOOT_GATE
+    enroll=not automatic and os.path.lexists(_BOOT_GATE)
+    result=(mesh_wireguard_static_apply_process(inventory,automatic,progress,enroll_fresh_boot=True)
+            if enroll else mesh_wireguard_static_apply_process(inventory,automatic,progress))
     if automatic:return result
     return {**result,'backend':'wireguard-static','forwarding_verified':True,
             'links':result['link_endpoints']//2,'cleanup_warnings':result.get('legacy_retained',[])}

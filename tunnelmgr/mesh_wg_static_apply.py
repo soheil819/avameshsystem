@@ -18,7 +18,8 @@ _LINK = re.compile(r"rmesh-wg-[a-f0-9]{8}")
 def apply_static_generation(generation, *, inventory, validate, create, start,
                             read, delete, verify_links, stage, activate,
                             verify_forwarding, deactivate, unstage,
-                            progress=lambda phase: None,confirm=lambda:None):
+                            progress=lambda phase: None,confirm=lambda:None,
+                            enroll_boot=None,disarm_boot=None):
     """Apply a fresh generation only; no legacy/base profile writes.
 
     Link callbacks use guarded create/read/compare-delete. Before attempting
@@ -28,6 +29,9 @@ def apply_static_generation(generation, *, inventory, validate, create, start,
     activate installs its policy selector. A failed inverse stops that node's
     subsequent destructive cleanup so a verified fail-closed table is retained.
     """
+    if ((enroll_boot is None)!=(disarm_boot is None)
+            or (enroll_boot is not None and not all(callable(fn) for fn in (enroll_boot,disarm_boot)))):
+        raise ValueError("Boot enrollment requires an exact inverse")
     if not isinstance(generation, Mapping) or not 2 <= len(generation) <= 128:
         raise ValueError("Invalid static Mesh generation")
     if any(not isinstance(node,str) or not _NODE.fullmatch(node) for node in generation):
@@ -68,7 +72,7 @@ def apply_static_generation(generation, *, inventory, validate, create, start,
         raise ValueError("A fresh Mesh must route every peer in one pool")
 
     phase = "preflight"
-    attempted_links, attempted_stage, attempted_selector = [], [], []
+    attempted_links, attempted_stage, attempted_selector, attempted_boot = [], [], [], []
     try:
         progress(phase)
         for node in nodes:
@@ -102,11 +106,28 @@ def apply_static_generation(generation, *, inventory, validate, create, start,
         progress(phase)
         if verify_forwarding(generation) is not True:
             raise RuntimeError("Static forwarding was not verified")
+        if enroll_boot is not None:
+            phase = "enroll_boot"
+            for node in nodes:
+                progress(phase+":"+node)
+                attempted_boot.append(node)
+                if enroll_boot(node) is not True:
+                    raise RuntimeError("The node did not verify Mesh boot enrollment")
         phase = "confirm_generation"
         confirm()
         return {"ok":True,"nodes":len(nodes),"link_endpoints":len(peers)}
     except Exception:
         incomplete = []
+        for node in reversed(attempted_boot):
+            try:
+                if disarm_boot(node) is not True:
+                    raise RuntimeError("Mesh boot disarm was not verified")
+            except Exception:
+                incomplete.append((node,"boot"))
+        if incomplete:
+            # One node may still try to boot this generation. Keep all peers',
+            # route leases and persistent profiles intact for explicit recovery.
+            raise MeshWireGuardApplyError(phase,incomplete) from None
         blocked = set()
         for rollback,attempts,resource in (
             (deactivate,attempted_selector,"selector"), (unstage,attempted_stage,"routes")

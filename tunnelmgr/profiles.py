@@ -307,6 +307,9 @@ def manage(req, ident):
             raise ValueError('Only the managed Mesh routes may attest a legacy address')
         from mesh_wg_route_manager import attest_legacy_address
         return attest_legacy_address(directory)
+    if group=='network' and action in ('mesh-wg-boot-arm','mesh-wg-boot-disarm'):
+        from mesh_wg_cold_boot import rpc
+        return rpc(directory,req,ident)
     if group=='network' and ident in STATIC_MESH_IDS:
         from mesh_wg_route_manager import manage as manage_static_mesh_routes
         return manage_static_mesh_routes(req,ident,path)

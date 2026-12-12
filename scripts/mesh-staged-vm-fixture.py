@@ -136,7 +136,16 @@ WantedBy=multi-user.target
         write(NETWORK/(ident+".json"),cfg)
         with _runtime() as (run,read_table):
             execute(cfg,ident,True,run,read_table)
-    assert boot._boot_operation(NETWORK,"arm")=={"ok":True,"armed":True}
+    from profiles import manage
+    ident="rmesh-wg-route-address"
+    request=dict(op="profile",group="network",id=ident,action="mesh-wg-boot-arm",token=address["token"])
+    try:
+        manage({**request,"token":"f"*24},ident)
+    except ValueError as error:
+        assert "not this Mesh generation" in str(error),error
+    else:
+        raise AssertionError("A different lease token changed reboot policy")
+    assert manage(request,ident)=={"ok":True,"armed":True,"token":address["token"]}
     check(before=True)
 
 
