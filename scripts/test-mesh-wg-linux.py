@@ -626,15 +626,19 @@ def verify_borrowed_service(ends,generation):
     """Keep the live legacy /32 and its existing TCP session during cutover."""
     a,b=(end[0] for end in ends)
     ips={ns:row["routes"]["source"] for ns,row in generation.items()}
+    from mesh_bgp import render_bird_config
     borrowed={}
     with ExitStack() as cleanup:
-        for i,(ns,wire,_,far,_,_,_,_) in enumerate(ends):
-            target=ips[ends[1-i][0]]
+        root=Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="ava-legacy-bird-")))
+        legacy={}
+        for i,(ns,_,_,_,local,peer,_,_) in enumerate(ends):
             address=ips[ns]+"/32"
-            ns_ip(ns,"-4","addr","add",address,"dev","lo")
-            ns_ip(ns,"-4","route","add",target+"/32","via",far,"dev",wire,"src",ips[ns],"proto","static")
             cleanup.callback(ns_ip,ns,"-4","addr","del",address,"dev","lo",check=False)
-            cleanup.callback(ns_ip,ns,"-4","route","del",target+"/32","via",far,"dev",wire,check=False)
+            cleanup.callback(ns_ip,ns,"-4","route","del",address,"dev","lo","proto","static",check=False)
+            legacy[ns]={"rmesh-bgp":{"bird_conf":render_bird_config(64512+i,ips[ns],
+                ["10.10.0.0/16"],[dict(asn=64513-i,local_ip=local,peer_ip=peer,interface="base")])}}
+        verify_bgp(cleanup,[(ns,local,peer) for ns,_,_,_,local,peer,*_ in ends],("base","base"),root,legacy)
+        for ns in (a,b):
             link=first(ns,"-details","link","show","dev","lo")
             borrowed[ns]=dict(device="lo",ifindex=link["ifindex"],source=ips[ns])
 
@@ -697,9 +701,12 @@ with socket.create_connection((sys.argv[2],54322),timeout=10,source_address=(sys
         verify_static_transaction([(ns,peer,"base") for ns,_,_,_,_,peer,*_ in ends],generation,
                                   extra_check=check_new,borrowed=borrowed)
         assert_original()
-        assert first(a,"-4","route","get",ips[b],"from",ips[a])["dev"]==ends[0][1]
+        assert first(a,"-4","route","get",ips[b],"from",ips[a])["dev"]=="base"
+        for i,ns in enumerate((a,b)):
+            output=ns_run(ns,"/usr/sbin/birdc","-s",str(root/f"{i}.ctl"),"show","status").stdout
+            assert "Daemon is up and running" in output
         echo()
-        print("Borrowed legacy Mesh IP: the same live TCP session survived WireGuard cutover and rollback; original loopback and routes were unchanged.")
+        print("Borrowed legacy Mesh IP: live TCP survived the WireGuard cutover and rollback; BIRD and its original loopback/routes remained running.")
 
 
 def main():
