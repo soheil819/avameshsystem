@@ -371,6 +371,8 @@ UMask=0077
             assert status["backend"]=="wireguard-static" and status["state"]=="verified",status
             assert status["forwarding_verified"] and status["active_link_count"]==1,status
             assert status["verified_route_count"]==2,status
+            repeated=panel.mesh_apply_process(([],{}),False,lambda phase:None)
+            assert repeated["routes_changed"]==0 and repeated["forwarding_verified"],repeated
             assert len(mutations)==changes,mutations
             assert_esp_advanced(esp_after_rollback)
         print("Standard panel Apply worker (static WireGuard): verified forwarding over untouched ESP before retiring only the cold Mesh record and keeping an exact rollback copy.")

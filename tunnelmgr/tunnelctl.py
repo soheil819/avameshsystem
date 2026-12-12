@@ -2961,11 +2961,24 @@ def mesh_apply_process(inventory,automatic,progress):
     """The normal panel job never falls back to the legacy routing engine."""
     from mesh_wg_profile import require_lab_opt_in
     require_lab_opt_in()
+    if automatic:
+        return mesh_wireguard_static_apply_process(inventory,automatic,progress)
+
+    # Repeated Apply on an installed generation must not generate new keys,
+    # allocate new addresses, or stage a second set of interfaces.
+    local=_routed_mesh_profile_snapshot('local',{},phase='apply.check_generation')
+    if any(ident.startswith('rmesh-wg-') for ident in local):
+        result=mesh_wireguard_reconcile_process(inventory,progress)
+        if result.get('skipped'):
+            raise ValueError('The installed WireGuard Mesh is incomplete; no new generation was staged')
+        status=_routed_mesh_static_status(progress=progress)
+        return {**result,'backend':'wireguard-static','forwarding_verified':status['forwarding_verified'],
+                'links':status['link_count'],'status':status,'cleanup_warnings':status['stale_profiles']}
+
     from mesh_wg_cold_boot import _BOOT_GATE
-    enroll=not automatic and os.path.lexists(_BOOT_GATE)
+    enroll=os.path.lexists(_BOOT_GATE)
     result=(mesh_wireguard_static_apply_process(inventory,automatic,progress,enroll_fresh_boot=True)
             if enroll else mesh_wireguard_static_apply_process(inventory,automatic,progress))
-    if automatic:return result
     return {**result,'backend':'wireguard-static','forwarding_verified':True,
             'links':result['link_endpoints']//2,'cleanup_warnings':result.get('legacy_retained',[])}
 

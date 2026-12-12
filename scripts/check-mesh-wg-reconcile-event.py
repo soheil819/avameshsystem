@@ -93,6 +93,24 @@ class PanelReconcile(unittest.TestCase):
         self.assertTrue(all(route["device"]!=failed for _,_,route in writes))
 
 
+    def test_explicit_reapply_reuses_the_existing_generation(self):
+        state=fixture(); servers=[{"id":"b"},{"id":"c"}]
+        def snapshot(sid,_servers,**kwargs):
+            return {ident:{"config":cfg} for ident,cfg in state[sid].items()}
+        with patch.object(mesh_wg_profile,"require_lab_opt_in"), \
+             patch.object(panel,"server_rows",return_value=servers), \
+             patch.object(panel,"_routed_mesh_profile_snapshot",side_effect=snapshot), \
+             patch.object(panel,"mesh_wg_verify_host",return_value={"ok":True}), \
+             patch.object(panel,"server_remote",return_value={"ok":True}), \
+             patch.object(panel,"_routed_mesh_profile_call",side_effect=AssertionError("unexpected route rewrite")), \
+             patch.object(panel,"_routed_mesh_keypair",side_effect=AssertionError("unexpected key rotation")), \
+             patch.object(panel,"mesh_wireguard_apply_process",side_effect=AssertionError("unexpected new generation")):
+            result=panel.mesh_apply_process(([],{}),False,lambda _:None)
+            self.assertTrue(result["forwarding_verified"])
+            self.assertEqual((result["nodes"],result["routes_changed"],result["links"]),(3,0,3))
+            self.assertEqual(result["status"]["verified_route_count"],6)
+
+
 class PanelStatus(unittest.TestCase):
     def read(self,state,reply):
         probes=[]
