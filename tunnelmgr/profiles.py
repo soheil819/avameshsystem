@@ -302,6 +302,19 @@ def manage(req, ident):
             and old.get('kind') in ('ipsec-xfrm','ipsec-ikev2','ipsec-esp-udp')
             and 'ike_udp_port' not in old):
         ike_runtime.require_system_ike()
+    if group=='network' and action=='status' and old and old.get('kind')=='ipsec-xfrm':
+        try:
+            ike_runtime.require_system_ike()
+        except RuntimeError:
+            # The imported record can still say active after an interrupted
+            # rollback. On external-IPsec hosts, report inactive only when
+            # systemd, config and the kernel all prove it, without swanctl.
+            from mesh_wg_migration import is_cold
+            if is_cold(ident,old):
+                status={'child_sa_installed':False,'legacy_cold':True}
+                return {'ok':True,'output':'ActiveState=inactive\nMESH_IPSEC_STATUS='+
+                        json.dumps(status,separators=(',',':'))}
+            raise
     if action=='prepare':
         if group!='network' or not old or old.get('kind')!='ipsec-xfrm':
             raise ValueError('Only an existing Mesh IPsec profile can be prepared')
