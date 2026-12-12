@@ -488,7 +488,72 @@ with socket.create_connection((sys.argv[2],54321),timeout=15,source_address=(sys
                 assert {r["prefix"]:r for r in observed[ns]["routes"]}=={r["prefix"]:r for r in expected["routes"]}
             same_connection(mesh_client)
             same_connection(client)
+            test_controller_event(tokens,mesh_client)
             print("Live static Mesh cutover: original Mesh IP and same TCP session survived both path changes and route rollback.")
+
+        def test_controller_event(tokens,mesh_client):
+            import tunnelctl as panel
+            name="rmesh-wg-route-address"
+            by_node=dict(zip(("local","lab-mid","lab-peer"),nodes))
+            results=[]
+            gate=route_fixtures/"gate"
+            gate.touch()
+            for ns,row in generation.items():
+                directory=route_fixtures/ns
+                directory.mkdir(exist_ok=True)
+                file=directory/(name+".json")
+                if not file.exists():
+                    lease=dict(kind="mesh-wg-route-address",token=tokens[ns],manifest=row["routes"],
+                               table=54000,priority=3200)
+                    file.write_text(json.dumps(lease))
+                    (directory/"rmesh-wg-route-select.json").write_text(json.dumps(
+                        {**lease,"kind":"mesh-wg-route-select"}))
+            def snap(node,*args,**kwargs):
+                ns=by_node[node]
+                files={p.stem:json.loads(p.read_text()) for p in (route_fixtures/ns).glob("*.json")}
+                return {ident:{"config":cfg} for ident,cfg in {**generation[ns]["links"],**files}.items()}
+            def verify(node,checks):
+                assert len(checks)==1
+                item=checks[0]
+                ns=by_node[node]
+                actual=ns_ip(ns,"-4","-json","route","get",item["peer"],"from",item["source"],check=False)
+                if actual.returncode or json.loads(actual.stdout)[0]["dev"] not in item["devices"]:
+                    return {"ok":False}
+                return {"ok":ns_run(ns,"ping","-4","-n","-c","1","-W","1",
+                    "-I",item["devices"][0],item["peer"],check=False).returncode==0}
+            def write(node,_servers,request):
+                assert (request["id"],request["action"])==(name,"mesh-route-reconcile")
+                actual=replace_with_receipt(by_node[node],tokens[by_node[node]],
+                    request["previous"]["manifest"],request["prefix"],request["replacement"])
+                return {"ok":True,"config":{**request["previous"],"manifest":actual}}
+            def start(_owner,automatic):
+                result=panel.mesh_wireguard_static_apply_process(([],{}),automatic,lambda _:None)
+                results.append(result)
+                return {"state":"completed","result":result}
+            with patch.object(mesh_wg_profile,"_GATE",gate), \
+                 patch.object(mesh_wg_profile,"require_lab_opt_in"), \
+                 patch.object(panel,"server_rows",return_value=[{"id":"lab-mid"},{"id":"lab-peer"}]), \
+                 patch.object(panel,"_routed_mesh_profile_snapshot",side_effect=snap), \
+                 patch.object(panel,"ROUTED_MESH_WG_LAB_OPERATION") as job, \
+                 patch.object(panel,"mesh_wg_verify_host",side_effect=lambda checks:verify("local",checks)), \
+                 patch.object(panel,"server_remote",side_effect=lambda server,payload:verify(server["id"],payload["checks"])), \
+                 patch.object(panel,"_routed_mesh_profile_call",side_effect=write):
+                job.start.side_effect=start
+                # Drop the dedicated synthetic base path, not the existing
+                # between-server WireGuard or the unrelated client VPN.
+                ns_ip(nodes[0],"link","set","dev","base3","down")
+                panel.reconcile_mesh_after_topology_change(("lab-underlay-down",))
+                assert results[-1]["routes_changed"]==2
+                assert results[-1]["healthy_links"]==2
+                same_connection(mesh_client)
+                same_connection(client)
+                ns_ip(nodes[0],"link","set","dev","base3","up")
+                panel.reconcile_mesh_after_topology_change(("lab-underlay-up",))
+                assert results[-1]["routes_changed"]==2
+                assert results[-1]["healthy_links"]==3
+                same_connection(mesh_client)
+                same_connection(client)
+            print("Panel event reconcile: underlay went down and came back; both existing TCP connections stayed up.")
 
         def replace_in_namespace(ns,manifest,prefix,route):
             return update_destination_route(lambda args:ns_ip(ns,*args).stdout,manifest=manifest,

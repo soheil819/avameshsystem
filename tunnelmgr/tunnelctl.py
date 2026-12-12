@@ -1947,7 +1947,68 @@ def mesh_wireguard_apply_process(inventory,automatic,progress, *, static=False):
         verify_forwarding=static_forwarding)
 
 
+def mesh_wireguard_reconcile_process(inventory,progress):
+    from mesh_wg_profile import require_lab_opt_in
+    from mesh_wg_reconcile import apply_updates,compute_updates,installed_generation
+    require_lab_opt_in()
+    global MONITOR_SERVERS,MONITOR_TUNNELS
+    MONITOR_SERVERS,MONITOR_TUNNELS=inventory
+    servers={row['id']:row for row in server_rows()}
+    if not 1<=len(servers)<=7:
+        raise ValueError('Static Mesh reconcile requires a registered laboratory topology')
+    nodes=('local',*sorted(servers))
+
+    def snapshot(sid):
+        rows=_routed_mesh_profile_snapshot(sid,servers,phase='lab.reconcile')
+        config={}
+        for ident,row in rows.items():
+            body=row['config']
+            if body.get('kind')=='ipsec-xfrm' and ident.startswith('rmesh-ipsec-'):
+                result=_routed_mesh_profile_action(sid,servers,ident,'mesh-legacy-cold-check')
+                if isinstance(result,dict) and result.get('ok') is True and result.get('cold') is True:
+                    continue
+            config[ident]=body
+        return sid,config
+
+    progress('mesh.apply.phase.wireguard_reconcile_inventory')
+    with ThreadPoolExecutor(max_workers=len(nodes)) as pool:
+        configs,members=installed_generation(dict(pool.map(snapshot,nodes)))
+    if not configs:return {'ok':True,'nodes':0,'routes_changed':0,'skipped':'not_provisioned'}
+
+    def endpoint_ready(pair):
+        sid,cfg=pair
+        check=dict(source=cfg['inner_local'].split('/')[0],peer=cfg['inner_peer'].split('/')[0],
+                   devices=[cfg['interface']],routed=False)
+        reply=mesh_wg_verify_host([check]) if sid=='local' else server_remote(
+            servers[sid],{'op':'mesh-wg-verify','checks':[check]})
+        if not isinstance(reply,dict) or type(reply.get('ok')) is not bool:
+            raise RuntimeError('A Mesh node did not report endpoint health')
+        return reply['ok']
+
+    progress('mesh.apply.phase.wireguard_reconcile_probe')
+    endpoints=[(ident,sid,cfg) for ident,peers in sorted(members.items()) for sid,cfg in sorted(peers.items())]
+    with ThreadPoolExecutor(max_workers=min(len(endpoints),8)) as pool:
+        results=list(pool.map(lambda row:endpoint_ready(row[1:]),endpoints))
+    unhealthy={ident for (ident,_,_),ok in zip(endpoints,results) if not ok}
+    updates=compute_updates(configs,members,set(members)-unhealthy)
+
+    def write(sid,previous,prefix,replacement):
+        progress('mesh.apply.phase.wireguard_reconcile_route:'+sid)
+        reply=_routed_mesh_profile_call(sid,servers,{
+            'op':'profile','group':'network','id':'rmesh-wg-route-address',
+            'action':'mesh-route-reconcile','previous':previous,'prefix':prefix,
+            'replacement':replacement})
+        if not isinstance(reply,dict) or reply.get('ok') is not True:
+            raise RuntimeError('The Mesh node did not acknowledge a route update')
+        return reply.get('config')
+
+    apply_updates(configs,updates,write)
+    return {'ok':True,'nodes':len(nodes),'routes_changed':len(updates),
+            'healthy_links':len(members)-len(unhealthy)}
+
+
 def mesh_wireguard_static_apply_process(inventory,automatic,progress):
+    if automatic:return mesh_wireguard_reconcile_process(inventory,progress)
     return mesh_wireguard_apply_process(inventory,automatic,progress,static=True)
 
 
@@ -2937,12 +2998,17 @@ def reconcile_mesh_after_topology_change(reasons):
     # reconcile the central multi-server Mesh.
     if not server_rows():
         return
-    operation=ROUTED_MESH_APPLY_OPERATION.start('reconcile: '+', '.join(reasons)[:320],automatic=True)
+    from mesh_wg_profile import _GATE,require_lab_opt_in
+    job=ROUTED_MESH_APPLY_OPERATION
+    if os.path.lexists(_GATE):
+        require_lab_opt_in()
+        job=ROUTED_MESH_WG_LAB_OPERATION
+    operation=job.start('reconcile: '+', '.join(reasons)[:320],automatic=True)
     if operation['state']=='cancelled':return
     if operation['state']!='completed':raise RuntimeError(operation['error'])
     result=operation['result']
     print('routed Mesh topology reconciled after '+', '.join(reasons)+': '
-          f"{result.get('links',0)} links across {result.get('nodes',0)} nodes",
+          f"{result.get('healthy_links',result.get('links',0))} links across {result.get('nodes',0)} nodes",
           file=sys.stderr,flush=True)
 
 def _routed_mesh_apply_locked(auto_reconcile=False):
