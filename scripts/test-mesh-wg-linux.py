@@ -175,9 +175,8 @@ def verify_native_route_stage(ends, labels, edge):
     print("BGP-free Mesh: exact routes carried live WireGuard traffic, missing routes stayed blocked.")
 
 
-def verify_static_transaction(ends, generation):
+def verify_static_transaction(base_checks, generation):
     nodes=sorted(generation)
-    by_node={end[0]:end for end in ends}
     saved,actions={},{}
     forwarding_proven=set()
     pool=next(iter(generation.values()))["routes"]["pool"]
@@ -226,7 +225,7 @@ def verify_static_transaction(ends, generation):
         try:
             remove_candidate_table(call,manifest=manifest,table=54000,read_table=inventory)
         except ValueError:
-            assert len(inventory(54000))==3
+            assert len(inventory(54000))==len(actions[ns])+1
         else:
             raise AssertionError("Rollback modified a table containing a foreign route")
         ns_ip(ns,"-4","route","del","blackhole","10.254.0.1/32","table","54000")
@@ -286,9 +285,61 @@ def verify_static_transaction(ends, generation):
         assert all(addr.get("local")!=source for entry in
                    json.loads(ns_ip(ns,"-4","-json","addr","show","dev","lo").stdout)
                    for addr in entry.get("addr_info",[]))
-        probe(ns,by_node[ns][5],"base")
+    for ns,destination,device in base_checks:
+        probe(ns,destination,device)
     print("BGP-free Mesh transaction: traffic verified, forced rollback preserved base tunnel.")
 
+
+def verify_static_three_node_mesh():
+    key=uuid.uuid4().hex[:8]
+    nodes=tuple("amh"+side+key for side in "abc")
+    with ExitStack() as cleanup:
+        for ns in nodes:
+            run("ip","netns","add",ns)
+            cleanup.callback(run,"ip","netns","del",ns,check=False)
+            ns_ip(ns,"link","set","lo","up")
+        ns_run(nodes[1],"sysctl","-qw","net.ipv4.ip_forward=1")
+        checks,links,keys,evidence=[],[],{},{}
+        for edge,(left,right) in enumerate(zip(nodes,nodes[1:]),1):
+            ident=f"multihop-{edge}"
+            transport=f"base{edge}"
+            pair=(left,right)
+            wires=tuple("v"+key+str(edge)+side for side in "ab")
+            outer=[f"192.0.2.{4*edge+offset}" for offset in (1,2)]
+            inner=[f"10.8.{edge}.{offset}" for offset in (1,2)]
+            link=dict(id=ident,a=left,b=right,up=True,locals={},underlay={})
+            run("ip","link","add",wires[0],"netns",left,"type","veth",
+                "peer","name",wires[1],"netns",right)
+            for i,ns in enumerate(pair):
+                other=1-i
+                ns_ip(ns,"addr","add",outer[i]+"/30","dev",wires[i])
+                ns_ip(ns,"link","set",wires[i],"up")
+                ns_ip(ns,"link","add",transport,"type","ipip","local",outer[i],"remote",outer[other])
+                ns_ip(ns,"addr","add",inner[i]+"/30","dev",transport)
+                ns_ip(ns,"link","set",transport,"mtu","1380","up")
+                evidence[ident,ns]=verify_underlay(transport,inner[i],inner[other],
+                    link=first(ns,"-details","link","show","dev",transport),
+                    address=first(ns,"-4","addr","show","dev",transport),
+                    route=first(ns,"-4","route","get",inner[other],"from",inner[i]))
+                checks.append((ns,inner[other],transport))
+                link["locals"][ns]=f"10.9.{edge}.{i}"
+                link["underlay"][ns]=dict(source=inner[i],endpoint=inner[other])
+                private=run("wg","genkey").stdout.strip()
+                keys[ident,ns]=dict(private_key=private,
+                                    public_key=run("wg","pubkey",data=private+"\n").stdout.strip())
+            links.append(link)
+        plan=dict(ready=True,nodes=[dict(id=ns,mesh_ip=f"10.10.0.{i}")
+                                    for i,ns in enumerate(nodes,1)],
+                  address_pools=dict(mesh_pool="10.10.0.0/16"),links=links)
+        generation=profiles_for_mesh(plan,evidence=evidence,keys=keys,
+            reservations={ns:dict(ready=True,udp_ports=[],slots=[],interfaces=["base1","base2"])
+                          for ns in nodes},existing={ns:{} for ns in nodes},static_routes=True)
+        for i,j,neighbor in ((0,2,"multihop-1"),(2,0,"multihop-2")):
+            prefix=f"10.10.0.{j+1}/32"
+            routes=generation[nodes[i]]["routes"]["routes"]
+            assert next(row for row in routes if row["prefix"]==prefix)["edge"]==neighbor
+        verify_static_transaction(checks,generation)
+        print("Three-node BGP-free Mesh: multi-hop traffic and isolated rollback passed.")
 
 def main():
     key = uuid.uuid4().hex[:8]
@@ -346,7 +397,7 @@ def main():
                   keys={(name,ns):dict(private_key=private[i],public_key=public[i]) for i,ns in enumerate((a,b))},
                   reservations={ns:dict(ready=True,udp_ports=[],slots=[],interfaces=["base"])
                                 for ns in (a,b)},existing={a:{},b:{}},static_routes=True)
-        verify_static_transaction(ends,fresh)
+        verify_static_transaction([(ns,peer,"base") for ns,_,_,_,_,peer,*_ in ends],fresh)
         compiled=profiles_for_mesh(plan,evidence={(name,ns):base[i] for i,ns in enumerate((a,b))},
                   keys={(name,ns):dict(private_key=private[i],public_key=public[i]) for i,ns in enumerate((a,b))},
                   reservations={ns:dict(ready=True,udp_ports=[],slots=[],interfaces=["base"])
@@ -421,6 +472,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+        verify_static_three_node_mesh()
     except subprocess.CalledProcessError as error:
         # Never print command arguments: a future command could include secrets.
         raise SystemExit(error.stderr.strip() or f"Linux integration command exited {error.returncode}") from None
