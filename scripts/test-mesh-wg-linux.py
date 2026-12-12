@@ -179,6 +179,7 @@ def verify_static_transaction(ends, generation):
     nodes=sorted(generation)
     by_node={end[0]:end for end in ends}
     saved,actions={},{}
+    forwarding_proven=set()
     pool=next(iter(generation.values()))["routes"]["pool"]
 
     def call_for(ns):
@@ -237,6 +238,7 @@ def verify_static_transaction(ends, generation):
                 assert first(ns,"-4","route","get",dest,"from",source)["dev"]==route["device"]
                 probe(ns,dest,source)
             assert ns_ip(ns,"-4","route","get","10.10.99.99","from",source,check=False).returncode
+            forwarding_proven.add(ns)
         # Simulate the controller rejecting final health after successful traffic.
         return False
 
@@ -254,6 +256,7 @@ def verify_static_transaction(ends, generation):
         assert error.phase=="verify_forwarding" and not error.incomplete,error
     else:
         raise AssertionError("A failed final test did not trigger rollback")
+    assert forwarding_proven==set(nodes), "Traffic did not pass before rollback"
     assert not saved and not actions
     for ns in nodes:
         row=generation[ns]
