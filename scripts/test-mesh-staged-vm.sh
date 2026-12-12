@@ -23,7 +23,7 @@ cd "$work"
 BASE=https://cloud-images.ubuntu.com/noble/current
 IMG=noble-server-cloudimg-amd64.img
 for asset in SHA256SUMS SHA256SUMS.gpg "$IMG"; do
-    curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' "$BASE/$asset" -o "$asset"
+    curl -fsSL --connect-timeout 15 --max-time 240 --retry 3 --retry-max-time 360 --proto '=https' --proto-redir '=https' "$BASE/$asset" -o "$asset"
 done
 test -s /usr/share/keyrings/ubuntu-cloudimage-keyring.gpg
 gpgv --keyring /usr/share/keyrings/ubuntu-cloudimage-keyring.gpg SHA256SUMS.gpg SHA256SUMS
@@ -56,9 +56,19 @@ rm -f -- vm-host-key user-data
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 printf '[127.0.0.1]:%s %s\n' "$port" "$(cat vm-host-key.pub)" > known-hosts
 opts=(-F /dev/null -i "$work/connection-key" -o BatchMode=yes -o IdentitiesOnly=yes
-      -o ConnectTimeout=5 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$work/known-hosts")
+      -o ConnectTimeout=5 -o ServerAliveInterval=4 -o ServerAliveCountMax=3
+      -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$work/known-hosts")
 peer=ubuntu@127.0.0.1
-remote() { ssh "${opts[@]}" -p "$port" "$peer" "$@"; }
+remote_limit() {
+    local duration=$1; shift
+    timeout --kill-after=3 "$duration" ssh "${opts[@]}" -p "$port" "$peer" "$@"
+}
+remote() { remote_limit 120 "$@"; }
+request_reboot() {
+    local stage=$1
+    printf '%s\n' "Requesting $stage reboot via a delayed guest systemd job."
+    remote_limit 18 "sudo systemd-run --quiet --unit=ava-ci-reboot-$stage --on-active=4s /usr/bin/systemctl reboot"
+}
 
 qemu-system-x86_64 -machine accel=kvm:tcg -m 2560 -smp 2 \
     -drive file=guest.qcow2,if=virtio,format=qcow2 \
@@ -69,10 +79,13 @@ qemu-system-x86_64 -machine accel=kvm:tcg -m 2560 -smp 2 \
 qemu=$!
 wait_ssh() {
     local deadline=$((SECONDS+240))
-    until result=$(remote cat /proc/sys/kernel/random/boot_id 2>/dev/null) &&
+    until result=$(remote_limit 15 cat /proc/sys/kernel/random/boot_id 2>/dev/null) &&
         [[ "$result" =~ ^[[:xdigit:]-]{36}$ && "$result" != "${1:-}" ]]; do
         kill -0 "$qemu" || return 1
-        [[ $SECONDS -lt "$deadline" ]] || return 1
+        if [[ $SECONDS -ge "$deadline" ]]; then
+            printf '%s\n' "No confirmed guest boot ID after four minutes (previous: ${1:-none})." >&2
+            return 1
+        fi
         sleep 3
     done
     printf '%s\n' "$result"
@@ -80,7 +93,7 @@ wait_ssh() {
 first_boot=$(wait_ssh)
 remote 'cloud-init status --wait >/dev/null'
 scp "${opts[@]}" -P "$port" "$archive" "$archive.sig" allowed-signers "$peer:"
-remote bash -s -- "$tag" <<'GUEST_INSTALL'
+remote_limit 540 bash -s -- "$tag" <<'GUEST_INSTALL'
 set -eu
 umask 077
 tag=$1
@@ -116,14 +129,14 @@ GUEST_CHECK
 }
 assert_healthy
 printf '%s\n' "Test-signed bundle installed on fresh Ubuntu 24.04; panel and privd healthy, recovery disabled."
-remote 'sudo systemctl reboot --no-block' || true
+request_reboot clean
 second_boot=$(wait_ssh "$first_boot")
 [[ "$second_boot" != "$first_boot" ]]
 assert_healthy
 printf '%s\n' "Full guest reboot confirmed by changed boot ID; panel and privd recovered and Mesh stayed opt-in."
 remote "sudo install -o root -g root -m 0755 verified/avameshsystem-$tag/scripts/mesh-staged-vm-fixture.py /usr/local/sbin/ava-mesh-ci-fixture"
 remote "sudo /usr/bin/python3 -B /usr/local/sbin/ava-mesh-ci-fixture arm-$lease"
-remote 'sudo systemctl reboot --no-block' || true
+request_reboot populated
 third_boot=$(wait_ssh "$second_boot")
 [[ "$third_boot" != "$second_boot" ]]
 remote 'sudo /usr/bin/python3 -B /usr/local/sbin/ava-mesh-ci-fixture verify'
