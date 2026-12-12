@@ -6,6 +6,7 @@ import sys
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tunnelmgr"))
 from mesh_wg_plan import profiles_for_mesh
+from mesh_wg_routes import compile_next_hops, transition_order
 from mesh_wg_underlay import Underlay
 
 
@@ -50,6 +51,38 @@ class Plan(unittest.TestCase):
         del opts["evidence"][("link-fixture","b")]
         with self.assertRaisesRegex(ValueError,"live base-route evidence"):
             profiles_for_mesh(plan,**opts)
+
+
+
+class BgpFreeRoutes(unittest.TestCase):
+    def test_distance_decreases_and_failover_uses_confirmed_edges(self):
+        edges=[("ab","a","b",1),("bc","b","c",1),("ac","a","c",5)]
+        normal=compile_next_hops(("c","b","a"),edges)
+        self.assertEqual(normal["a"]["c"],{"next_node":"b","edge":"ab","rank":2})
+        self.assertEqual(normal,compile_next_hops(("a","b","c"),reversed(edges)))
+        for origin,by_dest in normal.items():
+            for dest,route in by_dest.items():
+                peer=route["next_node"]
+                if peer!=dest:
+                    self.assertLess(normal[peer][dest]["rank"],route["rank"])
+        degraded=compile_next_hops(("a","b","c"),[edges[0],edges[2]])
+        self.assertEqual(degraded["a"]["c"]["edge"],"ac")
+        isolated=compile_next_hops(("a","b","c"),edges[:1])
+        self.assertNotIn("c",isolated["a"])
+        self.assertEqual(isolated["c"],{})
+
+    def test_invalid_edges_and_duplicate_names_are_rejected(self):
+        for edges in ([("ab","a","a",1)],[("ab","a","z",1)],[("ab","a","b",True)],
+                      [("ab","a","b",0)],[("ab","a","b",1),("ab","b","a",2)]):
+            with self.subTest(edges=edges),self.assertRaises(ValueError):
+                compile_next_hops(("a","b"),edges)
+
+    def test_switch_avoids_transient_loop_and_can_withdraw(self):
+        old={"a":"d","b":"a"}; new={"a":"b","b":"d"}
+        self.assertEqual(transition_order("d",old,new),[("b","d"),("a","b")])
+        self.assertEqual(transition_order("d",new,{}),[("a",None),("b",None)])
+        with self.assertRaises(ValueError):
+            transition_order("d",{"a":"b","b":"a"},{})
 
 
 if __name__=="__main__":
