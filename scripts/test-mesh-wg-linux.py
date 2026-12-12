@@ -17,7 +17,7 @@ from mesh_wg_link import activate, deactivate
 from mesh_wg_migration import is_cold
 import mesh_wg_profile
 from mesh_wg_routes import compile_next_hops, route_manifest
-from mesh_wg_route_stage import stage_route_table
+from mesh_wg_route_stage import activate_selector, remove_selector, stage_route_table
 import network
 from mesh_wg_plan import profiles_for_mesh
 
@@ -134,7 +134,23 @@ def verify_native_route_stage(ends, labels, edge):
             ns_ip(ns,"-4","route","del","blackhole","10.254.0.1/32","table","54000")
         actions[ns]=stage_route_table(call,manifest=manifest,table=54000,read_table=read_table)
         assert len(read_table(54000))==2
-        ns_ip(ns,"-4","rule","add","priority","3200","to",pool,"lookup","54000")
+        if i==0:
+            ns_ip(ns,"-4","rule","add","priority","3200","lookup","main")
+            try:
+                activate_selector(call,manifest=manifest,table=54000,priority=3200,read_table=read_table)
+            except ValueError as error:
+                assert "already owned" in str(error),error
+            else:
+                raise AssertionError("Candidate replaced a pre-existing selector")
+            try:
+                remove_selector(call,pool=pool,table=54000,priority=3200)
+            except ValueError:
+                assert any(row.get("priority")==3200 and row.get("table")=="main"
+                           for row in json.loads(ns_ip(ns,"-4","-json","rule","show").stdout))
+            else:
+                raise AssertionError("Rollback removed a foreign selector")
+            ns_ip(ns,"-4","rule","del","priority","3200","lookup","main")
+        assert activate_selector(call,manifest=manifest,table=54000,priority=3200,read_table=read_table)
     for i,ns in enumerate(nodes):
         target=ips[nodes[1-i]]
         assert first(ns,"-4","route","get",target,"from",ips[ns]).get("dev")==labels[i]
@@ -148,7 +164,10 @@ def verify_native_route_stage(ends, labels, edge):
         # blocks escape even though the fixture still has a public default.
         ns_ip(ns,"-4","route","del",*actions[ns][1])
         assert ns_ip(ns,"-4","route","get",target,"from",ips[ns],check=False).returncode
-        ns_ip(ns,"-4","rule","del","priority","3200","to",pool,"lookup","54000")
+        call=lambda args: ns_ip(ns,*args).stdout
+        assert remove_selector(call,pool=pool,table=54000,priority=3200)
+        assert not remove_selector(call,pool=pool,table=54000,priority=3200)
+        assert first(ns,"-4","route","get",target,"from",ips[ns]).get("dev")==ends[i][1]
         ns_ip(ns,"-4","route","del",*actions[ns][0])
         ns_ip(ns,"addr","del",ips[ns]+"/32","dev","lo")
     print("BGP-free Mesh: exact routes carried live WireGuard traffic, missing routes stayed blocked.")

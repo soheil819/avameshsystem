@@ -1,4 +1,4 @@
-"""Stage routes in an isolated table; this module does not steer traffic."""
+"""Stage and select a dedicated candidate table for the isolated Mesh lab."""
 from __future__ import annotations
 
 import ipaddress
@@ -71,3 +71,73 @@ def stage_route_table(call, *, manifest, table, read_table):
         raise RuntimeError("Candidate Mesh route stage failed; inspect table before retrying"
                            + ("; cleanup incomplete" if failed else "")) from error
     return tuple(added)
+
+
+def _rule_args(priority, pool, table):
+    if (type(priority) is not int or not 3200 <= priority <= 3799
+            or type(table) is not int or not 54000 <= table <= 54999):
+        raise ValueError("Invalid candidate Mesh selector reservation")
+    network = ipaddress.IPv4Network(pool, strict=True)
+    if not any(network.subnet_of(p) for p in _PRIVATE):
+        raise ValueError("Invalid candidate selector pool")
+    return ("priority",str(priority),"to",str(network),"lookup",str(table),"protocol","185")
+
+
+def _rules(call, priority):
+    rules = json.loads(call(("-4","-json","rule","show")))
+    if not isinstance(rules,list) or any(not isinstance(row,dict) for row in rules):
+        raise ValueError("Cannot verify Mesh policy inventory")
+    return [row for row in rules if str(row.get("priority"))==str(priority)]
+
+
+def _same_rule(row, table, pool):
+    return (row.get("src","all")=="all" and row.get("dst")==pool
+            and str(row.get("table"))==str(table) and str(row.get("protocol"))=="185"
+            and not set(row)-{"priority","src","dst","table","protocol"})
+
+
+def activate_selector(call, *, manifest, table, priority, read_table):
+    """Activate under the caller's node lease after exact candidate proof.
+
+    If the add reply is ambiguous, inspect the kernel under the same lease
+    before deciding what to do. Never replace a selector at this priority.
+    """
+    route_specs(manifest,table)
+    selector = _rule_args(priority,manifest["pool"],table)
+    kernel = read_table(table)
+    if not isinstance(kernel,list) or len(kernel)!=len(manifest["routes"])+1:
+        raise ValueError("Candidate table routes are not verified")
+    if any(not isinstance(row,dict) for row in kernel):
+        raise ValueError("Candidate table routes are not verified")
+    terminal = [row for row in kernel if row.get("type")=="unreachable"
+                and row.get("dst")==manifest["pool"] and str(row.get("protocol"))=="185"]
+    if len(terminal)!=1:
+        raise ValueError("Candidate fail-closed route is missing")
+    for route in manifest["routes"]:
+        destination = route["prefix"].split("/",1)[0]
+        found=[row for row in kernel if row.get("dst") in (destination,route["prefix"])
+               and row.get("gateway")==route["via"] and row.get("dev")==route["device"]
+               and row.get("prefsrc")==manifest["source"] and str(row.get("protocol"))=="185"]
+        if len(found)!=1:
+            raise ValueError("Candidate route does not match the reserved WireGuard path")
+    if _rules(call,priority):
+        raise ValueError("Candidate policy priority is already owned")
+    call(("-4","rule","add",*selector))
+    installed = _rules(call,priority)
+    if len(installed)!=1 or not _same_rule(installed[0],table,manifest["pool"]):
+        raise RuntimeError("Selector state is uncertain; inspect before rollback")
+    return True
+
+
+def remove_selector(call, *, pool, table, priority):
+    """Remove only the exact owned selector, reverting to previous policy."""
+    selector = _rule_args(priority,pool,table)
+    installed = _rules(call,priority)
+    if not installed:
+        return False
+    if len(installed)!=1 or not _same_rule(installed[0],table,pool):
+        raise ValueError("Candidate selector ownership changed; not removed")
+    call(("-4","rule","del",*selector))
+    if _rules(call,priority):
+        raise RuntimeError("Selector withdrawal is not verified")
+    return True
