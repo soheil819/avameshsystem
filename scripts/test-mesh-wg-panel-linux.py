@@ -14,7 +14,6 @@ import runpy
 import subprocess
 import sys
 import os
-import shlex
 import shutil
 import tempfile
 from types import SimpleNamespace
@@ -50,11 +49,11 @@ def main():
             # The service intentionally does not have CAP_DAC_OVERRIDE, so
             # it cannot traverse the GitHub runner's private checkout.
             # Use a root-owned staging tree like the production /opt layout.
-            for folder in ("scripts","tunnelmgr"):
-                (tmp/folder).mkdir(mode=0o700)
-            shutil.copyfile(ROOT/"scripts/mesh-wg-systemd-fixture.py",tmp/"scripts/mesh-wg-systemd-fixture.py")
-            for module in ("mesh_wg_profile.py","mesh_wg_link.py","mesh_wg_underlay.py"):
-                shutil.copyfile(ROOT/"tunnelmgr"/module,tmp/"tunnelmgr"/module)
+            (tmp/"tunnelmgr").mkdir(mode=0o700)
+            for module in (ROOT/"tunnelmgr").glob("*.py"):
+                shutil.copyfile(module,tmp/"tunnelmgr"/module.name)
+            packaged_unit=(ROOT/"packaging/systemd/tunnelmgr-network@.service").read_text()
+            assert packaged_unit.count("/opt/tunnelmgr/tunnelmgr/network.py")==2
         for ns in namespaces.values():
             run("ip","netns","add",ns)
             cleanup.callback(run,"ip","netns","del",ns,check=False)
@@ -112,25 +111,33 @@ def main():
             ns=namespaces[sid]
             unit=f"ava-mesh-lab-{key}-{sid}.service"
             path=Path("/run/systemd/system")/unit
-            cfg=tmp/f"{sid}-wireguard.json"
             if path.exists() or sid in units:
                 raise RuntimeError("Reserved test unit already exists")
-            with open(cfg,"w",opener=lambda file,flags:os.open(file,flags,0o600)) as stream:
+            sandbox=Path(cleanup.enter_context(tempfile.TemporaryDirectory(
+                prefix=f"{sid}-",dir=tmp)))
+            config=sandbox/"config"
+            runtime=sandbox/"runtime"
+            for folder in ("network","mesh","openvpn","openconnect"):
+                (config/folder).mkdir(mode=0o700,parents=True)
+            (runtime/"mesh-ipsec-locks").mkdir(mode=0o700,parents=True)
+            (config/"mesh-wireguard-experimental").touch(mode=0o600)
+            with open(config/"network"/(ident+".json"),"w",
+                      opener=lambda file,flags:os.open(file,flags,0o600)) as stream:
                 json.dump(body,stream)
-            driver=tmp/"scripts/mesh-wg-systemd-fixture.py"
-            common=shlex.join((sys.executable,str(driver),str(cfg),ident))
-            path.write_text(f"""[Unit]
-Description=Isolated AvaMesh test fixture
-[Service]
-Type=oneshot
-RemainAfterExit=true
+            driver=tmp/"tunnelmgr/network.py"
+            # Run the production adapter under the packaged unit protections
+            # with isolated config and runtime mounts, never the host's profiles.
+            # Only the instance argument, executable location and mounts vary.
+            unit_text=packaged_unit.replace("/opt/tunnelmgr/tunnelmgr/network.py",str(driver))
+            unit_text=unit_text.replace(" up %i"," up "+ident).replace(" down %i"," down "+ident)
+            unit_text=unit_text.replace("[Service]\n",f"""[Service]
 NetworkNamespacePath=/run/netns/{ns}
-CapabilityBoundingSet=CAP_NET_ADMIN
-NoNewPrivileges=yes
+BindReadOnlyPaths={config}:/etc/tunnelmgr
+BindPaths={runtime}:/run/tunnelmgr-netstate
+ReadWritePaths={runtime}
 UMask=0077
-ExecStart={common} up
-ExecStop={common} down
-""")
+""",1)
+            path.write_text(unit_text)
             units[sid]=(unit,path)
             def forget():
                 run("systemctl","stop",unit,check=False)
