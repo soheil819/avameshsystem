@@ -90,13 +90,22 @@ def main():
                 route=first(ns,"-4","route","get",peer,"from",local))
             private=run("wg","genkey").stdout.strip()
             keys[sid]=dict(private_key=private,public_key=run("wg","pubkey",data=private+"\n").stdout.strip())
-        esp_inventory={ns:(ns_ip(ns,"xfrm","state","list","nokeys").stdout,
+        def stable_esp_state(ns):
+            # Kernel replay sequence numbers naturally change with traffic.
+            # Compare the directional SA identity, mode and algorithm instead.
+            raw=ns_ip(ns,"xfrm","state","list","nokeys").stdout
+            identities=re.findall(r"^src \S+ dst \S+\s*$|^\s*proto esp spi \S+ reqid \S+ mode \S+",
+                                  raw,re.M)
+            assert len(identities)==4,(ns,len(identities))
+            return tuple(line.strip() for line in identities)
+
+        esp_inventory={ns:(stable_esp_state(ns),
                            ns_ip(ns,"xfrm","policy","list").stdout) for ns in namespaces.values()}
 
         def esp_counters():
             counters={}
             for ns,(state,policy) in esp_inventory.items():
-                assert ns_ip(ns,"xfrm","state","list","nokeys").stdout==state
+                assert stable_esp_state(ns)==state,"ESP associations changed"
                 assert ns_ip(ns,"xfrm","policy","list").stdout==policy
                 stats=ns_ip(ns,"-s","xfrm","state","list","nokeys").stdout
                 counts=[int(n) for n in re.findall(r"(\d+)\(packets\)",stats)]
