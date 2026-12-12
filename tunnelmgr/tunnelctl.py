@@ -2860,7 +2860,7 @@ def mesh_status_refresh_loop():
         except Exception as error:
             print(f'routed Mesh status refresh: {error}',file=sys.stderr,flush=True)
 
-SLAVE_SYNC_PACKAGES=("ca-certificates","curl","python3","iproute2","haproxy","wireguard-tools","openvpn","iperf3","strongswan-swanctl","charon-systemd","libstrongswan-extra-plugins","libcharon-extra-plugins","bird2","openssl","certbot","kmod","qrencode","openssh-client","python3-cryptography")
+SLAVE_SYNC_PACKAGES=("ca-certificates","curl","python3","iproute2","iputils-ping","haproxy","wireguard-tools","openvpn","iperf3","strongswan-swanctl","charon-systemd","libstrongswan-extra-plugins","libcharon-extra-plugins","bird2","openssl","certbot","kmod","qrencode","openssh-client","python3-cryptography")
 
 def slave_package_lock():
     lock={}

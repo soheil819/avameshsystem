@@ -169,6 +169,7 @@ BIRD_WAS_PRESENT=0
 if command -v bird >/dev/null 2>&1; then BIRD_WAS_PRESENT=1; fi
 command -v curl >/dev/null 2>&1 || PACKAGES="$PACKAGES curl"
 command -v ip >/dev/null 2>&1 || PACKAGES="$PACKAGES iproute2"
+command -v ping >/dev/null 2>&1 || PACKAGES="$PACKAGES iputils-ping"
 command -v haproxy >/dev/null 2>&1 || PACKAGES="$PACKAGES haproxy"
 command -v wg >/dev/null 2>&1 || PACKAGES="$PACKAGES wireguard-tools"
 command -v openvpn >/dev/null 2>&1 || PACKAGES="$PACKAGES openvpn"
@@ -198,6 +199,23 @@ if [ -n "$PACKAGES" ] || [ -s "$ROOT/runtime/slave-package-lock.json" ]; then
         python3 "$ROOT/scripts/sync-dependencies.py" "$ROOT/runtime/slave-package-lock.json"
     fi
     if [ -n "$PACKAGES" ]; then apt_with_lock_retry install -y $PACKAGES; fi
+fi
+# Verify actual executable readiness before enabling managed services.
+# Do not call these checks or install their packages for panel-only MMD updates.
+if ! /usr/bin/python3 -c 'import cryptography.fernet' ||
+   ! /usr/bin/wg --version >/dev/null 2>&1 ||
+   ! /usr/bin/ping -V >/dev/null 2>&1 ||
+   ! [ -x /usr/sbin/birdc ]; then
+    echo 'Core prerequisites missing or unusable: check python3-cryptography, wireguard-tools, iputils-ping and bird2.' >&2
+    exit 1
+fi
+if ! /usr/sbin/bird -p -c /dev/stdin <<'BIRD_CONFIG'
+router id 127.0.0.1;
+protocol device core_dependency_check { scan time 5; }
+BIRD_CONFIG
+then
+    echo 'BIRD 2 could not parse a minimal configuration; check its package and runtime libraries.' >&2
+    exit 1
 fi
 if [ "$BIRD_WAS_PRESENT" -eq 0 ] && systemctl list-unit-files --no-legend 2>/dev/null | awk '$1 == "bird.service" { found=1 } END { exit !found }'; then
     # BIRD was just installed for the isolated avameshsystem instance. Its package
