@@ -79,6 +79,17 @@ def _assert_borrowed(call,manifest,borrowed):
         raise ValueError("The original Mesh IP is not uniquely bound to its loopback")
 
 
+def attest_legacy_host_address(call,manifest):
+    """Read the exact existing legacy Mesh binding without changing the host."""
+    route_specs(manifest,54000)
+    matches=[row for row in _links(call) if row.get("ifname")=="lo"]
+    if len(matches)!=1:
+        raise ValueError("The original Mesh loopback device is unavailable")
+    lease=dict(device="lo",ifindex=matches[0].get("ifindex"),source=manifest["source"])
+    _assert_borrowed(call,manifest,lease)
+    return lease
+
+
 def require_host_address(call,*,token,manifest,table,priority,borrowed=None):
     dev,label=_identity(token,manifest,table,priority)
     if borrowed is not None:

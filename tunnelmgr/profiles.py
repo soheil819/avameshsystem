@@ -297,6 +297,11 @@ def manage(req, ident):
     action = req['action']
     if action == 'list':
         return {'items': sorted(p.stem for p in directory.glob('*.json') if group=='mesh' or json.loads(p.read_text()).get('kind') in NETWORK_KINDS)}
+    if group=='network' and action=='mesh-legacy-address-attest':
+        if ident!='rmesh-routes':
+            raise ValueError('Only the managed Mesh routes may attest a legacy address')
+        from mesh_wg_route_manager import attest_legacy_address
+        return attest_legacy_address(directory)
     if group=='network' and ident in STATIC_MESH_IDS:
         from mesh_wg_route_manager import manage as manage_static_mesh_routes
         return manage_static_mesh_routes(req,ident,path)

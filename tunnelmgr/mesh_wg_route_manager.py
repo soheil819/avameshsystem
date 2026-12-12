@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 
 from mesh_wg_profile import require_lab_opt_in
-from mesh_wg_route_profile import _IDS, apply, reconcile_address_routes, validate
+from mesh_wg_route_profile import _IDS, apply, read_legacy_address, reconcile_address_routes, validate
 from mesh_wg_route_stage import destination_route_manifest
 
 PROFILE_IDS = frozenset(_IDS.values())
@@ -174,3 +174,26 @@ def _require_saved_address(directory,config):
                 or old.get("mesh_ip")!=config["manifest"]["source"]
                 or old.get("mesh_pool")!=config["manifest"]["pool"]):
             raise ValueError("The original managed Mesh address is not attested")
+
+
+def attest_legacy_address(directory):
+    """Return only the old Mesh IP lease; do not expose old profile contents."""
+    require_lab_opt_in()
+    with _LOCK.open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        return _attest_locked(directory)
+
+
+def _attest_locked(directory):
+    old=_read(directory/"rmesh-routes.json")
+    if not isinstance(old,dict) or old.get("kind")!="routes":
+        raise ValueError("The original managed Mesh routes are unavailable")
+    manifest=dict(source=old.get("mesh_ip"),pool=old.get("mesh_pool"),
+                  terminal="unreachable",routes=[])
+    _require_saved_address(directory,{"manifest":manifest})
+    for ident in ("rmesh-routes","rmesh-bgp"):
+        if _run("show","-p","ActiveState","--value",f"tunnelmgr-network@{ident}.service")!="active":
+            raise ValueError("An active managed legacy Mesh source is not confirmed")
+    lease=read_legacy_address(manifest)
+    _require_saved_address(directory,{"manifest":manifest})
+    return {"ok":True,"borrowed":lease,"pool":manifest["pool"]}

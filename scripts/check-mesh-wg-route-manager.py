@@ -106,6 +106,27 @@ class Manager(unittest.TestCase):
             self.assertEqual(self.action("read")["config"],cfg)
 
 
+    def test_attestation_requires_active_matching_managed_profiles_and_returns_no_config(self):
+        manifest=self.cfg["manifest"]
+        binding={"device":"lo","ifindex":1,"source":manifest["source"]}
+        for ident,kind in (("rmesh-routes","routes"),("rmesh-bgp","mesh-bgp")):
+            body=dict(kind=kind,mesh_ip=manifest["source"],mesh_pool=manifest["pool"],fixture_secret="omit")
+            (self.profile_dir/(ident+".json")).write_text(json.dumps(body))
+        with patch.object(manager,"require_lab_opt_in"), \
+             patch.object(manager,"_run",side_effect=["active","inactive","active","active"]) as run, \
+             patch.object(manager,"read_legacy_address",return_value=binding) as live:
+            verb="mesh-legacy-address-attest"
+            with self.assertRaisesRegex(ValueError,"Only the managed Mesh"):
+                self.action(verb,name="base-wireguard")
+            with self.assertRaisesRegex(ValueError,"not confirmed"):
+                self.action(verb,name="rmesh-routes")
+            live.assert_not_called()
+            self.assertEqual(self.action(verb,name="rmesh-routes"),
+                             {"ok":True,"borrowed":binding,"pool":manifest["pool"]})
+            live.assert_called_once_with(manifest)
+            self.assertEqual({call.args[0] for call in run.call_args_list},{"show"})
+
+
 
 if __name__=="__main__":
     unittest.main()

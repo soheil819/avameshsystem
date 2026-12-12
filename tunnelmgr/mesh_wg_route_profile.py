@@ -6,7 +6,7 @@ import os
 import subprocess
 
 from mesh_wg_profile import _LOCK, require_lab_opt_in
-from mesh_wg_route_host import (_identity, require_host_address, select_host, stage_host,
+from mesh_wg_route_host import (_identity, attest_legacy_host_address, require_host_address, select_host, stage_host,
                                 unselect_host, unstage_host, validate_borrowed)
 from mesh_wg_route_stage import update_destination_route, verify_selected_table
 
@@ -102,3 +102,9 @@ def verify_live_generation(address,selector):
                              priority=priority,borrowed=address.get("borrowed"))
         return verify_selected_table(call,manifest=manifest,table=table,
                                      priority=priority,read_table=read_table)
+
+
+def read_legacy_address(manifest):
+    require_lab_opt_in()
+    with _runtime() as (call,_):
+        return attest_legacy_host_address(call,manifest)
