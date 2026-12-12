@@ -5,7 +5,7 @@ SSH is simulated. The panel transaction, read-only kernel inventory, profile
 compiler, WireGuard runtime, exact static route and ICMP checks
 are real. An optional systemd fixture runs inside these network namespaces.
 """
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from dataclasses import asdict
 from pathlib import Path
 import ipaddress
@@ -24,6 +24,7 @@ from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tunnelmgr"))
 import mesh_wg_profile
+import mesh_wg_retirement
 import mesh_wg_route_profile
 from mesh_wg_migration import is_cold
 import tunnelctl as panel
@@ -213,17 +214,48 @@ UMask=0077
             return mesh_wg_route_profile.execute(body,ident,up,
                 lambda args:ns_ip(ns,*args).stdout,read_table)
 
+        def cold_check(sid,ident,config):
+            assert sid=="lab-peer" and ident=="rmesh-ipsec-lab"
+            def inspect(argv):
+                if argv[0]=="/usr/bin/systemctl":
+                    assert argv[1]=="show"
+                    return "ActiveState=inactive\nLoadState=loaded\nUnitFileState=disabled\n"
+                assert argv[0]=="/usr/sbin/ip",argv[0]
+                return ns_ip(namespaces[sid],*argv[1:]).stdout
+            return is_cold(ident,config,call=inspect,has_config=lambda _:False)
+
         def action(sid,_servers,ident,verb,cfg=None,previous=None):
             if verb=="mesh-legacy-cold-check":
-                assert sid=="lab-peer" and ident=="rmesh-ipsec-lab"
-                def inspect(argv):
-                    if argv[0]=="/usr/bin/systemctl":
-                        assert argv[1]=="show"
-                        return "ActiveState=inactive\nLoadState=loaded\nUnitFileState=disabled\n"
-                    assert argv[0]=="/usr/sbin/ip",argv[0]
-                    return ns_ip(namespaces[sid],*argv[1:]).stdout
-                return {"ok":True,"cold":is_cold(ident,states[sid][ident],
-                                               call=inspect,has_config=lambda _:False)}
+                return {"ok":True,"cold":cold_check(sid,ident,states[sid][ident])}
+            if verb=="mesh-legacy-cold-retire":
+                assert all((node,("static",)) in seen for node in nodes)
+                assert previous==legacy and states[sid][ident] is legacy
+                root=tmp/"retire"
+                directory=root/"network"
+                directory.mkdir(mode=0o700,parents=True,exist_ok=True)
+                for name in (ident,"rmesh-wg-route-address","rmesh-wg-route-select"):
+                    file=directory/(name+".json")
+                    with open(file,"w",opener=lambda file,flags:os.open(file,flags,0o600)) as stream:
+                        json.dump(states[sid][name],stream)
+                path=directory/(ident+".json")
+                original=path.read_bytes()
+                ns=namespaces[sid]
+                def call(args):
+                    # Retirement must be completely read-only outside its file operations.
+                    assert any(word in args for word in ("show",)),args
+                    return ns_ip(ns,*args).stdout
+                def table(number):
+                    return json.loads(ns_ip(ns,"-4","-json","route","show","table",str(number)).stdout)
+                with patch.object(mesh_wg_retirement,"_LOCK",root/"lock"), \
+                     patch.object(mesh_wg_retirement,"require_lab_opt_in"), \
+                     patch.object(mesh_wg_retirement,"is_cold",side_effect=lambda name,cfg:cold_check(sid,name,cfg)), \
+                     patch.object(mesh_wg_route_profile,"_runtime",side_effect=lambda:nullcontext((call,table))):
+                    result=mesh_wg_retirement.retire(path,ident,previous)
+                assert not path.exists()
+                backups=list((root/"mesh-wireguard-retired").glob("*.json"))
+                assert len(backups)==1 and backups[0].read_bytes()==original
+                del states[sid][ident]
+                return result
             if verb in {"create","start","delete"}:
                 mutations.append((sid,ident,verb))
             if verb=="validate":
@@ -324,14 +356,14 @@ UMask=0077
             esp_after_rollback=assert_esp_advanced(esp_after_rollback)
             fail_selector[0]=False
             result=panel.mesh_wireguard_static_apply_process(([],{}),False,lambda phase:None)
-            assert result=={"ok":True,"nodes":2,"link_endpoints":2}
+            assert result=={"ok":True,"nodes":2,"link_endpoints":2,"legacy_retired":1,"legacy_retained":[]}
             for sid in nodes:
                 assert (sid,("static",)) in seen,(sid,seen)
                 assert {"rmesh-wg-route-address","rmesh-wg-route-select"} <= set(states[sid])
                 assert not any(row.get("kind")=="mesh-bgp" for row in states[sid].values())
-            assert states["lab-peer"]["rmesh-ipsec-lab"] is legacy
+            assert "rmesh-ipsec-lab" not in states["lab-peer"]
             assert_esp_advanced(esp_after_rollback)
-        print("Static WireGuard panel Apply worker: verified forwarding and rollback over existing ESP without BGP; original XFRM state and policy kept.")
+        print("Static WireGuard panel Apply worker: verified forwarding over untouched ESP before retiring only the cold Mesh record and keeping an exact rollback copy.")
 
 
 if __name__=="__main__":

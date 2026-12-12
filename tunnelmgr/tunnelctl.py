@@ -1602,7 +1602,7 @@ def server_remote(server,payload):
         +"   entry['status']=status"+nl
         +"  items[profile_id]=entry"+nl
         +" out={'items':items}"+nl)
-    route_ops="elif op=='mesh-keygen':"+nl+" private=subprocess.run(['/usr/bin/wg','genkey'],capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" public=subprocess.run(['/usr/bin/wg','pubkey'],input=private+'\\n',capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" out={'private_key':private,'public_key':public}"+nl+"elif op=='mesh-profile':"+nl+" request=d.get('request',{})"+nl+" profile_id=str(request.get('id',''));action=request.get('action')"+nl+" allowed=profile_id=='inventory' and action=='list' or profile_id.startswith('rmesh-') and action in ('read','status','validate','create','update','prepare','start','stop','delete','mesh-legacy-cold-check') or profile_id=='rmesh-wg-route-address' and action=='mesh-route-reconcile'"+nl+" if request.get('op')!='profile' or request.get('group')!='network' or not allowed:raise ValueError('invalid routed mesh profile request')"+nl+" out=t.privileged(request)"+nl+"elif op=='mesh-view-store':"+nl+" snapshot=d.get('snapshot')"+nl+" if not isinstance(snapshot,dict) or snapshot.get('schema')!=1 or snapshot.get('source')!='central' or not isinstance(snapshot.get('nodes'),list) or not isinstance(snapshot.get('links'),list):raise ValueError('invalid shared Mesh view')"+nl+" raw=json.dumps(snapshot,ensure_ascii=False,separators=(',',':'))"+nl+" if len(raw.encode('utf-8'))>1000000:raise ValueError('shared Mesh view is too large')"+nl+" dest=pathlib.Path('/var/lib/tunnelmgr/shared-mesh-view.json');dest.parent.mkdir(mode=0o700,parents=True,exist_ok=True)"+nl+" tmp=dest.with_name(dest.name+'.tmp');tmp.write_text(raw,encoding='utf-8');os.chmod(tmp,0o600);os.replace(tmp,dest)"+nl+" out={'ok':True}"+nl+"elif op=='network-info':"+nl+" out=t.network_snapshot()"
+    route_ops="elif op=='mesh-keygen':"+nl+" private=subprocess.run(['/usr/bin/wg','genkey'],capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" public=subprocess.run(['/usr/bin/wg','pubkey'],input=private+'\\n',capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" out={'private_key':private,'public_key':public}"+nl+"elif op=='mesh-profile':"+nl+" request=d.get('request',{})"+nl+" profile_id=str(request.get('id',''));action=request.get('action')"+nl+" allowed=profile_id=='inventory' and action=='list' or profile_id.startswith('rmesh-') and action in ('read','status','validate','create','update','prepare','start','stop','delete','mesh-legacy-cold-check') or profile_id.startswith('rmesh-ipsec-') and action=='mesh-legacy-cold-retire' or profile_id=='rmesh-wg-route-address' and action=='mesh-route-reconcile'"+nl+" if request.get('op')!='profile' or request.get('group')!='network' or not allowed:raise ValueError('invalid routed mesh profile request')"+nl+" out=t.privileged(request)"+nl+"elif op=='mesh-view-store':"+nl+" snapshot=d.get('snapshot')"+nl+" if not isinstance(snapshot,dict) or snapshot.get('schema')!=1 or snapshot.get('source')!='central' or not isinstance(snapshot.get('nodes'),list) or not isinstance(snapshot.get('links'),list):raise ValueError('invalid shared Mesh view')"+nl+" raw=json.dumps(snapshot,ensure_ascii=False,separators=(',',':'))"+nl+" if len(raw.encode('utf-8'))>1000000:raise ValueError('shared Mesh view is too large')"+nl+" dest=pathlib.Path('/var/lib/tunnelmgr/shared-mesh-view.json');dest.parent.mkdir(mode=0o700,parents=True,exist_ok=True)"+nl+" tmp=dest.with_name(dest.name+'.tmp');tmp.write_text(raw,encoding='utf-8');os.chmod(tmp,0o600);os.replace(tmp,dest)"+nl+" out={'ok':True}"+nl+"elif op=='network-info':"+nl+" out=t.network_snapshot()"
     route_ops=route_ops.replace("elif op=='mesh-profile':",batch_ops+"elif op=='mesh-profile':",1)
     code=code.replace("elif op=='network-info':"+nl+" out=t.network_snapshot()",route_ops,1)
     route_dispatch=("elif op=='mesh-route-exchange':"+nl
@@ -1873,6 +1873,7 @@ def mesh_wireguard_apply_process(inventory,automatic,progress, *, static=False):
         result=_routed_mesh_profile_action(sid,servers,ident,action,cfg,expected)
         if not isinstance(result,dict) or result.get('ok') is not True:
             raise RuntimeError('Bad reply from Mesh profile manager')
+        return result
 
     def check(groups):
         pending=set(groups)
@@ -1907,7 +1908,16 @@ def mesh_wireguard_apply_process(inventory,automatic,progress, *, static=False):
     def progress_adapter(phase):
         progress('mesh.apply.phase.wireguard_'+phase)
 
-    callbacks=dict(inventory=lambda sid:_mesh_wg_blocking_profiles(sid,servers,snapshot(sid)),
+    retirement={}
+    def inventory(sid):
+        rows=snapshot(sid)
+        blocked=_mesh_wg_blocking_profiles(sid,servers,rows)
+        if static and not blocked:
+            retirement[sid]={ident:row['config'] for ident,row in rows.items()
+                             if ident.startswith('rmesh-ipsec-')}
+        return blocked
+
+    callbacks=dict(inventory=inventory,
         validate=lambda sid,ident,cfg:do(sid,ident,'validate',cfg),
         create=lambda sid,ident,cfg:do(sid,ident,'create',cfg),
         start=lambda sid,ident:do(sid,ident,'start'),
@@ -1938,13 +1948,29 @@ def mesh_wireguard_apply_process(inventory,automatic,progress, *, static=False):
                                 devices=[route['device']],routed='static')
                            for route in row['routes']['routes']]
                       for sid,row in generation.items()})
-    return apply_static_generation(configured,**callbacks,
+    result=apply_static_generation(configured,**callbacks,
         verify_links=lambda items:links({sid:row['links'] for sid,row in items.items()}),
         stage=lambda sid,manifest:route_profile(sid,manifest,True,True),
         activate=lambda sid,manifest:route_profile(sid,manifest,False,True),
         deactivate=lambda sid,manifest:route_profile(sid,manifest,False,False),
         unstage=lambda sid,manifest:route_profile(sid,manifest,True,False),
         verify_forwarding=static_forwarding)
+    # The transaction returned only after all replacement paths passed.
+    # Retirement failures must leave the working new generation in place.
+    retired=0
+    retained=[]
+    if any(retirement.values()):
+        progress('mesh.apply.phase.cleanup_old')
+    for sid,rows in sorted(retirement.items()):
+        for ident,previous in sorted(rows.items()):
+            try:
+                receipt=do(sid,ident,'mesh-legacy-cold-retire',expected=previous)
+                if receipt.get('retired') is not True or receipt.get('rollback_saved') is not True:
+                    raise RuntimeError('Legacy Mesh retirement is not confirmed')
+                retired+=1
+            except Exception:
+                retained.append({'node':sid,'profile':ident})
+    return {**result,'legacy_retired':retired,'legacy_retained':retained} if retired or retained else result
 
 
 def mesh_wireguard_reconcile_process(inventory,progress):

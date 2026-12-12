@@ -85,3 +85,18 @@ def _runtime():
     with _LOCK.open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         yield call,read_table
+
+
+def verify_live_generation(address,selector):
+    """Verify local replacement ownership and routes without changing the host."""
+    validate(address,"rmesh-wg-route-address")
+    validate(selector,"rmesh-wg-route-select")
+    if address!={**selector,"kind":"mesh-wg-route-address"}:
+        return False
+    manifest=address["manifest"]
+    table,priority=address["table"],address["priority"]
+    dev,label=_identity(address["token"],manifest,table,priority)
+    with _runtime() as (call,read_table):
+        _assert_address(call,dev,label,manifest["source"],required=True)
+        return verify_selected_table(call,manifest=manifest,table=table,
+                                     priority=priority,read_table=read_table)
