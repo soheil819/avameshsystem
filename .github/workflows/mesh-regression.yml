@@ -33,5 +33,5 @@ jobs:
           sudo modprobe ipip
           sudo modprobe wireguard
           python3 -B scripts/check-core-installer.py --linux-packages
-          sudo python3 -B scripts/test-mesh-wg-linux.py
+          sudo env AVAMESH_LAB_REAL_SYSTEMD=1 python3 -B scripts/test-mesh-wg-linux.py
           sudo env AVAMESH_LAB_REAL_SYSTEMD=1 python3 -B scripts/test-mesh-wg-panel-linux.py

@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import select as io_select
+import shutil
 import tempfile
 import time
 from pathlib import Path
@@ -954,6 +955,62 @@ def verify_legacy_pause(saved,node_ns,runtime,cleanup,ips,echo,assert_original):
     print("Dedicated BIRD pause: an existing TCP session survived both legacy daemons stopping and restoring without moving its Mesh IP.")
 
 
+def start_cold_systemd_fixture(cleanup,namespace,config,states):
+    """Use the packaged recovery unit in a disposable network namespace."""
+    if os.environ.get("AVAMESH_LAB_REAL_SYSTEMD")!="1":
+        return None
+    repo=Path(__file__).resolve().parents[1]
+    unit="ava-mesh-cold-lab-"+uuid.uuid4().hex+".service"
+    path=Path("/run/systemd/system")/unit
+    runtime=Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="ava-cold-")))
+    (runtime/"mesh-ipsec-locks").mkdir(mode=0o700)
+    # ProtectHome hides the CI checkout; stage the same Python source privately.
+    (runtime/"scripts").mkdir(mode=0o700)
+    fixture=runtime/"scripts/mesh-wg-systemd-fixture.py"
+    shutil.copyfile(repo/"scripts/mesh-wg-systemd-fixture.py",fixture)
+    shutil.copytree(repo/"tunnelmgr",runtime/"tunnelmgr",ignore=shutil.ignore_patterns("__pycache__"))
+    for name in ("mesh-wireguard-experimental","mesh-wireguard-migration-experimental",
+                 "mesh-wireguard-pause-legacy-experimental","mesh-wireguard-cold-recovery-experimental"):
+        (config/name).touch(mode=0o600,exist_ok=False)
+    inventory=runtime/"inventory.json"
+    inventory.write_text(json.dumps({"files":states[0],"active":states[1]}))
+    inventory.chmod(0o600)
+    packaging=repo/"packaging/systemd/tunnelmgr-mesh-wireguard-recovery.service"
+    text=packaging.read_text()
+    source="/opt/tunnelmgr/tunnelmgr/mesh_wg_cold_boot.py"
+    assert text.count(source)==1
+    text=text.replace(source,"-B /run/tunnelmgr-netstate/scripts/mesh-wg-systemd-fixture.py recover /run/tunnelmgr-netstate/inventory.json")
+    text=text.replace("[Service]\n",f"""[Service]
+NetworkNamespacePath=/run/netns/{namespace}
+BindReadOnlyPaths={config}:/etc/tunnelmgr
+BindPaths={runtime}:/run/tunnelmgr-netstate
+ReadWritePaths={runtime}
+UMask=0077
+""",1)
+    with path.open("x") as stream:
+        stream.write(text)
+
+    def close():
+        run("systemctl","stop",unit,check=False)
+        path.unlink(missing_ok=True)
+        run("systemctl","daemon-reload",check=False)
+
+    cleanup.callback(close)
+    run("systemctl","daemon-reload")
+    run("systemctl","start","--no-block",unit)
+    return unit
+
+
+def wait_for_cold_systemd(unit,phase,predicate):
+    try:
+        wait_for(predicate,"Mesh systemd service did not reach "+phase)
+    except RuntimeError:
+        print(run("systemctl","show",unit,"-p","Result","-p","NRestarts","-p","ActiveState",
+                  check=False).stdout,flush=True)
+        print(run("journalctl","-u",unit,"-n","20","--no-pager","-o","cat",check=False).stdout,flush=True)
+        raise
+
+
 def verify_mesh_cold_recovery(saved,node_ns,runtime,ips):
     """Clear just Mesh's test kernel state and start it from its saved IP lease."""
     import mesh_wg_cold_boot as boot
@@ -1023,24 +1080,45 @@ def verify_mesh_cold_recovery(saved,node_ns,runtime,ips):
         assert inventory(ns,54000)==[]
         assert not any(addr.get("local")==ips[ns] for addr in first(
             ns,"-4","addr","show","dev","lo")["addr_info"])
-    for node,ns in node_ns.items():
-        for ident,cfg in saved[node].items():
-            if cfg["kind"]=="mesh-wireguard":
-                mesh_wg_profile.execute(cfg,ident,True,runner(ns))
-    for node,ns in node_ns.items():
-        assert invoke(node,"recover")=={"ok":True,"recovered":True}
-        assert invoke(node,"recover")=={"ok":True,"recovered":False}
-        assert invoke(node,"disarm")=={"ok":True,"armed":False}
-        files,_=states[node]
-        assert [files[k] for k in boot._SWITCH]==["enabled","enabled","disabled"]
-        assert first(ns,"-details","link","show","dev","base")==before[node]
-        lo=first(ns,"-4","addr","show","dev","lo")
-        assert any(row["local"]==ips[ns] and row["prefixlen"]==32 for row in lo["addr_info"])
-    for node,ns in node_ns.items():
-        remote=next(other for other in node_ns.values() if other!=ns)
-        observed=first(ns,"-4","route","get",ips[remote],"from",ips[ns])
-        assert observed["dev"].startswith("amw") and str(observed["table"])=="54000"
-        probe(ns,ips[remote],ips[ns])
+    with ExitStack() as cleanup:
+        units={}
+        for node,ns in node_ns.items():
+            unit=start_cold_systemd_fixture(cleanup,ns,runtime[ns]["profile_root"],states[node])
+            if unit is not None:
+                units[node]=unit
+        for node,unit in units.items():
+            ns=node_ns[node]
+            wait_for_cold_systemd(unit,"retry while the owned overlay is absent",
+                lambda:int(run("systemctl","show",unit,"-p","NRestarts","--value").stdout)>=1)
+            assert inventory(ns,54000)==[]
+            assert not any(addr.get("local")==ips[ns] for addr in first(
+                ns,"-4","addr","show","dev","lo")["addr_info"])
+        for node,ns in node_ns.items():
+            for ident,cfg in saved[node].items():
+                if cfg["kind"]=="mesh-wireguard":
+                    mesh_wg_profile.execute(cfg,ident,True,runner(ns))
+        for node,ns in node_ns.items():
+            if node in units:
+                unit=units[node]
+                wait_for_cold_systemd(unit,"active after the owned overlay appears",
+                    lambda:run("systemctl","is-active",unit,check=False).stdout.strip()=="active")
+                assert run("systemctl","show",unit,"-p","Result","--value").stdout.strip()=="success"
+            else:
+                assert invoke(node,"recover")=={"ok":True,"recovered":True}
+            assert invoke(node,"recover")=={"ok":True,"recovered":False}
+            assert invoke(node,"disarm")=={"ok":True,"armed":False}
+            files,_=states[node]
+            assert [files[k] for k in boot._SWITCH]==["enabled","enabled","disabled"]
+            assert first(ns,"-details","link","show","dev","base")==before[node]
+            lo=first(ns,"-4","addr","show","dev","lo")
+            assert any(row["local"]==ips[ns] and row["prefixlen"]==32 for row in lo["addr_info"])
+        for node,ns in node_ns.items():
+            remote=next(other for other in node_ns.values() if other!=ns)
+            observed=first(ns,"-4","route","get",ips[remote],"from",ips[ns])
+            assert observed["dev"].startswith("amw") and str(observed["table"])=="54000"
+            probe(ns,ips[remote],ips[ns])
+        if units:
+            print("Packaged systemd recovery: early startup made no changes; service retried and recovered both original Mesh IPs.")
     print("Cold Mesh reconstruction: original service IPs recovered, WireGuard packets passed and base interfaces were unchanged.")
 
 

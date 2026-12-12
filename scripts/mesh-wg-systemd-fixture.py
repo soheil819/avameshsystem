@@ -18,7 +18,22 @@ def call(program,args,data=None):
     return result.stdout
 
 
+def recover_with_fixture_inventory(path):
+    # The disposable service gets a real namespace, root-owned config and
+    # package hardening. Only nominal systemctl inventories are substituted;
+    # kernel state, gates, locks, lease receipts and recovery are real.
+    from unittest.mock import patch
+    import mesh_wg_cold_boot as boot
+    states=json.loads(Path(path).read_text())
+    with patch.object(boot,"_unit_file_state",side_effect=states["files"].__getitem__), \
+         patch.object(boot,"_state",side_effect=states["active"].__getitem__):
+        print(json.dumps(boot.recover(Path("/etc/tunnelmgr/network"))))
+
+
 if __name__=="__main__":
+    if len(sys.argv)==3 and sys.argv[1]=="recover":
+        recover_with_fixture_inventory(sys.argv[2])
+        raise SystemExit(0)
     path,ident,action=sys.argv[1:]
     if action not in ("up","down"):
         raise SystemExit(2)
