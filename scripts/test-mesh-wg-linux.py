@@ -2,6 +2,9 @@
 """Root-only integration test; all network mutations are inside fresh namespaces."""
 from contextlib import ExitStack
 import json
+import os
+import tempfile
+import time
 from pathlib import Path
 import subprocess
 import sys
@@ -10,6 +13,7 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tunnelmgr"))
 from mesh_wg_underlay import compile_policy, verify_underlay
 from mesh_wg_link import activate
+from mesh_bgp import render_bird_config
 
 
 def run(*argv, data=None, check=True):
@@ -36,11 +40,69 @@ def probe(ns, dest, device, check=True):
                   "-I", device, dest, check=check)
 
 
+
+def wait_for(predicate, explain):
+    deadline=time.monotonic()+35
+    while time.monotonic()<deadline:
+        if predicate():
+            return
+        time.sleep(0.25)
+    raise RuntimeError(explain)
+
+
+def stop_bird(process):
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(5)
+
+
+def verify_bgp(cleanup, ends, labels, root):
+    a,b=(end[0] for end in ends)
+    ips=("10.10.0.1","10.10.0.2")
+    asns=(4200000001,4200000002)
+    bird=os.environ.get("AVAMESH_TEST_BIRD","/usr/sbin/bird")
+    sockets=[]
+    for i, (ns,*_,local,peer) in enumerate(ends):
+        path, sock, pid=(str(root/f"{i}.{suffix}") for suffix in ("conf","ctl","pid"))
+        sockets.append(sock)
+        cfg=render_bird_config(asns[i],ips[i],["10.10.0.0/16"],
+                              [{"asn":asns[1-i],"local_ip":local,"peer_ip":peer,"interface":labels[i]}])
+        Path(path).write_text(cfg)
+        ns_ip(ns,"-4","addr","add",ips[i]+"/32","dev","lo")
+        ns_ip(ns,"-4","route","replace",ips[i]+"/32","dev","lo","proto","static","scope","host")
+        ns_run(ns,bird,"-p","-c",path)
+        proc=subprocess.Popen(["ip","netns","exec",ns,bird,"-f","-c",path,"-s",sock,"-P",pid],
+                              stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        cleanup.callback(stop_bird,proc)
+
+    def has_route(ns, dest, device):
+        hits=json.loads(ns_ip(ns,"-4","-json","route","show","proto","bird").stdout)
+        return any(row.get("dst") in (dest,dest+"/32") and row.get("dev")==device for row in hits)
+
+    wait_for(lambda: has_route(a,ips[1],labels[0]) and has_route(b,ips[0],labels[1]),
+             "BIRD did not install the expected Mesh host routes")
+    birdc=str(Path(bird).with_name("birdc"))
+    for i,(ns,*_) in enumerate(ends):
+        sessions=ns_run(ns,birdc,"-s",sockets[i],"show","bfd","sessions").stdout
+        if not any(row.split() and row.split()[0]==ends[i][-1] and "up" in row.lower().split()
+                   for row in sessions.splitlines()):
+            raise RuntimeError("The WireGuard link did not negotiate BFD")
+    probe(a,ips[1],ips[0])
+    probe(b,ips[0],ips[1])
+    return lambda: wait_for(lambda: not has_route(a,ips[1],labels[0])
+                                    and not has_route(b,ips[0],labels[1]),
+                            "Failed base link was not withdrawn by BFD")
+
 def main():
     key = uuid.uuid4().hex[:8]
     a, b = ("am-" + side + key for side in ("a", "b"))
     va, vb = ("va" + key, "vb" + key)
     with ExitStack() as cleanup:
+        root=Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="avabird-")))
         for ns in (a, b):
             run("ip", "netns", "add", ns)
             cleanup.callback(run, "ip", "netns", "del", ns, check=False)
@@ -101,13 +163,15 @@ def main():
                          "mark", hex(policy.fwmark), check=False).returncode
         probe(a, "10.9.0.1", labels[0])
         probe(b, "10.9.0.0", labels[1])
+        verify_withdrawal=verify_bgp(cleanup,ends,labels,root)
         ns_ip(a, "link", "del", "base")
+        verify_withdrawal()
         policy = compile_policy(base[0], 1)
         assert ns_ip(a, "-4", "route", "get", "10.8.0.2",
                      "mark", hex(policy.fwmark), check=False).returncode
         assert first(a, "-4", "route", "get", "10.8.0.2").get("dev") == va
         assert probe(a, "10.9.0.1", labels[0], check=False).returncode
-        print("Mesh UDP overlay: packets crossed the prebuilt base, and could not fall back after failure.")
+        print("Mesh UDP overlay: BGP host routes passed traffic; BFD withdrew them without public fallback.")
 
 
 if __name__ == "__main__":

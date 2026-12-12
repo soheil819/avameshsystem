@@ -28,4 +28,6 @@ jobs:
           sudo apt-get install -y --no-install-recommends wireguard-tools
           sudo modprobe ipip
           sudo modprobe wireguard
-          sudo python3 -B scripts/test-mesh-wg-linux.py
+          bird_dir="$(mktemp -d)"
+          (cd "$bird_dir"; apt-get download bird2; dpkg-deb -x bird2*.deb .)
+          sudo env AVAMESH_TEST_BIRD="$bird_dir/usr/sbin/bird" python3 -B scripts/test-mesh-wg-linux.py
