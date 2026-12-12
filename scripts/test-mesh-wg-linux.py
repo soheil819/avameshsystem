@@ -12,7 +12,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tunnelmgr"))
 from mesh_wg_underlay import compile_policy, verify_underlay
-from mesh_wg_link import activate
+from mesh_wg_link import activate, deactivate
 from mesh_bgp import render_bird_config
 
 
@@ -171,7 +171,28 @@ def main():
                      "mark", hex(policy.fwmark), check=False).returncode
         assert first(a, "-4", "route", "get", "10.8.0.2").get("dev") == va
         assert probe(a, "10.9.0.1", labels[0], check=False).returncode
-        print("Mesh UDP overlay: BGP host routes passed traffic; BFD withdrew them without public fallback.")
+        def call_for(ns):
+            def command(program,args,data=None):
+                if program=="ip":
+                    return ns_ip(ns,*args).stdout
+                return ns_run(ns,program,*args,data=data).stdout
+            return command
+        ns_ip(b,"link","set","dev",labels[1],"alias","unrelated-test")
+        try:
+            deactivate(call=call_for(b),overlay_id=labels[1],left=base[1],slot=1)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("AvaMesh must not remove a device without its ownership marker")
+        ns_ip(b,"link","set","dev",labels[1],"alias","avamesh-wg:"+labels[1])
+        for index,ns in enumerate((a,b)):
+            assert deactivate(call=call_for(ns),overlay_id=labels[index],left=base[index],slot=1)
+            assert not deactivate(call=call_for(ns),overlay_id=labels[index],left=base[index],slot=1)
+            for family in ("-4","-6"):
+                assert not any(rule.get("priority")==policy.priority for rule in
+                               json.loads(ns_ip(ns,family,"-json","rule","show").stdout))
+        assert first(b,"-details","link","show","dev","base")["ifname"]=="base"
+        print("Mesh UDP overlay: BGP traffic passed, BFD withdrew routes, and only owned resources were removed.")
 
 
 if __name__ == "__main__":

@@ -122,3 +122,56 @@ def activate(*, call: Callable, overlay_id: str, left: Underlay, right: Underlay
             raise RuntimeError("Overlay activation failed and policy cleanup needs attention") from None
         raise RuntimeError("Overlay activation failed; newly created resources were removed") from None
     return label
+
+
+def deactivate(*, call: Callable, overlay_id: str, left: Underlay, slot: int) -> bool:
+    """Remove a verified owned device and only its exact routing-policy rows."""
+    if not isinstance(overlay_id, str) or not re.fullmatch(r"amw[a-f0-9]{8}", overlay_id):
+        raise ValueError("Invalid managed overlay device")
+    policy=compile_policy(left,slot)
+    label="avamesh-wg:"+overlay_id
+
+    def ip(*args):
+        return call("ip",args)
+
+    links=json.loads(ip("-json","-details","link","show"))
+    owned=[row for row in links if row.get("ifname")==overlay_id]
+    if not owned:
+        return False
+    if (len(owned)!=1 or owned[0].get("ifalias")!=label
+            or (owned[0].get("linkinfo") or {}).get("info_kind")!="wireguard"):
+        raise ValueError("Refusing to stop a device not owned by AvaMesh")
+    mark=call("wg",("show",overlay_id,"fwmark")).strip()
+    if mark!=hex(policy.fwmark):
+        raise ValueError("Overlay fwmark differs from the owned routing policy")
+
+    commands=[]
+    for family in ("-4","-6"):
+        rules=json.loads(ip("-json",family,"rule","show"))
+        routes=json.loads(ip("-json",family,"route","show","table","all"))
+        candidates=[row for row in rules if (row.get("priority")==policy.priority
+                                            or str(row.get("table"))==str(policy.table))]
+        expected=[row for row in candidates if (row.get("priority")==policy.priority
+                    and str(row.get("table"))==str(policy.table)
+                    and row.get("fwmark")==hex(policy.fwmark)
+                    and row.get("fwmask","0xffffffff")=="0xffffffff")]
+        if len(candidates)!=1 or len(expected)!=1:
+            raise ValueError("Routing-policy ownership no longer matches the running overlay")
+        commands.append((family,*policy.remove[0]))
+        entries=[row for row in routes if str(row.get("table"))==str(policy.table)]
+        deny=[row for row in entries if row.get("dst")=="default" and row.get("type")=="prohibit"]
+        peer=[row for row in entries if (family=="-4"
+               and row.get("dst") in {left.peer,left.peer+"/32"}
+               and row.get("dev")==left.device and row.get("prefsrc")==left.local
+               and row.get("type","unicast")=="unicast"
+               and not row.get("gateway") and not row.get("nexthops"))]
+        if len(deny)!=1 or len(peer)>1 or len(entries)!=len(deny)+len(peer):
+            raise ValueError("Refusing to remove unrelated routes in the overlay table")
+        if peer:
+            commands.append((family,*policy.remove[1]))
+        commands.append((family,*policy.remove[2]))
+    # Never reopen the default path on a still-running WireGuard interface.
+    ip("link","del","dev",overlay_id)
+    for command in commands:
+        ip(*command)
+    return True
