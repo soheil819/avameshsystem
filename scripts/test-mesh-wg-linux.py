@@ -1263,6 +1263,23 @@ def main():
                     return ns_ip(ns,*args).stdout
                 return ns_run(ns,program,*args,data=data).stdout
             return command
+        # Recreate the same native carrier with a new ifindex. Linux restores
+        # its connected route, but not the WireGuard marked host route.
+        _,_,wan,far,local,peer,*_=ends[0]
+        before=first(a,"-details","link","show","dev",labels[0])["ifindex"]
+        ns_ip(a,"link","add","base","type","ipip","local",wan,"remote",far)
+        ns_ip(a,"addr","add",local+"/30","dev","base")
+        ns_ip(a,"link","set","base","mtu","1380","up")
+        probe(a,peer,"base")
+        assert ns_ip(a,"-4","route","get",peer,"mark",hex(policy.fwmark),check=False).returncode
+        cfg=compiled[a][profile_ids[0]]
+        recover=dict(call=call_for(a),overlay_id=labels[0],left=base[0],
+                     **{k:cfg[k] for k in ("slot","peer_key","listen_port","peer_port")})
+        assert mesh_wg_profile.restore_peer_route(**recover)
+        assert not mesh_wg_profile.restore_peer_route(**recover)
+        assert first(a,"-details","link","show","dev",labels[0])["ifindex"]==before
+        probe(a,"10.9.0.1",labels[0])
+        probe(b,"10.9.0.0",labels[1])
         ns_ip(b,"link","set","dev",labels[1],"alias","unrelated-test")
         try:
             deactivate(call=call_for(b),overlay_id=labels[1],left=base[1],slot=1)

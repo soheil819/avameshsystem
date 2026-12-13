@@ -166,27 +166,57 @@ def recover_native_carrier(device):
     """Called after a native base service is back; do not change the base link."""
     if not isinstance(device,str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}",device):
         return []
+    return _recover_peer_routes(device)[1]
+
+
+def _recover_peer_routes(device=None):
+    """Repair only existing owned links. A sweep does not enroll or start links."""
     if not os.path.lexists(_GATE):
-        return []
+        return [], []
     require_lab_opt_in()
     from mesh_wg_retirement import _read
     directory=_GATE.parent/"network"
     if not _safe_directory(directory.lstat()):
         raise ValueError("Unsafe Mesh profile directory")
-    warnings=[]
-    with _LOCK.open("a") as lock:
-        # A concurrent Mesh activation/removal owns the same host lock.
-        # Do not let waiting on it time out an otherwise healthy carrier.
-        fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
-        for path in sorted(directory.glob("rmesh-wg-*.json")):
-            if not re.fullmatch(r"rmesh-wg-[a-f0-9]{8}",path.stem):
-                continue
-            try:
-                cfg=json.loads(_read(path))
+    warnings, restored=[], []
+    for path in sorted(directory.glob("rmesh-wg-*.json")):
+        if not re.fullmatch(r"rmesh-wg-[a-f0-9]{8}",path.stem):
+            continue
+        try:
+            # Release between profiles so a sweep cannot monopolize the host lock.
+            # Re-read within the lock: removal may win the race with this scan.
+            with _LOCK.open("a") as lock:
+                fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
+                require_lab_opt_in()
+                try:
+                    cfg=json.loads(_read(path))
+                except FileNotFoundError:
+                    continue
                 left,_=validate(cfg,path.stem)
-                if left.device==device:
-                    restore_peer_route(call=_call,overlay_id=cfg["interface"],left=left,
-                        **{key:cfg[key] for key in ("slot","peer_key","listen_port","peer_port")})
-            except (OSError,ValueError,TypeError,RuntimeError,subprocess.SubprocessError) as error:
-                warnings.append((path.stem,type(error).__name__))
-    return warnings
+                if (device is None or left.device==device) and restore_peer_route(
+                        call=_call,overlay_id=cfg["interface"],left=left,
+                        **{key:cfg[key] for key in ("slot","peer_key","listen_port","peer_port")}):
+                    restored.append(path.stem)
+        except BlockingIOError:
+            warnings.append((path.stem,"busy"))
+            break
+        except (OSError,ValueError,TypeError,RuntimeError,subprocess.SubprocessError) as error:
+            warnings.append((path.stem,type(error).__name__))
+    return restored,warnings
+
+
+def peer_route_recovery_loop(*, wait, report, interval=60):
+    """Node-local backstop for missed events and non-native base restarts."""
+    previous=set()
+    while not wait(interval):
+        try:
+            restored,warnings=_recover_peer_routes()
+        except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as error:
+            restored,warnings=[],[("inventory",type(error).__name__)]
+        current=set(warnings)
+        for ident in restored:
+            report(f"Mesh peer route restored: {ident}")
+        for ident,reason in sorted(current-previous):
+            if reason!="busy":
+                report(f"Mesh peer route recovery deferred for {ident}: {reason}")
+        previous=current

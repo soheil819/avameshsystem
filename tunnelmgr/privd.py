@@ -7,6 +7,8 @@ import tomllib
 import mesh_wg_consent
 import tempfile
 import fcntl
+import sys
+import threading
 from haproxy_stats import append_block as append_stats, without_block as without_stats, settings as stats_settings, PORT as STATS_PORT
 from haproxy_stats import FORWARDS_BEGIN as HAPROXY_MARKER_START, FORWARDS_END as HAPROXY_MARKER_END, managed_rules, read_managed_rules
 from xray_profiles import read_installed_inventory
@@ -953,6 +955,15 @@ def main():
     try:os.unlink(SOCKET)
     except FileNotFoundError:pass
     s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);s.bind(SOCKET);os.chown(SOCKET,0,pwd.getpwnam('tunnelmgr').pw_gid);os.chmod(SOCKET,0o660);s.listen(32)
-    while True:
-        c,_=s.accept();handle(c)
+    from mesh_wg_profile import peer_route_recovery_loop
+    recovery_stop=threading.Event()
+    recovery=threading.Thread(target=peer_route_recovery_loop,
+        kwargs={'wait':recovery_stop.wait,'report':lambda line:print(line,file=sys.stderr,flush=True)},
+        name='mesh-peer-route-recovery',daemon=True)
+    recovery.start()
+    try:
+        while True:
+            c,_=s.accept();handle(c)
+    finally:
+        recovery_stop.set()
 if __name__=='__main__':main()
