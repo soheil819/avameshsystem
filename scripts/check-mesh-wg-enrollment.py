@@ -129,6 +129,60 @@ def consent(fleet):
 
 
 class Boundary(unittest.TestCase):
+    def test_exact_system_ssh_trust_is_read_only_and_rejects_unsafe_entries(self):
+        real_fstat = os.fstat
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+                os,'fstat',side_effect=lambda fd:fixtures['as_root'](real_fstat(fd))):
+            store=Path(tmp)/'ssh_known_hosts'
+            primary, second = host_blob(), host_blob()
+            wanted = {b'192.0.2.1', b'192.0.2.2', b'192.0.2.3'}
+            content = (f'192.0.2.1 ssh-ed25519 {primary} comment\n'
+                       f'192.0.2.2,* ssh-ed25519 {second}\n'
+                       f'@cert-authority 192.0.2.3 ssh-ed25519 {second}\n')
+            store.write_text(content)
+            self.assertEqual(enroll._system_host_keys(store,wanted),{'192.0.2.1':primary})
+            self.assertEqual(store.read_text(),content)
+            for extra in (f'192.0.2.1 ssh-ed25519 {second}\n',
+                          f'@revoked * ssh-ed25519 {primary}\n'):
+                store.write_text(content + extra)
+                with self.assertRaises(ValueError):
+                    enroll._system_host_keys(store,wanted)
+            store.write_text(content)
+            store.chmod(0o666)
+            with self.assertRaises(ValueError):
+                enroll._system_host_keys(store,wanted)
+            link=Path(tmp)/'symlink'
+            link.symlink_to(store)
+            with self.assertRaises(OSError):
+                enroll._system_host_keys(link,wanted)
+
+    def test_system_trust_skips_fingerprint_form_including_verified_jump(self):
+        with setup() as f:
+            f.servers[0]['proxy_server_id']='bravo'
+            known={alias.split('@')[1]:key for alias,key in f.trusted.items()}
+            f.trusted.clear()
+            lookup=lambda path, wanted:{k:v for k,v in known.items() if k.encode() in wanted}
+            with patch.object(enroll,'_system_host_keys',side_effect=lookup), \
+                    patch.object(identity,'probe',side_effect=AssertionError('no discovery')) as probe:
+                status, result=f.post('identities')
+                self.assertEqual(status,200)
+                self.assertNotIn('ticket',result)
+                self.assertEqual([(n['id'],n['unknown'],n['via']) for n in result['nodes']],
+                                 [('alpha',False,'bravo'),('bravo',False,''),('charlie',False,'')])
+                body=consent(f)
+                self.assertFalse(f.writes)
+                saved=known.pop(f.servers[1]['host'])
+                self.assertEqual(f.post('enable',body)[0],409)
+                self.assertFalse(f.writes)
+                status, result=f.post('identities')
+                self.assertEqual(status,200)
+                self.assertIn('ticket',result)
+                unknown=[n['id'] for n in result['nodes'] if n['unknown']]
+                self.assertEqual(unknown,['bravo'])
+                known[f.servers[1]['host']]=saved
+                self.assertEqual(f.post('enable',consent(f))[0],200)
+                probe.assert_not_called()
+
     def test_admin_confirmation_scope_replay_and_generation(self):
         with setup() as f:
             for action in ('review','enable','cancel','identities','trust','ready','preview','remove','restore'):

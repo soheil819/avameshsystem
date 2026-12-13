@@ -475,6 +475,28 @@ class UnifiedMeshBrowserTests(unittest.TestCase):
             finally:
                 self.bidi.close_context(uc)
 
+    def test_existing_system_trust_skips_inputs_and_reaches_single_confirmation(self):
+        with enrollment_mod.setup() as f:
+            f.servers[1]['proxy_server_id'] = 'alpha'
+            known = {alias.split('@')[1]: key for alias, key in f.trusted.items()}
+            f.trusted.clear()
+            origin = f'https://127.0.0.1:{f.port}'
+            uc, ctx = self.bidi.new_context(origin, f.admin)
+            try:
+                def trusted_only(path, wanted):
+                    return {k: v for k, v in known.items() if k.encode() in wanted}
+                with patch.object(enroll, '_system_host_keys', side_effect=trusted_only), \
+                     patch.object(identity, 'probe', side_effect=AssertionError('no discovery')) as probe:
+                    self.bidi.click(ctx, '#meshRoutedApply')
+                    self.bidi.wait_until(ctx, "document.querySelector('#meshWgConfirm')?.closest('.mesh-routed-actions')?.hidden === false && document.querySelector('#meshWgConfirm')?.textContent?.includes('ساخت/اعمال') && !document.querySelector('#meshWgConfirm')?.hidden && document.querySelectorAll('#meshWgConsent input').length === 0", desc='one confirmation without fingerprint inputs')
+                    self.assertFalse(f.writes)
+                    probe.assert_not_called()
+                    self.bidi.click(ctx, '#meshWgCancel')
+                    self.bidi.wait_until(ctx, "!document.querySelector('#meshRoutedApply').disabled", desc='no changes on cancel')
+                    self.assertFalse(f.writes)
+            finally:
+                self.bidi.close_context(uc)
+
     def test_identity_bootstrap_faults_mid_cancel_and_safe_delete_preserved(self):
         with enrollment_mod.setup() as f:
             origin = f'https://127.0.0.1:{f.port}'

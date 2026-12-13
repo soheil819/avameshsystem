@@ -41,7 +41,7 @@ def registry():
 
 
 def plan(servers, base):
-    trusted = registry()
+    trusted = wg.trusted_pins(servers)
     aliases = {s['id']:s['id']+'@'+s['host'] for s in servers}
     # Resolve identities and jumps even for the unknown rows. A blank in a
     # plan is NEVER accepted by the normal transport.

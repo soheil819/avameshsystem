@@ -22,6 +22,8 @@ import time
 import mesh_wg_consent as rpc
 
 PINS = Path('/etc/tunnelmgr/mesh-wireguard-hosts')
+SYSTEM_KNOWN_HOSTS = Path('/etc/ssh/ssh_known_hosts')
+SYSTEM_KNOWN_HOSTS_LIMIT = 256 * 1024
 RELAY = ('/usr/sbin/runuser -u tunnelmgr -- /usr/bin/python3 -IB '
          '/opt/tunnelmgr/tunnelmgr/mesh_wg_consent.py')
 ID = re.compile('[a-z0-9][a-z0-9_-]{0,47}')
@@ -56,6 +58,98 @@ def pins():
             raise ValueError('Invalid or duplicate host pin')
         result[alias] = encoded
     return result
+
+
+def _optional_mesh_pins():
+    try:
+        return pins()
+    except FileNotFoundError:
+        if not rpc.profile._safe_directory(PINS.parent.lstat()):
+            raise ValueError('Unsafe pin directory')
+        return {}
+
+
+def _system_host_keys(path, wanted):
+    """Reuse exact host keys explicitly provisioned by root, never TOFU."""
+    try:
+        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return {}
+    try:
+        if not rpc.profile._safe_directory(os.fstat(directory)):
+            raise ValueError('Unsafe system SSH trust directory')
+        try:
+            fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        except FileNotFoundError:
+            return {}
+        with os.fdopen(fd, 'rb') as stream:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid or info.st_mode & 0o022
+                    or info.st_nlink != 1 or info.st_size > SYSTEM_KNOWN_HOSTS_LIMIT):
+                raise ValueError('Unsafe system SSH trust file')
+            data = stream.read(SYSTEM_KNOWN_HOSTS_LIMIT + 1)
+    finally:
+        os.close(directory)
+    if len(data) > SYSTEM_KNOWN_HOSTS_LIMIT:
+        raise ValueError('Oversized system SSH trust file')
+    result, revoked = {}, set()
+    for line in data.splitlines():
+        # Comments may contain arbitrary text. Only parse the key fields.
+        parts = line.split(None, 4)
+        if not parts or parts[0].startswith(b'#'):
+            continue
+        if parts[0] == b'@revoked' and len(parts) >= 4 and parts[2] == b'ssh-ed25519':
+            revoked.add(parts[3])
+        if len(parts) < 3 or parts[0].startswith(b'@') or parts[1] != b'ssh-ed25519':
+            continue
+        # Do not import trust from wildcard, negated, hashed, or bracketed host lists.
+        if any(c in parts[0] for c in b'!*?[]|'):
+            continue
+        matches = wanted.intersection(parts[0].split(b','))
+        if not matches:
+            continue
+        encoded = parts[2]
+        raw = base64.b64decode(encoded, validate=True)
+        if len(raw) != 51 or not raw.startswith(b'\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20'):
+            raise ValueError('Invalid system SSH host key')
+        for host in matches:
+            result.setdefault(host, set()).add(encoded)
+    keys = {}
+    for host, values in result.items():
+        if len(values) != 1 or values.intersection(revoked):
+            raise ValueError('Conflicting or revoked system SSH host key')
+        keys[host.decode('ascii')] = next(iter(values)).decode('ascii')
+    return keys
+
+
+def trusted_pins(servers):
+    """Use Mesh pins first, then an exact key from Core's root-managed trust."""
+    explicit = _optional_mesh_pins()
+    candidates = {}
+    for server in servers:
+        sid, host = server.get('id'), server.get('host')
+        if not isinstance(sid, str) or not ID.fullmatch(sid) or sid == 'local' or not isinstance(host, str):
+            continue
+        try:
+            if '%' in host or str(ipaddress.ip_address(host)) != host:
+                continue
+        except ValueError:
+            continue
+        alias = sid + '@' + host
+        if not any(a.split('@')[0] == sid or a.split('@')[1] == host for a in explicit):
+            candidates[alias] = host
+    if not candidates:
+        return explicit
+    keys = _system_host_keys(SYSTEM_KNOWN_HOSTS, {x.encode('ascii') for x in candidates.values()})
+    combined = dict(explicit)
+    for alias, host in candidates.items():
+        if host not in keys:
+            continue
+        key = keys[host]
+        if key in combined.values():
+            raise ValueError('A system SSH host key is shared by multiple Mesh nodes')
+        combined[alias] = key
+    return combined
 
 
 @dataclass(frozen=True)
@@ -115,7 +209,7 @@ def roster(servers, base):
     if not 1 <= len(servers) <= 7:
         raise ValueError('برای فعال‌سازی، Core و یک تا هفت نود ثبت‌شده لازم است.')
     try:
-        trusted = pins()
+        trusted = trusted_pins(servers)
     except (ValueError, OSError):
         trusted = {}
     registry = {s['id']:s for s in servers}
@@ -136,7 +230,7 @@ def generation(nodes):
 def _host_file(node):
     """OpenSSH reads exactly the reviewed public host key, even during pin rotation."""
     alias = node.name+'@'+node.host
-    if node.problem or not node.pin or pins().get(alias) != node.pin:
+    if node.problem or not node.pin or trusted_pins([{'id':node.name,'host':node.host}]).get(alias) != node.pin:
         raise ValueError('Missing or changed host pin')
     with _sealed_host(node) as path:
         yield path
@@ -205,7 +299,8 @@ def mesh_transport(server, base, dispatcher, payload, registry=None):
         raise ValueError('Invalid Mesh transport')
     command = ('/usr/sbin/runuser -u tunnelmgr -- /usr/bin/env TUNNELMGR_HOME=/var/lib/tunnelmgr '
                '/usr/bin/python3 -IB -c ' + shlex.quote(dispatcher))
-    result = _ssh(destination(server, base, pins(), registry), command, payload, 180)
+    fleet = list(registry.values()) if registry else [server]
+    result = _ssh(destination(server, base, trusted_pins(fleet), registry), command, payload, 180)
     if isinstance(result, dict) and result.get('error'):
         raise RuntimeError(result['error'])
     return result
