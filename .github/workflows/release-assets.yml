@@ -111,12 +111,17 @@ jobs:
             }
             found { print }
           ' CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
-          if [[ "$RELEASE_TAG" = "gamma.33" || "$RELEASE_TAG" = delta.* || "$RELEASE_TAG" = epsilon.* ]]; then
+          # An annotated pilot keeps the fleet's /releases/latest updater on
+          # the established stable release while named nodes are validated.
+          rollout=$(git for-each-ref --format='%(contents:body)' "refs/tags/${RELEASE_TAG}")
+          if [[ "$RELEASE_TAG" = epsilon.* && "$rollout" = "rollout: pilot" ]]; then
+            release_flags="--prerelease --latest=false"
+          elif [[ "$RELEASE_TAG" = "gamma.33" || "$RELEASE_TAG" = delta.* || "$RELEASE_TAG" = epsilon.* ]]; then
             release_flags="--prerelease=false --latest"
           else
             release_flags="--prerelease --latest=false"
           fi
-          if [[ "$RELEASE_TAG" = epsilon.* ]]; then
+          if [[ "$RELEASE_TAG" = epsilon.* && "$rollout" != "rollout: pilot" ]]; then
             : > "$RUNNER_TEMP/release-notes.md"
           fi
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
