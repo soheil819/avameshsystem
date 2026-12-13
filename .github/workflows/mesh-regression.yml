@@ -41,7 +41,7 @@ jobs:
       - name: Verify the isolated UDP overlay with real Linux packets
         run: |
           sudo apt-get update -qq
-          sudo env NEEDRESTART_MODE=l apt-get install -y --no-install-recommends wireguard-tools bird2 iputils-ping python3-cryptography
+          sudo env NEEDRESTART_MODE=l apt-get install -y --no-install-recommends wireguard-tools bird2 iputils-ping python3-cryptography nftables
           sudo modprobe ipip
           sudo modprobe wireguard
           python3 -B scripts/check-core-installer.py --linux-packages

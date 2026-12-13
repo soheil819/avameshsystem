@@ -1731,7 +1731,7 @@ def _mesh_wg_error(sid, error, fallback):
         'Base peer route does not use the exact expected device and source': 'مسیر همتا مستقیماً از رابط و مبدأ تونل پایه عبور نمی‌کند.',
         'Base tunnel peer did not respond through its own interface': 'همتا از داخل رابط تونل پایه به ping پاسخ نداد.',
     }
-    for tool in ('/usr/bin/wg', '/usr/sbin/ip', '/usr/bin/ping'):
+    for tool in ('/usr/bin/wg', '/usr/sbin/ip', '/usr/bin/ping', '/usr/sbin/nft', '/usr/sbin/sysctl'):
         messages[f'Mesh tool unavailable: {tool}'] = f'ابزار {tool} موجود یا قابل اجرا نیست.'
     return ValueError(f'{node} — {messages.get(reason, fallback)}')
 

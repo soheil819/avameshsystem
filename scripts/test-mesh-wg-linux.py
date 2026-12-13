@@ -334,7 +334,7 @@ def verify_static_three_node_mesh():
             run("ip","netns","add",ns)
             cleanup.callback(run,"ip","netns","del",ns,check=False)
             ns_ip(ns,"link","set","lo","up")
-        ns_run(nodes[1],"sysctl","-qw","net.ipv4.ip_forward=1")
+        ns_run(nodes[1],"sysctl","-qw","net.ipv4.ip_forward=0")
         checks,links,keys,evidence=[],[],{},{}
         wg_base=[]
         for edge,(left,right) in enumerate(((nodes[0],nodes[1]),(nodes[1],nodes[2]),(nodes[0],nodes[2])),1):
@@ -623,6 +623,8 @@ with socket.create_connection((sys.argv[2],54321),timeout=15,source_address=(sys
         same_connection(client)
         before=carrier_state()
         verify_static_transaction(checks,generation,extra_check=live_mesh_cutover)
+        assert ns_run(nodes[1],"sysctl","-n","net.ipv4.ip_forward").stdout.strip()=="0"
+        assert "avam_amw" not in ns_run(nodes[1],"nft","list","tables").stdout
         same_connection(client)
         assert before==carrier_state()
         print("Three-node static Mesh: existing WireGuard carrier and separate VPN unchanged; a single VPN TCP connection survived Apply and rollback.")

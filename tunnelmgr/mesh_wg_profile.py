@@ -42,7 +42,7 @@ def require_lab_opt_in():
 
 
 def require_mesh_tools():
-    for program in ("/usr/bin/wg", "/usr/sbin/ip", "/usr/bin/ping"):
+    for program in ("/usr/bin/wg", "/usr/sbin/ip", "/usr/bin/ping", "/usr/sbin/nft", "/usr/sbin/sysctl"):
         if not os.access(program, os.X_OK) or not os.path.isfile(program):
             raise ValueError(f"Mesh tool unavailable: {program}")
 
@@ -148,7 +148,8 @@ def apply(cfg, up, ident):
         require_lab_opt_in()
 
     def call(program,args,data=None):
-        path={"ip":"/usr/sbin/ip","wg":"/usr/bin/wg"}[program]
+        path={"ip":"/usr/sbin/ip","wg":"/usr/bin/wg","nft":"/usr/sbin/nft",
+              "sysctl":"/usr/sbin/sysctl"}[program]
         result=subprocess.run([path,*args],input=data,capture_output=True,text=True,timeout=12)
         if result.returncode:
             raise RuntimeError(f"Mesh WireGuard command failed ({program}, exit {result.returncode})")

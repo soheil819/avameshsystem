@@ -101,7 +101,8 @@ def _enroll(directory,address,path,call,read_table):
     if journal and journal["phase"] in ("pending","disarming"):
         raise ValueError("Finish the interrupted Mesh boot transaction using disarm first")
     _preflight()
-    _check_forwarding()
+    if address.get("borrowed"):
+        _check_forwarding()
     _check_boot_links(directory,address)
     args={key:address[key] for key in ("token","manifest","table","priority")}
     args["borrowed"]=address.get("borrowed")
@@ -300,7 +301,8 @@ def _boot_operation(directory,action,*,expected_token=None):
                 if not address.get("borrowed"):
                     raise ValueError("This operation requires an exact borrowed Mesh address")
                 return _restore_routing_files(directory,address)
-            _check_forwarding()
+            if address.get("borrowed"):
+                _check_forwarding()
             _check_boot_links(directory,address)
             if action=="archive-routing":
                 if not address.get("borrowed"):

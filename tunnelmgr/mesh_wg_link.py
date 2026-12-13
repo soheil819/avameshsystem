@@ -24,6 +24,63 @@ def _wg_key(key: str) -> str:
     return key
 
 
+def _forward_guard_name(device):
+    if not re.fullmatch(r"amw[a-f0-9]{8}", device):
+        raise ValueError("Invalid managed overlay device")
+    return "avam_" + device
+
+
+def _install_forward_guard(call, device, pool):
+    """Keep the per-link forwarding permission inside this Mesh's IPv4 pool."""
+    table = _forward_guard_name(device)
+    chain = f"inet {table} forward"
+    marker = f'avamesh-forward:{device}'
+    cmd = (
+        f'create table inet {table} {{ comment "{marker}"; }}\n'
+        f'add chain {chain} {{ type filter hook forward priority -5; policy accept; }}\n'
+        f'add rule {chain} iifname "{device}" meta nfproto != ipv4 drop\n'
+        f'add rule {chain} iifname "{device}" oifname != "amw*" drop\n'
+        f'add rule {chain} iifname "{device}" ip saddr != {pool} drop\n'
+        f'add rule {chain} iifname "{device}" ip daddr != {pool} drop\n'
+    )
+    # One atomic transaction: a conflicting table is never overwritten.
+    call("nft", ("-f", "-"), data=cmd)
+
+
+def _remove_forward_guard(call, device):
+    table = _forward_guard_name(device)
+    # "list tables" also works when upgrading from a pre-guard generation.
+    inventory = json.loads(call("nft", ("-j", "list", "tables")))["nftables"]
+    if not any(row.get("table", {}).get("family") == "inet"
+               and row["table"].get("name") == table for row in inventory):
+        return
+    records = json.loads(call("nft", ("-j", "list", "table", "inet", table)))["nftables"]
+    tables = [row["table"] for row in records if "table" in row]
+    chains = [row["chain"] for row in records if "chain" in row]
+    rules = [row["rule"] for row in records if "rule" in row]
+    if (len(tables) != 1 or tables[0].get("comment") != f"avamesh-forward:{device}"
+            or len(chains) != 1
+            or any(chains[0].get(k) != v for k,v in
+                   dict(name="forward", hook="forward", prio=-5, policy="accept", type="filter").items())
+            or len(rules) != 4
+            or any(row.keys() - {"metainfo","table","chain","rule"} for row in records)
+            or any(rule.get("chain") != "forward" or rule.get("comment") is not None
+                   or len(rule.get("expr",[])) != 3
+                   or rule["expr"][0] != {"match":{"op":"==","left":{"meta":{"key":"iifname"}},"right":device}}
+                   or rule["expr"][-1] != {"drop":None} for rule in rules)):
+        raise ValueError("Refusing to remove a changed Mesh forwarding guard")
+    call("nft", ("delete", "table", "inet", table))
+
+
+def _enable_device_forwarding(call, device):
+    # The knob lives and dies with this interface. Never change all/default,
+    # the base interface, another VPN, or the host-wide ip_forward value.
+    knob = f"net/ipv4/conf/{device}/forwarding"
+    call("sysctl", ("-q", "-w", knob + "=1"))
+    if call("sysctl", ("-n", knob)).strip() != "1":
+        raise RuntimeError("Owned Mesh interface forwarding was not enabled")
+
+
 def activate(*, call: Callable, overlay_id: str, left: Underlay, right: Underlay,
              inner_local: str, inner_peer: str, mesh_pool: str, slot: int, listen_port: int,
              peer_port: int, private_key: str, peer_key: str) -> str:
@@ -89,6 +146,7 @@ def activate(*, call: Callable, overlay_id: str, left: Underlay, right: Underlay
               f"Endpoint = {left.peer}:{peer_port}\n")
     installed = []
     created = False
+    guarded = False
     try:
         # Also deny marked IPv6. An authenticated WireGuard peer can roam
         # and must not obtain a public IPv6 fallback path.
@@ -110,6 +168,9 @@ def activate(*, call: Callable, overlay_id: str, left: Underlay, right: Underlay
         call("wg", ("setconf",overlay_id,"/dev/stdin"), data=config)
         # No private key or raw wg stderr is intentionally returned.
         ip("-4","addr","add",str(local),"dev",overlay_id)
+        _install_forward_guard(call, overlay_id, pool)
+        guarded = True
+        _enable_device_forwarding(call, overlay_id)
         ip("link","set","dev",overlay_id,"mtu",str(mtu),"up")
     except Exception:
         if created:
@@ -120,6 +181,11 @@ def activate(*, call: Callable, overlay_id: str, left: Underlay, right: Underlay
                 # installed policy instead of reopening the fallback path.
                 raise RuntimeError("Overlay cleanup failed; private routing policy retained") from None
         cleanup_failed=False
+        if guarded:
+            try:
+                _remove_forward_guard(call, overlay_id)
+            except Exception:
+                cleanup_failed=True
         for inverse in reversed(installed):
             try:
                 ip(*inverse)
@@ -183,4 +249,5 @@ def deactivate(*, call: Callable, overlay_id: str, left: Underlay, slot: int, in
     ip("link","del","dev",overlay_id)
     for command in commands:
         ip(*command)
+    _remove_forward_guard(call, overlay_id)
     return True
