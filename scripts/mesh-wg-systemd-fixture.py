@@ -11,7 +11,8 @@ from mesh_wg_profile import execute
 
 
 def call(program,args,data=None):
-    binary={"ip":"/usr/sbin/ip","wg":"/usr/bin/wg"}[program]
+    binary={"ip":"/usr/sbin/ip","wg":"/usr/bin/wg",
+                   "nft":"/usr/sbin/nft","sysctl":"/usr/sbin/sysctl"}[program]
     result=subprocess.run([binary,*args],input=data,capture_output=True,text=True,timeout=10)
     if result.returncode:
         raise RuntimeError("Namespace fixture command failed: "+program)

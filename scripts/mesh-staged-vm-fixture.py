@@ -67,7 +67,8 @@ def carrier():
     cmd("sysctl","-qw","net.ipv4.ip_forward=1")
     cfg=json.loads((ROOT/"peer.json").read_text())
     def call(program,args,data=None):
-        return peer({"ip":"/usr/sbin/ip","wg":"/usr/bin/wg"}[program],*args,data=data)
+        return peer({"ip":"/usr/sbin/ip","wg":"/usr/bin/wg",
+                   "nft":"/usr/sbin/nft","sysctl":"/usr/sbin/sysctl"}[program],*args,data=data)
     wg.execute(cfg,ID,True,call)
     peer("ip","addr","add",PEER+"/32","dev","lo")
     peer("ip","route","add",LOCAL+"/32","dev",DEVICE,"src",PEER)
