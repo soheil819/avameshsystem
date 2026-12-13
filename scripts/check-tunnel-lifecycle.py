@@ -363,7 +363,8 @@ class ProfileCleanupChecks(unittest.TestCase):
 
     def test_ipsec_removes_the_host_address_not_the_original_subnet_mask(self):
         cfg={**self.cfg,'kind':'ipsec-ikev2'}
-        with patch.object(network.subprocess,'run',return_value=types.SimpleNamespace(returncode=0)) as run:
+        with patch('ike_runtime.require_system_ike'), \
+             patch.object(network.subprocess,'run',return_value=types.SimpleNamespace(returncode=0)) as run:
             network.apply(cfg,False,'native-demo')
         self.assertTrue(any(c.args[0]==['/usr/sbin/ip','address','del','10.250.0.1/32','dev','lo'] for c in run.call_args_list))
 
