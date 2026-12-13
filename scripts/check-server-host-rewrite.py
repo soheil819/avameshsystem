@@ -135,7 +135,8 @@ class HostRewriteChecks(unittest.TestCase):
         def local_config(ident):
             if ident!=pair_id or not local_state['present']:raise RuntimeError('local endpoint missing')
             return dict(local_state['config'])
-        def local_remove(ident):
+        def local_remove(ident, *, for_rebuild=False):
+            self.assertTrue(for_rebuild)
             events.append(('local','delete'));local_state['present']=False;return {'ok':True}
         def local_create(config):
             events.append(('local','create',config['outer_peer']))

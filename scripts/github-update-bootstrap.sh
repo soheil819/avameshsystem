@@ -89,7 +89,7 @@ trap 'exit 130' INT
 
 # Serialize the new updater with any existing install and keep the lock across
 # its child release installer, which is marked as already locked below.
-exec 9>/run/lock/tunnelmgr-update.lock
+exec 9>>/run/lock/tunnelmgr-update.lock
 flock 9
 export AVATUN_UPDATE_LOCK_HELD=1
 export AVATUN_UPDATER_BOOTSTRAP=1

@@ -13,6 +13,11 @@ if [ "$(id -u)" -ne 0 ]; then
     exit 1
 fi
 
+# Hold the same host-wide lock as the updater through account setup and start.
+exec 9>>/run/lock/tunnelmgr-update.lock
+flock -n 9 || { echo 'Another AvaMesh install or update is already running.' >&2; exit 75; }
+export AVATUN_UPDATE_LOCK_HELD=1
+
 if [ ! -r /etc/os-release ]; then
     echo 'Could not identify this Linux distribution.' >&2
     exit 1

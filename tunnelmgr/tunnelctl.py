@@ -79,7 +79,7 @@ def prune_expired_auth():
         for records in (SESSIONS,PENDING_LOGINS):
             for token,entry in records.copy().items():
                 if entry['expires']<now and records.get(token) is entry:records.pop(token,None)
-MONITOR_LOCK=threading.Lock();MONITOR_RESOURCES_CONDITION=threading.Condition(MONITOR_LOCK);MONITOR_RESOURCES_REVISION=0;MONITOR_TUNNELS_CONDITION=threading.Condition(MONITOR_LOCK);MONITOR_TUNNELS_REVISION=0;MONITOR_TUNNELS={};MONITOR_SERVERS=[];MONITOR_RESOURCES=[]
+MONITOR_LOCK=threading.Lock();MONITOR_RESOURCES_CONDITION=threading.Condition(MONITOR_LOCK);MONITOR_RESOURCES_REVISION=0;MONITOR_TUNNELS_CONDITION=threading.Condition(MONITOR_LOCK);MONITOR_TUNNELS_REVISION=0;MONITOR_EPOCH=secrets.token_hex(8);MONITOR_TUNNELS={};MONITOR_SERVERS=[];MONITOR_RESOURCES=[]
 GEOIP_CACHE={}
 FORWARD_LOCK=threading.Lock()
 PROXY_LOCK=threading.RLock()
@@ -6917,7 +6917,7 @@ def server(host,port):
                                 mesh.update(updated_at=mesh_updated_at or None,age_seconds=age if mesh_updated_at else None,
                                             stale=bool(cached_mesh.get('stale')) or age>SHARED_MESH_STATUS_MAX_AGE_SECONDS,
                                             last_error=mesh_error)
-                                return {'revision':revision,'checked_at':int(time.time()),'tunnels':tunnels,'servers':[{'id':item.get('id'),'reachable':item.get('reachable')} for item in statuses],'mesh':mesh if mesh.get('nodes') is not None and mesh.get('links') is not None else None}
+                                return {'revision':revision,'monitor_epoch':MONITOR_EPOCH,'checked_at':int(time.time()),'tunnels':tunnels,'servers':[{'id':item.get('id'),'reachable':item.get('reachable')} for item in statuses],'mesh':mesh if mesh.get('nodes') is not None and mesh.get('links') is not None else None}
                             self.wfile.write(tunnel_event.encode(revision,payload))
                             last_revision=revision
                         self.wfile.flush()
@@ -7005,13 +7005,15 @@ def server(host,port):
                 return self.send(200,{'items':[item for item in proxy_forward_rows() if item.get('server_id','local')==server_id],'service':service})
             if route=="/api/v1/tunnels/snapshot":
                 with MONITOR_LOCK:
+                    revision=MONITOR_TUNNELS_REVISION
                     health=dict(MONITOR_TUNNELS)
                     statuses=list(MONITOR_SERVERS)
                 traffic=tunnel_traffic_index()
                 local=[dict(item,server_id="local",health=health.get(item["id"],{"state":"unknown"}),traffic=traffic.get(item['id'])) for item in rows()]
                 remote=[dict(item,server_id=status["id"],traffic=traffic.get(item['id'])) for status in statuses if status["id"]!="local" for item in status.get("tunnels",[])]
                 import tunnel_lifecycle
-                return self.send(200,{"items":tunnel_lifecycle.annotate_inventory(sys.modules[__name__],attach_speedtests([*local,*remote]))})
+                return self.send(200,{"revision":revision,"monitor_epoch":MONITOR_EPOCH,
+                    "items":tunnel_lifecycle.annotate_inventory(sys.modules[__name__],attach_speedtests([*local,*remote]))})
             if route=="/api/v1/tunnels/pango-capabilities":return self.send(200,pango_engine.CAPABILITIES)
             if route=="/api/v1/tunnels":
                 import tunnel_lifecycle
@@ -7034,14 +7036,17 @@ def server(host,port):
                 return self.send(200,{'managed':(BASE/'shared-mesh-view.json').is_file(),**status})
             if route=="/api/v1/servers/status":
                 import tunnel_lifecycle
-                with MONITOR_LOCK:statuses=list(MONITOR_SERVERS)
+                with MONITOR_LOCK:
+                    revision=MONITOR_TUNNELS_REVISION
+                    statuses=list(MONITOR_SERVERS)
                 settings,metrics=resource_report_config()
                 tunnels=attach_speedtests([dict(tunnel,server_id=status['id'])
                     for status in statuses for tunnel in status.get('tunnels',[])])
                 by_server={}
                 for tunnel in tunnel_lifecycle.annotate_inventory(sys.modules[__name__],tunnels):
                     by_server.setdefault(tunnel['server_id'],[]).append(tunnel)
-                return self.send(200,{"items":[dict(status,tunnels=by_server.get(status['id'],[]),
+                return self.send(200,{"revision":revision,"monitor_epoch":MONITOR_EPOCH,
+                    "items":[dict(status,tunnels=by_server.get(status['id'],[]),
                     telegram_resources_enabled=settings.get(status['id'],True),
                     telegram_resource_metrics=metrics.get(status['id'],list(RESOURCE_REPORT_METRICS))) for status in statuses]})
             if route=="/api/v1/mesh/routed-apply-status":

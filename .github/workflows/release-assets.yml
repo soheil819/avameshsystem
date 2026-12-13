@@ -16,6 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - name: Check out the released tag
         uses: actions/checkout@v4
@@ -28,6 +29,8 @@ jobs:
       - name: Verify installer and VPN security boundaries
         run: |
           python3 scripts/check-github-update.py
+          python3 -B scripts/check-release-workflow.py
+          python3 -B scripts/check-installer-lock.py
           python3 scripts/check-openvpn-pem.py
           python3 scripts/check-signed-install.py
 
@@ -41,8 +44,21 @@ jobs:
         run: |
           set -euo pipefail
           npm ci
-          npm run build:ui
+          npm run check:ui
           git diff --exit-code -- web/assets
+
+      - name: Download the audited candidate for this exact release commit
+        if: startsWith(github.ref_name, 'epsilon.')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run_id=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/mesh-regression.yml/runs" \
+            -f branch="release/$GITHUB_REF_NAME" -f head_sha="$GITHUB_SHA" -f event=push -f status=success \
+            --jq '.workflow_runs[0].id // empty')
+          [[ "$run_id" =~ ^[0-9]+$ ]]
+          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" \
+            --name "$GITHUB_REF_NAME-audited-candidate" --dir "$RUNNER_TEMP/audited-candidate"
 
       - name: Package and sign source archive
         env:
@@ -64,7 +80,7 @@ jobs:
       # Pin the offline-audited archive digest in
       # the annotated tag and check the exact signed bytes before publication.
       - name: Verify audited assets before publication
-        if: github.ref_name == 'epsilon.06' || github.ref_name == 'epsilon.07' || github.ref_name == 'epsilon.08' || github.ref_name == 'epsilon.09' || github.ref_name == 'epsilon.10' || github.ref_name == 'epsilon.11'
+        if: startsWith(github.ref_name, 'epsilon.')
         run: |
           set -euo pipefail
           tag="$GITHUB_REF_NAME"
@@ -73,6 +89,7 @@ jobs:
           digest=$(git for-each-ref --format='%(contents:subject)' "refs/tags/${tag}")
           [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
           archive="dist/avameshsystem-${tag}.tar.gz"
+          cmp "$archive" "$RUNNER_TEMP/audited-candidate/avameshsystem-${tag}.tar.gz"
           printf '%s  %s\n' "$digest" "$archive" | sha256sum --check --strict
           test "$(git get-tar-commit-id < <(gzip -dc "$archive"))" = "$GITHUB_SHA"
           cmp "$archive" "dist/avaTUN-${tag}.tar.gz"
@@ -103,7 +120,7 @@ jobs:
             : > "$RUNNER_TEMP/release-notes.md"
           fi
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            if [[ "$RELEASE_TAG" = "epsilon.06" || "$RELEASE_TAG" = "epsilon.07" || "$RELEASE_TAG" = "epsilon.08" || "$RELEASE_TAG" = "epsilon.09" || "$RELEASE_TAG" = "epsilon.10" || "$RELEASE_TAG" = "epsilon.11" ]]; then exit 1; fi
+            if [[ "$RELEASE_TAG" = epsilon.* ]]; then exit 1; fi
             gh release upload "$RELEASE_TAG" "dist/avameshsystem-${RELEASE_TAG}.tar.gz" "dist/avameshsystem-${RELEASE_TAG}.tar.gz.sig" "dist/avaTUN-${RELEASE_TAG}.tar.gz" "dist/avaTUN-${RELEASE_TAG}.tar.gz.sig" --clobber
             gh release edit "$RELEASE_TAG" --title "avameshsystem ${RELEASE_TAG}" --notes-file "$RUNNER_TEMP/release-notes.md" $release_flags
           else

@@ -18,7 +18,7 @@ import { createPasarGuardDirectory } from './pasarguard-directory';
 import { createProxyFeatures, proxyServicePresentation } from './proxy-features';
 import { createServerUpdates } from './server-update';
 import { createTunnelActions } from './tunnel-actions';
-import { createTunnelLiveStatus, type TunnelLiveSnapshot } from './tunnel-live-status';
+import { createTunnelLiveStatus, liveSnapshotCanApply, liveSnapshotIsNewer, type MonitorCursor, type TunnelLiveSnapshot } from './tunnel-live-status';
 import { createServerManagement } from './server-management';
 import { createServerRenderer, type SharedServerView } from './server-rendering';
 import { createResourceReport } from './resource-report';
@@ -120,6 +120,7 @@ let resourceEvents:EventSource|null=null;
 let tunnelEventsConnected=false;
 let tunnelLiveStatus:{start:()=>void;stop:()=>void}|null=null;
 let latestTunnelLiveSnapshot:TunnelLiveSnapshot|null=null;
+let restMonitor={tunnels:{} as MonitorCursor,servers:{} as MonitorCursor};
 function stopResourceEvents():void{resourceEvents?.close();resourceEvents=null}
 function applyResourceItems(items:RuntimeStatus[]):void{
  const merged=new Map(state.serverStatus.map(status=>[status.id,status]));
@@ -151,7 +152,7 @@ function renderPageVisuals():void{
  else if(state.page==='servers')renderServers();
  else if(state.page==='accounts'&&state.role==='admin')void loadAccounts();
 }
-function stopLiveEvents():void{tunnelDetailGeneration++;stopResourceEvents();tunnelLiveStatus?.stop();tunnelEventsConnected=false}
+function stopLiveEvents():void{tunnelDetailGeneration++;stopResourceEvents();tunnelLiveStatus?.stop();tunnelEventsConnected=false;latestTunnelLiveSnapshot=null;restMonitor={tunnels:{},servers:{}}}
 function api<T = Record<string, any>>(path:string, options:RequestInit = {}):Promise<T>{
  return requestJson<T>(path, options, (requestPath, status, payload) => {
   if(status===401 && requestPath!=='/api/v1/auth/pasarguard' && (requestPath!=='/api/v1/auth/mfa/verify'||payload.restart_login))showLogin();
@@ -181,8 +182,12 @@ const { showLogin, signed, finishAuthentication } = createAuthentication({
  onSigned:()=>{startLiveEvents();loadPasarGuardDirectory('users')},
  onLogout:()=>{closeMmdView();clearPasarGuardDirectory();avaSubscriptions.close();avaBillingPage.close();mmdOwnerSection.hidden=true;mmdOwnerBilling.close();avaWalletAdmin.close();adminWalletEditor.close();avaManager.close();stopLiveEvents()},
 });
-tunnelLiveStatus=createTunnelLiveStatus(applyTunnelLiveSnapshot,showLogin,(connected)=>{
+tunnelLiveStatus=createTunnelLiveStatus(snapshot=>{
+ const tunnels=liveSnapshotCanApply(snapshot,restMonitor.tunnels),servers=liveSnapshotCanApply(snapshot,restMonitor.servers);
+ if(tunnels||servers)applyTunnelLiveSnapshot(snapshot,{tunnels,servers});
+},showLogin,(connected)=>{
  tunnelEventsConnected=connected;
+ if(!connected)latestTunnelLiveSnapshot=null;
  if(!$('#app').hidden)$('#connection').textContent=connected?'● پایش زندهٔ تونل‌ها فعال است':'● اتصال زندهٔ تونل قطع شد؛ تلاش دوباره…';
 });
 $('#nav').onclick=(e:MouseEvent)=>{const b=(e.target as Element|null)?.closest<HTMLElement>('[data-page]');if(b?.dataset.page)page(b.dataset.page)};$$<HTMLElement>('[data-goto]').forEach(b=>b.onclick=()=>{if(b.dataset.goto)page(b.dataset.goto)});$('#refresh').onclick=refreshAll;$('#meshRefresh').onclick=()=>{void refreshAll();void refreshRoutedMeshStatus()};$('#tunnelRefresh').onclick=refreshAll;
@@ -268,7 +273,7 @@ function renderOverviewTunnelSummary():void{
  });
  $('#overviewTunnels').innerHTML=rows.join('')||'<tr><td colspan="5" class="empty">تونلی برای پایش نیست.</td></tr>';
 }
-function applyTunnelLiveSnapshot(snapshot:TunnelLiveSnapshot):void{
+function applyTunnelLiveSnapshot(snapshot:TunnelLiveSnapshot, scope={tunnels:true,servers:true}):void{
  latestTunnelLiveSnapshot=snapshot;
  const updates=new Map((snapshot.tunnels||[]).map(item=>[`${item.server_id||'local'}|${item.id}`,item]));
  const servers=new Map((snapshot.servers||[]).map(server=>[server.id,server]));
@@ -278,9 +283,9 @@ function applyTunnelLiveSnapshot(snapshot:TunnelLiveSnapshot):void{
   if(servers.get(String(tunnel.server_id||'local'))?.reachable===false)return {...tunnel,health:{state:'down',reachable:false,checked_at:snapshot.checked_at,probe_error:'سرور مقابل در دسترس نیست'},live:{active:false}};
   return tunnel;
  };
- state.tunnels=state.tunnels.map(merge);
- state.serverStatus=state.serverStatus.map(server=>{const live=servers.get(server.id);return {...server,...(live?.reachable!==undefined?{reachable:live.reachable}:{}),...(server.tunnels?{tunnels:server.tunnels.map(merge)}:{})}});
- if(snapshot.mesh&&rememberRoutedMeshStatus(snapshot.mesh,true)&&state.page==='mesh'){
+ if(scope.tunnels&&!state.sharedMeshView)state.tunnels=state.tunnels.map(merge);
+ if(scope.servers)state.serverStatus=state.serverStatus.map(server=>{const live=servers.get(server.id);return {...server,...(live?.reachable!==undefined?{reachable:live.reachable}:{}),...(server.tunnels?{tunnels:server.tunnels.map(merge)}:{})}});
+ if(scope.tunnels&&!state.sharedMeshView&&snapshot.mesh&&rememberRoutedMeshStatus(snapshot.mesh,true)&&state.page==='mesh'){
   if(!meshMaintenance.isDeleting()&&!meshMaintenance.isBuilding())renderRoutedMeshStatus(state.routedMesh);
   if(snapshot.mesh.wireguard_removed)void pollRoutedMeshCache();
  }
@@ -312,7 +317,7 @@ function loadLocalTunnelDetails(inventory:TunnelRecord[],generation:number):void
   if(state.page==='overview')renderOverviewTunnelSummary();
  });
 }
-async function refreshAll(){meshMaintenance.syncRole();if(state.busy)return;state.busy=true;const generation=++tunnelDetailGeneration;$('#connection').textContent='در حال همگام‌سازی…';try{const mapOnly=state.page==='mesh';const proxyHost=$('#proxyForwardServer')?.value||'local';const forwardHost=$('#forwardServer')?.value||'local';const [t,s,ss,ff,df,pl,pf,mf,mv,ml]=await Promise.all([api<{items:TunnelRecord[]}>('/api/v1/tunnels/snapshot'),api<{items:RuntimeServer[]}>('/api/v1/servers'),api<{items:RuntimeStatus[]}>('/api/v1/servers/status').catch(()=>({items:[]})),!mapOnly&&state.role==='admin'?api<RuntimeForwardSnapshot>('/api/v1/forwards?view=host-status&server_id='+encodeURIComponent(forwardHost)).catch(():RuntimeForwardSnapshot=>({items:[],service:null,failed:true})):Promise.resolve(null),!mapOnly&&state.role==='admin'?api<{items:ForwardRule[]}>('/api/v1/forwards').catch(()=>({items:[]})):Promise.resolve({items:[]}),state.role==='admin'?api<RuntimeProxySnapshot>(mapOnly?'/api/v1/proxy-lines?view=map':'/api/v1/proxy-lines?view=host-status').catch(():RuntimeProxySnapshot=>({items:[],service:null,failed:true})):Promise.resolve(null),!mapOnly&&state.role==='admin'&&proxyHost!=='local'?api<{items:RuntimeRecord[];service?:RuntimeProxyService}>('/api/v1/proxy-forwards?server_id='+encodeURIComponent(proxyHost)).catch(()=>({items:[],service:{state:'unreachable'}})):Promise.resolve(null),state.role==='admin'?api<{items:RuntimeRecord[]}>('/api/v1/proxy-forwards?server_id=all').catch(()=>({items:[]})):Promise.resolve({items:[]}),api<SharedMeshView>('/api/v1/mesh/shared-view').catch(():SharedMeshView=>({available:false})),api<{positions?:Record<string,RuntimePosition>}>('/api/v1/mesh/layout').catch(()=>null)]);const previousStatus=new Map(state.serverStatus.map(value=>[value.id,value]));
+async function refreshAll(){meshMaintenance.syncRole();if(state.busy)return;state.busy=true;const generation=++tunnelDetailGeneration;$('#connection').textContent='در حال همگام‌سازی…';try{const mapOnly=state.page==='mesh';const proxyHost=$('#proxyForwardServer')?.value||'local';const forwardHost=$('#forwardServer')?.value||'local';const [t,s,ss,ff,df,pl,pf,mf,mv,ml]=await Promise.all([api<MonitorCursor & {items:TunnelRecord[]}>('/api/v1/tunnels/snapshot'),api<{items:RuntimeServer[]}>('/api/v1/servers'),api<MonitorCursor & {items:RuntimeStatus[]}>('/api/v1/servers/status').catch(():MonitorCursor & {items:RuntimeStatus[]}=>({items:[]})),!mapOnly&&state.role==='admin'?api<RuntimeForwardSnapshot>('/api/v1/forwards?view=host-status&server_id='+encodeURIComponent(forwardHost)).catch(():RuntimeForwardSnapshot=>({items:[],service:null,failed:true})):Promise.resolve(null),!mapOnly&&state.role==='admin'?api<{items:ForwardRule[]}>('/api/v1/forwards').catch(()=>({items:[]})):Promise.resolve({items:[]}),state.role==='admin'?api<RuntimeProxySnapshot>(mapOnly?'/api/v1/proxy-lines?view=map':'/api/v1/proxy-lines?view=host-status').catch(():RuntimeProxySnapshot=>({items:[],service:null,failed:true})):Promise.resolve(null),!mapOnly&&state.role==='admin'&&proxyHost!=='local'?api<{items:RuntimeRecord[];service?:RuntimeProxyService}>('/api/v1/proxy-forwards?server_id='+encodeURIComponent(proxyHost)).catch(()=>({items:[],service:{state:'unreachable'}})):Promise.resolve(null),state.role==='admin'?api<{items:RuntimeRecord[]}>('/api/v1/proxy-forwards?server_id=all').catch(()=>({items:[]})):Promise.resolve({items:[]}),api<SharedMeshView>('/api/v1/mesh/shared-view').catch(():SharedMeshView=>({available:false})),api<{positions?:Record<string,RuntimePosition>}>('/api/v1/mesh/layout').catch(()=>null)]);const previousStatus=new Map(state.serverStatus.map(value=>[value.id,value]));
 const settingsByServer=new Map(s.items.map(value=>[value.id,value]));
 state.serverStatus=ss.items.map(value=>{
   const previous=previousStatus.get(value.id),settings=settingsByServer.get(value.id);
@@ -320,7 +325,17 @@ state.serverStatus=ss.items.map(value=>{
     telegram_resources_enabled:value.telegram_resources_enabled??settings?.telegram_resources_enabled??previous?.telegram_resources_enabled,
     telegram_resource_metrics:value.telegram_resource_metrics??settings?.telegram_resource_metrics??previous?.telegram_resource_metrics};
 });
-state.tunnels=t.items;state.servers=s.items;state.dashboardForwards=df.items||[];if(ff){state.forwards=ff.items||[];state.haproxy=ff.service||null;state.forwardStatusServer=ff.server_id||forwardHost;state.forwardReadOnly=Boolean(ff.read_only);state.forwardStatusError=Boolean(ff.failed)}if(pl){state.proxyLines=pl.items||[];if(!mapOnly){state.xrayStatus=pl.service||null;state.proxyReadOnly=Boolean(pl.read_only);state.proxyStatusError=Boolean(pl.failed)||pl.service?.inventory_available!==true;state.proxyStatusHost=proxyHost;state.proxyForwards=proxyHost==='local'?pl.forwards||[]:pf?.items||[];state.proxyXrayStatus=proxyHost==='local'?state.xrayStatus:pf?.service||null;}}state.meshProxyForwards=mf.items||[];state.sharedMeshView=mv?.available&&mv?.snapshot?.source==='central'?mv.snapshot:null;if(state.sharedMeshView){const snap=state.sharedMeshView;state.tunnels=snap.tunnels||[];state.routedMesh={nodes:snap.mesh_nodes||[],links:snap.mesh_links||[]};if(mapOnly){state.proxyLines=[];state.meshProxyForwards=[]}meshPositions={...(snap.positions||{})}}else if(ml){const positions=ml.positions||{};if(Object.keys(positions).length)meshPositions={...positions}}render();if(latestTunnelLiveSnapshot)applyTunnelLiveSnapshot(latestTunnelLiveSnapshot);if(!mapOnly&&!state.sharedMeshView&&['tunnels','overview'].includes(state.page))loadLocalTunnelDetails(state.tunnels,generation);void refreshLocalGeo();$('#connection').textContent=tunnelEventsConnected?'● پایش زندهٔ تونل‌ها فعال است':'● پایش فعال · منابع زنده، وضعیت تونل هر ۱۰ ثانیه';$('#globalError').textContent=''}catch(e){$('#connection').textContent='● اتصال ناموفق';$('#globalError').textContent=errorMessage(e)}finally{state.busy=false}}
+state.tunnels=t.items;state.servers=s.items;state.dashboardForwards=df.items||[];if(ff){state.forwards=ff.items||[];state.haproxy=ff.service||null;state.forwardStatusServer=ff.server_id||forwardHost;state.forwardReadOnly=Boolean(ff.read_only);state.forwardStatusError=Boolean(ff.failed)}if(pl){state.proxyLines=pl.items||[];if(!mapOnly){state.xrayStatus=pl.service||null;state.proxyReadOnly=Boolean(pl.read_only);state.proxyStatusError=Boolean(pl.failed)||pl.service?.inventory_available!==true;state.proxyStatusHost=proxyHost;state.proxyForwards=proxyHost==='local'?pl.forwards||[]:pf?.items||[];state.proxyXrayStatus=proxyHost==='local'?state.xrayStatus:pf?.service||null;}}state.meshProxyForwards=mf.items||[];state.sharedMeshView=mv?.available&&mv?.snapshot?.source==='central'?mv.snapshot:null;if(state.sharedMeshView){const snap=state.sharedMeshView;state.tunnels=snap.tunnels||[];state.routedMesh={nodes:snap.mesh_nodes||[],links:snap.mesh_links||[]};if(mapOnly){state.proxyLines=[];state.meshProxyForwards=[]}meshPositions={...(snap.positions||{})}}else if(ml){const positions=ml.positions||{};if(Object.keys(positions).length)meshPositions={...positions}}render();
+restMonitor={
+ tunnels:{monitor_epoch:t.monitor_epoch,revision:t.revision},
+ servers:{monitor_epoch:ss.monitor_epoch,revision:ss.revision},
+};
+const live=latestTunnelLiveSnapshot;
+if(tunnelEventsConnected&&live){
+ const newerTunnels=liveSnapshotIsNewer(live,t),newerServers=liveSnapshotIsNewer(live,ss);
+ if(newerTunnels||newerServers)applyTunnelLiveSnapshot(live,{tunnels:newerTunnels,servers:newerServers});
+}
+if(!mapOnly&&!state.sharedMeshView&&['tunnels','overview'].includes(state.page))loadLocalTunnelDetails(state.tunnels,generation);void refreshLocalGeo();$('#connection').textContent=tunnelEventsConnected?'● پایش زندهٔ تونل‌ها فعال است':'● پایش فعال · منابع زنده، وضعیت تونل هر ۱۰ ثانیه';$('#globalError').textContent=''}catch(e){$('#connection').textContent='● اتصال ناموفق';$('#globalError').textContent=errorMessage(e)}finally{state.busy=false}}
 async function refreshLocalGeo(){if(state.localGeoBusy||Date.now()-state.localGeoCheckedAt<300000)return;state.localGeoBusy=true;try{const result=await api('/api/v1/geoip/local');state.localGeo=result;renderOverviewGlobe()}catch{}finally{state.localGeoBusy=false;state.localGeoCheckedAt=Date.now()}}
 const { renderOverviewResources } = createOverviewResources({ state, getPositions:()=>meshPositions });
 const { renderOverviewGlobe } = createOverviewGlobe(state);

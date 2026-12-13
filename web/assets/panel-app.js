@@ -6681,6 +6681,12 @@ ${messageFrom10(result.reason)}`).join("\n");
 }
 
 // web/src/panel/tunnel-live-status.ts
+function liveSnapshotIsNewer(live, rest) {
+  return typeof live.monitor_epoch === "string" && live.monitor_epoch !== "" && live.monitor_epoch === rest.monitor_epoch && typeof live.revision === "number" && Number.isSafeInteger(live.revision) && typeof rest.revision === "number" && Number.isSafeInteger(rest.revision) && rest.revision >= 0 && live.revision > rest.revision;
+}
+function liveSnapshotCanApply(live, rest) {
+  return !rest.monitor_epoch || live.monitor_epoch !== rest.monitor_epoch || liveSnapshotIsNewer(live, rest);
+}
 function createTunnelLiveStatus(onSnapshot, onAuthExpired, onConnection) {
   let stream = null;
   function stop() {
@@ -6691,9 +6697,14 @@ function createTunnelLiveStatus(onSnapshot, onAuthExpired, onConnection) {
     if (stream) return;
     const current = new EventSource("/api/v1/tunnels/events");
     stream = current;
-    current.onopen = () => onConnection(true);
-    current.onerror = () => onConnection(false);
+    current.onopen = () => {
+      if (stream === current) onConnection(true);
+    };
+    current.onerror = () => {
+      if (stream === current) onConnection(false);
+    };
     current.addEventListener("tunnels", (event) => {
+      if (stream !== current) return;
       try {
         onSnapshot(JSON.parse(event.data));
       } catch (error) {
@@ -6701,6 +6712,7 @@ function createTunnelLiveStatus(onSnapshot, onAuthExpired, onConnection) {
       }
     });
     current.addEventListener("auth-expired", () => {
+      if (stream !== current) return;
       stop();
       onAuthExpired();
     });
@@ -8576,6 +8588,7 @@ var resourceEvents = null;
 var tunnelEventsConnected = false;
 var tunnelLiveStatus = null;
 var latestTunnelLiveSnapshot = null;
+var restMonitor = { tunnels: {}, servers: {} };
 function stopResourceEvents() {
   resourceEvents?.close();
   resourceEvents = null;
@@ -8641,6 +8654,8 @@ function stopLiveEvents() {
   stopResourceEvents();
   tunnelLiveStatus?.stop();
   tunnelEventsConnected = false;
+  latestTunnelLiveSnapshot = null;
+  restMonitor = { tunnels: {}, servers: {} };
 }
 function api(path4, options = {}) {
   return requestJson(path4, options, (requestPath, status2, payload) => {
@@ -8699,8 +8714,12 @@ var { showLogin, signed, finishAuthentication } = createAuthentication({
     stopLiveEvents();
   }
 });
-tunnelLiveStatus = createTunnelLiveStatus(applyTunnelLiveSnapshot, showLogin, (connected) => {
+tunnelLiveStatus = createTunnelLiveStatus((snapshot) => {
+  const tunnels = liveSnapshotCanApply(snapshot, restMonitor.tunnels), servers = liveSnapshotCanApply(snapshot, restMonitor.servers);
+  if (tunnels || servers) applyTunnelLiveSnapshot(snapshot, { tunnels, servers });
+}, showLogin, (connected) => {
   tunnelEventsConnected = connected;
+  if (!connected) latestTunnelLiveSnapshot = null;
   if (!$("#app").hidden) $("#connection").textContent = connected ? "\u25CF \u067E\u0627\u06CC\u0634 \u0632\u0646\u062F\u0647\u0654 \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \u0641\u0639\u0627\u0644 \u0627\u0633\u062A" : "\u25CF \u0627\u062A\u0635\u0627\u0644 \u0632\u0646\u062F\u0647\u0654 \u062A\u0648\u0646\u0644 \u0642\u0637\u0639 \u0634\u062F\u061B \u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647\u2026";
 });
 $("#nav").onclick = (e) => {
@@ -8911,7 +8930,7 @@ function renderOverviewTunnelSummary() {
   });
   $("#overviewTunnels").innerHTML = rows.join("") || '<tr><td colspan="5" class="empty">\u062A\u0648\u0646\u0644\u06CC \u0628\u0631\u0627\u06CC \u067E\u0627\u06CC\u0634 \u0646\u06CC\u0633\u062A.</td></tr>';
 }
-function applyTunnelLiveSnapshot(snapshot) {
+function applyTunnelLiveSnapshot(snapshot, scope = { tunnels: true, servers: true }) {
   latestTunnelLiveSnapshot = snapshot;
   const updates = new Map((snapshot.tunnels || []).map((item) => [`${item.server_id || "local"}|${item.id}`, item]));
   const servers = new Map((snapshot.servers || []).map((server) => [server.id, server]));
@@ -8921,12 +8940,12 @@ function applyTunnelLiveSnapshot(snapshot) {
     if (servers.get(String(tunnel.server_id || "local"))?.reachable === false) return { ...tunnel, health: { state: "down", reachable: false, checked_at: snapshot.checked_at, probe_error: "\u0633\u0631\u0648\u0631 \u0645\u0642\u0627\u0628\u0644 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A" }, live: { active: false } };
     return tunnel;
   };
-  state.tunnels = state.tunnels.map(merge);
-  state.serverStatus = state.serverStatus.map((server) => {
+  if (scope.tunnels && !state.sharedMeshView) state.tunnels = state.tunnels.map(merge);
+  if (scope.servers) state.serverStatus = state.serverStatus.map((server) => {
     const live = servers.get(server.id);
     return { ...server, ...live?.reachable !== void 0 ? { reachable: live.reachable } : {}, ...server.tunnels ? { tunnels: server.tunnels.map(merge) } : {} };
   });
-  if (snapshot.mesh && rememberRoutedMeshStatus(snapshot.mesh, true) && state.page === "mesh") {
+  if (scope.tunnels && !state.sharedMeshView && snapshot.mesh && rememberRoutedMeshStatus(snapshot.mesh, true) && state.page === "mesh") {
     if (!meshMaintenance.isDeleting() && !meshMaintenance.isBuilding()) renderRoutedMeshStatus(state.routedMesh);
     if (snapshot.mesh.wireguard_removed) void pollRoutedMeshCache();
   }
@@ -9023,7 +9042,15 @@ async function refreshAll() {
       if (Object.keys(positions).length) meshPositions = { ...positions };
     }
     render();
-    if (latestTunnelLiveSnapshot) applyTunnelLiveSnapshot(latestTunnelLiveSnapshot);
+    restMonitor = {
+      tunnels: { monitor_epoch: t.monitor_epoch, revision: t.revision },
+      servers: { monitor_epoch: ss.monitor_epoch, revision: ss.revision }
+    };
+    const live = latestTunnelLiveSnapshot;
+    if (tunnelEventsConnected && live) {
+      const newerTunnels = liveSnapshotIsNewer(live, t), newerServers = liveSnapshotIsNewer(live, ss);
+      if (newerTunnels || newerServers) applyTunnelLiveSnapshot(live, { tunnels: newerTunnels, servers: newerServers });
+    }
     if (!mapOnly && !state.sharedMeshView && ["tunnels", "overview"].includes(state.page)) loadLocalTunnelDetails(state.tunnels, generation);
     void refreshLocalGeo();
     $("#connection").textContent = tunnelEventsConnected ? "\u25CF \u067E\u0627\u06CC\u0634 \u0632\u0646\u062F\u0647\u0654 \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \u0641\u0639\u0627\u0644 \u0627\u0633\u062A" : "\u25CF \u067E\u0627\u06CC\u0634 \u0641\u0639\u0627\u0644 \xB7 \u0645\u0646\u0627\u0628\u0639 \u0632\u0646\u062F\u0647\u060C \u0648\u0636\u0639\u06CC\u062A \u062A\u0648\u0646\u0644 \u0647\u0631 \u06F1\u06F0 \u062B\u0627\u0646\u06CC\u0647";

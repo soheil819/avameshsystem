@@ -12,9 +12,10 @@ export HOME PYTHONNOUSERSITE=1
 unset PYTHONHOME PYTHONPATH PYTHONUSERBASE PYTHONSTARTUP
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 if [ "${AVATUN_UPDATE_LOCK_HELD:-0}" != 1 ]; then
- exec 9>/run/lock/tunnelmgr-update.lock
- flock -n 9
+ exec 9>>/run/lock/tunnelmgr-update.lock
+ flock -n 9 || { echo 'Another AvaMesh install or update is already running.' >&2; exit 75; }
 fi
+export AVATUN_UPDATE_LOCK_HELD=1
 # Check before snapshots, stopping the panel, or committing changes.
 ipsec_report=$(sh "$root/scripts/check-strongswan-preflight.sh")
 ipsec_mode=system

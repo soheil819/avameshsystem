@@ -1,12 +1,17 @@
 name: Mesh offline regression
 on:
   push:
-    branches: ['release/epsilon.08', 'release/epsilon.09', 'release/epsilon.10', 'release/epsilon.11', 'test/mesh-incremental-underlays']
+    branches: ['release/epsilon.*', 'test/mesh-incremental-underlays']
   pull_request:
     paths:
       - 'tunnelmgr/**'
       - 'packaging/**'
       - 'install.sh'
+      - 'scripts/install-preview.sh'
+      - 'scripts/update-release.sh'
+      - 'scripts/github-update-bootstrap.sh'
+      - 'scripts/check-installer-lock.py'
+      - 'scripts/check-server-host-rewrite.py'
       - 'scripts/check-mesh-*.py'
       - 'scripts/test-mesh-wg-linux.py'
       - 'scripts/test-mesh-wg-panel-linux.py'
@@ -26,12 +31,14 @@ jobs:
         run: |
           sh -n install.sh
           sh -n scripts/install-preview.sh
+          python3 -B scripts/check-installer-lock.py
+          python3 -B scripts/check-server-host-rewrite.py
           for script in scripts/check-mesh-*.py; do
             echo "Running ${script}"
             python3 -B "${script}"
           done
       - name: Exercise group consent in the real Chromium UI
-        if: github.ref_name == 'release/epsilon.08' || github.ref_name == 'release/epsilon.09' || github.ref_name == 'release/epsilon.10' || github.ref_name == 'release/epsilon.11'
+        if: startsWith(github.ref_name, 'release/epsilon.')
         run: |
           python3 -m venv "$RUNNER_TEMP/mesh-browser"
           "$RUNNER_TEMP/mesh-browser/bin/python" -m pip install playwright==1.56.0
@@ -72,7 +79,7 @@ jobs:
           MESH_LEASE: ${{ matrix.mesh_lease }}
         run: bash scripts/test-mesh-staged-vm.sh "$MESH_LEASE"
   archive-candidate:
-    if: github.event_name == 'push' && (github.ref_name == 'release/epsilon.08' || github.ref_name == 'release/epsilon.09' || github.ref_name == 'release/epsilon.10' || github.ref_name == 'release/epsilon.11')
+    if: github.event_name == 'push' && (startsWith(github.ref_name, 'release/epsilon.'))
     needs: [offline, staged-vm]
     runs-on: ubuntu-latest
     steps:
@@ -80,10 +87,12 @@ jobs:
         with:
           persist-credentials: false
       - name: Build the release candidate with the signing runner's archive format
+        id: candidate
         run: |
           set -euo pipefail
           tag="${GITHUB_REF_NAME#release/}"
           python3 scripts/check-release-version.py "$tag"
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
           mkdir -p dist
           archive="dist/avameshsystem-$tag.tar.gz"
           git archive --format=tar.gz --prefix="avameshsystem-$tag/" "$GITHUB_SHA" > "$archive"
@@ -91,7 +100,7 @@ jobs:
           sha256sum "$archive" | tee dist/archive.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ github.ref_name == 'release/epsilon.11' && 'epsilon.11' || github.ref_name == 'release/epsilon.10' && 'epsilon.10' || github.ref_name == 'release/epsilon.09' && 'epsilon.09' || 'epsilon.08' }}-audited-candidate
+          name: ${{ steps.candidate.outputs.tag }}-audited-candidate
           path: |
             dist/avameshsystem-*.tar.gz
             dist/archive.sha256

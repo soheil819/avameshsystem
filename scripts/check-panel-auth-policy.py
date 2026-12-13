@@ -230,6 +230,10 @@ def main():
                 cookie = headers['Set-Cookie'].split(';')[0]
                 assert request(port,'/api/v1/mesh/shared-view',cookie=cookie)[2] == {'available':False,'reason':'central'}
                 assert len(request(port,'/api/v1/servers',cookie=cookie)[2]['items']) == 2
+                for route in ('/api/v1/tunnels/snapshot','/api/v1/servers/status'):
+                    status,_,monitor_snapshot=request(port,route,cookie=cookie)
+                    assert status == 200 and monitor_snapshot['monitor_epoch'] == panel.MONITOR_EPOCH
+                    assert type(monitor_snapshot['revision']) is int and monitor_snapshot['revision'] >= 0
                 cached={'nodes':[{'id':'local'}],'links':[]}
                 with patch.object(panel,'SHARED_MESH_STATUS',cached), \
                      patch.object(panel,'SHARED_MESH_STATUS_UPDATED_AT',int(time.time())):

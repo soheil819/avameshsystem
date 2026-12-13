@@ -4,6 +4,13 @@ set -eu
 export PYTHONDONTWRITEBYTECODE=1
 [ "$(id -u)" -eq 0 ] || { echo 'Run as root' >&2; exit 1; }
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+# The Core can call this installer directly on a managed server. The
+# top-level and signed update launchers already hold the same lock.
+if [ "${AVATUN_UPDATE_LOCK_HELD:-0}" != 1 ]; then
+    exec 9>>/run/lock/tunnelmgr-update.lock
+    flock -n 9 || { echo 'Another AvaMesh install or update is already running.' >&2; exit 75; }
+    export AVATUN_UPDATE_LOCK_HELD=1
+fi
 command -v sha256sum >/dev/null 2>&1 || { echo 'sha256sum is required to verify the Backhaul bundle.' >&2; exit 1; }
 (cd "$ROOT/vendor/backhaul" && sha256sum --strict --check SHA256SUMS) || {
     echo 'Backhaul bundle checksum verification failed; installation was not started.' >&2
