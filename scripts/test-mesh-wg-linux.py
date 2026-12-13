@@ -209,7 +209,11 @@ def verify_static_transaction(base_checks, generation, extra_check=lambda tokens
 
     def delete(ns,ident,config):
         assert saved[ns,ident]==config
-        mesh_wg_profile.execute(config,ident,False,call_for(ns))
+        try:
+            mesh_wg_profile.execute(config,ident,False,call_for(ns))
+        except Exception as error:
+            print("Isolated link rollback diagnostic:",ns,ident,type(error).__name__,str(error),flush=True)
+            raise
         del saved[ns,ident]
 
     def route_profile(ns,manifest,stage,up):
@@ -302,7 +306,7 @@ def verify_static_transaction(base_checks, generation, extra_check=lambda tokens
             verify_links=verify_links,stage=stage,activate=select,
             verify_forwarding=verify_then_interrupt,deactivate=unselect,unstage=unstage)
     except MeshWireGuardApplyError as error:
-        assert error.phase=="verify_forwarding" and not error.incomplete,error
+        assert error.phase=="verify_forwarding" and not error.incomplete,(str(error),error.incomplete)
         if forwarding_proven!=set(nodes) or not extra_proven:
             raise AssertionError("Traffic did not pass before rollback") from error
     else:

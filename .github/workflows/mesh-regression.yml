@@ -46,7 +46,9 @@ jobs:
           sudo modprobe wireguard
           python3 -B scripts/check-core-installer.py --linux-packages
           sudo env AVAMESH_LAB_REAL_SYSTEMD=1 python3 -B scripts/test-mesh-wg-linux.py
-          sudo env AVAMESH_LAB_REAL_SYSTEMD=1 python3 -B scripts/test-mesh-wg-panel-linux.py
+      - name: Verify the panel upgrades a live mesh point to point
+        if: always()
+        run: sudo env AVAMESH_LAB_REAL_SYSTEMD=1 python3 -B scripts/test-mesh-wg-panel-linux.py
 
   staged-vm:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
