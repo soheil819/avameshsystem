@@ -47,28 +47,38 @@ def require_mesh_tools():
             raise ValueError(f"Mesh tool unavailable: {program}")
 
 
+def enable_local_gate():
+    """Only the existing Mesh opt-in. No caller-controlled paths or permissions."""
+    if os.geteuid() != 0:
+        raise PermissionError("Root required")
+    require_mesh_tools()
+    directory=os.open(_GATE.parent, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+    try:
+        if not _safe_directory(os.fstat(directory)):
+            raise ValueError("Unsafe /etc/tunnelmgr directory. Check ownership and permissions")
+        try:
+            marker=os.open(_GATE.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                           0o600, dir_fd=directory)
+        except FileExistsError:
+            created = False
+        else:
+            os.close(marker)
+            created = True
+    finally:
+        os.close(directory)
+    require_lab_opt_in()
+    return created
+
+
 def setup_cli(args):
-    """Local root CLI only. Never accept a path, a node or another gate."""
+    """Local root CLI. Never accept a path, a node or another gate."""
     if os.geteuid() != 0:
         raise SystemExit("Run as root on the intended Mesh node")
     if args not in (["status"], ["enable", "--confirm"]):
         raise SystemExit("Usage: sudo /opt/tunnelmgr/scripts/tunnelmgr mesh-wg {status|enable --confirm}")
     try:
         if args[0] == "enable":
-            require_mesh_tools()
-            directory=os.open(_GATE.parent, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
-            try:
-                if not _safe_directory(os.fstat(directory)):
-                    raise ValueError("Unsafe /etc/tunnelmgr directory. Check ownership and permissions")
-                try:
-                    marker=os.open(_GATE.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                                   0o600, dir_fd=directory)
-                except FileExistsError:
-                    pass  # Validate the existing file without following or repairing it.
-                else:
-                    os.close(marker)
-            finally:
-                os.close(directory)
+            enable_local_gate()
         require_lab_opt_in()
         require_mesh_tools()
     except (OSError, ValueError) as error:

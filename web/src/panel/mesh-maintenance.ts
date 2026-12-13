@@ -1,3 +1,4 @@
+import { attachMeshEnrollment } from './mesh-enrollment';
 import { ApiNetworkError } from '../shared/api';
 import type { RoutedMeshStatus } from './mesh-status';
 
@@ -27,9 +28,15 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
   notice.setAttribute('role', 'status');
   notice.hidden = true;
   output?.before(notice);
+  const enrollment = applyButton && output ? attachMeshEnrollment(api, getRole, applyButton, readiness, output) : null;
+  enrollment?.button.addEventListener('click', () => {
+    notice.hidden = true;
+    notice.textContent = '';
+  });
 
   readiness.addEventListener('click', async () => {
     if (getRole() !== 'admin' || !applyButton || applyButton.disabled) return;
+    enrollment?.hide();
     applyButton.disabled = readiness.disabled = true;
     notice.hidden = false;
     notice.className = 'mesh-routed-result';
@@ -79,6 +86,7 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
   }
 
   function syncRole(): void {
+    enrollment?.sync();
     const canManage = getRole() === 'admin';
     if (jobButton) jobButton.hidden = !canManage;
     readiness.hidden = !canManage;
@@ -87,14 +95,15 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
   }
 
   applyButton?.addEventListener('click', async () => {
-    if (getRole() !== 'admin' || !output || !applyButton) return;
+    if (getRole() !== 'admin' || !output || !applyButton || applyButton.disabled) return;
     if (!window.confirm(
       'Mesh با WireGuard روی تونل‌های فعال ساخته می‌شود. اگر مش قبلی فعال باشد یا وضعیتش مشخص نباشد، اعمال بدون تغییر متوقف می‌شود. ادامه بدهم؟',
     )) return;
 
     notice.textContent = '';
     notice.hidden = true;
-    const controls = [applyButton, planButton, readiness].filter(
+    enrollment?.hide();
+    const controls = [applyButton, planButton, readiness, enrollment?.button].filter(
       (button): button is HTMLButtonElement => Boolean(button),
     );
     controls.forEach((button) => { button.disabled = true; });

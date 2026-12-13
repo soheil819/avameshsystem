@@ -61,21 +61,22 @@ jobs:
           cp "dist/avameshsystem-${RELEASE_TAG}.tar.gz.sig" "dist/avaTUN-${RELEASE_TAG}.tar.gz.sig"
           rm -f "$key"
 
-      # epsilon.06 was audited offline. Pin the audited archive digest in
+      # Pin the offline-audited archive digest in
       # the annotated tag and check the exact signed bytes before publication.
-      - name: Verify audited epsilon.06 assets before publication
-        if: github.ref_name == 'epsilon.06'
+      - name: Verify audited assets before publication
+        if: github.ref_name == 'epsilon.06' || github.ref_name == 'epsilon.07'
         run: |
           set -euo pipefail
-          test "$(git rev-parse 'refs/tags/epsilon.06^{commit}')" = "$GITHUB_SHA"
+          tag="$GITHUB_REF_NAME"
+          test "$(git rev-parse "refs/tags/${tag}^{commit}")" = "$GITHUB_SHA"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          digest=$(git for-each-ref --format='%(contents:subject)' refs/tags/epsilon.06)
+          digest=$(git for-each-ref --format='%(contents:subject)' "refs/tags/${tag}")
           [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
-          archive=dist/avameshsystem-epsilon.06.tar.gz
+          archive="dist/avameshsystem-${tag}.tar.gz"
           printf '%s  %s\n' "$digest" "$archive" | sha256sum --check --strict
           test "$(git get-tar-commit-id < <(gzip -dc "$archive"))" = "$GITHUB_SHA"
-          cmp "$archive" dist/avaTUN-epsilon.06.tar.gz
-          cmp "$archive.sig" dist/avaTUN-epsilon.06.tar.gz.sig
+          cmp "$archive" "dist/avaTUN-${tag}.tar.gz"
+          cmp "$archive.sig" "dist/avaTUN-${tag}.tar.gz.sig"
           ssh-keygen -Y verify -f packaging/avaTUN-release-allowed-signers \
             -I release@avameshsystem -n avaTUN-release@avameshsystem -s "$archive.sig" < "$archive"
 
@@ -102,7 +103,7 @@ jobs:
             : > "$RUNNER_TEMP/release-notes.md"
           fi
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            if [[ "$RELEASE_TAG" = "epsilon.06" ]]; then exit 1; fi
+            if [[ "$RELEASE_TAG" = "epsilon.06" || "$RELEASE_TAG" = "epsilon.07" ]]; then exit 1; fi
             gh release upload "$RELEASE_TAG" "dist/avameshsystem-${RELEASE_TAG}.tar.gz" "dist/avameshsystem-${RELEASE_TAG}.tar.gz.sig" "dist/avaTUN-${RELEASE_TAG}.tar.gz" "dist/avaTUN-${RELEASE_TAG}.tar.gz.sig" --clobber
             gh release edit "$RELEASE_TAG" --title "avameshsystem ${RELEASE_TAG}" --notes-file "$RUNNER_TEMP/release-notes.md" $release_flags
           else

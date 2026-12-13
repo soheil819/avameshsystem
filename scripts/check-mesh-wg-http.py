@@ -96,7 +96,7 @@ class ApplyEndpoint(unittest.TestCase):
                     code, result = send(port,root,path,admin)
                     self.assertEqual(code,400)
                     self.assertIn("Core (local)",result["error"])
-                    self.assertIn("mesh-wg enable --confirm",result["error"])
+                    self.assertIn("فعال‌سازی گروهی",result["error"])
                 standard.start.assert_not_called()
                 self.assertEqual(send(port,root,DELETE,admin)[0],409)
                 old_delete.start.assert_not_called()

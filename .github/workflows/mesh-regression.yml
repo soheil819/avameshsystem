@@ -1,5 +1,7 @@
 name: Mesh offline regression
 on:
+  push:
+    branches: ['release/epsilon.07']
   pull_request:
     paths:
       - 'tunnelmgr/**'
@@ -28,6 +30,13 @@ jobs:
             echo "Running ${script}"
             python3 -B "${script}"
           done
+      - name: Exercise group consent in the real Chromium UI
+        if: github.ref_name == 'release/epsilon.07'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mesh-browser"
+          "$RUNNER_TEMP/mesh-browser/bin/python" -m pip install playwright==1.56.0
+          "$RUNNER_TEMP/mesh-browser/bin/python" -m playwright install --with-deps chromium
+          AVAMESH_BROWSER=1 "$RUNNER_TEMP/mesh-browser/bin/python" -B scripts/check-mesh-wg-enrollment.py
       - name: Verify the isolated UDP overlay with real Linux packets
         run: |
           sudo apt-get update -qq
@@ -39,7 +48,7 @@ jobs:
           sudo env AVAMESH_LAB_REAL_SYSTEMD=1 python3 -B scripts/test-mesh-wg-panel-linux.py
 
   staged-vm:
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 22
     strategy:
@@ -59,3 +68,24 @@ jobs:
         env:
           MESH_LEASE: ${{ matrix.mesh_lease }}
         run: bash scripts/test-mesh-staged-vm.sh "$MESH_LEASE"
+  archive-candidate:
+    if: github.event_name == 'push' && github.ref_name == 'release/epsilon.07'
+    needs: [offline, staged-vm]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the release candidate with the signing runner's archive format
+        run: |
+          set -euo pipefail
+          python3 scripts/check-release-version.py epsilon.07
+          mkdir -p dist
+          git archive --format=tar.gz --prefix=avameshsystem-epsilon.07/ "$GITHUB_SHA" > dist/avameshsystem-epsilon.07.tar.gz
+          test "$(git get-tar-commit-id < <(gzip -dc dist/avameshsystem-epsilon.07.tar.gz))" = "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: epsilon.07-audited-candidate
+          path: dist/avameshsystem-epsilon.07.tar.gz
+          if-no-files-found: error
+          retention-days: 3

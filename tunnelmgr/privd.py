@@ -4,6 +4,7 @@ from profiles import manage
 import pango_manager
 from network import verify_tunnel_link, remove_managed_link
 import tomllib
+import mesh_wg_consent
 import tempfile
 import fcntl
 from haproxy_stats import append_block as append_stats, without_block as without_stats, settings as stats_settings, PORT as STATS_PORT
@@ -680,6 +681,8 @@ def handle(c):
         if len(raw)>65536:return send(c,{'error':'request too large'})
         req=json.loads(raw);op=req.get('op');ident=req.get('id')
         if not isinstance(ident,str) or not ID.fullmatch(ident):return send(c,{'error':'invalid id'})
+        if op=='mesh-wg-consent':
+            return send(c,mesh_wg_consent.handle(req))
         if op=='validate-backhaul':
             return send(c,tunnel_create({**req,'validate_only':True},ident))
         if op=='backhaul-secret-path':return send(c,preserve_backhaul_secret(ident))

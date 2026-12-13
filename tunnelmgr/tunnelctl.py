@@ -29,6 +29,7 @@ from mesh_status import empty_routed_mesh_status
 from mesh_apply_job import MeshApplyJob
 from mesh_operation import MeshApplyOperation
 import mesh_self_route
+import mesh_wg_enrollment as enrollment
 from ssh_fallback import SSHFallbackRouter, payload_is_read_only, safe_to_retry_via_jump
 from mesh_diagnostics import (
     MESH_SNAPSHOT_MAX_RETRIES_PER_READ,
@@ -52,7 +53,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="epsilon.06"
+APP_VERSION="epsilon.07"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -1521,7 +1522,7 @@ def resource_monitor_loop():
         wait_resource_poll(started)
 
 def server_remote(server,payload):
-    if payload.get('op')=='resources':
+    if payload.get('op')=='resources' and not server.get('_wg_pinned'):
         return _run_server_remote(server,payload,_resource_remote_command())
     code="import sys,json,subprocess,os,pathlib,shutil,time,ipaddress;sys.path.insert(0,'/opt/tunnelmgr/tunnelmgr');import tunnelctl as t;d=json.load(sys.stdin);op=d.get('op');out=None\nif op=='list':\n out=[]\n for x in t.rows():\n  try:\n   m=x['metadata'];native=m.get('native_profile');r=t.privileged({'op':'profile','group':'network','id':native,'action':'status'} if native else {'op':'status','id':x['id']});x['live']={'active':'ActiveState=active' in r.get('output','')} if native else r.get('status',{});ipsec=m.get('transport') in ('ipsec-ikev2','ipsec-esp-udp','esp');interface=m.get('tun_name') if m.get('manager')=='Backhaul' else (None if ipsec else t.tunnel_interface(x));x['interface_addresses']=t.interface_ip_addresses(interface) if interface else [];x['tun_addresses']=x['interface_addresses'];x['health']={'state':'monitor-only','reachable':None,'checked_at':int(time.time()),'probe_error':'waiting for central TUN peer probe'} if m.get('carrier')=='tun' and m.get('encapsulation')=='ipx' else t.tunnel_health(x)\n  except Exception as e:x['live']={'active':False};x['health']={'state':'error','error':str(e)}\n  x['server_id']="+repr(server['id'])+";out.append(x)\n services=[subprocess.run(['/usr/bin/systemctl','is-active',u],capture_output=True,text=True).stdout.strip() for u in ('tunnelmgr.service','tunnelmgr-privd.service')];out={'items':out,'services':services}\nelif op=='probe':\n out=t.privileged({'op':'probe','id':d['id'],'peer':d['peer'],'interface':d.get('interface'),'local':d.get('local')})\nelif op=='resources':\n out=t.resource_snapshot()\nelif op=='network-info':\n out=t.network_snapshot()\nelif op=='allocation-snapshot':\n out={'items':t.rows(),'network':t.network_snapshot()}\n if d.get('include_network_profiles'):\n  out['network_profiles']=[]\n  listed=t.privileged({'op':'profile','group':'network','id':'inventory','action':'list'})\n  if listed.get('error') or not isinstance(listed.get('items'),list):raise RuntimeError('Could not safely inspect saved network profiles.')\n  for profile_id in listed.get('items',[]):\n   result=t.privileged({'op':'profile','group':'network','id':profile_id,'action':'read'})\n   if result.get('error'):raise RuntimeError('Could not safely inspect saved network profiles.')\n   config=result.get('config')\n   if not config:raise RuntimeError('A network profile changed during allocation; retry after it finishes.')\n   out['network_profiles'].append({'profile_id':profile_id,**{key:config[key] for key in ('kind','interface','vni','port','inner_local','inner_peer') if key in config}})\n if d.get('include_l2tp'):\n  out['l2tp_profiles']=[]\n  for item in out['items']:\n   meta=item.get('metadata') or {};profile=meta.get('native_profile')\n   if meta.get('transport')!='l2tpv3' or not profile:continue\n   result=t.privileged({'op':'profile','group':'network','id':profile,'action':'read'})\n   if not result.get('config'):raise RuntimeError(result.get('error','could not read managed L2TPv3 profile'))\n   out['l2tp_profiles'].append(result['config'])\nelif op=='native-config':\n x=t.find(d['id']);n=x['metadata'].get('native_profile') if x else None\n out=t.privileged({'op':'profile','group':'network','id':n,'action':'read'}) if n else {'error':'native tunnel is missing'}\nelif op=='interface-stats':\n out=t.privileged({'op':'interface-stats','id':d['id'],'interface':d['interface']})\nelif op=='mtu-probe':\n out=t.path_mtu_probe(d['host'])\nelif op=='create':\n out=t.create_instance(d['data']) if d['data'].get('transport')=='backhaul' else t.create_native(d['data'])\nelif op=='config':\n out=t.tunnel_config(d['id'])\nelif op=='validate':\n out=t.validate_tunnel_config(d['data'])\nelif op=='update':\n out=t.update_tunnel(d['data'])\nelif op=='forward-apply':\n out=t.privileged({'op':'haproxy','id':'forwards','action':'apply','rules':d['rules']})\nelif op=='xray-config':\n out=t.privileged({'op':'xray-config','id':'xray','action':d.get('action','apply'),'config':d.get('config')})\nelif op=='forward-status':\n out=t.privileged({'op':'haproxy','id':'forwards','action':'status'})\nelif op=='secret':\n out=t.privileged({'op':'secret','id':d['id'],'action':d['action'],'kind':d.get('kind','token'),'value':d.get('value')})\nelif op=='operate':\n x=t.find(d['id'])\n if not x:raise ValueError('unknown tunnel')\n if d['action']=='delete':\n  out=t.remove_tunnel_endpoint(d['id'],delete_secret=not d.get('for_rebuild',False),for_rebuild=d.get('for_rebuild',False))\n else:\n  n=x['metadata'].get('native_profile');out=t.privileged({'op':'profile','group':'network','id':n,'action':d['action']} if n else {'op':d['action'],'id':d['id']})\nprint(json.dumps(out,ensure_ascii=False))"
     code=code.replace("('kind','interface','vni','port','inner_local','inner_peer')","('kind','interface','vni','port','fou_port','inner_local','inner_peer','mesh_pool','ike_udp_port')",1)
@@ -1613,6 +1614,9 @@ def server_remote(server,payload):
         "elif op=='mesh-wg-verify':"+nl+" out=t.mesh_wg_verify_host(d.get('checks'))"+nl+
         "elif op=='network-info':",1)
     guarded_code="import json\ntry:\n exec(compile("+repr(code)+", '<tunnelmgr-remote>', 'exec'))\nexcept Exception as exc:\n print(json.dumps({'error':str(exc)},ensure_ascii=False))"
+    if server.get('_wg_pinned'):
+        registry={s['id']:s for s in server_rows()} if server.get('proxy_server_id') else None
+        return enrollment.mesh_transport(server, BASE, guarded_code, payload, registry)
     remote="runuser -u tunnelmgr -- env TUNNELMGR_HOME=/var/lib/tunnelmgr /usr/bin/python3 -c "+shlex.quote(guarded_code)
     return _run_server_remote(server,payload,remote)
 
@@ -1709,7 +1713,7 @@ def _mesh_wg_error(sid, error, fallback):
     label = 'The isolated Mesh WireGuard backend'
     messages = {
         f'{label} is not enabled on this host':
-            'مجوز WireGuard Mesh فعال نیست. پس از بررسی تونل‌ها روی همین نود اجرا کنید: sudo /opt/tunnelmgr/scripts/tunnelmgr mesh-wg enable --confirm',
+            'مجوز WireGuard Mesh فعال نیست. در پنل «فعال‌سازی گروهی مجوز Mesh» را بزنید و فهرست نودها را بررسی کنید.',
         f'The enable file for {label} is unsafe':
             'مجوز ناامن است. مالکیت root، نوع فایل و مجوز نوشتن فایل mesh-wireguard-experimental و پوشهٔ /etc/tunnelmgr را بررسی کنید.',
         f'The enable file for {label} cannot be checked':
@@ -1846,7 +1850,7 @@ def routed_mesh_wireguard_preflight(material=False, *, static=False, migrate=Fal
     if not plan.get('ready'):
         pair=next(iter(plan.get('disconnected',[])),{})
         raise ValueError(f"{pair.get('from','Core')} ↔ {pair.get('to','Mesh')} — مسیر پیوسته روی تونل‌های پایه پیدا نشد. پیش‌نمایش مسیر را بررسی کنید.")
-    servers={item['id']:item for item in server_rows()}
+    servers={item['id']:dict(item,_wg_pinned=True) for item in server_rows()}
     if static and not 1 <= len(servers) <= 7:
         raise ValueError('برای WireGuard Mesh باید بین ۲ تا ۸ نود با احتساب Core وجود داشته باشد.')
     requests={sid:[] for sid in ('local',*servers)}
@@ -2096,7 +2100,7 @@ def mesh_wireguard_reconcile_process(inventory,progress):
     require_lab_opt_in()
     global MONITOR_SERVERS,MONITOR_TUNNELS
     MONITOR_SERVERS,MONITOR_TUNNELS=inventory
-    servers={row['id']:row for row in server_rows()}
+    servers={row['id']:dict(row,_wg_pinned=True) for row in server_rows()}
     if not 1<=len(servers)<=7:
         raise ValueError('Static Mesh reconcile requires a registered laboratory topology')
     nodes=('local',*sorted(servers))
@@ -2168,7 +2172,7 @@ def mesh_wireguard_pause_legacy_process(inventory,automatic,progress):
     from mesh_wg_route_profile import validate as validate_routes
     require_legacy_pause_opt_in()
     if automatic:raise ValueError('The lab legacy pause requires a separate request')
-    servers={row['id']:row for row in server_rows()}
+    servers={row['id']:dict(row,_wg_pinned=True) for row in server_rows()}
     if not 1<=len(servers)<=7:
         raise ValueError('A registered laboratory topology is required')
     nodes=('local',*sorted(servers))
@@ -2252,7 +2256,7 @@ def _routed_mesh_live_plan_locked(data=None,progress=None,*,wireguard_only=False
         health=local_health.get(item['id'],{})
         local['tunnels'].append({**item,'health':health,
             'live':{'active':health.get('reachable') is True}})
-    servers={item['id']:item for item in server_rows()}
+    servers={item['id']:dict(item,_wg_pinned=wireguard_only) for item in server_rows()}
     # MONITOR_SERVERS is refreshed periodically, so it can briefly retain a
     # deleted server after the authoritative server record has been removed.
     # Drop those stale rows before using the inventory to make remote calls.
@@ -2642,7 +2646,7 @@ def _routed_mesh_static_status(progress=None):
     def report(phase):
         if progress is not None:progress(phase)
 
-    servers={row['id']:row for row in server_rows()}
+    servers={row['id']:dict(row,_wg_pinned=True) for row in server_rows()}
     node_ids=('local',*sorted(servers))
     def inventory(sid):
         rows=_routed_mesh_profile_snapshot(sid,servers,include_status=False,phase='status.read_profiles')
@@ -3058,14 +3062,40 @@ def cache_apply_result(result):
     if isinstance(result.get('status'),dict):
         cache_shared_mesh_status(result['status'])
 
+MESH_CONSENT = enrollment.Coordinator()
+
+
+def mesh_consent_request(action, body, session, authorized):
+    if action == 'cancel':
+        return MESH_CONSENT.cancel(session,body)
+
+    def current():
+        return enrollment.roster(server_rows(), BASE)
+
+    with MESH_CONSENT.exclusive():
+        jobs = (ROUTED_MESH_APPLY_OPERATION, ROUTED_MESH_WG_LAB_OPERATION,
+                ROUTED_MESH_WG_MIGRATION_OPERATION, ROUTED_MESH_WG_PAUSE_LEGACY_OPERATION)
+        if (any(job.status()['state'] in ('queued','running') for job in jobs)
+                or not ROUTED_MESH_APPLY_LOCK.acquire(blocking=False)):
+            raise ValueError(enrollment.BUSY)
+        try:
+            if action == 'review' and not body:
+                return MESH_CONSENT.review(session,current,privileged)
+            if action == 'enable':
+                return MESH_CONSENT.confirm(session,body,current,privileged,authorized)
+            raise ValueError(enrollment.STALE)
+        finally:
+            ROUTED_MESH_APPLY_LOCK.release()
+
+
 ROUTED_MESH_APPLY_OPERATION=MeshApplyJob(
     ROUTED_MESH_APPLY_LOCK,mesh_wg_candidates,mesh_apply_process,cache_apply_result)
 ROUTED_MESH_WG_LAB_OPERATION=MeshApplyJob(
-    ROUTED_MESH_APPLY_LOCK,mesh_apply_inventory,mesh_wireguard_static_apply_process,lambda result:None)
+    ROUTED_MESH_APPLY_LOCK,mesh_wg_candidates,mesh_wireguard_static_apply_process,lambda result:None)
 ROUTED_MESH_WG_MIGRATION_OPERATION=MeshApplyJob(
-    ROUTED_MESH_APPLY_LOCK,mesh_apply_inventory,mesh_wireguard_hot_stage_process,lambda result:None)
+    ROUTED_MESH_APPLY_LOCK,mesh_wg_candidates,mesh_wireguard_hot_stage_process,lambda result:None)
 ROUTED_MESH_WG_PAUSE_LEGACY_OPERATION=MeshApplyJob(
-    ROUTED_MESH_APPLY_LOCK,mesh_apply_inventory,mesh_wireguard_pause_legacy_process,lambda result:None)
+    ROUTED_MESH_APPLY_LOCK,mesh_wg_candidates,mesh_wireguard_pause_legacy_process,lambda result:None)
 
 
 def routed_mesh_delete(progress=None):
@@ -3351,7 +3381,7 @@ def reconcile_mesh_after_topology_change(reasons):
         # Never renew a legacy Mesh behind the operator's back.
         return
     require_lab_opt_in()
-    operation=ROUTED_MESH_APPLY_OPERATION.start(
+    operation=MESH_CONSENT.start(ROUTED_MESH_APPLY_OPERATION,
         'reconcile: '+', '.join(reasons)[:320],automatic=True)
     if operation['state']=='cancelled':return
     if operation['state']!='completed':raise RuntimeError(operation['error'])
@@ -7041,7 +7071,10 @@ def server(host,port):
                 except (ValueError,TypeError):
                     return self.send(400,{'error':'Invalid credential request'})
                 return self.send(200,status)
-            if self.path in ("/api/v1/mesh/routed-apply",
+            if self.path in ("/api/v1/mesh/wg-consent-review",
+                             "/api/v1/mesh/wg-consent-enable",
+                             "/api/v1/mesh/wg-consent-cancel",
+                             "/api/v1/mesh/routed-apply",
                              "/api/v1/mesh/routed-apply-status",
                              "/api/v1/mesh/routed-apply-cancel",
                              "/api/v1/mesh/routed-delete"):
@@ -7065,6 +7098,20 @@ def server(host,port):
                     body=json.loads(raw)
                     if not isinstance(body,dict):
                         raise ValueError('Invalid Mesh maintenance request')
+                    if self.path.startswith('/api/v1/mesh/wg-consent-'):
+                        session=self.session()
+                        def authorized():
+                            return self.session() is session and self.ava_service_admin(self.role())
+                        try:
+                            if not session or not authorized():
+                                return self.send(403,{'error':'Web administrator required'})
+                            reply=mesh_consent_request(self.path.rsplit('-',1)[1],body,session,authorized)
+                        except ValueError as exc:
+                            message=str(exc) if str(exc) in (enrollment.STALE,enrollment.BUSY) else 'فهرست نودها معتبر نیست. مقصدها و تعداد نودها را بررسی کنید.'
+                            return self.send(409,{'error':message})
+                        except Exception:
+                            return self.send(503,{'error':'نتیجه قطعی نیست. وضعیت مجوزها را دوباره بررسی کنید.'})
+                        return self.send(200,reply)
                     if self.path=="/api/v1/mesh/routed-delete":
                         return self.send(409,{'error':'Unrestricted Mesh deletion is disabled; exact ownership and a rollback plan are required.'})
                     if self.path.endswith(('-status','-cancel')):
@@ -7077,7 +7124,7 @@ def server(host,port):
                     if body:
                         raise ValueError('A server-derived Mesh topology is required')
                     _require_mesh_controller()
-                    return self.send(202,ROUTED_MESH_APPLY_OPERATION.start(self.session()["name"]))
+                    return self.send(202,MESH_CONSENT.start(ROUTED_MESH_APPLY_OPERATION,self.session()["name"]))
                 except (ValueError,TypeError,RuntimeError) as error:
                     return self.send(400,{'error':str(error)[:250]})
             if self.path in ("/api/v1/mesh/routed-wireguard-preflight",
@@ -7132,7 +7179,7 @@ def server(host,port):
                     if self.path.endswith('-preflight'):
                         return self.send(200,routed_mesh_wireguard_preflight(static=True,migrate=True) if migration
                                          else routed_mesh_wireguard_preflight(static=True))
-                    return self.send(202,job.start(self.session()["name"]))
+                    return self.send(202,MESH_CONSENT.start(job,self.session()["name"]))
                 except (ValueError,TypeError,RuntimeError) as error:
                     return self.send(400,{'error':str(error)[:250]})
             role=self.role()

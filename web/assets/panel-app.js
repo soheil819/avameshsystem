@@ -7672,6 +7672,164 @@ function renderTrafficDashboard(state2) {
   }
 }
 
+// web/src/panel/mesh-enrollment.ts
+var states4 = {
+  enabled: "\u0645\u062C\u0648\u0632 \u0641\u0639\u0627\u0644 \u0627\u0633\u062A",
+  disabled: "\u0645\u062C\u0648\u0632 \u0646\u062F\u0627\u0631\u062F",
+  unsafe: "\u0641\u0627\u06CC\u0644 \u0645\u062C\u0648\u0632 \u06CC\u0627 \u067E\u0648\u0634\u0647\u0654 \u0622\u0646 \u0627\u0645\u0646 \u0646\u06CC\u0633\u062A",
+  tools: "\u0627\u0628\u0632\u0627\u0631\u0647\u0627\u06CC wg\u060C ip \u0648 ping \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F",
+  identity: "\u0647\u0648\u06CC\u062A \u0645\u062F\u06CC\u0631\u06CC\u062A\u06CC \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u0645\u0639\u062A\u0628\u0631 \u0646\u06CC\u0633\u062A",
+  pin: "\u06A9\u0644\u06CC\u062F \u0645\u06CC\u0632\u0628\u0627\u0646 \u062F\u0631 \u0641\u0647\u0631\u0633\u062A \u0645\u0648\u0631\u062F \u0627\u0639\u062A\u0645\u0627\u062F Core \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F",
+  destination: "\u0645\u0642\u0635\u062F \u06CC\u0627 \u0631\u0648\u0634 \u0627\u062A\u0635\u0627\u0644 \u067E\u0634\u062A\u06CC\u0628\u0627\u0646\u06CC \u0646\u0645\u06CC\u200C\u0634\u0648\u062F",
+  incompatible: "\u0646\u0633\u062E\u0647 \u06CC\u0627 \u067E\u0627\u0633\u062E \u0645\u062F\u06CC\u0631 \u0646\u0648\u062F \u0633\u0627\u0632\u06AF\u0627\u0631 \u0646\u06CC\u0633\u062A",
+  unknown: "\u0648\u0636\u0639\u06CC\u062A \u0646\u0627\u0645\u0639\u0644\u0648\u0645 \u0627\u0633\u062A. \u0627\u0631\u062A\u0628\u0627\u0637\u060C \u06A9\u0644\u06CC\u062F \u0645\u06CC\u0632\u0628\u0627\u0646 \u0648 \u0646\u0633\u062E\u0647 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F"
+};
+var outcomes = {
+  complete: "\u0645\u062C\u0648\u0632 \u0647\u0645\u0647\u0654 \u0646\u0648\u062F\u0647\u0627 \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F. \u067E\u06CC\u0634 \u0627\u0632 Apply\u060C \u0622\u0645\u0627\u062F\u06AF\u06CC \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u062F\u0627\u062E\u0644\u06CC \u0631\u0627 \u062C\u062F\u0627\u06AF\u0627\u0646\u0647 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F.",
+  interrupted: "\u0641\u0639\u0627\u0644\u200C\u0633\u0627\u0632\u06CC \u0645\u062A\u0648\u0642\u0641 \u0634\u062F. \u0648\u0636\u0639\u06CC\u062A \u0646\u0647\u0627\u06CC\u06CC \u0647\u0631 \u0646\u0648\u062F \u0631\u0627 \u062F\u0631 \u0641\u0647\u0631\u0633\u062A \u0628\u0628\u06CC\u0646\u06CC\u062F.",
+  changed: "\u0634\u0631\u0627\u06CC\u0637 \u062A\u063A\u06CC\u06CC\u0631 \u06A9\u0631\u062F\u0647 \u0627\u0633\u062A. \u067E\u06CC\u0634 \u0627\u0632 \u062A\u0644\u0627\u0634 \u0645\u062C\u062F\u062F\u060C \u0641\u0647\u0631\u0633\u062A \u0631\u0627 \u0628\u0627\u0632\u0628\u06CC\u0646\u06CC \u06A9\u0646\u06CC\u062F.",
+  cancelled: "\u0627\u062F\u0627\u0645\u0647\u0654 \u0641\u0639\u0627\u0644\u200C\u0633\u0627\u0632\u06CC \u0644\u063A\u0648 \u0634\u062F. \u0645\u062C\u0648\u0632\u0647\u0627\u06CC\u06CC \u06A9\u0647 \u062A\u0627 \u0627\u06CC\u0646 \u0644\u062D\u0638\u0647 \u062B\u0628\u062A \u0634\u062F\u0647\u200C\u0627\u0646\u062F \u0628\u0627\u0642\u06CC \u0645\u06CC\u200C\u0645\u0627\u0646\u0646\u062F."
+};
+function attachMeshEnrollment(api2, getRole, apply, readiness, output) {
+  const button5 = document.createElement("button");
+  button5.id = "meshWgEnroll";
+  button5.type = "button";
+  button5.className = "ghost";
+  button5.textContent = "\u0641\u0639\u0627\u0644\u200C\u0633\u0627\u0632\u06CC \u06AF\u0631\u0648\u0647\u06CC \u0645\u062C\u0648\u0632 Mesh";
+  readiness.before(button5);
+  const panel = document.createElement("section");
+  panel.id = "meshWgConsent";
+  panel.hidden = true;
+  panel.className = "mesh-routed-result";
+  panel.setAttribute("aria-live", "polite");
+  const summary = document.createElement("p");
+  const list = document.createElement("ul");
+  const actions = document.createElement("div");
+  actions.className = "mesh-routed-actions";
+  const confirm2 = document.createElement("button");
+  confirm2.id = "meshWgConfirm";
+  confirm2.type = "button";
+  confirm2.textContent = "\u062A\u0623\u06CC\u06CC\u062F \u0648 \u0641\u0639\u0627\u0644\u200C\u0633\u0627\u0632\u06CC \u0645\u062C\u0648\u0632\u0647\u0627\u06CC \u0645\u0634\u062E\u0635\u200C\u0634\u062F\u0647";
+  const cancel = document.createElement("button");
+  cancel.id = "meshWgCancel";
+  cancel.type = "button";
+  cancel.className = "ghost";
+  cancel.textContent = "\u0644\u063A\u0648";
+  actions.append(confirm2, cancel);
+  panel.append(summary, list, actions);
+  output.before(panel);
+  let pending;
+  let running = false;
+  let epoch = 0;
+  function busy(value) {
+    apply.disabled = readiness.disabled = button5.disabled = value;
+  }
+  function sync() {
+    button5.hidden = getRole() !== "admin";
+    if (button5.hidden) {
+      ++epoch;
+      pending = void 0;
+      running = false;
+      panel.hidden = true;
+      list.replaceChildren();
+      busy(false);
+    }
+  }
+  function show(data) {
+    list.replaceChildren();
+    for (const row of data.nodes) {
+      const item = document.createElement("li");
+      const name = document.createElement("bdi");
+      name.dir = "ltr";
+      name.textContent = row.id + (row.host ? " \xB7 " + row.host : "");
+      const detail = row.outcome === "created" ? " \xB7 \u062F\u0631 \u0627\u06CC\u0646 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0641\u0639\u0627\u0644 \u0634\u062F" : row.outcome === "uncertain" ? " \xB7 \u067E\u0627\u0633\u062E \u0641\u0639\u0627\u0644\u200C\u0633\u0627\u0632\u06CC \u0642\u0637\u0639\u06CC \u0646\u0628\u0648\u062F" : !data.result && data.ticket && row.state === "disabled" ? " \xB7 \u0628\u0631\u0627\u06CC \u0641\u0639\u0627\u0644\u200C\u0633\u0627\u0632\u06CC" : row.state === "enabled" ? " \xB7 \u0627\u0632 \u0642\u0628\u0644 \u0641\u0639\u0627\u0644" : "";
+      item.append(name, " \u2014 " + (states4[row.state] || states4.unknown) + detail);
+      list.append(item);
+    }
+  }
+  const post3 = (operation, body) => api2(
+    "/api/v1/mesh/wg-consent-" + operation,
+    { method: "POST", body: JSON.stringify(body) }
+  );
+  button5.addEventListener("click", async () => {
+    if (getRole() !== "admin" || apply.disabled || pending) return;
+    const request = ++epoch;
+    panel.hidden = false;
+    actions.hidden = true;
+    busy(true);
+    list.replaceChildren();
+    summary.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC \u0647\u0648\u06CC\u062A\u060C \u0627\u0628\u0632\u0627\u0631\u0647\u0627 \u0648 \u0645\u062C\u0648\u0632 \u0647\u0631 \u0646\u0648\u062F\u2026";
+    try {
+      const review = await post3("review", {});
+      if (request !== epoch) return;
+      show(review);
+      if (review.ticket) {
+        pending = review;
+        summary.textContent = "\u0641\u0642\u0637 \u0631\u0648\u06CC \u0646\u0648\u062F\u0647\u0627\u06CC \u0645\u0634\u062E\u0635\u200C\u0634\u062F\u0647 \u0645\u062C\u0648\u0632 \u0622\u0632\u0645\u0627\u06CC\u0634\u06CC WireGuard Mesh \u062B\u0628\u062A \u0645\u06CC\u200C\u0634\u0648\u062F. \u0645\u062C\u0648\u0632\u0647\u0627\u06CC \u0642\u0628\u0644\u06CC \u062D\u0641\u0638 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u0647\u06CC\u0686 \u0645\u0634 \u06CC\u0627 \u0645\u0633\u06CC\u0631\u06CC \u0633\u0627\u062E\u062A\u0647 \u0646\u0645\u06CC\u200C\u0634\u0648\u062F \u0648 \u0647\u06CC\u0686 \u0633\u0631\u0648\u06CC\u0633\u06CC \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F \u0646\u0645\u06CC\u200C\u0634\u0648\u062F. \u062F\u0631 \u0635\u0648\u0631\u062A \u062A\u0648\u0642\u0641\u060C \u0645\u062C\u0648\u0632\u0647\u0627\u06CC \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u0628\u0627\u0642\u06CC \u0645\u06CC\u200C\u0645\u0627\u0646\u0646\u062F. \u0641\u0647\u0631\u0633\u062A \u0631\u0627 \u067E\u06CC\u0634 \u0627\u0632 \u062A\u0623\u06CC\u06CC\u062F \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F.";
+        actions.hidden = confirm2.hidden = cancel.disabled = false;
+      } else {
+        summary.textContent = review.nodes.every((row) => row.state === "enabled") ? "\u0645\u062C\u0648\u0632 \u0647\u0645\u0647\u0654 \u0646\u0648\u062F\u0647\u0627 \u0627\u0632 \u0642\u0628\u0644 \u0641\u0639\u0627\u0644 \u0627\u0633\u062A." : "\u0645\u062C\u0648\u0632\u06CC \u062A\u063A\u06CC\u06CC\u0631 \u0646\u06A9\u0631\u062F. \u0627\u0628\u062A\u062F\u0627 \u0645\u0648\u0627\u0631\u062F \u0646\u0627\u0645\u0648\u0641\u0642 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F.";
+      }
+    } catch (error) {
+      if (request === epoch) summary.textContent = error instanceof Error ? error.message : "\u0628\u0631\u0631\u0633\u06CC \u0641\u0647\u0631\u0633\u062A \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.";
+    } finally {
+      if (request === epoch && !pending) busy(false);
+    }
+  });
+  confirm2.addEventListener("click", async () => {
+    if (!pending || running || getRole() !== "admin") return;
+    const request = epoch;
+    running = true;
+    confirm2.hidden = true;
+    summary.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC \u0645\u062C\u062F\u062F \u0641\u0647\u0631\u0633\u062A \u0648 \u062B\u0628\u062A \u0645\u062C\u0648\u0632\u0647\u0627\u2026";
+    try {
+      const result = await post3("enable", {
+        ticket: pending.ticket,
+        generation: pending.generation,
+        confirm: true
+      });
+      if (request !== epoch) return;
+      show(result);
+      summary.textContent = outcomes[result.result || ""] || "\u0648\u0636\u0639\u06CC\u062A \u0645\u062C\u0648\u0632\u0647\u0627 \u0631\u0627 \u062F\u0648\u0628\u0627\u0631\u0647 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F.";
+    } catch (error) {
+      if (request === epoch) {
+        list.replaceChildren();
+        summary.textContent = (error instanceof Error ? error.message : "") + " \u0648\u0636\u0639\u06CC\u062A \u0646\u0647\u0627\u06CC\u06CC \u0631\u0627 \u062F\u0648\u0628\u0627\u0631\u0647 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F.";
+      }
+    } finally {
+      if (request === epoch) {
+        pending = void 0;
+        running = false;
+        actions.hidden = true;
+        busy(false);
+      }
+    }
+  });
+  cancel.addEventListener("click", async () => {
+    if (!pending || getRole() !== "admin") return;
+    const review = pending;
+    cancel.disabled = confirm2.hidden = true;
+    summary.textContent = "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0644\u063A\u0648 \u062F\u0631 \u0645\u0631\u0632 \u0627\u0645\u0646 \u0628\u06CC\u0646 \u062F\u0648 \u0646\u0648\u062F\u2026";
+    try {
+      await post3("cancel", { ticket: review.ticket });
+      if (pending === review && !running) summary.textContent = "\u0644\u063A\u0648 \u0634\u062F. \u0647\u06CC\u0686 \u0645\u062C\u0648\u0632\u06CC \u062A\u063A\u06CC\u06CC\u0631 \u0646\u06A9\u0631\u062F.";
+    } catch {
+      if (pending === review) summary.textContent = "\u0644\u063A\u0648 \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F. \u0648\u0636\u0639\u06CC\u062A \u0645\u062C\u0648\u0632\u0647\u0627 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F.";
+    } finally {
+      if (pending === review && !running) {
+        pending = void 0;
+        actions.hidden = true;
+        list.replaceChildren();
+        busy(false);
+      }
+    }
+  });
+  sync();
+  return { sync, button: button5, hide: () => {
+    panel.hidden = true;
+  } };
+}
+
 // web/src/panel/mesh-maintenance.ts
 function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
   const applyButton = document.querySelector("#meshRoutedApply");
@@ -7688,8 +7846,14 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
   notice.setAttribute("role", "status");
   notice.hidden = true;
   output?.before(notice);
+  const enrollment = applyButton && output ? attachMeshEnrollment(api2, getRole, applyButton, readiness, output) : null;
+  enrollment?.button.addEventListener("click", () => {
+    notice.hidden = true;
+    notice.textContent = "";
+  });
   readiness.addEventListener("click", async () => {
     if (getRole() !== "admin" || !applyButton || applyButton.disabled) return;
+    enrollment?.hide();
     applyButton.disabled = readiness.disabled = true;
     notice.hidden = false;
     notice.className = "mesh-routed-result";
@@ -7736,6 +7900,7 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
     return t(key, server ? { server } : void 0);
   }
   function syncRole() {
+    enrollment?.sync();
     const canManage = getRole() === "admin";
     if (jobButton) jobButton.hidden = !canManage;
     readiness.hidden = !canManage;
@@ -7743,13 +7908,14 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
     if (applyButton) applyButton.hidden = !canManage;
   }
   applyButton?.addEventListener("click", async () => {
-    if (getRole() !== "admin" || !output || !applyButton) return;
+    if (getRole() !== "admin" || !output || !applyButton || applyButton.disabled) return;
     if (!window.confirm(
       "Mesh \u0628\u0627 WireGuard \u0631\u0648\u06CC \u062A\u0648\u0646\u0644\u200C\u0647\u0627\u06CC \u0641\u0639\u0627\u0644 \u0633\u0627\u062E\u062A\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F. \u0627\u06AF\u0631 \u0645\u0634 \u0642\u0628\u0644\u06CC \u0641\u0639\u0627\u0644 \u0628\u0627\u0634\u062F \u06CC\u0627 \u0648\u0636\u0639\u06CC\u062A\u0634 \u0645\u0634\u062E\u0635 \u0646\u0628\u0627\u0634\u062F\u060C \u0627\u0639\u0645\u0627\u0644 \u0628\u062F\u0648\u0646 \u062A\u063A\u06CC\u06CC\u0631 \u0645\u062A\u0648\u0642\u0641 \u0645\u06CC\u200C\u0634\u0648\u062F. \u0627\u062F\u0627\u0645\u0647 \u0628\u062F\u0647\u0645\u061F"
     )) return;
     notice.textContent = "";
     notice.hidden = true;
-    const controls = [applyButton, planButton, readiness].filter(
+    enrollment?.hide();
+    const controls = [applyButton, planButton, readiness, enrollment?.button].filter(
       (button5) => Boolean(button5)
     );
     controls.forEach((button5) => {
@@ -8979,7 +9145,7 @@ function meshTunnelOperation(id) {
   return `<select aria-label="\u0639\u0645\u0644\u06CC\u0627\u062A \u062A\u0648\u0646\u0644 ${escapeHtml(id)}" data-tunnel="${escapeHtml(id)}"><option value="">\u0639\u0645\u0644\u06CC\u0627\u062A</option><option value="edit">\u0648\u06CC\u0631\u0627\u06CC\u0634</option><option value="logs">\u06AF\u0632\u0627\u0631\u0634 \u0633\u0631\u0648\u06CC\u0633</option><option value="start">\u0634\u0631\u0648\u0639</option><option value="restart">\u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u062C\u062F\u062F</option><option value="stop">\u062A\u0648\u0642\u0641</option><option value="delete">\u062D\u0630\u0641</option></select>`;
 }
 function renderMeshTunnelDetail(id, peerName, pairKey) {
-  const endpoints = state.tunnels.filter((tunnel) => tunnel.id === id), states4 = endpoints.map((tunnel) => tunnel.health?.state || "unknown"), upCount = states4.filter((value) => value === "up").length, downCount = states4.filter((value) => value === "down" || value === "error").length, status2 = upCount === states4.length && states4.length ? "up" : upCount && downCount ? "partial" : upCount ? "warn" : downCount === states4.length && states4.length ? "down" : "unknown", statusText = status2 === "up" ? "\u0628\u0631\u0642\u0631\u0627\u0631" : status2 === "partial" ? "\u0646\u0627\u0642\u0635" : status2 === "warn" ? "\u06CC\u06A9\u200C\u0637\u0631\u0641\u0647" : status2 === "down" ? "\u0642\u0637\u0639" : "\u0646\u0627\u0645\u0634\u062E\u0635", pings = endpoints.map((tunnel) => Number(tunnel.health?.rtt_ms)).filter(Number.isFinite), local = endpoints.find((tunnel) => String(tunnel.server_id || "local") === "local") || endpoints[0], remote = endpoints.find((tunnel) => String(tunnel.server_id || "local") !== "local") || endpoints[1], localIp = tunnelEndpointIp(local) || local?.health?.interface_local_ip || "\u2014", remoteIp = String(local?.metadata?.tun_remote || "").split("/")[0] || tunnelEndpointIp(remote) || local?.health?.interface_peer_ip || local?.health?.tun_peer_ip || "\u2014", type = [...new Set(endpoints.map(tunnelType))].join(" + "), peerAction = pairKey ? `<button type="button" class="mesh-detail-peer" data-mesh-select-pair="${escapeHtml(pairKey)}">${escapeHtml(peerName || id)}</button>` : `<strong>${escapeHtml(peerName || id)}</strong>`;
+  const endpoints = state.tunnels.filter((tunnel) => tunnel.id === id), states5 = endpoints.map((tunnel) => tunnel.health?.state || "unknown"), upCount = states5.filter((value) => value === "up").length, downCount = states5.filter((value) => value === "down" || value === "error").length, status2 = upCount === states5.length && states5.length ? "up" : upCount && downCount ? "partial" : upCount ? "warn" : downCount === states5.length && states5.length ? "down" : "unknown", statusText = status2 === "up" ? "\u0628\u0631\u0642\u0631\u0627\u0631" : status2 === "partial" ? "\u0646\u0627\u0642\u0635" : status2 === "warn" ? "\u06CC\u06A9\u200C\u0637\u0631\u0641\u0647" : status2 === "down" ? "\u0642\u0637\u0639" : "\u0646\u0627\u0645\u0634\u062E\u0635", pings = endpoints.map((tunnel) => Number(tunnel.health?.rtt_ms)).filter(Number.isFinite), local = endpoints.find((tunnel) => String(tunnel.server_id || "local") === "local") || endpoints[0], remote = endpoints.find((tunnel) => String(tunnel.server_id || "local") !== "local") || endpoints[1], localIp = tunnelEndpointIp(local) || local?.health?.interface_local_ip || "\u2014", remoteIp = String(local?.metadata?.tun_remote || "").split("/")[0] || tunnelEndpointIp(remote) || local?.health?.interface_peer_ip || local?.health?.tun_peer_ip || "\u2014", type = [...new Set(endpoints.map(tunnelType))].join(" + "), peerAction = pairKey ? `<button type="button" class="mesh-detail-peer" data-mesh-select-pair="${escapeHtml(pairKey)}">${escapeHtml(peerName || id)}</button>` : `<strong>${escapeHtml(peerName || id)}</strong>`;
   return `<article class="mesh-detail-tunnel"><div>${peerAction}<small>${escapeHtml(type)} \xB7 \u067E\u06CC\u0646\u06AF ${pings.length ? Math.max(...pings).toFixed(1) + " ms" : "\u2014"}</small></div><span class="pill ${status2 === "up" ? "up" : status2 === "down" ? "down" : status2 === "partial" ? "warn" : ""} mesh-detail-status">${statusText}</span><code>${escapeHtml(localIp)} \u21C4 ${escapeHtml(remoteIp)}</code>${meshTunnelOperation(id)}</article>`;
 }
 function renderMeshInspector() {

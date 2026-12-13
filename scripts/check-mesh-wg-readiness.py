@@ -185,7 +185,7 @@ def worker(data, automatic, progress):
 @contextlib.contextmanager
 def fixture():
     with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack:
-        root=Path(directory)
+        root=Path(directory).resolve()
         (root/'case').write_text('ok')
         (root/'events').touch()
         subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1',
@@ -225,7 +225,7 @@ class Entry(unittest.TestCase):
             self.assertEqual(job.status()['state'],'idle')
             self.assertFalse((root/'core').exists())
             wg.setup_cli(['enable','--confirm'])
-            for case, expected in [('disabled','enable --confirm'), ('unsafe','ناامن'), ('escape','رابط'),
+            for case, expected in [('disabled','فعال‌سازی گروهی'), ('unsafe','ناامن'), ('escape','رابط'),
                                    ('secret','دسترسی'), ('tool','/usr/bin/wg'), ('legacy','مهاجرت')]:
                 (root/'case').write_text(case)
                 if case!='disabled':
@@ -286,7 +286,7 @@ class Entry(unittest.TestCase):
                 wg.setup_cli(['enable','--confirm'])
                 apply.click()
                 expect(notice).to_contain_text('edge',timeout=10000)
-                self.assertIn('enable --confirm',notice.text_content())
+                self.assertIn('فعال‌سازی گروهی',notice.text_content())
                 (root/'edge').touch(mode=0o600)
                 page.locator('#meshWgReadiness').click()
                 expect(notice).to_contain_text('تأیید شد')
