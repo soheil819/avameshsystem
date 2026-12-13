@@ -188,6 +188,7 @@ def verify_static_transaction(base_checks, generation, extra_check=lambda tokens
     saved,actions={},{}
     forwarding_proven=set()
     extra_proven=False
+    forwarding_failure=None
     tokens={ns:uuid.uuid4().hex[:24] for ns in nodes}
 
     def call_for(ns):
@@ -273,7 +274,7 @@ def verify_static_transaction(base_checks, generation, extra_check=lambda tokens
                 probe(ns,cfg["inner_peer"].split("/")[0],cfg["interface"])
         return True
 
-    def verify_then_interrupt(rows):
+    def check_then_interrupt(rows):
         nonlocal extra_proven
         for ns,row in rows.items():
             source=row["routes"]["source"]
@@ -295,6 +296,14 @@ def verify_static_transaction(base_checks, generation, extra_check=lambda tokens
         # Simulate the controller rejecting final health after successful traffic.
         return False
 
+    def verify_then_interrupt(rows):
+        nonlocal forwarding_failure
+        try:
+            return check_then_interrupt(rows)
+        except Exception as error:
+            forwarding_failure=error
+            raise
+
     def create(ns,ident,cfg):
         assert (ns,ident) not in saved
         saved[ns,ident]=cfg
@@ -308,7 +317,7 @@ def verify_static_transaction(base_checks, generation, extra_check=lambda tokens
     except MeshWireGuardApplyError as error:
         assert error.phase=="verify_forwarding" and not error.incomplete,(str(error),error.incomplete)
         if forwarding_proven!=set(nodes) or not extra_proven:
-            raise AssertionError("Traffic did not pass before rollback") from error
+            raise AssertionError("Traffic did not pass before rollback") from (forwarding_failure or error)
     else:
         raise AssertionError("A failed final test did not trigger rollback")
     assert forwarding_proven==set(nodes) and extra_proven, "Traffic did not pass before rollback"

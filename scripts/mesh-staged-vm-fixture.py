@@ -125,7 +125,10 @@ WantedBy=multi-user.target
              routes=dict(kind="routes",routes=[],requires=["rmesh-ipsec-fixture"],**old_net))
     manifest=dict(source=LOCAL,pool=POOL,terminal="unreachable",
                   routes=[dict(prefix=PEER+"/32",via="10.203.0.1",device=DEVICE,edge="vm-fixture")])
-    address=dict(kind="mesh-wg-route-address",token="a"*24,manifest=manifest,table=54004,priority=3204)
+    # Fresh installations use the same table and priority as the panel.
+    # Retain the nondefault lease for borrowed-generation recovery coverage.
+    table,priority=(54004,3204) if lease=="borrowed" else (54000,3200)
+    address=dict(kind="mesh-wg-route-address",token="a"*24,manifest=manifest,table=table,priority=priority)
     if lease=="borrowed":
         write(NETWORK/"rmesh-bgp.json",old["bgp"])
         write(NETWORK/"rmesh-routes.json",old["routes"])
@@ -195,7 +198,7 @@ def check(before=False):
         assert dummy["linkinfo"]["info_kind"]=="dummy" and dummy["ifalias"]=="avamesh-address:"+address["token"]
         assert not (NETWORK/"rmesh-bgp.json").exists() and not (NETWORK/"rmesh-routes.json").exists()
     route=json.loads(ip("-json","-4","route","get",PEER,"from",LOCAL))[0]
-    assert route["dev"]==DEVICE and str(route["table"])=="54004"
+    assert route["dev"]==DEVICE and str(route["table"])==str(address["table"])
     base=json.loads(ip("-json","-4","route","get","10.201.0.2","from","10.201.0.1"))[0]
     assert base["dev"]==BASE
     cmd("ping","-4","-n","-c","3","-W","2","-I",LOCAL,PEER)
