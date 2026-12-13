@@ -81,6 +81,25 @@ def _enable_device_forwarding(call, device):
         raise RuntimeError("Owned Mesh interface forwarding was not enabled")
 
 
+def _check_base_path(ip, left):
+    base_link=json.loads(ip("-json","-details","link","show","dev",left.device))
+    base_addr=json.loads(ip("-json","-4","addr","show","dev",left.device))
+    base_path=json.loads(ip("-json","-4","route","get",left.peer,"from",left.local))
+    if any(len(rows)!=1 for rows in (base_link,base_addr,base_path)):
+        raise ValueError("Base tunnel needs exactly one verified path")
+    l2tp_attested=False
+    if l2tp_link_candidate(base_link[0]):
+        try:
+            l2tp_attested=kernel_l2tp_session(json.loads(ip("-json","l2tp","show","session")),left.device)
+        except (ValueError,RuntimeError,OSError):
+            pass
+    current=verify_underlay(left.device,left.local,left.peer,
+                            link=base_link[0],address=base_addr[0],route=base_path[0],
+                            l2tp_attested=l2tp_attested)
+    if current!=left:
+        raise ValueError("Base tunnel changed after the plan was formed")
+
+
 def activate(*, call: Callable, overlay_id: str, left: Underlay, right: Underlay,
              inner_local: str, inner_peer: str, mesh_pool: str, slot: int, listen_port: int,
              peer_port: int, private_key: str, peer_key: str) -> str:
@@ -115,22 +134,7 @@ def activate(*, call: Callable, overlay_id: str, left: Underlay, right: Underlay
     devices = json.loads(ip("-json", "link", "show"))
     if any(row.get("ifname") == overlay_id for row in devices):
         raise ValueError("Overlay device already exists; preserve the active link")
-    base_link=json.loads(ip("-json","-details","link","show","dev",left.device))
-    base_addr=json.loads(ip("-json","-4","addr","show","dev",left.device))
-    base_path=json.loads(ip("-json","-4","route","get",left.peer,"from",left.local))
-    if any(len(rows)!=1 for rows in (base_link,base_addr,base_path)):
-        raise ValueError("Base tunnel needs exactly one verified path")
-    l2tp_attested=False
-    if l2tp_link_candidate(base_link[0]):
-        try:
-            l2tp_attested=kernel_l2tp_session(json.loads(ip("-json","l2tp","show","session")),left.device)
-        except (ValueError,RuntimeError,OSError):
-            pass
-    current=verify_underlay(left.device,left.local,left.peer,
-                            link=base_link[0],address=base_addr[0],route=base_path[0],
-                            l2tp_attested=l2tp_attested)
-    if current!=left:
-        raise ValueError("Base tunnel changed after the plan was formed")
+    _check_base_path(ip,left)
     routes = sum((json.loads(ip("-json",family,"route","show","table","all"))
                   for family in ("-4","-6")), [])
     rules = sum((json.loads(ip("-json",family,"rule","show"))
@@ -250,4 +254,36 @@ def deactivate(*, call: Callable, overlay_id: str, left: Underlay, slot: int, in
     for command in commands:
         ip(*command)
     _remove_forward_guard(call, overlay_id)
+    return True
+
+def restore_peer_route(*, call, overlay_id, left, slot, peer_key, listen_port, peer_port):
+    """Restore only the owned IPv4 peer route after a native carrier returns."""
+    if not deactivate(call=call,overlay_id=overlay_id,left=left,slot=slot,inspect_only=True):
+        return False
+    if (call("wg",("show",overlay_id,"peers")).split()!=[peer_key]
+            or call("wg",("show",overlay_id,"listen-port")).strip()!=str(listen_port)
+            or call("wg",("show",overlay_id,"endpoints")).split()!=[peer_key,f"{left.peer}:{peer_port}"]):
+        raise ValueError("Running WireGuard endpoint differs from the saved private path")
+    policy=compile_policy(left,slot)
+    table=str(policy.table)
+
+    def ip(*args):
+        return call("ip",args)
+
+    entries=json.loads(ip("-json","-4","route","show","table",table))
+    # Inspection already proved all rows are owned. Only a sole prohibit
+    # default qualifies for an addition; never replace any existing route.
+    if len(entries)!=1 or entries[0].get("dst")!="default" or entries[0].get("type")!="prohibit":
+        return False
+    _check_base_path(ip,left)
+    ip("-4",*policy.install[1])
+    try:
+        path=json.loads(ip("-json","-4","route","get",left.peer,"mark",hex(policy.fwmark)))
+        if (len(path)!=1 or str(path[0].get("table"))!=table
+                or path[0].get("dev")!=left.device or path[0].get("prefsrc")!=left.local
+                or any(path[0].get(k) for k in ("gateway","via","nexthops"))):
+            raise ValueError("Restored mark does not use the verified base path")
+    except Exception:
+        ip("-4",*policy.remove[1])
+        raise
     return True

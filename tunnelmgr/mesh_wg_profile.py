@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import fcntl
 import ipaddress
+import json
 import os
 import re
 import stat
 import subprocess
 from pathlib import Path
 
-from mesh_wg_link import _wg_key, activate, deactivate
+from mesh_wg_link import _wg_key, activate, deactivate, restore_peer_route
 from mesh_wg_underlay import Underlay, _ip, compile_policy, overlay_mtu
 
 _GATE = Path("/etc/tunnelmgr/mesh-wireguard-experimental")
@@ -143,18 +144,49 @@ def execute(cfg, ident, up, call):
     return deactivate(call=call,overlay_id=cfg["interface"],left=left,slot=cfg["slot"])
 
 
+def _call(program,args,data=None):
+    path={"ip":"/usr/sbin/ip","wg":"/usr/bin/wg","nft":"/usr/sbin/nft",
+          "sysctl":"/usr/sbin/sysctl"}[program]
+    result=subprocess.run([path,*args],input=data,capture_output=True,text=True,timeout=12)
+    if result.returncode:
+        raise RuntimeError(f"Mesh WireGuard command failed ({program}, exit {result.returncode})")
+    return result.stdout
+
+
 def apply(cfg, up, ident):
     if up:
         require_lab_opt_in()
 
-    def call(program,args,data=None):
-        path={"ip":"/usr/sbin/ip","wg":"/usr/bin/wg","nft":"/usr/sbin/nft",
-              "sysctl":"/usr/sbin/sysctl"}[program]
-        result=subprocess.run([path,*args],input=data,capture_output=True,text=True,timeout=12)
-        if result.returncode:
-            raise RuntimeError(f"Mesh WireGuard command failed ({program}, exit {result.returncode})")
-        return result.stdout
-
     with _LOCK.open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
-        return execute(cfg,ident,up,call)
+        return execute(cfg,ident,up,_call)
+
+
+def recover_native_carrier(device):
+    """Called after a native base service is back; do not change the base link."""
+    if not isinstance(device,str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}",device):
+        return []
+    if not os.path.lexists(_GATE):
+        return []
+    require_lab_opt_in()
+    from mesh_wg_retirement import _read
+    directory=_GATE.parent/"network"
+    if not _safe_directory(directory.lstat()):
+        raise ValueError("Unsafe Mesh profile directory")
+    warnings=[]
+    with _LOCK.open("a") as lock:
+        # A concurrent Mesh activation/removal owns the same host lock.
+        # Do not let waiting on it time out an otherwise healthy carrier.
+        fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
+        for path in sorted(directory.glob("rmesh-wg-*.json")):
+            if not re.fullmatch(r"rmesh-wg-[a-f0-9]{8}",path.stem):
+                continue
+            try:
+                cfg=json.loads(_read(path))
+                left,_=validate(cfg,path.stem)
+                if left.device==device:
+                    restore_peer_route(call=_call,overlay_id=cfg["interface"],left=left,
+                        **{key:cfg[key] for key in ("slot","peer_key","listen_port","peer_port")})
+            except (OSError,ValueError,TypeError,RuntimeError,subprocess.SubprocessError) as error:
+                warnings.append((path.stem,type(error).__name__))
+    return warnings

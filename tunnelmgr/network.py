@@ -696,7 +696,18 @@ if __name__=='__main__':
     action,name=sys.argv[1:]
     if action not in ('up','down') or not re.fullmatch(r'[a-z0-9_-]{1,48}',name):sys.exit('invalid arguments')
     try:
-        apply(json.loads(pathlib.Path('/etc/tunnelmgr/network',name+'.json').read_text()), action=='up', name)
+        profile=json.loads((NETWORK_PROFILE_DIR/(name+'.json')).read_text())
+        apply(profile, action=='up', name)
     except Exception as error:
         print(f'network profile {name} failed: {error}',file=sys.stderr)
         sys.exit(1)
+    if action=='up' and profile['kind'] in ('ipip','gre','wireguard','l2tpv3','ipsec-xfrm','ipsec-ikev2'):
+        # Linux removes device-bound routes as a base interface disappears.
+        # Recover an owned Mesh peer route only after the base is back.
+        try:
+            from mesh_wg_profile import recover_native_carrier
+            for ident,error in recover_native_carrier(profile.get('interface')):
+                print(f'Mesh peer route recovery deferred for {ident}: {error}',file=sys.stderr)
+        except Exception as error:
+            # Never fail or undo a successful base-tunnel start.
+            print(f'Mesh peer route recovery deferred: {type(error).__name__}',file=sys.stderr)
