@@ -530,14 +530,15 @@ with socket.create_connection((sys.argv[2],54321),timeout=15,source_address=(sys
                 files={p.stem:json.loads(p.read_text()) for p in (route_fixtures/ns).glob("*.json")}
                 return {ident:{"config":cfg} for ident,cfg in {**generation[ns]["links"],**files}.items()}
             def verify(node,checks):
-                assert len(checks)==1
-                item=checks[0]
                 ns=by_node[node]
-                actual=ns_ip(ns,"-4","-json","route","get",item["peer"],"from",item["source"],check=False)
-                if actual.returncode or json.loads(actual.stdout)[0]["dev"] not in item["devices"]:
-                    return {"ok":False}
-                return {"ok":ns_run(ns,"ping","-4","-n","-c","1","-W","1",
-                    "-I",item["devices"][0],item["peer"],check=False).returncode==0}
+                for item in checks:
+                    actual=ns_ip(ns,"-4","-json","route","get",item["peer"],"from",item["source"],check=False)
+                    if actual.returncode or json.loads(actual.stdout)[0]["dev"] not in item["devices"]:
+                        return {"ok":False}
+                    if ns_run(ns,"ping","-4","-n","-c","1","-W","1",
+                            "-I",item["devices"][0],"-I",item["source"],item["peer"],check=False).returncode:
+                        return {"ok":False}
+                return {"ok":True}
             def write(node,_servers,request):
                 assert (request["id"],request["action"])==(name,"mesh-route-reconcile")
                 actual=replace_with_receipt(by_node[node],tokens[by_node[node]],

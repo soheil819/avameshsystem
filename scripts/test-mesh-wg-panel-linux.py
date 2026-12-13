@@ -403,6 +403,9 @@ UMask=0077
                 ns_ip(ns,"link","add","base2","type","ipip","local",wan,"remote",far)
                 ns_ip(ns,"addr","add",here+"/30","dev","base2")
                 ns_ip(ns,"link","set","base2","mtu","1380","up")
+            for i,sid in enumerate(nodes):
+                ns=namespaces[sid]
+                here,there=f"10.8.1.{i+1}",f"10.8.1.{2-i}"
                 util["probe"](ns,there,"base2")
                 extra[sid]=verify_underlay("base2",here,there,
                     link=first(ns,"-details","link","show","dev","base2"),
