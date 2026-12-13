@@ -105,12 +105,13 @@ class ApplyEndpoint(unittest.TestCase):
                     job.start.assert_not_called()
                     self.assertEqual(send(port,root,STANDARD,admin,body={"backend":"ipsec"})[0],400)
                     standard.start.assert_not_called()
-                    self.assertEqual(send(port,root,STANDARD,admin),(202,{"id":"standard-fixture","state":"queued"}))
+                    self.assertEqual(send(port,root,STANDARD,admin)[0],400)
+                    standard.start.assert_not_called()
                     self.assertEqual(send(port,root,STANDARD+"-status",admin,body={"id":"standard-fixture"}),
                                      (200,{"id":"standard-fixture","state":"completed"}))
                     self.assertEqual(send(port,root,STANDARD+"-cancel",admin,body={"id":"standard-fixture"}),
                                      (200,{"id":"standard-fixture","cancel_requested":True}))
-                    self.assertEqual(send(port,root,PATH,admin),(202,{"id":"fixture-job","state":"queued"}))
+                    self.assertEqual(send(port,root,PATH,admin)[0],409)
                     self.assertEqual(send(port,root,PATH+"-status",admin,body={"id":"fixture-job"}),
                                      (200,{"id":"fixture-job","state":"completed"}))
                     denied=send(port,root,MIGRATION,admin)
@@ -133,8 +134,8 @@ class ApplyEndpoint(unittest.TestCase):
                                          (202,{"id":"migration-fixture","state":"queued"}))
                         self.assertEqual(send(port,root,MIGRATION+"-status",admin,body={"id":"migration-fixture"}),
                                          (200,{"id":"migration-fixture","state":"completed"}))
-            job.start.assert_called_once_with("admin")
-            standard.start.assert_called_once_with("admin")
+            job.start.assert_not_called()
+            standard.start.assert_not_called()
             migration.start.assert_called_once_with("admin")
             pause.start.assert_called_once_with("admin")
 

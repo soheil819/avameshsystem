@@ -138,6 +138,13 @@ def _host_file(node):
     alias = node.name+'@'+node.host
     if node.problem or not node.pin or pins().get(alias) != node.pin:
         raise ValueError('Missing or changed host pin')
+    with _sealed_host(node) as path:
+        yield path
+
+
+@contextmanager
+def _sealed_host(node):
+    alias = node.name+'@'+node.host
     data = f'{alias} ssh-ed25519 {node.pin}\n'.encode('ascii')
     fd = os.memfd_create('mesh-host', os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
     try:
@@ -253,6 +260,7 @@ class Coordinator:
         self.admission = threading.Lock()
         self.control = threading.Lock()
         self.pending = {}
+        self.reviews = {}
         self.active = None
 
     @contextmanager
@@ -268,7 +276,29 @@ class Coordinator:
         with self.exclusive():
             with self.control:
                 self.pending.clear()
+                self.reviews.clear()
             return job.start(*args, **kwargs)
+
+    def issue(self, session, action, nodes, value=None):
+        now=time.monotonic()
+        with self.control:
+            self.reviews={k:v for k,v in self.reviews.items() if v[0] is not session and v[1]>now}
+            if len(self.reviews)>=32:
+                raise ValueError(BUSY)
+            ticket=secrets.token_hex(32)
+            self.reviews[ticket]=(session,now+180,action,nodes,value)
+        return ticket
+
+    def take(self,session,action,body,nodes):
+        ticket=body.get('ticket')
+        with self.control:
+            row=self.reviews.get(ticket) if isinstance(ticket,str) else None
+            if not row or row[0] is not session or row[2]!=action:
+                raise ValueError(STALE)
+            del self.reviews[ticket]
+            if row[1]<=time.monotonic() or row[3]!=nodes or body.get('confirm') is not True:
+                raise ValueError(STALE)
+            return row[4]
 
     def cancel(self, session, body):
         if set(body) != {'ticket'} or not isinstance(body['ticket'],str):
@@ -277,6 +307,8 @@ class Coordinator:
         with self.control:
             if self.active and self.active[0] is session and self.active[1] == ticket:
                 self.active[2].set()
+            elif ticket in self.reviews and self.reviews[ticket][0] is session:
+                del self.reviews[ticket]
             elif ticket in self.pending and self.pending[ticket][0] is session:
                 del self.pending[ticket]
             else:

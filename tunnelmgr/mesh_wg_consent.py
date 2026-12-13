@@ -102,9 +102,14 @@ def relay():
     if len(raw) > 1024:
         raise ValueError('Oversized request')
     body = json.loads(raw)
-    validate(body)
+    removal=isinstance(body,dict) and body.get('op')=='mesh-removal'
+    if removal:
+        import mesh_removal
+        mesh_removal.validate(body)
+    else:
+        validate(body)
     from tunnelctl import privileged
-    print(json.dumps(privileged(body, timeout=6)))
+    print(json.dumps(privileged(body, timeout=240 if removal else 6)))
 
 
 if __name__ == '__main__':

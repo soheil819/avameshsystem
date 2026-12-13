@@ -30,6 +30,7 @@ from mesh_apply_job import MeshApplyJob
 from mesh_operation import MeshApplyOperation
 import mesh_self_route
 import mesh_wg_enrollment as enrollment
+import mesh_panel
 from ssh_fallback import SSHFallbackRouter, payload_is_read_only, safe_to_retry_via_jump
 from mesh_diagnostics import (
     MESH_SNAPSHOT_MAX_RETRIES_PER_READ,
@@ -53,7 +54,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="epsilon.07"
+APP_VERSION="epsilon.08"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -1963,6 +1964,11 @@ def mesh_wireguard_apply_process(inventory,automatic,progress, *, static=False,m
     options={'static':True} if static else {}
     if migrate:options['migrate']=True
     plan,servers,evidence,reservations=routed_mesh_wireguard_preflight(material=True,**options)
+    if _BUILD_APPROVAL.get():
+        roster,approval=_BUILD_APPROVAL.get()
+        if (roster!=enrollment.generation(mesh_panel.live(sys.modules[__name__])) or approval['mode']!='fresh'
+                or mesh_panel.path_digest(plan,evidence)!=approval['digest']):
+            raise ValueError(enrollment.STALE)
     if len(servers)>7:
         raise ValueError('The laboratory Apply supports at most eight nodes')
     existing={sid:{} for sid in ('local',*servers)}
@@ -2008,7 +2014,6 @@ def mesh_wireguard_apply_process(inventory,automatic,progress, *, static=False,m
     def progress_adapter(phase):
         progress('mesh.apply.phase.wireguard_'+phase)
 
-    retirement={}
     def inventory(sid):
         rows=snapshot(sid)
         if migrate:
@@ -2017,11 +2022,7 @@ def mesh_wireguard_apply_process(inventory,automatic,progress, *, static=False,m
             if baseline!=old['legacy_snapshot'] or borrowed!=old['borrowed']:
                 raise ValueError('The original Mesh generation changed after attestation')
             return []
-        blocked=_mesh_wg_blocking_profiles(sid,servers,rows)
-        if static and not blocked:
-            retirement[sid]={ident:row['config'] for ident,row in rows.items()
-                             if ident.startswith('rmesh-ipsec-')}
-        return blocked
+        return _mesh_wg_blocking_profiles(sid,servers,rows)
 
     callbacks=dict(inventory=inventory,
         validate=lambda sid,ident,cfg:do(sid,ident,'validate',cfg),
@@ -2078,20 +2079,8 @@ def mesh_wireguard_apply_process(inventory,automatic,progress, *, static=False,m
                 'legacy_profiles_preserved':sum(len(v['legacy_snapshot']) for v in reservations.values())}
     if enroll_fresh_boot:
         result={**result,'boot_enrolled':True}
-    # The transaction returned only after all replacement paths passed.
-    # Retirement failures must leave the working new generation in place.
-    retired=0
-    retained=[]
-    for sid,rows in sorted(retirement.items()):
-        for ident,previous in sorted(rows.items()):
-            try:
-                receipt=do(sid,ident,'mesh-legacy-cold-retire',expected=previous)
-                if receipt.get('retired') is not True or receipt.get('rollback_saved') is not True:
-                    raise RuntimeError('Legacy Mesh retirement is not confirmed')
-                retired+=1
-            except Exception:
-                retained.append({'node':sid,'profile':ident})
-    return {**result,'legacy_retired':retired,'legacy_retained':retained} if retired or retained else result
+    # Retiring cold IPsec records requires a separate, reviewed scope.
+    return result
 
 
 def mesh_wireguard_reconcile_process(inventory,progress):
@@ -2278,7 +2267,7 @@ def _routed_mesh_live_plan_locked(data=None,progress=None,*,wireguard_only=False
             except Exception:
                 if not wireguard_only:
                     raise
-                raise RuntimeError(f"{status['id']} — دریافت اطلاعات شبکه ممکن نشد. ارتباط با مدیر نود را بررسی کنید.") from None
+                raise RuntimeError(f"{status['id']} — دریافت اطلاعات شبکه ممکن نشد. از دکمهٔ ساخت Mesh هویت میزبان و واسطه را تأیید و اتصال را بررسی کنید.") from None
         results=list(pool.map(read_network,remotes))
     snapshots.update(results)
     # Our own deterministic XFRM/WireGuard devices must not look like
@@ -3034,7 +3023,24 @@ def _reject_legacy_mesh_on_wireguard_lab():
     raise ValueError('Legacy Mesh Apply and Delete are disabled on a WireGuard lab controller')
 
 
-def mesh_apply_process(inventory,automatic,progress):
+_BUILD_APPROVAL=contextvars.ContextVar('mesh_build_approval',default=None)
+
+
+def mesh_apply_process(inventory,automatic,progress,*,approval=None):
+    token=_BUILD_APPROVAL.set(approval)
+    try:
+        if approval:
+            nodes=mesh_panel.live(sys.modules[__name__])
+            if approval[0]!=enrollment.generation(nodes):
+                raise ValueError(enrollment.STALE)
+            if approval[1]['mode']=='existing' and mesh_panel.ready(sys.modules[__name__],nodes)!=approval[1]:
+                raise ValueError(enrollment.STALE)
+        return _mesh_apply_checked(inventory,automatic,progress)
+    finally:
+        _BUILD_APPROVAL.reset(token)
+
+
+def _mesh_apply_checked(inventory,automatic,progress):
     """The normal panel job never falls back to the legacy routing engine."""
     _require_mesh_controller()
     if automatic:
@@ -3044,6 +3050,8 @@ def mesh_apply_process(inventory,automatic,progress):
     # allocate new addresses, or stage a second set of interfaces.
     local=_routed_mesh_profile_snapshot('local',{},phase='apply.check_generation')
     if any(ident.startswith('rmesh-wg-') for ident in local):
+        if _BUILD_APPROVAL.get() and _BUILD_APPROVAL.get()[1]['mode']!='existing':
+            raise ValueError(enrollment.STALE)
         result=mesh_wireguard_reconcile_process(inventory,progress)
         if result.get('skipped'):
             raise ValueError('The installed WireGuard Mesh is incomplete; no new generation was staged')
@@ -3083,7 +3091,7 @@ def mesh_consent_request(action, body, session, authorized):
                 return MESH_CONSENT.review(session,current,privileged)
             if action == 'enable':
                 return MESH_CONSENT.confirm(session,body,current,privileged,authorized)
-            raise ValueError(enrollment.STALE)
+            return mesh_panel.dispatch(sys.modules[__name__],action,body,session,authorized)
         finally:
             ROUTED_MESH_APPLY_LOCK.release()
 
@@ -7071,7 +7079,13 @@ def server(host,port):
                 except (ValueError,TypeError):
                     return self.send(400,{'error':'Invalid credential request'})
                 return self.send(200,status)
-            if self.path in ("/api/v1/mesh/wg-consent-review",
+            if self.path in ("/api/v1/mesh/wg-consent-identities",
+                             "/api/v1/mesh/wg-consent-trust",
+                             "/api/v1/mesh/wg-consent-ready",
+                             "/api/v1/mesh/wg-consent-preview",
+                             "/api/v1/mesh/wg-consent-remove",
+                             "/api/v1/mesh/wg-consent-restore",
+                             "/api/v1/mesh/wg-consent-review",
                              "/api/v1/mesh/wg-consent-enable",
                              "/api/v1/mesh/wg-consent-cancel",
                              "/api/v1/mesh/routed-apply",
@@ -7106,6 +7120,8 @@ def server(host,port):
                             if not session or not authorized():
                                 return self.send(403,{'error':'Web administrator required'})
                             reply=mesh_consent_request(self.path.rsplit('-',1)[1],body,session,authorized)
+                        except mesh_panel.Notice as exc:
+                            return self.send(409,{'error':str(exc)})
                         except ValueError as exc:
                             message=str(exc) if str(exc) in (enrollment.STALE,enrollment.BUSY) else 'فهرست نودها معتبر نیست. مقصدها و تعداد نودها را بررسی کنید.'
                             return self.send(409,{'error':message})
@@ -7121,10 +7137,17 @@ def server(host,port):
                         if self.path.endswith('-status'):
                             return self.send(200,ROUTED_MESH_APPLY_OPERATION.status(body.get('id')))
                         return self.send(200,ROUTED_MESH_APPLY_OPERATION.cancel(body.get('id')))
-                    if body:
-                        raise ValueError('A server-derived Mesh topology is required')
                     _require_mesh_controller()
-                    return self.send(202,MESH_CONSENT.start(ROUTED_MESH_APPLY_OPERATION,self.session()["name"]))
+                    if set(body)!={'ticket','confirm'}:
+                        raise ValueError(enrollment.STALE)
+                    session=self.session()
+                    def authorized_build():
+                        return self.session() is session and self.ava_service_admin(self.role())
+                    try:
+                        reply=mesh_consent_request('build',body,session,authorized_build)
+                    except Exception:
+                        return self.send(409,{'error':enrollment.STALE})
+                    return self.send(202,reply)
                 except (ValueError,TypeError,RuntimeError) as error:
                     return self.send(400,{'error':str(error)[:250]})
             if self.path in ("/api/v1/mesh/routed-wireguard-preflight",
@@ -7179,6 +7202,8 @@ def server(host,port):
                     if self.path.endswith('-preflight'):
                         return self.send(200,routed_mesh_wireguard_preflight(static=True,migrate=True) if migration
                                          else routed_mesh_wireguard_preflight(static=True))
+                    if not migration and not pause:
+                        return self.send(409,{'error':enrollment.STALE})
                     return self.send(202,MESH_CONSENT.start(job,self.session()["name"]))
                 except (ValueError,TypeError,RuntimeError) as error:
                     return self.send(400,{'error':str(error)[:250]})

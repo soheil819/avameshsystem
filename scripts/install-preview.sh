@@ -292,6 +292,7 @@ install -o root -g root -m 0644 "$ROOT/tunnelmgr/openconnect_runner.py" /opt/tun
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/topology.py" /opt/tunnelmgr/tunnelmgr/topology.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/mesh_routing.py" "$ROOT/tunnelmgr/mesh_underlay.py" /opt/tunnelmgr/tunnelmgr/
 install -o root -g root -m 0644 \
+    "$ROOT/tunnelmgr/mesh_identity.py" "$ROOT/tunnelmgr/mesh_removal.py" "$ROOT/tunnelmgr/mesh_panel.py" \
     "$ROOT/tunnelmgr/mesh_wg_consent.py" "$ROOT/tunnelmgr/mesh_wg_enrollment.py" \
     "$ROOT/tunnelmgr/mesh_wg_address_state.py" "$ROOT/tunnelmgr/mesh_wg_addresses.py" \
     "$ROOT/tunnelmgr/mesh_wg_apply.py" "$ROOT/tunnelmgr/mesh_wg_cold_boot.py" \
@@ -445,7 +446,6 @@ fi
 
 cat <<'MESH'
 Optional WireGuard Mesh (experimental). Installation leaves consent unchanged.
-On Core, provision verified SSH host pins before reviewing and confirming
-WireGuard Mesh permissions for all managed nodes in the HTTPS admin panel.
-Use the panel readiness check before creating a new Mesh. Active legacy Mesh requires separate migration.
+Use Create Mesh in the HTTPS admin panel to verify independent fingerprints,
+review permissions and check private tunnel paths before confirming Apply. Active legacy Mesh requires separate migration.
 MESH

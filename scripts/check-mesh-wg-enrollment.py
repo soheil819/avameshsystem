@@ -24,11 +24,18 @@ sys.path.insert(0, str(ROOT/'tunnelmgr'))
 import tunnelctl as panel
 import mesh_wg_consent as rpc
 import mesh_wg_enrollment as enroll
+import mesh_identity as identity
+import mesh_panel as actions
+import mesh_removal as removal
 
 fixtures = runpy.run_path(str(ROOT/'scripts/check-mesh-wg-readiness.py'))
 send = fixtures['http']['send']
 URL = '/api/v1/mesh/wg-consent-'
 STANDARD = fixtures['STANDARD']
+
+
+def host_blob():
+    return base64.b64encode(bytes.fromhex('0000000b')+b'ssh-ed25519'+bytes.fromhex('00000020')+os.urandom(32)).decode()
 
 
 class Fleet:
@@ -82,7 +89,7 @@ class Fleet:
 
 @contextlib.contextmanager
 def setup(fresh=False):
-    with fixtures['fixture']() as (root, port, admin, job), contextlib.ExitStack() as stack:
+    with fixtures['fixture'](simple=False) as (root, port, admin, job), contextlib.ExitStack() as stack:
         fleet = Fleet(root)
         with panel.db() as db:
             db.execute('INSERT INTO accounts(name,role,digest) VALUES(?,?,?)', ('reader','viewer','unused'))
@@ -124,7 +131,7 @@ def consent(fleet):
 class Boundary(unittest.TestCase):
     def test_admin_confirmation_scope_replay_and_generation(self):
         with setup() as f:
-            for action in ('review','enable','cancel'):
+            for action in ('review','enable','cancel','identities','trust','ready','preview','remove','restore'):
                 self.assertEqual(f.post(action,user=None)[0],401)
                 self.assertEqual(f.post(action,user=f.viewer)[0],403)
                 self.assertEqual(send(f.port,f.root,URL+action,f.admin,origin='https://other.invalid')[0],403)
@@ -394,6 +401,85 @@ class Panel(unittest.TestCase):
             confirm=page.locator('#meshWgConfirm')
             cancel=page.locator('#meshWgCancel')
             report=page.locator('#meshWgConsent')
+            expect(viewer.locator('#meshRemove')).to_be_hidden()
+            # Upgrade with no trust file and a previously registered jump.
+            f.trusted.clear()
+            f.servers[1]['proxy_server_id']='alpha'
+            hosts={row['host']:host_blob() for row in f.servers}
+            commands=[]
+            def probe(argv):
+                commands.append(argv)
+                host=argv[-1].split()[-1]
+                return host+' ssh-ed25519 '+hosts[host]+'\n'
+            def append(req,timeout):
+                self.assertEqual(req['op'],'mesh-trust-add')
+                for alias,(encoded,fp) in req['entries'].items():
+                    identity.verified(alias,encoded,fp)
+                    f.trusted[alias]=encoded
+                return {'ok':True}
+            with patch.object(identity,'probe',side_effect=probe),patch.object(panel,'privileged',side_effect=append):
+                apply=page.locator('#meshRoutedApply')
+                apply.click()
+                fields=report.locator('input')
+                expect(fields).to_have_count(3)
+                expect(report).to_contain_text('از طریق alpha')
+                for i in range(3):
+                    fields.nth(i).fill(identity.fingerprint(host_blob()))
+                confirm.click()
+                expect(report).to_contain_text('تعویض نمی‌شود')
+                self.assertFalse(f.trusted or f.writes)
+                apply.click()
+                expect(fields).to_have_count(3)
+                for i,key in enumerate(hosts.values()):
+                    fields.nth(i).fill(identity.fingerprint(key))
+                confirm.click()
+                expect(report).to_contain_text('برای فعال‌سازی')
+                self.assertEqual(len(f.trusted),3)
+                self.assertTrue(any('StrictHostKeyChecking=yes' in cmd for cmd in commands))
+                cancel.click()
+                expect(apply).to_be_enabled()
+                self.assertFalse(f.writes)
+
+            # Both delete scopes travel through HTTPS. The per-node adapter is isolated.
+            operations=[]
+            def snapshot(p,nodes,scope):
+                return {n.name:{'rmesh-test':{'kind':scope}} for n in nodes}
+            def call(p,node,plan,action):
+                if action=='inspect':
+                    return {'state':'ready','boot':False}
+                operations.append((node.name,action))
+                if plan['scope']=='active' and node.name=='bravo' and action=='remove':
+                    raise TimeoutError()
+                return {'state':'removed' if action=='remove' else 'restored'}
+            with patch.object(actions,'snapshot',side_effect=snapshot),patch.object(actions,'node_action',side_effect=call):
+                delete=page.locator('#meshRemove')
+                delete.click()
+                confirm.click()
+                expect(confirm).to_contain_text('پاک‌سازی')
+                cancel.click()
+                expect(delete).to_be_enabled()
+                self.assertFalse(operations)
+                delete.click()
+                confirm.click()
+                expect(confirm).to_contain_text('پاک‌سازی')
+                with page.expect_request('**/wg-consent-remove') as sent:
+                    confirm.click()
+                expect(confirm).to_contain_text('بازگرداندن')
+                self.assertEqual(f.post('remove',sent.value.post_data_json)[0],409)
+                confirm.click()
+                expect(report).to_contain_text('بازگردانی تأیید شد')
+                self.assertEqual(len(operations),8)
+                operations.clear()
+                delete.click()
+                page.locator('#meshRemoveScope').select_option('active')
+                confirm.click()
+                expect(confirm).to_contain_text('حذف مش فعال')
+                confirm.click()
+                expect(report).to_contain_text('عملیات کامل نشد')
+                self.assertEqual(operations,[('alpha','remove'),('bravo','remove'),('bravo','restore'),('alpha','restore')])
+                expect(report).to_contain_text('بدون تغییر')
+                self.assertFalse(f.writes)
+
             review.click()
             expect(report.locator('li')).to_have_count(4)
             expect(report).to_contain_text('192.0.2.2')

@@ -1,5 +1,6 @@
 """Supervise a single routed apply process and serialize it with panel reads."""
 import multiprocessing
+from functools import partial
 import threading
 import time
 import uuid
@@ -74,7 +75,7 @@ class MeshApplyJob:
             self.state['cancel_requested'] = True
             return dict(self.state)
 
-    def start(self, owner='admin', *, automatic=False):
+    def start(self, owner='admin', *, automatic=False, approval=None):
         with self.condition:
             while self.cancel_event is not None:
                 if not automatic:
@@ -91,7 +92,7 @@ class MeshApplyJob:
                               pid=None, cancel_requested=False, result=None, error=None)
             if not automatic:
                 try:
-                    threading.Thread(target=self._run, args=(cancel, False), daemon=True).start()
+                    threading.Thread(target=self._run, args=(cancel, False, approval), daemon=True).start()
                 except Exception as exc:
                     self._finish('failed', str(exc))
                     raise
@@ -112,7 +113,7 @@ class MeshApplyJob:
             self.condition.notify_all()
             return dict(self.state)
 
-    def _run(self, cancel, automatic):
+    def _run(self, cancel, automatic, approval=None):
         state, value = 'failed', 'Mesh worker exited without a result.'
         try:
             while not self.lock.acquire(timeout=1):
@@ -124,7 +125,7 @@ class MeshApplyJob:
                 receive, send = self.context.Pipe(duplex=False)
                 with receive, send:
                     process = self.context.Process(target=_worker, args=(
-                        send, cancel, self.apply, self.snapshot(), automatic))
+                        send, cancel, self.apply if approval is None else partial(self.apply,approval=approval), self.snapshot(), automatic))
                     process.start()
                     send.close()
                     try:

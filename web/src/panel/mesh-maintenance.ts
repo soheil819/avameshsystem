@@ -28,8 +28,8 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
   notice.setAttribute('role', 'status');
   notice.hidden = true;
   output?.before(notice);
-  const enrollment = applyButton && output ? attachMeshEnrollment(api, getRole, applyButton, readiness, output) : null;
-  enrollment?.button.addEventListener('click', () => {
+  const enrollment = applyButton && output ? attachMeshEnrollment(api, getRole, applyButton, readiness, output, build) : null;
+  for (const control of [enrollment?.button, enrollment?.remove, applyButton]) control?.addEventListener('click', () => {
     notice.hidden = true;
     notice.textContent = '';
   });
@@ -94,12 +94,8 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
     if (applyButton) applyButton.hidden = !canManage;
   }
 
-  applyButton?.addEventListener('click', async () => {
-    if (getRole() !== 'admin' || !output || !applyButton || applyButton.disabled) return;
-    if (!window.confirm(
-      'Mesh با WireGuard روی تونل‌های فعال ساخته می‌شود. اگر مش قبلی فعال باشد یا وضعیتش مشخص نباشد، اعمال بدون تغییر متوقف می‌شود. ادامه بدهم؟',
-    )) return;
-
+  async function build(ticket: string) {
+    if (getRole() !== 'admin' || !output || !applyButton) return;
     notice.textContent = '';
     notice.hidden = true;
     enrollment?.hide();
@@ -110,7 +106,7 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
     output.className = 'mesh-routed-result';
     output.textContent = t('mesh.apply.started');
     try {
-      const started = await api('/api/v1/mesh/routed-apply', { method: 'POST', body: '{}' });
+      const started = await api('/api/v1/mesh/routed-apply', { method: 'POST', body: JSON.stringify({ ticket, confirm: true }) });
       let failures = 0;
       while (true) {
         await new Promise((resolve) => window.setTimeout(resolve, 2500));
@@ -155,7 +151,7 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
     } finally {
       controls.forEach((button) => { button.disabled = false; });
     }
-  });
+  }
 
   output?.addEventListener('click', (event) => {
     const target = (event.target as Element | null)?.closest<HTMLButtonElement>('[data-mesh-reapply]');

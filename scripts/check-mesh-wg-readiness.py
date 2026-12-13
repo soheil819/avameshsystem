@@ -21,6 +21,9 @@ sys.path.insert(0, str(ROOT / 'tunnelmgr'))
 import mesh_wg_profile as wg
 import mesh_wg_cold_boot as boot
 import tunnelctl as panel
+import mesh_wg_enrollment as enrollment
+import mesh_wg_consent as consent
+import mesh_panel
 
 http = runpy.run_path(str(ROOT / 'scripts/check-mesh-wg-http.py'))
 STANDARD = http['STANDARD']
@@ -105,7 +108,7 @@ def tunnel(a, b):
 
 
 @contextlib.contextmanager
-def topology(root):
+def topology(root,simple=True):
     left, right = '10.8.0.1', '10.8.0.2'
     local, remote = tunnel(left, right), tunnel(right, left)
     snapshot = dict(networks=['10.8.0.0/30'], interfaces=['ipip1'], udp_ports=[], udp_inventory_ok=True)
@@ -172,18 +175,29 @@ def topology(root):
             values[name] = Mock(side_effect=AssertionError('unexpected '+name))
         for name,value in values.items():
             stack.enter_context(patch.object(panel,name,value))
+        if not simple:
+            yield
+            return
+        nodes=(enrollment.Node('edge','192.0.2.10'),enrollment.Node('local','Core'))
+        stack.enter_context(patch.object(enrollment,'roster',return_value=nodes))
+        stack.enter_context(patch.object(mesh_panel.identity,'plan',return_value=nodes[:-1]))
+        mutex=threading.Lock()
+        def contact(node,body,_):
+            with mutex,patch.object(wg,'_GATE',root/('core' if node.name=='local' else node.name)),patch.object(consent,'os',Mock(geteuid=lambda:0)):
+                return consent.handle(body)
+        stack.enter_context(patch.object(enrollment,'contact',side_effect=contact))
         yield
 
 
-def worker(data, automatic, progress):
+def worker(data, automatic, progress,approval=None):
     # Spawn creates a separate interpreter. Re-establish every fake there.
     root, inventory = data
     with sandbox(root), topology(root):
-        return panel.mesh_apply_process(inventory, automatic, progress)
+        return panel.mesh_apply_process(inventory, automatic, progress,approval=approval)
 
 
 @contextlib.contextmanager
-def fixture():
+def fixture(simple=True):
     with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack:
         root=Path(directory).resolve()
         (root/'case').write_text('ok')
@@ -200,7 +214,7 @@ def fixture():
                        ('admin','admin',panel.password_digest('fixture-password')))
         token=panel._new_session('admin','admin')
         stack.enter_context(sandbox(root))
-        stack.enter_context(topology(root))
+        stack.enter_context(topology(root,simple))
         with http['running_panel'](https='0',force_totp='0',remote=False) as port:
             yield root, port, token, job
 
@@ -211,8 +225,19 @@ class Entry(unittest.TestCase):
             def send(path,body=None):
                 return http['send'](port,root,path,token,body=body)
             def apply():
-                code,out=send(STANDARD)
+                nodes=mesh_panel.live(panel)
+                if (root/'case').read_text()=='ok':
+                    code,ready=send('/api/v1/mesh/wg-consent-ready')
+                    self.assertEqual(code,200,ready)
+                    ticket=ready['ticket']
+                else:
+                    # Simulate changed conditions after approving a previously good review.
+                    ticket=panel.MESH_CONSENT.issue(panel.SESSIONS[token],'build',nodes,
+                        (enrollment.generation(nodes),dict(mode='fresh',digest='stale')))
+                body=dict(ticket=ticket,confirm=True)
+                code,out=send(STANDARD,body)
                 self.assertEqual(code,202,out)
+                self.assertEqual(send(STANDARD,body)[0],409)
                 deadline=time.monotonic()+15
                 while time.monotonic()<deadline:
                     time.sleep(.12)
@@ -270,7 +295,7 @@ class Entry(unittest.TestCase):
                     path=urlsplit(url).path
                     if not url.startswith(origin+'/'):
                         route.abort()
-                    elif path.startswith('/api/') and path not in (
+                    elif path.startswith('/api/') and not path.startswith('/api/v1/mesh/wg-consent-') and path not in (
                             '/api/v1/auth/session',STANDARD,STANDARD+'-status',PREFLIGHT):
                         route.fulfill(json={'items':[], 'status':None, 'refreshing':False, 'stale':False})
                     else:
@@ -279,18 +304,23 @@ class Entry(unittest.TestCase):
                 page.on('dialog',lambda d:d.accept())
                 page.goto(origin+'/#mesh',wait_until='domcontentloaded')
                 apply=page.locator('#meshRoutedApply')
-                notice=page.locator('.mesh-routed-card [role=status]')
+                report=page.locator('#meshWgConsent')
+                confirm=page.locator('#meshWgConfirm')
                 apply.click(timeout=8000)
-                expect(notice).to_contain_text('Core (local)')
+                expect(report).to_contain_text('edge')
+                self.assertFalse((root/'core').exists())
                 self.assertEqual(job.status()['state'],'idle')
-                wg.setup_cli(['enable','--confirm'])
+                confirm.click()
+                expect(confirm).to_contain_text('تأیید نهایی',timeout=10000)
+                self.assertTrue((root/'core').exists() and (root/'edge').exists())
+                self.assertEqual(job.status()['state'],'idle')
+                self.assertNotIn('create ',(root/'events').read_text())
+                page.locator('#meshWgCancel').click()
+                expect(apply).to_be_enabled()
+                self.assertEqual(job.status()['state'],'idle')
                 apply.click()
-                expect(notice).to_contain_text('edge',timeout=10000)
-                self.assertIn('فعال‌سازی گروهی',notice.text_content())
-                (root/'edge').touch(mode=0o600)
-                page.locator('#meshWgReadiness').click()
-                expect(notice).to_contain_text('تأیید شد')
-                apply.click()
+                expect(confirm).to_contain_text('تأیید نهایی')
+                confirm.click()
                 expect(page.locator('#meshRoutedPlanResult')).to_contain_text('تأیید نهایی موفق بود',timeout=10000)
                 self.assertEqual(job.status()['result']['backend'],'wireguard-static')
             finally:

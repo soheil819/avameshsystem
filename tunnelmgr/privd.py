@@ -681,6 +681,12 @@ def handle(c):
         if len(raw)>65536:return send(c,{'error':'request too large'})
         req=json.loads(raw);op=req.get('op');ident=req.get('id')
         if not isinstance(ident,str) or not ID.fullmatch(ident):return send(c,{'error':'invalid id'})
+        if op=='mesh-removal':
+            import mesh_removal
+            return send(c,mesh_removal.handle(req))
+        if op=='mesh-trust-add':
+            import mesh_identity
+            return send(c,mesh_identity.append(req))
         if op=='mesh-wg-consent':
             return send(c,mesh_wg_consent.handle(req))
         if op=='validate-backhaul':

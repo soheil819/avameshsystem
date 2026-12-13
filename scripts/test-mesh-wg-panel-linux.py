@@ -359,12 +359,16 @@ UMask=0077
             esp_after_rollback=assert_esp_advanced(esp_after_rollback)
             fail_selector[0]=False
             result=panel.mesh_apply_process(([],{}),False,lambda phase:None)
-            assert result=={"ok":True,"nodes":2,"link_endpoints":2,"legacy_retired":1,"legacy_retained":[],
+            assert result=={"ok":True,"nodes":2,"link_endpoints":2,
                             "links":1,"backend":"wireguard-static","forwarding_verified":True,"cleanup_warnings":[]}
             for sid in nodes:
                 assert (sid,("static",)) in seen,(sid,seen)
                 assert {"rmesh-wg-route-address","rmesh-wg-route-select"} <= set(states[sid])
                 assert not any(row.get("kind")=="mesh-bgp" for row in states[sid].values())
+            assert states["lab-peer"]["rmesh-ipsec-lab"]==legacy
+            # No silent retirement at Apply. Exercise the independent retirement action.
+            receipt=action("lab-peer",servers,"rmesh-ipsec-lab","mesh-legacy-cold-retire",previous=legacy)
+            assert receipt["retired"] and receipt["rollback_saved"]
             assert "rmesh-ipsec-lab" not in states["lab-peer"]
             changes=len(mutations)
             status=panel.routed_mesh_status()

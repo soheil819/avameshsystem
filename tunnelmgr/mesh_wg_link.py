@@ -124,7 +124,7 @@ def activate(*, call: Callable, overlay_id: str, left: Underlay, right: Underlay
     return label
 
 
-def deactivate(*, call: Callable, overlay_id: str, left: Underlay, slot: int) -> bool:
+def deactivate(*, call: Callable, overlay_id: str, left: Underlay, slot: int, inspect_only=False) -> bool:
     """Remove a verified owned device and only its exact routing-policy rows."""
     if not isinstance(overlay_id, str) or not re.fullmatch(r"amw[a-f0-9]{8}", overlay_id):
         raise ValueError("Invalid managed overlay device")
@@ -170,6 +170,8 @@ def deactivate(*, call: Callable, overlay_id: str, left: Underlay, slot: int) ->
         if peer:
             commands.append((family,*policy.remove[1]))
         commands.append((family,*policy.remove[2]))
+    if inspect_only:
+        return True
     # Never reopen the default path on a still-running WireGuard interface.
     ip("link","del","dev",overlay_id)
     for command in commands:
