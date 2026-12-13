@@ -44,6 +44,7 @@ const en: LocaleDefinition = {
     'mesh.apply.phase.apply_routes': 'Applying Mesh routes after BGP/BFD validation',
     'mesh.apply.phase.apply_routes_server': 'Applying Mesh routes on {server}',
     'mesh.apply.phase.verify_routes': 'Verifying that routes are installed in the kernel',
+    'mesh.apply.phase.wireguard_commit_routes': 'Applying and verifying updated Mesh routes',
     'mesh.apply.phase.cleanup_old': 'Removing old Mesh profiles',
     'mesh.apply.phase.final_check': 'Checking Mesh status on all servers',
     'mesh.status.phase.queued': 'Mesh status read queued',

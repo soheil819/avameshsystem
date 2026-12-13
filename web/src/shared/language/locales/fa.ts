@@ -44,6 +44,7 @@ const fa: LocaleDefinition = {
     'mesh.apply.phase.apply_routes': 'اعمال routeهای Mesh پس از تأیید BGP/BFD',
     'mesh.apply.phase.apply_routes_server': 'اعمال routeهای Mesh روی {server}',
     'mesh.apply.phase.verify_routes': 'بررسی نصب routeها در کرنل',
+    'mesh.apply.phase.wireguard_commit_routes': 'اعمال و تأیید مسیرهای به‌روزشدهٔ Mesh',
     'mesh.apply.phase.cleanup_old': 'پاک‌سازی پروفایل‌های Mesh قدیمی',
     'mesh.apply.phase.final_check': 'تأیید نهایی وضعیت Mesh روی همهٔ سرورها',
     'mesh.status.phase.queued': 'خواندن وضعیت Mesh در صف اجراست',

@@ -49,9 +49,7 @@ class PanelReconcile(unittest.TestCase):
         writes=[]; results=[]; done=threading.Event()
         failed="amw"+hashlib.sha256(b"fixture-3").hexdigest()[:8]
         def endpoints(checks):
-            self.assertEqual(len(checks),1)
-            self.assertIs(checks[0]["routed"],False)
-            return {"ok":checks[0]["devices"]!=[failed]}
+            return {"ok":all(row["devices"]!=[failed] for row in checks)}
         def write(node,_servers,request):
             self.assertEqual(request["id"],"rmesh-wg-route-address")
             self.assertEqual(request["action"],"mesh-route-reconcile")
@@ -86,7 +84,9 @@ class PanelReconcile(unittest.TestCase):
                     self.assertTrue(done.wait(0.9),"urgent event waited for debounce")
                 finally:runner.stop()
                 legacy.assert_not_called()
-        self.assertEqual(results,[dict(ok=True,nodes=3,routes_changed=2,healthy_links=2)])
+        self.assertEqual(len(results),1)
+        self.assertEqual({k:results[0][k] for k in ("ok","nodes","routes_changed","healthy_links")},
+                         dict(ok=True,nodes=3,routes_changed=2,healthy_links=2))
         self.assertEqual([(n,prefix) for n,prefix,_ in writes],
                          [("local","10.10.0.3/32"),("c","10.10.0.1/32")])
         self.assertEqual(ips(),before)
@@ -109,6 +109,148 @@ class PanelReconcile(unittest.TestCase):
             self.assertTrue(result["forwarding_verified"])
             self.assertEqual((result["nodes"],result["routes_changed"],result["links"]),(3,0,3))
             self.assertEqual(result["status"]["verified_route_count"],6)
+
+
+    def test_new_carrier_and_deleted_carrier_reconcile_without_rebuilding_mesh(self):
+        import copy
+        import zlib
+        from mesh_wg_reconcile import profile_id
+        state=fixture()
+        old=copy.deepcopy(state)
+        nodes=tuple(state)
+        old_id=profile_id("fixture-3")
+        old_dev=old["local"][old_id]["interface"]
+        tunnel_id="replacement-ipip"
+        edge_id="link-"+format(zlib.crc32(tunnel_id.encode()) & 0xffffff,"06x")
+        ident=profile_id(edge_id)
+        # Reuse a candidate /31 already leased to fixture-1. Incremental
+        # reconcile must find a different address, not reallocate the old one.
+        edge=dict(id=edge_id,a="local",b="c",up=True,locals={"local":"10.9.1.0","c":"10.9.1.1"},
+                  underlay={
+                      "local":dict(tunnel_id=tunnel_id,source="10.8.4.1",endpoint="10.8.4.2"),
+                      "c":dict(tunnel_id=tunnel_id,source="10.8.4.2",endpoint="10.8.4.1")})
+        plan=dict(links=[dict(id="fixture-1",up=False),dict(id="fixture-2",up=False),edge],
+                  address_pools=dict(mesh_pool="10.10.0.0/16",link_pool="10.9.0.0/16"))
+        events=[]
+        registered={n:{"interfaces":["base4"],"base_tunnels":[dict(id=tunnel_id,device="base4")]}
+                    for n in nodes}
+        def verify(sid,checks):
+            events.append(("verify",sid,checks[0]["routed"]))
+            return {"ok":all(row["devices"]!=[old_dev] for row in checks)}
+        def attest(sid,requests):
+            row=requests[0]
+            self.assertEqual((row["id"],row["tunnel"]),(edge_id,tunnel_id))
+            cfg=Underlay("base4",row["source"],row["endpoint"],1380)
+            return {"ok":True,"evidence":{edge_id:dict(vars(cfg))},
+                    "reservations":dict(ready=True,udp_ports=[],interfaces=["base4"],slots=[])}
+        def remote(server,req):
+            sid=server["id"]
+            self.assertIs(server["_wg_pinned"],True)
+            if req["op"]=="mesh-wg-host-check":return attest(sid,req["links"])
+            if req["op"]=="network-info":return registered[sid]
+            return verify(sid,req["checks"])
+        def action(sid,servers,idx,verb,config=None,previous=None):
+            events.append((verb,sid,idx))
+            if verb=="create":
+                self.assertNotIn(idx,state[sid])
+                state[sid][idx]=config
+            elif verb=="delete":
+                self.assertEqual(state[sid][idx],previous)
+                self.assertFalse(any(route["device"]==previous["interface"]
+                    for n in nodes for route in state[n]["rmesh-wg-route-address"]["manifest"]["routes"]))
+                del state[sid][idx]
+            return {"ok":True}
+        def write(sid,servers,rpc):
+            cfg=rpc["previous"]
+            self.assertEqual(state[sid][rpc["id"]],cfg)
+            updated={**cfg,"manifest":destination_route_manifest(
+                cfg["manifest"],cfg["table"],rpc["prefix"],rpc["replacement"])}
+            events.append(("route",sid,rpc["prefix"]))
+            state[sid][rpc["id"]]=updated
+            state[sid]["rmesh-wg-route-select"]={**updated,"kind":"mesh-wg-route-select"}
+            return {"ok":True,"config":updated}
+        def keys(sid,servers):
+            n=80 if sid=="local" else 85
+            key=lambda offset:base64.b64encode(bytes((n+offset,))*32).decode()
+            return dict(private_key=key(0),public_key=key(1))
+        with patch.object(mesh_wg_profile,"require_lab_opt_in"), \
+             patch.object(panel,"server_rows",return_value=[{"id":"b"},{"id":"c"}]), \
+             patch.object(panel,"_routed_mesh_profile_snapshot",side_effect=lambda n,*a,**k:{
+                 k:{"config":cfg} for k,cfg in state[n].items()}), \
+             patch.object(panel,"routed_mesh_live_plan",return_value=plan), \
+             patch.object(panel,"network_snapshot",return_value={"interfaces":["base4"]}), \
+             patch.object(panel,"rows",return_value=[{"id":tunnel_id,"metadata":{"interface":"base4"}}]), \
+             patch.object(panel,"tunnel_interface",return_value="base4"), \
+             patch.object(panel,"mesh_wg_host_check",side_effect=lambda req,**kw:attest("local",req)), \
+             patch.object(panel,"mesh_wg_verify_host",side_effect=lambda checks:verify("local",checks)), \
+             patch.object(panel,"server_remote",side_effect=remote), \
+             patch.object(panel,"_routed_mesh_keypair",side_effect=keys), \
+             patch.object(panel,"_routed_mesh_profile_action",side_effect=action), \
+             patch.object(panel,"_routed_mesh_profile_call",side_effect=write):
+            first=panel.mesh_apply_process(([],{}),True,lambda phase:None)
+            second=panel.mesh_apply_process(([],{}),True,lambda phase:None)
+        self.assertEqual((first["links_added"],first["links_removed"],first["routes_changed"]),(1,1,2))
+        self.assertEqual((second["links_added"],second["links_removed"],second["routes_changed"]),(0,0,0))
+        self.assertEqual(first["status"]["verified_route_count"],6)
+        self.assertEqual(first["status"]["link_count"],3)
+        self.assertNotIn(old_id,{row["id"] for row in first["status"]["links"]})
+        for sid in nodes:
+            self.assertEqual(state[sid]["rmesh-wg-route-address"]["manifest"]["source"],
+                             old[sid]["rmesh-wg-route-address"]["manifest"]["source"])
+            for p in (profile_id("fixture-1"),profile_id("fixture-2")):
+                if p in old[sid]:self.assertEqual(state[sid][p],old[sid][p])
+        self.assertNotEqual(state["local"][ident]["inner_local"],"10.9.1.0/31")
+        self.assertEqual(events.count(("create","local",ident)),1)
+        self.assertLess(events.index(("route","local","10.10.0.3/32")),events.index(("delete","local",old_id)))
+
+
+    def test_partial_or_registered_carrier_is_not_retired(self):
+        from mesh_wg_reconcile import base_profile_id,proven_removed
+        pair={n:{"base_local":{"device":"deleted"+n}} for n in ("a","b")}
+        ident=base_profile_id("carrier")
+        registry={n:{"interfaces":[],"base_tunnels":[]} for n in pair}
+        self.assertTrue(proven_removed(ident,pair,registry))
+        del registry["b"]
+        self.assertFalse(proven_removed(ident,pair,registry))
+        registry["b"]={"interfaces":[],"base_tunnels":[dict(id="carrier",device=None)]}
+        self.assertFalse(proven_removed(ident,pair,registry))
+        registry["b"]={"interfaces":["deletedb"],"base_tunnels":[]}
+        self.assertFalse(proven_removed(ident,pair,registry))
+
+    def test_failed_end_to_end_proof_restores_previous_routes(self):
+        from mesh_wg_reconcile import apply_verified_updates,installed_generation,compute_updates,profile_id
+        state=fixture()
+        configs,edges=installed_generation(state)
+        updates=compute_updates(configs,edges,set(edges)-{profile_id("fixture-3")})
+        current=dict(configs)
+        writes=[]
+        def write(node,before,destination,replacement):
+            self.assertEqual(before,current[node])
+            current[node]={**before,"manifest":destination_route_manifest(
+                before["manifest"],before["table"],destination,replacement)}
+            writes.append((node,destination))
+            return current[node]
+        with self.assertRaisesRegex(RuntimeError,"previous routes were restored"):
+            apply_verified_updates(configs,updates,write,lambda _:False)
+        for sid in configs:
+            self.assertCountEqual(current[sid]["manifest"]["routes"],configs[sid]["manifest"]["routes"])
+        self.assertEqual(writes[:2],list(reversed(writes[2:])))
+
+    def test_unacknowledged_new_endpoint_rolls_back_only_new_pair(self):
+        from mesh_wg_reconcile import MeshLinkStageRejected,stage_pair
+        pair={"a":{"private_key":"synthetic"},"b":{"private_key":"synthetic"}}
+        live={("a","existing"):{"owned":True}}
+        def action(sid,ident,verb,config=None,previous=None):
+            if verb=="create":
+                live[sid,ident]=config
+                if sid=="b":raise RuntimeError("synthetic transport lost acknowledgment")
+            elif verb=="delete":
+                self.assertEqual(live[sid,ident],previous)
+                del live[sid,ident]
+        with self.assertRaises(MeshLinkStageRejected):
+            stage_pair("candidate",pair,action=action,read=lambda sid,p:live.get((sid,p)),
+                       verify=lambda _:self.fail("The tentative link cannot carry traffic"),progress=lambda _:None)
+        self.assertEqual(live,{("a","existing"):{"owned":True}})
 
 
 class PanelStatus(unittest.TestCase):

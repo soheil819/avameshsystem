@@ -32,7 +32,7 @@ def _worker(send, cancel, apply, inventory, automatic):
         if not committed and not phase.startswith('mesh.apply.phase.rollback:'):
             if cancel.is_set():
                 raise ApplyCancelled('Mesh apply cancelled at a safe checkpoint.')
-            if phase == 'mesh.apply.phase.cleanup_old':
+            if phase in ('mesh.apply.phase.cleanup_old','mesh.apply.phase.wireguard_commit_routes'):
                 committed = True
         emit('phase', phase)
 

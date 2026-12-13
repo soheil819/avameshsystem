@@ -20,6 +20,7 @@ import tempfile
 import threading
 from types import SimpleNamespace
 import uuid
+import zlib
 from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -31,6 +32,8 @@ from mesh_wg_migration import is_cold
 import tunnelctl as panel
 from mesh_wg_apply import MeshWireGuardApplyError
 from mesh_wg_underlay import verify_underlay
+from mesh_wg_reconcile import profile_id
+from mesh_wg_route_stage import destination_route_manifest
 
 util=runpy.run_path(str(ROOT/"scripts/test-mesh-wg-linux.py"))
 run, ns_ip, ns_run, first = (util[k] for k in ("run","ns_ip","ns_run","first"))
@@ -143,9 +146,9 @@ def main():
 
         def real_start(sid,ident,body):
             ns=namespaces[sid]
-            unit=f"ava-mesh-lab-{key}-{sid}.service"
+            unit=f"ava-mesh-lab-{key}-{sid}-{ident}.service"
             path=Path("/run/systemd/system")/unit
-            if path.exists() or sid in units:
+            if path.exists() or (sid,ident) in units:
                 raise RuntimeError("Reserved test unit already exists")
             sandbox=Path(cleanup.enter_context(tempfile.TemporaryDirectory(
                 prefix=f"{sid}-",dir=tmp)))
@@ -172,7 +175,7 @@ ReadWritePaths={runtime}
 UMask=0077
 """,1)
             path.write_text(unit_text)
-            units[sid]=(unit,path)
+            units[sid,ident]=(unit,path)
             def forget():
                 run("systemctl","stop",unit,check=False)
                 path.unlink(missing_ok=True)
@@ -188,8 +191,8 @@ UMask=0077
                 raise RuntimeError("The test WireGuard unit failed to start")
             assert run("systemctl","is-active",unit).stdout.strip()=="active"
 
-        def real_stop(sid,body):
-            pending=units.pop(sid,None)
+        def real_stop(sid,ident,body):
+            pending=units.pop((sid,ident),None)
             if pending is None:
                 interfaces=json.loads(ns_ip(namespaces[sid],"-json","link","show").stdout)
                 if any(row.get("ifname")==body["interface"] for row in interfaces):
@@ -225,7 +228,8 @@ UMask=0077
                 return ns_ip(namespaces[sid],*argv[1:]).stdout
             return is_cold(ident,config,call=inspect,has_config=lambda _:False)
 
-        def action(sid,_servers,ident,verb,cfg=None,previous=None):
+        def action(sid,_servers,ident,verb,cfg=None,previous=None,config=None):
+            if config is not None:cfg=config
             if verb=="mesh-legacy-cold-check":
                 return {"ok":True,"cold":cold_check(sid,ident,states[sid][ident])}
             if verb=="mesh-legacy-cold-retire":
@@ -287,7 +291,7 @@ UMask=0077
                 assert body==previous
                 if body["kind"]=="mesh-wireguard":
                     if use_systemd:
-                        real_stop(sid,body)
+                        real_stop(sid,ident,body)
                     else:
                         mesh_wg_profile.execute(body,ident,False,runner(sid))
                 else:
@@ -378,7 +382,94 @@ UMask=0077
             repeated=panel.mesh_apply_process(([],{}),False,lambda phase:None)
             assert repeated["routes_changed"]==0 and repeated["forwarding_verified"],repeated
             assert len(mutations)==changes,mutations
-            assert_esp_advanced(esp_after_rollback)
+            esp_after_apply=assert_esp_advanced(esp_after_rollback)
+            # Add a new real IPIP carrier to an existing Mesh. Prefer its
+            # deterministic link ID so these checks exercise a live route move.
+            base_id=profile_id(link)
+            for i in range(256):
+                tunid=f"incremental-ipip-{i}"
+                link_id="link-"+format(zlib.crc32(tunid.encode()) & 0xffffff,"06x")
+                if profile_id(link_id)<base_id:break
+            else:raise AssertionError("Could not select the deterministic preferred edge")
+            added_id=profile_id(link_id)
+            active=[True]
+            extra={}
+            new_keys={}
+            for i,sid in enumerate(nodes):
+                ns=namespaces[sid]
+                wan,far=f"192.0.2.{i+3}",f"192.0.2.{4-i}"
+                here,there=f"10.8.1.{i+1}",f"10.8.1.{2-i}"
+                ns_ip(ns,"addr","add",wan+"/24","dev",wire[sid])
+                ns_ip(ns,"link","add","base2","type","ipip","local",wan,"remote",far)
+                ns_ip(ns,"addr","add",here+"/30","dev","base2")
+                ns_ip(ns,"link","set","base2","mtu","1380","up")
+                util["probe"](ns,there,"base2")
+                extra[sid]=verify_underlay("base2",here,there,
+                    link=first(ns,"-details","link","show","dev","base2"),
+                    address=first(ns,"-4","addr","show","dev","base2"),
+                    route=first(ns,"-4","route","get",there,"from",here))
+                secret=run("wg","genkey").stdout.strip()
+                new_keys[sid]=dict(private_key=secret,public_key=run("wg","pubkey",data=secret+"\n").stdout.strip())
+            edge=dict(id=link_id,a=a,b=b,up=True,locals={a:"10.9.0.0",b:"10.9.0.1"},
+                      underlay={sid:dict(tunnel_id=tunid,source=v.local,endpoint=v.peer) for sid,v in extra.items()})
+            before_add={sid:states[sid][base_id].copy() for sid in nodes}
+            ips={sid:states[sid]["rmesh-wg-route-address"]["manifest"]["source"] for sid in nodes}
+            def live(*args,**kwargs):
+                return {**plan,"links":[*plan["links"],*([edge] if active[0] else [])],
+                        "address_pools":{**plan["address_pools"],"link_pool":"10.9.0.0/16"}}
+            def registry(sid):
+                data=json.loads(ns_ip(namespaces[sid],"-json","link","show").stdout)
+                return {"interfaces":[row["ifname"] for row in data],
+                        "base_tunnels":[dict(id=tunid,device="base2")] if active[0] else []}
+            def attest(sid,request):
+                assert request==[dict(id=link_id,tunnel=tunid,source=extra[sid].local,endpoint=extra[sid].peer)]
+                util["probe"](namespaces[sid],extra[sid].peer,"base2")
+                return dict(ok=True,evidence={link_id:asdict(extra[sid])},reservations={**reservations[sid],
+                    "interfaces":registry(sid)["interfaces"]})
+            def remote_after(server,payload):
+                sid=server["id"]
+                if payload["op"]=="network-info":return registry(sid)
+                if payload["op"]=="mesh-wg-host-check":return attest(sid,payload["links"])
+                return remote(server,payload)
+            def route_write(sid,servers,request):
+                assert request["action"]=="mesh-route-reconcile"
+                ident=request["id"]
+                ns=namespaces[sid]
+                old=states[sid][ident]
+                assert old==request["previous"]
+                prefix,replacement=request["prefix"],request["replacement"]
+                updated={**old,"manifest":destination_route_manifest(old["manifest"],old["table"],prefix,replacement)}
+                def read_table(table):
+                    return json.loads(ns_ip(ns,"-4","-json","route","show","table",str(table)).stdout)
+                with patch.object(mesh_wg_route_profile,"_runtime",side_effect=lambda:nullcontext(
+                    (lambda args:ns_ip(ns,*args).stdout,read_table))):
+                    mesh_wg_route_profile.reconcile_address_routes(old,updated,prefix,replacement)
+                states[sid][ident]=updated
+                states[sid]["rmesh-wg-route-select"]={**updated,"kind":"mesh-wg-route-select"}
+                return dict(ok=True,config=updated)
+            with patch.object(panel,"routed_mesh_live_plan",side_effect=live), \
+                 patch.object(panel,"rows",side_effect=lambda:registry(a)["base_tunnels"]), \
+                 patch.object(panel,"network_snapshot",side_effect=lambda:registry(a)), \
+                 patch.object(panel,"tunnel_interface",side_effect=lambda row:row["device"]), \
+                 patch.object(panel,"mesh_wg_host_check",side_effect=lambda requests,**kw:attest(a,requests)), \
+                 patch.object(panel,"_routed_mesh_keypair",side_effect=lambda sid,_:new_keys[sid]), \
+                 patch.object(panel,"_routed_mesh_profile_call",side_effect=route_write), \
+                 patch.object(panel,"server_remote",side_effect=remote_after):
+                addition=panel.mesh_apply_process(([],{}),True,lambda phase:None)
+                assert (addition["links_added"],addition["routes_changed"])==(1,2),addition
+                for sid in nodes:
+                    assert states[sid]["rmesh-wg-route-address"]["manifest"]["routes"][0]["device"]==states[sid][added_id]["interface"]
+                    assert states[sid][base_id]==before_add[sid]
+                    assert states[sid][added_id]["inner_local"]!=states[sid][base_id]["inner_local"]
+                    ns_ip(namespaces[sid],"link","del","base2")
+                active[0]=False
+                removal=panel.mesh_apply_process(([],{}),True,lambda phase:None)
+                assert (removal["links_removed"],removal["routes_changed"])==(1,2),removal
+                assert removal["status"]["verified_route_count"]==2,removal
+                for sid in nodes:
+                    assert added_id not in states[sid] and states[sid][base_id]==before_add[sid]
+                    assert states[sid]["rmesh-wg-route-address"]["manifest"]["source"]==ips[sid]
+            assert_esp_advanced(esp_after_apply)
         print("Standard panel Apply worker (static WireGuard): verified forwarding over untouched ESP before retiring only the cold Mesh record and keeping an exact rollback copy.")
 
 
