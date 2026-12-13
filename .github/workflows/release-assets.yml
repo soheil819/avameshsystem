@@ -121,7 +121,8 @@ jobs:
           else
             release_flags="--prerelease --latest=false"
           fi
-          if [[ "$RELEASE_TAG" = epsilon.* && "$rollout" != "rollout: pilot" ]]; then
+          # Stable releases can opt in to public changelog notes in the tag body.
+          if [[ "$RELEASE_TAG" = epsilon.* && "$rollout" != "rollout: pilot" && "$rollout" != "rollout: stable" ]]; then
             : > "$RUNNER_TEMP/release-notes.md"
           fi
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
