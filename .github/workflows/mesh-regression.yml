@@ -1,7 +1,7 @@
 name: Mesh offline regression
 on:
   push:
-    branches: ['release/epsilon.08', 'release/epsilon.09', 'test/mesh-incremental-underlays']
+    branches: ['release/epsilon.08', 'release/epsilon.09', 'release/epsilon.10', 'test/mesh-incremental-underlays']
   pull_request:
     paths:
       - 'tunnelmgr/**'
@@ -31,7 +31,7 @@ jobs:
             python3 -B "${script}"
           done
       - name: Exercise group consent in the real Chromium UI
-        if: github.ref_name == 'release/epsilon.08' || github.ref_name == 'release/epsilon.09'
+        if: github.ref_name == 'release/epsilon.08' || github.ref_name == 'release/epsilon.09' || github.ref_name == 'release/epsilon.10'
         run: |
           python3 -m venv "$RUNNER_TEMP/mesh-browser"
           "$RUNNER_TEMP/mesh-browser/bin/python" -m pip install playwright==1.56.0
@@ -72,7 +72,7 @@ jobs:
           MESH_LEASE: ${{ matrix.mesh_lease }}
         run: bash scripts/test-mesh-staged-vm.sh "$MESH_LEASE"
   archive-candidate:
-    if: github.event_name == 'push' && (github.ref_name == 'release/epsilon.08' || github.ref_name == 'release/epsilon.09')
+    if: github.event_name == 'push' && (github.ref_name == 'release/epsilon.08' || github.ref_name == 'release/epsilon.09' || github.ref_name == 'release/epsilon.10')
     needs: [offline, staged-vm]
     runs-on: ubuntu-latest
     steps:
@@ -91,7 +91,7 @@ jobs:
           sha256sum "$archive" | tee dist/archive.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ github.ref_name == 'release/epsilon.09' && 'epsilon.09' || 'epsilon.08' }}-audited-candidate
+          name: ${{ github.ref_name == 'release/epsilon.10' && 'epsilon.10' || github.ref_name == 'release/epsilon.09' && 'epsilon.09' || 'epsilon.08' }}-audited-candidate
           path: |
             dist/avameshsystem-*.tar.gz
             dist/archive.sha256
