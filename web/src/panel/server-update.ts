@@ -66,7 +66,7 @@ export function createServerUpdates({ state, api, panelVersion, refreshAll }: De
 
     if (preflightConflict) {
       showServerUpdateDialog({ title: 'آپدیت متوقف شد: تداخل IPsec', subtitle: id,
-        body: 'آوامش تداخل strongSwan را تشخیص داد. قبل از تلاش دوباره، از دکمهٔ «بررسی IPsec» همان سرور استفاده کن و نصب‌های VPN را جدا کن.',
+        body: 'آوامش تداخل strongSwan را تشخیص داد. جزئیات را ببین و قبل از تلاش دوباره، تداخل نصب‌های VPN را برطرف کن.',
         details });
     } else if (succeeded) {
       showServerUpdateDialog({ title: 'به‌روزرسانی انجام شد', subtitle: `${id} · avameshsystem ${desired}`, body: `نصب‌کننده بدون خطا تمام شد و نسخهٔ ${desired} روی سرور تأیید شد.` });

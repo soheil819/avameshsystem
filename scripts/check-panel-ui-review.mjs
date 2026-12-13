@@ -56,8 +56,9 @@ test('Servers distinguishes Core from slaves, separates destructive delete, and 
     assert.match(markup, /class="server-row server-row-slave"/);
     assert.match(markup, /server-role-badge is-slave/);
 
-    // Destructive delete separated from operational actions, IPsec preflight & install preserved
-    assert.match(markup, /class="server-actions-main"[\s\S]*data-server-action="ipsec-preflight"[\s\S]*data-server-action="install"[\s\S]*class="server-actions-danger"[\s\S]*data-server-action="delete"/);
+    // Keep operational actions distinct from deletion; preflight is automatic.
+    assert.match(markup, /class="server-actions-main"[\s\S]*data-server-action="test"[\s\S]*data-server-action="install"[\s\S]*data-server-action="edit"[\s\S]*class="server-actions-danger"[\s\S]*data-server-action="delete"/);
+    assert.doesNotMatch(markup, /data-server-action="ipsec-preflight"|بررسی IPsec/);
 
     // Update badge and SSH down state are semantically distinct
     assert.match(markup, /<span class="pill down">دردسترس نیست<\/span>/);
