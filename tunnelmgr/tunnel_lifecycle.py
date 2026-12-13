@@ -7,6 +7,11 @@ import tempfile
 import time
 
 
+def native_stop_unconfirmed(error):
+    # The privileged helper exposes errors via JSON or the remote dispatcher.
+    return 'AVAMESH_NATIVE_STOP_UNCONFIRMED:' in str(error)
+
+
 def startup_order(configs):
     def order(sid):
         cfg=configs[sid]
@@ -206,12 +211,15 @@ def rebuild(t, ident, server_ids, configs=None, operation='restart', *, previous
             pending={'id':ident,'operation':'update','servers':server_ids,'previous':previous,
                      'desired':desired,'phase':'applying','updated_at':int(time.time())}
             _write_pending(t,ident,pending)
-        touched=[];created=[]
+        touched=[];created=[];blocked_stop=None
         try:
             for sid in server_ids:
                 touched.append(sid)
                 checkpoint('removing:'+sid)
-                call(sid,'delete')
+                try:call(sid,'delete')
+                except Exception as error:
+                    if native_stop_unconfirmed(error):blocked_stop=sid
+                    raise
             checkpoint('both_removed')
             for sid in startup_order(desired):
                 checkpoint('creating:'+sid)
@@ -222,6 +230,11 @@ def rebuild(t, ident, server_ids, configs=None, operation='restart', *, previous
             # delete shared secrets: the original credentials are reused.
             rollback_errors=[];ready=[]
             for sid in touched:
+                if sid==blocked_stop:
+                    # The old profile is still on the host. A second stop or
+                    # recreate during an unconfirmed kernel stop is unsafe.
+                    rollback_errors.append(sid+': '+str(error))
+                    continue
                 try:
                     current=(t.find(ident) if sid=='local' else
                              next((x for x in t.server_remote(servers[sid],{'op':'list'}).get('items',[]) if x.get('id')==ident),None))

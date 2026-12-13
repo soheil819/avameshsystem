@@ -11,6 +11,7 @@ on:
       - 'scripts/update-release.sh'
       - 'scripts/github-update-bootstrap.sh'
       - 'scripts/check-installer-lock.py'
+      - 'scripts/check-tunnel-lifecycle.py'
       - 'scripts/check-server-host-rewrite.py'
       - 'scripts/check-mesh-*.py'
       - 'scripts/test-mesh-wg-linux.py'
@@ -32,6 +33,7 @@ jobs:
           sh -n install.sh
           sh -n scripts/install-preview.sh
           python3 -B scripts/check-installer-lock.py
+          python3 -B scripts/check-tunnel-lifecycle.py
           python3 -B scripts/check-server-host-rewrite.py
           for script in scripts/check-mesh-*.py; do
             echo "Running ${script}"

@@ -5781,15 +5781,19 @@ def restart_ipsec_pair(ident):
     return rebuild_tunnel_pair(ident)
 
 def update_tunnel(data):
+    from tunnel_lifecycle import native_stop_unconfirmed
     ident=data.get('id') if isinstance(data,dict) else None
     if not isinstance(ident,str) or not ID.fullmatch(ident):raise ValueError('invalid tunnel id')
     previous=tunnel_config(ident)
     config=normalize_rebuild_config(ident,data,previous)
     validate_tunnel_config(config)
+    removed=False
     try:
         remove_tunnel_endpoint(ident,for_rebuild=True)
+        removed=True
         return create_instance(config) if config['transport']=='backhaul' else create_native(config)
     except Exception as error:
+        if not removed and native_stop_unconfirmed(error):raise
         try:
             remove_tunnel_endpoint(ident)
             old=normalize_rebuild_config(ident,previous,previous)

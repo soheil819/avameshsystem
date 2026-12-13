@@ -4,6 +4,7 @@ import copy
 import json
 import pathlib
 import sys
+import subprocess
 import tempfile
 import threading
 import types
@@ -87,6 +88,33 @@ class RebuildChecks(unittest.TestCase):
         new=copy.deepcopy(self.old);new['peer']['inner_peer']='10.251.1.1/30'
         with self.assertRaisesRegex(ValueError,'inverse'):self.rebuild(new)
         self.assertFalse(any(x[1]=='delete' for x in self.events))
+
+    def test_unconfirmed_stop_is_not_repeated_in_pair_rollback(self):
+        def blocked(sid, op, cfg):
+            if (sid,op)==('peer','delete'):
+                raise RuntimeError('AVAMESH_NATIVE_STOP_UNCONFIRMED: peer stop still unresolved')
+        self.failure_hook=blocked
+        with self.assertRaisesRegex(RuntimeError,'AVAMESH_NATIVE_STOP_UNCONFIRMED'):
+            self.rebuild()
+        self.assertEqual(self.old,self.live)
+        lifecycle_events=[(sid,op) for sid,op,_ in self.events if op in ('delete','create')]
+        self.assertEqual([('local','delete'),('peer','delete'),('local','create')],lifecycle_events)
+        saved=next((self.api.BASE/'rebuild-journals').glob('demo-*.json'))
+        self.assertEqual(json.loads(saved.read_text())['phase'],'rollback_incomplete')
+        self.assertEqual(saved.stat().st_mode & 0o777,0o600)
+
+    def test_single_update_does_not_retry_an_unconfirmed_stop(self):
+        old={'id':'demo','transport':'ipip'}
+        reason=RuntimeError('AVAMESH_NATIVE_STOP_UNCONFIRMED: still stopping')
+        with patch.object(t,'tunnel_config',return_value=old), \
+             patch.object(t,'normalize_rebuild_config',return_value=old), \
+             patch.object(t,'validate_tunnel_config'), \
+             patch.object(t,'remove_tunnel_endpoint',side_effect=reason) as remove, \
+             patch.object(t,'create_native') as create:
+            with self.assertRaisesRegex(RuntimeError,'AVAMESH_NATIVE_STOP_UNCONFIRMED'):
+                t.update_tunnel(old)
+        remove.assert_called_once_with('demo',for_rebuild=True)
+        create.assert_not_called()
 
     def test_failed_second_start_restores_both_old_configs(self):
         new={sid:{**cfg,'mtu':1300} for sid,cfg in self.old.items()}
@@ -250,6 +278,88 @@ class ProfileCleanupChecks(unittest.TestCase):
         with patch.object(profiles,'verify_tunnel_link',side_effect=ValueError('physical interface')),patch.object(profiles.subprocess,'run') as run:
             with self.assertRaisesRegex(ValueError,'physical'):profiles.manage({'group':'network','action':'delete'},'native-demo')
         run.assert_not_called();self.assertTrue(self.path.exists())
+
+    def _ipip_fixture(self):
+        self.cfg['kind']='ipip'
+        self.path.write_text(json.dumps(self.cfg))
+        guards=self.base/'native-stop-guards'
+        guards.mkdir()
+        return guards
+
+    @staticmethod
+    def _unit_state(active='inactive', sub='dead', result='success', control=0):
+        return types.SimpleNamespace(returncode=0,stderr='',stdout=(
+            f'ActiveState={active}\nSubState={sub}\nResult={result}\nControlPID={control}\nMainPID=0\n'))
+
+    def test_ipip_kernel_stop_timeout_cannot_remove_config_or_be_retried(self):
+        guards=self._ipip_fixture()
+        unit='tunnelmgr-network@native-demo.service'
+        marker=guards/'tn9'
+        def run(args,**kw):
+            if args[1]=='show':
+                return self._unit_state('active','exited')
+            self.assertEqual(args,['systemctl','stop',unit])
+            self.assertTrue(marker.exists())
+            self.assertTrue(self.path.exists())
+            # Linux can already hide the device, even though its unregister
+            # is still pending. No /sys/class/net/tn9 is needed in this fixture.
+            raise subprocess.TimeoutExpired(args,45)
+        with patch.object(profiles,'_NATIVE_STOP_GUARDS',guards), \
+             patch.object(profiles.subprocess,'run',side_effect=run) as command, \
+             patch.object(profiles,'verify_tunnel_link'),patch.object(profiles,'apply') as apply:
+            with self.assertRaisesRegex(RuntimeError,'AVAMESH_NATIVE_STOP_UNCONFIRMED'):
+                profiles.manage({'group':'network','action':'delete'},'native-demo')
+            self.assertEqual(command.call_count,2)
+            for verb in ('restart','delete','start','stop'):
+                with self.assertRaisesRegex(RuntimeError,'AVAMESH_NATIVE_STOP_UNCONFIRMED'):
+                    profiles.manage({'group':'network','action':verb},'native-demo')
+            with self.assertRaisesRegex(RuntimeError,'AVAMESH_NATIVE_STOP_UNCONFIRMED'):
+                profiles.manage({'group':'network','action':'create','config':self.cfg},'native-renamed')
+            self.assertEqual(command.call_count,2)
+            self.assertEqual(profiles.manage({'group':'network','action':'read'},'native-demo')['config'],self.cfg)
+            apply.assert_not_called()
+        self.assertTrue(marker.is_file())
+        self.assertEqual(json.loads(self.path.read_text()),self.cfg)
+
+    def test_ipip_already_failed_stop_does_not_attempt_teardown(self):
+        guards=self._ipip_fixture()
+        with patch.object(profiles,'_NATIVE_STOP_GUARDS',guards), \
+             patch.object(profiles.subprocess,'run',return_value=self._unit_state('failed','failed','timeout')) as command:
+            with self.assertRaisesRegex(RuntimeError,'AVAMESH_NATIVE_STOP_UNCONFIRMED'):
+                profiles.manage({'group':'network','action':'delete'},'native-demo')
+            self.assertEqual(command.call_count,1)
+        self.assertTrue(self.path.exists())
+
+    def test_ipip_stop_success_without_idle_unit_keeps_profile_and_guard(self):
+        guards=self._ipip_fixture()
+        values=[self._unit_state('active','exited'), self._unit_state(),
+                self._unit_state('deactivating','stop-sigterm',control=42)]
+        with patch.object(profiles,'_NATIVE_STOP_GUARDS',guards), \
+             patch.object(profiles.subprocess,'run',side_effect=values),patch.object(profiles,'verify_tunnel_link'):
+            with self.assertRaisesRegex(RuntimeError,'AVAMESH_NATIVE_STOP_UNCONFIRMED'):
+                profiles.manage({'group':'network','action':'delete'},'native-demo')
+        self.assertTrue(self.path.exists())
+        self.assertTrue((guards/'tn9').is_file())
+
+    def test_ipip_clean_stop_is_verified_before_disabling_and_deleting(self):
+        guards=self._ipip_fixture()
+        marker=guards/'tn9'
+        seen=[]
+        def run(args,**kw):
+            seen.append(args[1])
+            self.assertTrue(self.path.exists())
+            if seen==['show']:return self._unit_state('active','exited')
+            if args[1] in ('stop','show'):
+                self.assertTrue(marker.exists())
+            return self._unit_state()
+        with patch.object(profiles,'_NATIVE_STOP_GUARDS',guards), \
+             patch.object(profiles.subprocess,'run',side_effect=run),patch.object(profiles,'verify_tunnel_link'), \
+             patch.object(profiles,'apply') as apply:
+            self.assertTrue(profiles.manage({'group':'network','action':'delete'},'native-demo')['ok'])
+            apply.assert_not_called()
+        self.assertEqual(seen,['show','stop','show','disable'])
+        self.assertFalse(marker.exists())
+        self.assertFalse(self.path.exists())
 
     def test_ipsec_removes_the_host_address_not_the_original_subnet_mask(self):
         cfg={**self.cfg,'kind':'ipsec-ikev2'}

@@ -23,6 +23,63 @@ from mesh_wg_route_manager import PROFILE_IDS as STATIC_MESH_IDS, PROFILE_KINDS 
 NETWORK_KINDS=('gre','ipip','gretap','geneve','vxlan','sit-6to4','sit-isatap','erspan','gre-fou','ipip-fou','sit-fou','l2tpv3','ipsec-ikev2','ipsec-esp-udp','esp','wireguard','openvpn','openconnect','routes','ipsec-xfrm','mesh-bgp','mesh-wireguard')+tuple(sorted(STATIC_MESH_KINDS))
 IPSEC_XFRM_RESTART_TIMEOUT=240
 
+_NATIVE_IPIP_KINDS={'ipip','ipip-fou'}
+_NATIVE_STOP_GUARDS=Path('/run/tunnelmgr-netstate/native-stop-guards')
+_NATIVE_STOP_ERROR='AVAMESH_NATIVE_STOP_UNCONFIRMED'
+
+
+def _native_stop_error(unit):
+    return RuntimeError(f'{_NATIVE_STOP_ERROR}: {unit}: توقف تونل در کرنل تأیید نشد؛ '
+                        'پروفایل حفظ شد. قبل از تلاش دوباره وضعیت نود را بررسی کنید.')
+
+
+def _native_unit_state(unit):
+    try:
+        result=subprocess.run(['systemctl','show',unit,'-p','ActiveState','-p','SubState',
+                               '-p','Result','-p','ControlPID','-p','MainPID'],
+                              capture_output=True,text=True,timeout=8,check=True)
+    except (OSError,subprocess.SubprocessError) as error:
+        raise _native_stop_error(unit) from error
+    state=dict(line.split('=',1) for line in result.stdout.splitlines() if '=' in line)
+    if not {'ActiveState','SubState','Result','ControlPID','MainPID'} <= state.keys():
+        raise _native_stop_error(unit)
+    return state
+
+
+def _check_native_ipip_guard(unit, marker):
+    if marker.is_symlink() or marker.exists():
+        raise _native_stop_error(unit)
+    state=_native_unit_state(unit)
+    if (state['ActiveState']=='deactivating' or state['Result']=='timeout'
+            or state['ControlPID']!='0'
+            or (state['ActiveState'] in ('inactive','failed') and state['MainPID']!='0')):
+        raise _native_stop_error(unit)
+
+
+def _stop_native_ipip(unit, marker, old):
+    # The boot-scoped guard is written BEFORE asking systemd to stop. If this
+    # RPC times out or is killed, do not infer completion from a missing
+    # sysfs entry: unregister_netdevice can still be waiting on references.
+    try:
+        marker.touch(mode=0o600,exist_ok=False)
+    except OSError as error:
+        raise _native_stop_error(unit) from error
+    try:
+        subprocess.run(['systemctl','stop',unit],capture_output=True,text=True,timeout=45,check=True)
+        state=_native_unit_state(unit)
+        if (state['ActiveState'],state['SubState'],state['Result'],state['ControlPID'],state['MainPID']) != (
+                'inactive','dead','success','0','0'):
+            raise _native_stop_error(unit)
+        # If an inactive oneshot skipped ExecStop, retain the orphan and its
+        # configuration rather than running an unbounded 'ip link del' from
+        # the privileged broker. A missing link alone is not a stop receipt.
+        if (Path('/sys/class/net') / old['interface']).exists():
+            raise _native_stop_error(unit)
+    except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as error:
+        raise _native_stop_error(unit) from error
+    marker.unlink()
+
+
 def ensure_kernel_modules(cfg):
     kind=cfg.get('kind')
     modules={
@@ -368,6 +425,16 @@ def manage(req, ident):
         require_lab_opt_in()
         return {'ok':True,'cold':is_cold(ident,old)}
     unit = f'tunnelmgr-{group}@{ident}.service'
+    ipip_guard=None
+    if (group=='network' and re.fullmatch(r'native-[a-z0-9][a-z0-9_-]{0,40}',ident)
+            and any(isinstance(c,dict) and c.get('kind') in _NATIVE_IPIP_KINDS for c in (old,cfg))):
+        # Key the boot-scoped guard by device, not profile name: a rename
+        # must not recreate an interface that is still unregistering.
+        markers=tuple(dict.fromkeys(_NATIVE_STOP_GUARDS/iface(c['interface'])
+                       for c in (old,cfg) if isinstance(c,dict) and c.get('kind') in _NATIVE_IPIP_KINDS))
+        ipip_guard=markers[0]
+        if action in ('validate','create','update','start','stop','restart','delete'):
+            for marker in markers:_check_native_ipip_guard(unit,marker)
     if (group=='network' and action in ('validate','create','update')
             and isinstance(req.get('config'),dict) and req['config'].get('kind')=='ipsec-xfrm'):
         # Refuse the legacy Mesh backend before any profile writes on an MMD
@@ -435,6 +502,14 @@ def manage(req, ident):
         subprocess.run(['systemctl','daemon-reload'],check=True,capture_output=True,text=True,timeout=15)
         return {'ok':True}
     if old and group=='network' and action in ('start','stop','restart','status'):
+        if ipip_guard is not None and action in ('stop','restart'):
+            if action=='restart':ensure_kernel_modules(old)
+            _stop_native_ipip(unit,ipip_guard,old)
+            verb='disable' if action=='stop' else 'start'
+            result=subprocess.run(['systemctl',verb,unit],capture_output=True,text=True,timeout=30)
+            if result.returncode:
+                raise RuntimeError(result.stderr.strip() or f'systemctl {verb} failed')
+            return {'ok':True,'output':result.stdout.strip()}
         if action in ('start','restart'):ensure_kernel_modules(old)
         if action=='start':
             routed_mesh_firewall(old,ident,True)
@@ -513,6 +588,13 @@ def manage(req, ident):
             raise ValueError('Mesh profile changed before cleanup; no existing profile was removed')
         if old.get('kind') not in ('routes','ipsec-xfrm','mesh-bgp','mesh-wireguard','ipsec-ikev2','ipsec-esp-udp','esp','sit-6to4','sit-isatap','openvpn','openconnect'):
             verify_tunnel_link(old['interface'],old['kind'])
+        if ipip_guard is not None:
+            _stop_native_ipip(unit,ipip_guard,old)
+            # Do not disable the unit until the kernel has finished stopping
+            # it. Retain the old JSON on failure so it can recover after boot.
+            subprocess.run(['systemctl','disable',unit],capture_output=True,text=True,timeout=8,check=True)
+            path.unlink()
+            return {'ok':True}
         # XFRM teardown can spend 12s terminating the CHILD_SA, 20s reloading
         # swanctl, and 20s removing the interface. Allow additional systemd
         # scheduling and peer cleanup time instead of abandoning deletion early.
