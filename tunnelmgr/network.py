@@ -252,6 +252,12 @@ def apply(profile, up, profile_name=None):
         if not profile.get('active') and up:return
         apply_ipsec_xfrm(profile,up,profile_name)
         return
+    if kind=='mesh-wireguard':
+        from mesh_wg_profile import apply as apply_mesh_wireguard
+        return apply_mesh_wireguard(profile,up,profile_name)
+    if kind in ('mesh-wg-route-address','mesh-wg-route-select'):
+        from mesh_wg_route_profile import apply as apply_mesh_routes
+        return apply_mesh_routes(profile,up,profile_name)
     if kind=='mesh-bgp':
         apply_mesh_bgp(profile,up)
         return
@@ -675,7 +681,8 @@ def apply(profile, up, profile_name=None):
                 for knob,state in reversed(rpf_states):
                     try:knob.write_text(state.read_text().strip());state.unlink()
                     except Exception:pass
-            if up:subprocess.run(['/usr/sbin/ip','address','del',str(mesh_address)+'/32','dev','lo'],capture_output=True,text=True)
+            if up and not keep_mesh_ip:
+                subprocess.run(['/usr/sbin/ip','address','del',str(mesh_address)+'/32','dev','lo'],capture_output=True,text=True)
             if up:
                 for knob,state in reversed(rpf_states):
                     try:knob.write_text(state.read_text().strip());state.unlink()

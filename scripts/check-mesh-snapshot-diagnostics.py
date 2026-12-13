@@ -614,7 +614,7 @@ class MeshSnapshotDiagnosticsTests(unittest.TestCase):
         ):
             with panel._mesh_phase_scope("apply.final_check"):
                 with self.assertRaises(diag.MeshSnapshotError) as final_ctx:
-                    panel.routed_mesh_status()
+                    panel._routed_mesh_ipsec_status()
         self.assertEqual(final_ctx.exception.phase, "apply.final_check.read_profiles")
         self.assertEqual(final_ctx.exception.node, "edge-eu-1")
         self.assertEqual(final_ctx.exception.profile, PROFILE_ID)

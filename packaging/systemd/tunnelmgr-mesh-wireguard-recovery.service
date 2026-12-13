@@ -1,0 +1,23 @@
+[Unit]
+Description=Experimental recovery of the attested WireGuard Mesh IP lease
+Wants=network-online.target
+After=network-online.target systemd-tmpfiles-setup.service
+ConditionPathExists=/etc/tunnelmgr/mesh-wireguard-cold-recovery-experimental
+StartLimitIntervalSec=180
+StartLimitBurst=32
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+ExecStart=/usr/bin/python3 /opt/tunnelmgr/tunnelmgr/mesh_wg_cold_boot.py
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=45
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/run/tunnelmgr-netstate
+
+[Install]
+WantedBy=multi-user.target

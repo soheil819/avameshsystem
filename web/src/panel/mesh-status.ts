@@ -1,11 +1,14 @@
 import { ApiNetworkError } from '../shared/api';
 
 export type RoutedMeshStatus = {
-  nodes: Array<{ id: string; mesh_ip?: string; active?: boolean; configured?: boolean; routes?: number }>;
-  links?: Array<{ id: string; a: string; b: string; locals?: Record<string,string>; active?: boolean }>;
+  nodes: Array<{ id: string; mesh_ip?: string; active?: boolean | null; configured?: boolean; routes?: number }>;
+  links?: Array<{ id: string; a: string; b: string; locals?: Record<string,string>; active?: boolean | null }>;
   stale_profiles?: unknown[];
   retryable_links?: string[];
   installed?: boolean;
+  state?: 'absent' | 'legacy' | 'mixed' | 'unknown' | 'verified' | 'degraded';
+  verified_route_count?: number;
+  forwarding_verified?: boolean;
   applied?: boolean;
   node_count?: number;
   active_link_count?: number;

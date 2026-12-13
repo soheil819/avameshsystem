@@ -7675,12 +7675,37 @@ function renderTrafficDashboard(state2) {
 // web/src/panel/mesh-maintenance.ts
 function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
   const applyButton = document.querySelector("#meshRoutedApply");
-  const deleteButton = document.querySelector("#meshRoutedDelete");
   const planButton = document.querySelector("#meshRoutedPlan");
-  const statusButton = document.querySelector("#meshRoutedStatus");
   const output = document.querySelector("#meshRoutedPlanResult");
   const jobButton = document.querySelector("#meshApplyJob");
-  let deleting = false;
+  const readiness = document.createElement("button");
+  readiness.type = "button";
+  readiness.id = "meshWgReadiness";
+  readiness.className = "ghost";
+  readiness.textContent = "\u0628\u0631\u0631\u0633\u06CC \u0622\u0645\u0627\u062F\u06AF\u06CC \u0633\u0627\u062E\u062A \u0645\u0634 \u062C\u062F\u06CC\u062F";
+  applyButton?.before(readiness);
+  const notice = document.createElement("div");
+  notice.setAttribute("role", "status");
+  notice.hidden = true;
+  output?.before(notice);
+  readiness.addEventListener("click", async () => {
+    if (getRole() !== "admin" || !applyButton || applyButton.disabled) return;
+    applyButton.disabled = readiness.disabled = true;
+    notice.hidden = false;
+    notice.className = "mesh-routed-result";
+    notice.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC \u0645\u062C\u0648\u0632\u0647\u0627 \u0648 \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u062F\u0627\u062E\u0644\u06CC \u062A\u0648\u0646\u0644\u200C\u0647\u0627\u06CC \u0645\u0648\u062C\u0648\u062F\u2026";
+    try {
+      const check = await api2("/api/v1/mesh/routed-wireguard-preflight", { method: "POST", body: "{}" });
+      if (check.ok !== true) throw new Error("\u0646\u062A\u06CC\u062C\u0647\u0654 \u0628\u0631\u0631\u0633\u06CC \u0642\u0627\u0628\u0644 \u062A\u0623\u06CC\u06CC\u062F \u0646\u06CC\u0633\u062A.");
+      notice.className = "mesh-routed-result is-ready";
+      notice.textContent = `\u0645\u062C\u0648\u0632 \u0648 \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u062F\u0627\u062E\u0644\u06CC \u0631\u0648\u06CC ${check.nodes} \u0646\u0648\u062F \u0648 ${check.verified_endpoints} \u0633\u0631 \u062A\u0648\u0646\u0644 \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F. \u0628\u0631\u0627\u06CC \u0633\u0627\u062E\u062A\u060C \xAB\u0627\u0639\u0645\u0627\u0644 Mesh\xBB \u0631\u0627 \u0628\u0632\u0646\u06CC\u062F.`;
+    } catch (error) {
+      notice.className = "mesh-routed-result is-error";
+      notice.textContent = error instanceof Error ? error.message : String(error);
+    } finally {
+      applyButton.disabled = readiness.disabled = false;
+    }
+  });
   jobButton?.addEventListener("click", async () => {
     if (!output || getRole() !== "admin") return;
     try {
@@ -7713,15 +7738,18 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
   function syncRole() {
     const canManage = getRole() === "admin";
     if (jobButton) jobButton.hidden = !canManage;
+    readiness.hidden = !canManage;
+    notice.hidden = !canManage || !notice.textContent;
     if (applyButton) applyButton.hidden = !canManage;
-    if (deleteButton) deleteButton.hidden = !canManage;
   }
   applyButton?.addEventListener("click", async () => {
     if (getRole() !== "admin" || !output || !applyButton) return;
     if (!window.confirm(
-      "\u0627\u0639\u0645\u0627\u0644 Mesh \u0631\u0648\u06CC \u0647\u0645\u0647\u0654 \u0633\u0631\u0648\u0631\u0647\u0627\u06CC \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 IPsec \u0648 BGP \u0631\u0627 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0645\u06CC\u200C\u06A9\u0646\u062F \u0648 \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u0641\u0639\u0644\u06CC \u0644\u062D\u0638\u0647\u200C\u0627\u06CC \u062C\u0627\u0628\u0647\u200C\u062C\u0627 \u0634\u0648\u0646\u062F. \u0627\u062F\u0627\u0645\u0647 \u0628\u062F\u0647\u0645\u061F"
+      "Mesh \u0628\u0627 WireGuard \u0631\u0648\u06CC \u062A\u0648\u0646\u0644\u200C\u0647\u0627\u06CC \u0641\u0639\u0627\u0644 \u0633\u0627\u062E\u062A\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F. \u0627\u06AF\u0631 \u0645\u0634 \u0642\u0628\u0644\u06CC \u0641\u0639\u0627\u0644 \u0628\u0627\u0634\u062F \u06CC\u0627 \u0648\u0636\u0639\u06CC\u062A\u0634 \u0645\u0634\u062E\u0635 \u0646\u0628\u0627\u0634\u062F\u060C \u0627\u0639\u0645\u0627\u0644 \u0628\u062F\u0648\u0646 \u062A\u063A\u06CC\u06CC\u0631 \u0645\u062A\u0648\u0642\u0641 \u0645\u06CC\u200C\u0634\u0648\u062F. \u0627\u062F\u0627\u0645\u0647 \u0628\u062F\u0647\u0645\u061F"
     )) return;
-    const controls = [applyButton, deleteButton, planButton].filter(
+    notice.textContent = "";
+    notice.hidden = true;
+    const controls = [applyButton, planButton, readiness].filter(
       (button5) => Boolean(button5)
     );
     controls.forEach((button5) => {
@@ -7744,7 +7772,7 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
             const result = operation.result || {};
             const cleanupWarningCount = result.cleanup_warnings?.length || 0;
             await refreshStatus(result.status);
-            const verified = result.status?.applied === true;
+            const verified = result.forwarding_verified === true;
             const summary = document.createElement("p");
             summary.textContent = `Mesh \u0631\u0648\u06CC ${result.nodes || 0} \u0633\u0631\u0648\u0631 \u0648 ${result.links || 0} \u0644\u06CC\u0646\u06A9 \u0627\u0639\u0645\u0627\u0644 \u0634\u062F${verified && cleanupWarningCount === 0 ? "\u061B \u062A\u0623\u06CC\u06CC\u062F \u0646\u0647\u0627\u06CC\u06CC \u0645\u0648\u0641\u0642 \u0628\u0648\u062F" : `\u061B \u0648\u0636\u0639\u06CC\u062A \u06A9\u0627\u0645\u0644 \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F${cleanupWarningCount ? ` \u0648 ${cleanupWarningCount} \u0645\u0648\u0631\u062F \u067E\u0627\u06A9\u200C\u0633\u0627\u0632\u06CC \u0628\u0627\u0642\u06CC \u0645\u0627\u0646\u062F\u0647` : ""}`}.`;
             if (verified && cleanupWarningCount === 0) {
@@ -7769,80 +7797,14 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
         }
       }
     } catch (error) {
-      output.className = "mesh-routed-result is-error";
-      output.textContent = `\u0627\u0639\u0645\u0627\u0644 Mesh \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F: ${error instanceof Error ? error.message : String(error)}`;
+      output.textContent = "";
+      notice.hidden = false;
+      notice.className = "mesh-routed-result is-error";
+      notice.textContent = `\u0627\u0639\u0645\u0627\u0644 Mesh \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F: ${error instanceof Error ? error.message : String(error)}`;
     } finally {
       controls.forEach((button5) => {
         button5.disabled = false;
       });
-    }
-  });
-  deleteButton?.addEventListener("click", async () => {
-    if (getRole() !== "admin") return;
-    const accepted = window.confirm(
-      "\u062D\u0630\u0641 \u06A9\u0627\u0645\u0644 Mesh \u067E\u0631\u0648\u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC BGP\u060C \u0645\u0633\u06CC\u0631\u060C IPsec/XFRM \u0648 WireGuard \u0642\u062F\u06CC\u0645\u06CC \u0631\u0627 \u0627\u0632 \u067E\u0646\u0644 \u0648 \u0633\u0631\u0648\u0631\u0647\u0627\u06CC \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u067E\u0627\u06A9 \u0645\u06CC\u200C\u06A9\u0646\u062F. \u0627\u06AF\u0631 route \u0642\u062F\u06CC\u0645\u06CC \u0628\u0647 \u0644\u06CC\u0646\u06A9 \u062D\u0630\u0641\u200C\u0634\u062F\u0647 \u0648\u0627\u0628\u0633\u062A\u0647 \u0628\u0627\u0634\u062F\u060C \u0645\u062F\u06CC\u0631 \u062A\u0648\u0646\u0644 \u0647\u0645\u0627\u0646 \u0633\u0631\u0648\u0631 \u0628\u0631\u0627\u06CC cleanup \u0627\u0645\u0646 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F. \u0627\u0631\u062A\u0628\u0627\u0637\u200C\u0647\u0627\u06CC \u0648\u0627\u0628\u0633\u062A\u0647 \u0628\u0647 IP\u0647\u0627\u06CC Mesh \u0642\u0637\u0639 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F\u061B \u062A\u0648\u0646\u0644\u200C\u0647\u0627\u06CC \u0627\u0635\u0644\u06CC \u062D\u0630\u0641 \u0646\u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u0627\u062F\u0627\u0645\u0647 \u0628\u062F\u0647\u0645\u061F"
-    );
-    if (!accepted) return;
-    if (!output || !deleteButton) return;
-    deleting = true;
-    deleteButton.disabled = true;
-    if (statusButton) statusButton.disabled = true;
-    if (applyButton) applyButton.disabled = true;
-    if (planButton) planButton.disabled = true;
-    output.className = "mesh-routed-result is-incomplete";
-    output.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062D\u0630\u0641 \u0645\u0631\u062D\u0644\u0647\u200C\u0627\u06CC Mesh \u0627\u0632 \u0633\u0631\u0648\u0631\u0647\u0627 \u0648 \u067E\u0627\u06A9\u200C\u0633\u0627\u0632\u06CC \u0645\u0633\u06CC\u0631\u0647\u0627\u2026";
-    try {
-      await api2(
-        "/api/v1/mesh/routed-delete",
-        { method: "POST", body: "{}" }
-      );
-      let failures = 0;
-      let result;
-      while (!result) {
-        await new Promise((resolve) => window.setTimeout(resolve, 1500));
-        try {
-          const operation = await api2(
-            "/api/v1/mesh/routed-delete-status",
-            { method: "POST", body: "{}" }
-          );
-          failures = 0;
-          if (operation.state === "completed") {
-            result = operation.result;
-            if (!result) throw new Error("\u0646\u062A\u06CC\u062C\u0647\u0654 \u067E\u0627\u06A9\u200C\u0633\u0627\u0632\u06CC Mesh \u0627\u0632 \u067E\u0646\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0646\u0634\u062F.");
-            break;
-          }
-          if (operation.state === "failed") throw new Error(operation.error || "\u067E\u0627\u06A9\u200C\u0633\u0627\u0632\u06CC Mesh \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.");
-          if (operation.state === "idle") throw new Error("\u0648\u0636\u0639\u06CC\u062A \u067E\u0627\u06A9\u200C\u0633\u0627\u0632\u06CC Mesh \u062F\u0631 \u067E\u0646\u0644 \u0645\u0648\u062C\u0648\u062F \u0646\u06CC\u0633\u062A.");
-          output.textContent = t("mesh.delete.progress", {
-            phase: operation.phase ? phaseLabel(operation.phase) : phaseLabel("mesh.delete.phase.starting")
-          });
-        } catch (error) {
-          if (!(error instanceof ApiNetworkError)) throw error;
-          failures += 1;
-          if (failures >= 12) throw new Error("\u0627\u062A\u0635\u0627\u0644 \u0628\u0631\u0627\u06CC \u067E\u06CC\u06AF\u06CC\u0631\u06CC \u067E\u0627\u06A9\u200C\u0633\u0627\u0632\u06CC Mesh \u067E\u0627\u06CC\u062F\u0627\u0631 \u0646\u06CC\u0633\u062A\u061B \u0639\u0645\u0644\u06CC\u0627\u062A \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u0647\u0645\u0686\u0646\u0627\u0646 \u062F\u0631 \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647 \u0627\u062F\u0627\u0645\u0647 \u062F\u0627\u0634\u062A\u0647 \u0628\u0627\u0634\u062F.");
-        }
-      }
-      if (!result) throw new Error("\u0646\u062A\u06CC\u062C\u0647\u0654 \u067E\u0627\u06A9\u200C\u0633\u0627\u0632\u06CC Mesh \u0627\u0632 \u067E\u0646\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0646\u0634\u062F.");
-      if (!result.ok) {
-        const details = [...result.errors || [], ...(result.remaining_profiles || []).map((item) => ({
-          ...item,
-          error: "\u067E\u0631\u0648\u0641\u0627\u06CC\u0644 \u0647\u0646\u0648\u0632 \u0628\u0627\u0642\u06CC \u0645\u0627\u0646\u062F\u0647 \u0627\u0633\u062A"
-        }))].map((item) => `${item.server}${item.id ? `/${item.id}` : ""}: ${item.error}`).join(" \xB7 ");
-        throw new Error(details || "\u067E\u0627\u06A9\u200C\u0633\u0627\u0632\u06CC Mesh \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F\u061B \u0648\u0636\u0639\u06CC\u062A \u0633\u0631\u0648\u0631\u0647\u0627 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646.");
-      }
-      const count = result.deleted_profiles?.length || 0;
-      const upgrades = result.upgraded_servers?.length ? ` \xB7 \u0645\u062F\u06CC\u0631 \u062A\u0648\u0646\u0644 ${result.upgraded_servers.length} \u0633\u0631\u0648\u0631 \u0647\u0645\u06AF\u0627\u0645 \u0634\u062F` : "";
-      output.textContent = `Mesh \u0627\u0632 ${result.node_count || 0} \u0633\u0631\u0648\u0631 \u067E\u0627\u06A9 \u0634\u062F\u061B ${count} \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 \u062D\u0630\u0641 \u0634\u062F${upgrades}. \u062A\u0648\u0646\u0644\u200C\u0647\u0627\u06CC \u0627\u0635\u0644\u06CC \u062F\u0633\u062A\u200C\u0646\u062E\u0648\u0631\u062F\u0647\u200C\u0627\u0646\u062F.`;
-      await refreshStatus();
-    } catch (error) {
-      output.className = "mesh-routed-result is-error";
-      output.textContent = `\u062D\u0630\u0641 Mesh \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F: ${error instanceof Error ? error.message : String(error)}`;
-    } finally {
-      deleting = false;
-      deleteButton.disabled = false;
-      if (statusButton) statusButton.disabled = false;
-      if (applyButton) applyButton.disabled = false;
-      if (planButton) planButton.disabled = false;
     }
   });
   output?.addEventListener("click", (event) => {
@@ -7851,7 +7813,7 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
     applyButton.click();
   });
   syncRole();
-  return { syncRole, isDeleting: () => deleting };
+  return { syncRole, isDeleting: () => false };
 }
 
 // web/src/panel/mesh-status.ts
@@ -8119,7 +8081,7 @@ function speedTestEligible(tunnels) {
 }
 
 // web/src/panel/app.ts
-var routedMeshCacheKey = "avatun.routed-mesh-status.v1";
+var routedMeshCacheKey = "avatun.routed-mesh-status.v2";
 function loadCachedRoutedMeshStatus() {
   try {
     const value = JSON.parse(localStorage.getItem(routedMeshCacheKey) || "null");
@@ -8334,7 +8296,7 @@ $("#meshRefresh").onclick = () => {
 $("#tunnelRefresh").onclick = refreshAll;
 var routedMeshCard = document.createElement("div");
 routedMeshCard.className = "card mesh-routed-card";
-routedMeshCard.innerHTML = '<div class="mesh-routed-head"><div class="mesh-routed-copy"><h2>\u0645\u0633\u06CC\u0631\u06CC\u0627\u0628\u06CC \u0628\u06CC\u0646 \u0633\u0631\u0648\u0631\u0647\u0627</h2><p>\u0645\u0633\u06CC\u0631\u0647\u0627\u06CC Mesh \u0631\u0648\u06CC \u062A\u0648\u0646\u0644\u200C\u0647\u0627\u06CC \u0641\u0639\u0627\u0644 \u0645\u0648\u062C\u0648\u062F \u0645\u062D\u0627\u0633\u0628\u0647 \u0648 \u0628\u0627 IPsec \u0648 BGP \u0627\u0639\u0645\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.</p></div><div class="mesh-routed-actions"><button class="ghost" id="meshRoutedStatus">\u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC Mesh</button><button class="ghost" id="meshRoutedPlan">\u0633\u0627\u062E\u062A \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0645\u0633\u06CC\u0631</button><button id="meshRoutedApply" hidden>\u0627\u0639\u0645\u0627\u0644 Mesh \u0631\u0648\u06CC \u0633\u0631\u0648\u0631\u0647\u0627</button><button class="ghost" id="meshApplyJob" hidden>\u067E\u06CC\u06AF\u06CC\u0631\u06CC \u0639\u0645\u0644\u06CC\u0627\u062A Mesh</button><button class="danger" id="meshRoutedDelete" hidden>\u062D\u0630\u0641 \u06A9\u0627\u0645\u0644 Mesh</button></div></div><div id="meshRoutedPlanResult" class="mesh-routed-result">\u0628\u0631\u0627\u06CC \u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u0632\u0646\u062F\u0647\u060C \xAB\u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC Mesh\xBB \u0631\u0627 \u0628\u0632\u0646. \u0622\u062E\u0631\u06CC\u0646 snapshot \u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC \u0647\u0646\u06AF\u0627\u0645 \u0628\u0627\u0632\u0634\u062F\u0646 \u0646\u0642\u0634\u0647 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.</div>';
+routedMeshCard.innerHTML = '<div class="mesh-routed-head"><div class="mesh-routed-copy"><h2>\u0645\u0633\u06CC\u0631\u06CC\u0627\u0628\u06CC \u0628\u06CC\u0646 \u0633\u0631\u0648\u0631\u0647\u0627</h2><p>\u0645\u0634 WireGuard \u0631\u0648\u06CC \u062A\u0648\u0646\u0644\u200C\u0647\u0627\u06CC \u0641\u0639\u0627\u0644 \u0645\u0648\u062C\u0648\u062F \u0633\u0627\u062E\u062A\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.</p></div><div class="mesh-routed-actions"><button class="ghost" id="meshRoutedStatus">\u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC Mesh</button><button class="ghost" id="meshRoutedPlan">\u0633\u0627\u062E\u062A \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0645\u0633\u06CC\u0631</button><button id="meshRoutedApply" hidden>\u0627\u0639\u0645\u0627\u0644 Mesh \u0631\u0648\u06CC \u0633\u0631\u0648\u0631\u0647\u0627</button><button class="ghost" id="meshApplyJob" hidden>\u067E\u06CC\u06AF\u06CC\u0631\u06CC \u0639\u0645\u0644\u06CC\u0627\u062A Mesh</button></div></div><div id="meshRoutedPlanResult" class="mesh-routed-result">\u0628\u0631\u0627\u06CC \u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u0632\u0646\u062F\u0647\u060C \xAB\u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC Mesh\xBB \u0631\u0627 \u0628\u0632\u0646. \u0622\u062E\u0631\u06CC\u0646 snapshot \u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC \u0647\u0646\u06AF\u0627\u0645 \u0628\u0627\u0632\u0634\u062F\u0646 \u0646\u0642\u0634\u0647 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.</div>';
 var meshSection = document.querySelector('[data-page-view="mesh"] .mesh-redesign');
 if (meshSection) {
   const meshWorkspace = meshSection.querySelector(".mesh-workspace");
@@ -8342,7 +8304,7 @@ if (meshSection) {
   else meshSection.append(routedMeshCard);
 }
 var meshLegendItem = document.createElement("span");
-meshLegendItem.innerHTML = '<i class="legend-line routed-mesh-key"></i> \u0644\u06CC\u0646\u06A9 IPsec/BGP Mesh';
+meshLegendItem.innerHTML = '<i class="legend-line routed-mesh-key"></i> \u0644\u06CC\u0646\u06A9 \u0645\u0634';
 document.querySelector(".mesh-redesign .mesh-legend")?.prepend(meshLegendItem);
 $("#meshRoutedPlan").onclick = async () => {
   const button5 = $("#meshRoutedPlan"), output = $("#meshRoutedPlanResult");
@@ -8367,13 +8329,11 @@ function meshStatusPhaseLabel(phase) {
   return window.avatunLanguage?.t(key, { server: parts[0] || "", profile: parts.slice(1).join(":") }) || key;
 }
 function meshStatusRepairHtml(status2) {
-  const ids = new Set(status2.retryable_links || []), driftCount = status2.nodes.filter((node2) => node2.configured === false).length, staleCount = status2.stale_profiles?.length || 0;
-  if (!ids.size && !driftCount && !staleCount) return "";
+  const ids = new Set(status2.retryable_links || []);
+  if (!ids.size) return "";
   const name = (id) => id === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : state.servers.find((server) => server.id === id)?.name || id;
   const affected = (status2.links || []).filter((link) => ids.has(link.id)).map((link) => `${name(link.a)} \u2194 ${name(link.b)}`).join("\u060C ");
-  const details = [driftCount ? `\u067E\u06CC\u06A9\u0631\u0628\u0646\u062F\u06CC Mesh \u0631\u0648\u06CC ${driftCount} \u0633\u0631\u0648\u0631 \u0628\u0627 \u0637\u0631\u062D \u0641\u0639\u0644\u06CC \u0647\u0645\u06AF\u0627\u0645 \u0646\u06CC\u0633\u062A` : "", affected ? `\u0646\u0634\u0633\u062A IPsec \u0644\u06CC\u0646\u06A9 ${escapeHtml(affected)} \u06A9\u0627\u0645\u0644 \u0646\u06CC\u0633\u062A` : ids.size ? `\u0646\u0634\u0633\u062A IPsec ${ids.size} \u0644\u06CC\u0646\u06A9 \u06A9\u0627\u0645\u0644 \u0646\u06CC\u0633\u062A` : "", staleCount ? `${staleCount} \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 \u0642\u062F\u06CC\u0645\u06CC \u0628\u0631\u0627\u06CC \u067E\u0627\u06A9\u0633\u0627\u0632\u06CC \u0628\u0627\u0642\u06CC \u0645\u0627\u0646\u062F\u0647` : ""].filter(Boolean).join(" \xB7 ");
-  const action3 = state.role === "admin" ? '<button type="button" class="ghost" data-mesh-reapply>\u0627\u0639\u0645\u0627\u0644 \u062F\u0648\u0628\u0627\u0631\u0647\u0654 Mesh \u0631\u0648\u06CC \u0647\u0645\u0647\u0654 \u0633\u0631\u0648\u0631\u0647\u0627</button>' : "<span>\u0628\u0631\u0627\u06CC \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC \u06CC\u0627 \u062A\u0631\u0645\u06CC\u0645\u060C \u0627\u0632 \u0645\u062F\u06CC\u0631 \u067E\u0646\u0644 \u0628\u062E\u0648\u0627\u0647 Mesh \u0631\u0627 \u062F\u0648\u0628\u0627\u0631\u0647 \u0627\u0639\u0645\u0627\u0644 \u06A9\u0646\u062F.</span>";
-  return `<div class="mesh-routed-issue"><span>${details}\u061B \u0627\u0639\u0645\u0627\u0644 \u062F\u0648\u0628\u0627\u0631\u0647\u0654 Mesh \u062A\u0644\u0627\u0634 \u0645\u06CC\u200C\u06A9\u0646\u062F \u0645\u0648\u0627\u0631\u062F \u0628\u0627\u0644\u0627 \u0631\u0627 \u0628\u0631\u0637\u0631\u0641 \u06A9\u0646\u062F.</span>${action3}</div>`;
+  return `<div class="mesh-routed-issue"><span>${affected ? `\u0622\u0632\u0645\u0648\u0646 \u0627\u062A\u0635\u0627\u0644 WireGuard \u0628\u0631\u0627\u06CC ${escapeHtml(affected)} \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F` : `\u0622\u0632\u0645\u0648\u0646 \u0627\u062A\u0635\u0627\u0644 ${ids.size} \u0644\u06CC\u0646\u06A9 WireGuard \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F`}</span></div>`;
 }
 function renderRoutedMeshStatus(status2, cached = false) {
   const output = $("#meshRoutedPlanResult");
@@ -8383,11 +8343,11 @@ function renderRoutedMeshStatus(status2, cached = false) {
       output.textContent = "\u0647\u0646\u0648\u0632 \u0648\u0636\u0639\u06CC\u062A\u06CC \u0630\u062E\u06CC\u0631\u0647 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A. \u0628\u0631\u0627\u06CC \u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A \u0632\u0646\u062F\u0647\u060C \xAB\u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC Mesh\xBB \u0631\u0627 \u0628\u0632\u0646.";
     } else if (status2.installed === false) {
       output.className = "mesh-routed-result is-incomplete";
-      output.innerHTML = `<div class="mesh-routed-overview"><b>Mesh \u067E\u0627\u06A9 \u0634\u062F\u0647 \u0627\u0633\u062A</b><span>\u0647\u06CC\u0686 \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 Mesh \u0631\u0648\u06CC \u0633\u0631\u0648\u0631\u0647\u0627 \u0628\u0627\u0642\u06CC \u0646\u0645\u0627\u0646\u062F\u0647</span>${cached ? '<span class="pill warn">\u0622\u062E\u0631\u06CC\u0646 \u0648\u0636\u0639\u06CC\u062A \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 \u062F\u0631 \u0627\u06CC\u0646 \u0645\u0631\u0648\u0631\u06AF\u0631</span>' : ""}</div>`;
+      output.innerHTML = `<div class="mesh-routed-overview"><b>\u0645\u0634 \u0633\u0627\u062E\u062A\u0647 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A</b><span>\u0647\u06CC\u0686 \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 \u0645\u0634 \u0631\u0648\u06CC \u0633\u0631\u0648\u0631\u0647\u0627 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F</span>${cached ? '<span class="pill warn">\u0622\u062E\u0631\u06CC\u0646 \u0648\u0636\u0639\u06CC\u062A \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 \u062F\u0631 \u0627\u06CC\u0646 \u0645\u0631\u0648\u0631\u06AF\u0631</span>' : ""}</div>`;
     } else if (Array.isArray(status2.nodes)) {
-      const nodeCards = status2.nodes.map((node2) => `<div class="mesh-routed-node"><b><bdi dir="ltr">${escapeHtml(node2.id)}</bdi></b><code dir="ltr">${escapeHtml(node2.mesh_ip)}</code><span class="pill ${node2.active ? "up" : "down"}">${node2.active ? "\u0641\u0639\u0627\u0644" : "route \u0642\u0637\u0639"}</span></div>`).join(""), stale = status2.stale_profiles?.length || 0, routeDrift = status2.nodes.filter((node2) => !node2.configured).length, drift = stale ? `${stale} \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 \u0642\u062F\u06CC\u0645\u06CC \u0628\u0631\u0627\u06CC \u067E\u0627\u06A9\u0633\u0627\u0632\u06CC` : routeDrift ? `\u067E\u06CC\u06A9\u0631\u0628\u0646\u062F\u06CC Mesh \u0631\u0648\u06CC ${routeDrift} \u0633\u0631\u0648\u0631 \u0628\u0627 \u0637\u0631\u062D \u0641\u0639\u0644\u06CC \u0647\u0645\u06AF\u0627\u0645 \u0646\u06CC\u0633\u062A` : "", age = status2.age_seconds == null ? "" : `${Math.floor(status2.age_seconds / 60)} \u062F\u0642\u06CC\u0642\u0647 \u067E\u06CC\u0634`, freshness = status2.refreshing ? '<span class="pill">\u062F\u0631 \u062D\u0627\u0644 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u062F\u0631 \u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC\u2026</span>' : status2.stale ? '<span class="pill warn">\u062F\u0627\u062F\u0647\u0654 \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 \u0642\u062F\u06CC\u0645\u06CC \u0627\u0633\u062A</span>' : status2.updated_at ? `<span class="mesh-routed-freshness">\u0622\u062E\u0631\u06CC\u0646 \u0628\u0631\u0631\u0633\u06CC ${escapeHtml(age || "\u0647\u0645\u06CC\u0646 \u062D\u0627\u0644\u0627")}</span>` : "";
+      const nodeCards = status2.nodes.map((node2) => `<div class="mesh-routed-node"><b><bdi dir="ltr">${escapeHtml(node2.id)}</bdi></b><code dir="ltr">${escapeHtml(node2.mesh_ip)}</code><span class="pill ${node2.active ? "up" : "down"}">${node2.active === true ? "\u0645\u0633\u06CC\u0631 \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F" : node2.active === false ? "\u0645\u0633\u06CC\u0631 \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F" : "\u0628\u0631\u0631\u0633\u06CC \u0646\u0634\u062F\u0647"}</span></div>`).join(""), stale = status2.stale_profiles?.length || 0, routeDrift = status2.nodes.filter((node2) => !node2.configured).length, drift = stale ? `${stale} \u067E\u0631\u0648\u0641\u0627\u06CC\u0644 \u0642\u062F\u06CC\u0645\u06CC \u0628\u0627\u0642\u06CC \u0645\u0627\u0646\u062F\u0647` : routeDrift ? `\u067E\u06CC\u06A9\u0631\u0628\u0646\u062F\u06CC Mesh \u0631\u0648\u06CC ${routeDrift} \u0633\u0631\u0648\u0631 \u0628\u0627 \u0637\u0631\u062D \u0641\u0639\u0644\u06CC \u0647\u0645\u06AF\u0627\u0645 \u0646\u06CC\u0633\u062A` : "", age = status2.age_seconds == null ? "" : `${Math.floor(status2.age_seconds / 60)} \u062F\u0642\u06CC\u0642\u0647 \u067E\u06CC\u0634`, freshness = status2.refreshing ? '<span class="pill">\u062F\u0631 \u062D\u0627\u0644 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u062F\u0631 \u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC\u2026</span>' : status2.stale ? '<span class="pill warn">\u062F\u0627\u062F\u0647\u0654 \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 \u0642\u062F\u06CC\u0645\u06CC \u0627\u0633\u062A</span>' : status2.updated_at ? `<span class="mesh-routed-freshness">\u0622\u062E\u0631\u06CC\u0646 \u0628\u0631\u0631\u0633\u06CC ${escapeHtml(age || "\u0647\u0645\u06CC\u0646 \u062D\u0627\u0644\u0627")}</span>` : "";
       output.className = `mesh-routed-result ${status2.applied ? "is-ready" : "is-incomplete"}${status2.stale ? " is-stale" : ""}`;
-      output.innerHTML = `<div class="mesh-routed-overview"><span class="pill ${status2.applied ? "up" : "warn"}">${status2.applied ? "Mesh \u0641\u0639\u0627\u0644 \u0627\u0633\u062A" : "\u0648\u0636\u0639\u06CC\u062A Mesh \u0646\u0627\u0642\u0635 \u0627\u0633\u062A"}</span><span>${status2.node_count ?? status2.nodes.length} \u0633\u0631\u0648\u0631</span><span>${status2.active_link_count ?? 0} \u0627\u0632 ${status2.link_count ?? status2.links?.length ?? 0} \u0644\u06CC\u0646\u06A9 Mesh</span><span>${status2.route_count ?? 0} \u0645\u0633\u06CC\u0631</span>${freshness}${status2.last_error ? `<span class="pill down">\u062E\u0637\u0627\u06CC \u0622\u062E\u0631\u06CC\u0646 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC: ${escapeHtml(status2.last_error)}</span>` : ""}${cached ? '<span class="pill warn">\u06A9\u0634 \u0645\u0631\u0648\u0631\u06AF\u0631</span>' : ""}${drift ? `<span class="pill warn">${escapeHtml(drift)}</span>` : ""}</div>${meshStatusRepairHtml(status2)}<div class="mesh-routed-nodes">${nodeCards}</div>`;
+      output.innerHTML = `<div class="mesh-routed-overview"><span class="pill ${status2.applied ? "up" : "warn"}">${status2.state === "legacy" ? "\u0645\u0634 \u0642\u062F\u06CC\u0645\u06CC\u061B \u0645\u0647\u0627\u062C\u0631\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F\u0647" : status2.state === "mixed" ? status2.forwarding_verified ? "\u0645\u0633\u06CC\u0631\u0647\u0627\u06CC WireGuard \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F\u061B \u0645\u0634 \u0642\u062F\u06CC\u0645\u06CC \u0628\u0627\u0642\u06CC \u0627\u0633\u062A" : "\u0645\u0647\u0627\u062C\u0631\u062A \u0645\u0634 \u06A9\u0627\u0645\u0644 \u0646\u06CC\u0633\u062A" : status2.state === "unknown" ? "\u0648\u0636\u0639\u06CC\u062A \u0645\u0634 \u0642\u0627\u0628\u0644 \u062A\u0623\u06CC\u06CC\u062F \u0646\u06CC\u0633\u062A" : status2.applied ? "\u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u0645\u0634 WireGuard \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F" : "\u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u0645\u0634 \u06A9\u0627\u0645\u0644 \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F"}</span><span>${status2.node_count ?? status2.nodes.length} \u0633\u0631\u0648\u0631</span><span>${status2.active_link_count ?? 0} \u0627\u0632 ${status2.link_count ?? status2.links?.length ?? 0} \u0644\u06CC\u0646\u06A9 Mesh</span><span>${status2.verified_route_count ?? 0} \u0627\u0632 ${status2.route_count ?? 0} \u0645\u0633\u06CC\u0631 \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F</span>${freshness}${status2.last_error ? `<span class="pill down">\u062E\u0637\u0627\u06CC \u0622\u062E\u0631\u06CC\u0646 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC: ${escapeHtml(status2.last_error)}</span>` : ""}${cached ? '<span class="pill warn">\u06A9\u0634 \u0645\u0631\u0648\u0631\u06AF\u0631</span>' : ""}${drift ? `<span class="pill warn">${escapeHtml(drift)}</span>` : ""}</div>${meshStatusRepairHtml(status2)}<div class="mesh-routed-nodes">${nodeCards}</div>`;
     }
   }
   renderMeshGraph();
@@ -8752,11 +8712,11 @@ function renderTunnelCards() {
   $("#tunnelCards").innerHTML = cards || `<div class="empty">${query ? "\u062A\u0648\u0646\u0644\u06CC \u0628\u0627 \u0627\u06CC\u0646 \u062C\u0633\u062A\u200C\u0648\u062C\u0648 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F." : "\u0647\u0646\u0648\u0632 \u062A\u0648\u0646\u0644\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A."}</div>`;
 }
 var meshLayoutKey = "tunnelmgr.mesh.layout.v2";
-var meshZoomKey = "tunnelmgr.mesh.zoom.v1";
-var mesh3dKey = "tunnelmgr.mesh.3d.v1";
+var meshZoomStorage = "tunnelmgr.mesh.zoom.v1";
+var mesh3dStorage = "tunnelmgr.mesh.3d.v1";
 var mesh3d = (() => {
   try {
-    return localStorage.getItem(mesh3dKey) !== "false";
+    return localStorage.getItem(mesh3dStorage) !== "false";
   } catch {
     return true;
   }
@@ -8778,7 +8738,7 @@ var meshPositions = (() => {
 })();
 var meshZoom = (() => {
   try {
-    const z = Number(localStorage.getItem(meshZoomKey));
+    const z = Number(localStorage.getItem(meshZoomStorage));
     return Number.isFinite(z) && z >= 0.55 && z <= 1.4 ? z : 1;
   } catch {
     return 1;
@@ -8787,7 +8747,7 @@ var meshZoom = (() => {
 function setMeshZoom(value) {
   meshZoom = Math.round(Math.max(0.55, Math.min(1.4, value)) * 100) / 100;
   try {
-    localStorage.setItem(meshZoomKey, String(meshZoom));
+    localStorage.setItem(meshZoomStorage, String(meshZoom));
   } catch {
   }
   renderMeshGraph();
@@ -8827,7 +8787,7 @@ function renderMeshSummary(edges) {
   const meshEdges = edges.filter((e) => e.kind === "routed-mesh"), meshActive = meshEdges.filter((e) => e.active).length;
   const rtts = tunnelEdges.flatMap((e) => (e.items || []).map((t) => Number(t.health?.rtt_ms)).filter(Number.isFinite));
   const avg = rtts.length ? (rtts.reduce((a, b) => a + b, 0) / rtts.length).toFixed(1) + " ms" : "\u2014";
-  $("#meshSummary").innerHTML = `<div class="mesh-stat"><div><span class="mesh-stat-label">\u0633\u0631\u0648\u0631\u0647\u0627\u06CC \u0622\u0646\u0644\u0627\u06CC\u0646</span><b>${online} \u0627\u0632 ${state.servers.length + 1}</b></div><i class="mesh-stat-icon">\u25A3</i></div><div class="mesh-stat"><div><span class="mesh-stat-label">\u0644\u06CC\u0646\u06A9\u200C\u0647\u0627\u06CC IPsec/BGP Mesh</span><b>${state.routedMesh ? `${meshActive} \u0627\u0632 ${meshEdges.length}` : "\u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A\u2026"}</b></div><i class="mesh-stat-icon">\u27F7</i></div><div class="mesh-stat"><div><span class="mesh-stat-label">\u062A\u0648\u0646\u0644\u200C\u0647\u0627\u06CC \u0632\u06CC\u0631\u0633\u0627\u062E\u062A \u0628\u0631\u0642\u0631\u0627\u0631</span><b>${healthy} \u0627\u0632 ${tunnelEdges.length}</b></div><i class="mesh-stat-icon">\u25CF</i></div><div class="mesh-stat"><div><span class="mesh-stat-label">\u062E\u0637\u200C\u0647\u0627 \xB7 \u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627</span><b>${state.proxyLines.length} \xB7 ${state.meshProxyForwards.length}</b></div><i class="mesh-stat-icon">\u25F7</i></div>`;
+  $("#meshSummary").innerHTML = `<div class="mesh-stat"><div><span class="mesh-stat-label">\u0633\u0631\u0648\u0631\u0647\u0627\u06CC \u0622\u0646\u0644\u0627\u06CC\u0646</span><b>${online} \u0627\u0632 ${state.servers.length + 1}</b></div><i class="mesh-stat-icon">\u25A3</i></div><div class="mesh-stat"><div><span class="mesh-stat-label">\u0644\u06CC\u0646\u06A9\u200C\u0647\u0627\u06CC WireGuard Mesh</span><b>${state.routedMesh ? `${meshActive} \u0627\u0632 ${meshEdges.length}` : "\u062E\u0648\u0627\u0646\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A\u2026"}</b></div><i class="mesh-stat-icon">\u27F7</i></div><div class="mesh-stat"><div><span class="mesh-stat-label">\u062A\u0648\u0646\u0644\u200C\u0647\u0627\u06CC \u0632\u06CC\u0631\u0633\u0627\u062E\u062A \u0628\u0631\u0642\u0631\u0627\u0631</span><b>${healthy} \u0627\u0632 ${tunnelEdges.length}</b></div><i class="mesh-stat-icon">\u25CF</i></div><div class="mesh-stat"><div><span class="mesh-stat-label">\u062E\u0637\u200C\u0647\u0627 \xB7 \u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627</span><b>${state.proxyLines.length} \xB7 ${state.meshProxyForwards.length}</b></div><i class="mesh-stat-icon">\u25F7</i></div>`;
 }
 function meshNodeLayout(kind) {
   const height = kind === "iran" ? 165 : kind === "central" ? 230 : 197.5;
@@ -8843,7 +8803,7 @@ function meshSearchNodeIds(allNodes, groups) {
   if (!query) return new Set(allNodes.map((node2) => node2.id));
   const matches = new Set(allNodes.filter((node2) => `${node2.name} ${node2.id} ${node2.host} ${state.routedMesh?.nodes?.find((item) => item.id === node2.id)?.mesh_ip || ""}`.toLocaleLowerCase("fa-IR").includes(query)).map((node2) => node2.id));
   for (const group of groups) {
-    const tunnelHit = group.tunnelIds?.some((id) => id.toLocaleLowerCase("fa-IR").includes(query) || state.tunnels.filter((tunnel) => tunnel.id === id).some((tunnel) => tunnelType(tunnel).toLocaleLowerCase("fa-IR").includes(query))) || group.meshLinks?.some((link) => String(link.label || "IPsec/BGP Mesh").toLocaleLowerCase("fa-IR").includes(query));
+    const tunnelHit = group.tunnelIds?.some((id) => id.toLocaleLowerCase("fa-IR").includes(query) || state.tunnels.filter((tunnel) => tunnel.id === id).some((tunnel) => tunnelType(tunnel).toLocaleLowerCase("fa-IR").includes(query))) || group.meshLinks?.some((link) => String(link.label || "WireGuard Mesh").toLocaleLowerCase("fa-IR").includes(query));
     if (tunnelHit) {
       matches.add(group.a);
       matches.add(group.b);
@@ -8914,7 +8874,7 @@ function renderMeshGraph() {
   for (const link of state.routedMesh?.links || []) {
     if (!nodes.has(link.a) || !nodes.has(link.b)) continue;
     const inner = link.locals || {};
-    edges.push({ id: "mesh-" + link.id, source: link.a, target: link.b, kind: "routed-mesh", active: link.active, locals: inner, label: `IPsec/BGP Mesh \xB7 ${inner[link.a] || "\u2014"} \u21C4 ${inner[link.b] || "\u2014"}` });
+    edges.push({ id: "mesh-" + link.id, source: link.a, target: link.b, kind: "routed-mesh", active: link.active ?? void 0, locals: inner, label: `WireGuard Mesh \xB7 ${inner[link.a] || "\u2014"} \u21C4 ${inner[link.b] || "\u2014"}` });
   }
   const lineNodes = /* @__PURE__ */ new Map();
   const ensureLineNode = (lineId) => {
@@ -9026,13 +8986,13 @@ function renderMeshInspector() {
   const box = $("#meshInspector"), selectedGroup = meshPairGroups.find((group) => group.key === selectedMeshPair);
   if (selectedMeshPair && !selectedGroup) selectedMeshPair = null;
   if (selectedGroup && !selectedMeshNode) {
-    const a = state.servers.find((server) => server.id === selectedGroup.a), b = state.servers.find((server) => server.id === selectedGroup.b), name = (id) => id === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : state.servers.find((server) => server.id === id)?.name || id, displayTypes = [...new Set(selectedGroup.tunnelIds.flatMap((id) => state.tunnels.filter((tunnel) => tunnel.id === id).map(tunnelType)).concat(selectedGroup.meshLinks.map(() => "IPsec/BGP Mesh")))], items = selectedGroup.tunnelIds.map((id) => renderMeshTunnelDetail(id, id, null)).join(""), routes = selectedGroup.meshLinks.map((link) => `<article class="mesh-detail-tunnel"><div><strong>IPsec/BGP Mesh</strong><small>\u0644\u06CC\u0646\u06A9 \u0634\u0628\u06A9\u0647\u0654 \u0628\u06CC\u0646 \u062F\u0648 \u0633\u0631\u0648\u0631</small></div><span class="pill ${link.active ? "up" : "down"} mesh-detail-status">${link.active ? "\u0628\u0631\u0642\u0631\u0627\u0631" : "\u0642\u0637\u0639"}</span><code>${escapeHtml(link.locals?.[selectedGroup.a] || a?.mesh_ip || "\u2014")} \u21C4 ${escapeHtml(link.locals?.[selectedGroup.b] || b?.mesh_ip || "\u2014")}</code></article>`).join(""), up = selectedGroup.up;
+    const a = state.servers.find((server) => server.id === selectedGroup.a), b = state.servers.find((server) => server.id === selectedGroup.b), name = (id) => id === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : state.servers.find((server) => server.id === id)?.name || id, displayTypes = [...new Set(selectedGroup.tunnelIds.flatMap((id) => state.tunnels.filter((tunnel) => tunnel.id === id).map(tunnelType)).concat(selectedGroup.meshLinks.map(() => "WireGuard Mesh")))], items = selectedGroup.tunnelIds.map((id) => renderMeshTunnelDetail(id, id, null)).join(""), routes = selectedGroup.meshLinks.map((link) => `<article class="mesh-detail-tunnel"><div><strong>WireGuard Mesh</strong><small>\u0644\u06CC\u0646\u06A9 \u0634\u0628\u06A9\u0647\u0654 \u0628\u06CC\u0646 \u062F\u0648 \u0633\u0631\u0648\u0631</small></div><span class="pill ${link.active ? "up" : "down"} mesh-detail-status">${link.active === true ? "\u0628\u0631\u0642\u0631\u0627\u0631" : link.active === false ? "\u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F" : "\u0628\u0631\u0631\u0633\u06CC \u0646\u0634\u062F\u0647"}</span><code>${escapeHtml(link.locals?.[selectedGroup.a] || a?.mesh_ip || "\u2014")} \u21C4 ${escapeHtml(link.locals?.[selectedGroup.b] || b?.mesh_ip || "\u2014")}</code></article>`).join(""), up = selectedGroup.up;
     box.className = "mesh-inspector";
     box.innerHTML = `<div class="mesh-inspector-title"><small>\u0627\u0631\u062A\u0628\u0627\u0637 \u06AF\u0631\u0648\u0647\u200C\u0628\u0646\u062F\u06CC\u200C\u0634\u062F\u0647</small><strong>${escapeHtml(name(selectedGroup.a))} \u2194 ${escapeHtml(name(selectedGroup.b))}</strong><div class="mesh-inspector-types">${displayTypes.map((type) => `<span class="mesh-type-chip">${escapeHtml(type)}</span>`).join("") || '<span class="mesh-type-chip">\u0628\u062F\u0648\u0646 \u0646\u0648\u0639 \u062A\u0648\u0646\u0644</span>'}</div></div><div class="mesh-inspector-summary"><b>${selectedGroup.count} \u062A\u0648\u0646\u0644 \xB7 ${up} \u0628\u0631\u0642\u0631\u0627\u0631</b><span>${selectedGroup.count - up} \u0642\u0637\u0639 \u06CC\u0627 \u0646\u0627\u0645\u0634\u062E\u0635</span></div><div class="mesh-detail-list">${items}${routes}</div>`;
   } else if (selectedMeshNode) {
     const local = selectedMeshNode === "local", server = state.servers.find((item) => item.id === selectedMeshNode), status2 = state.serverStatus.find((item) => item.id === selectedMeshNode), meshNode = state.routedMesh?.nodes?.find((item) => item.id === selectedMeshNode), name = local ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : server?.name || server?.id || selectedMeshNode, host = local ? $("#panelHost").value.trim() || "\u0633\u0631\u0648\u0631 \u067E\u0646\u0644" : server?.host || "\u0622\u062F\u0631\u0633 \u062B\u0628\u062A\u200C\u0646\u0634\u062F\u0647", groups = meshPairGroups.filter((group) => group.a === selectedMeshNode || group.b === selectedMeshNode), tunnelRows = groups.flatMap((group) => group.tunnelIds.map((id) => ({ id, group }))).map(({ id, group }) => renderMeshTunnelDetail(id, `${group.a === selectedMeshNode ? state.servers.find((item) => item.id === group.b)?.name || group.b : state.servers.find((item) => item.id === group.a)?.name || group.a}`, group.key)).join(""), routeRows = groups.flatMap((group) => group.meshLinks.map((link) => {
       const peer = group.a === selectedMeshNode ? group.b : group.a, ip = link.locals?.[selectedMeshNode] || meshNode?.mesh_ip || "\u2014", peerIp = link.locals?.[peer] || "\u2014";
-      return `<article class="mesh-detail-tunnel"><div><button type="button" class="mesh-detail-peer" data-mesh-select-pair="${escapeHtml(group.key)}">${escapeHtml(state.servers.find((item) => item.id === peer)?.name || peer)}</button><small>IPsec/BGP Mesh \xB7 ping \u2014</small></div><span class="pill ${link.active ? "up" : "down"} mesh-detail-status">${link.active ? "\u0628\u0631\u0642\u0631\u0627\u0631" : "\u0642\u0637\u0639"}</span><code>${escapeHtml(ip)} \u21C4 ${escapeHtml(peerIp)}</code></article>`;
+      return `<article class="mesh-detail-tunnel"><div><button type="button" class="mesh-detail-peer" data-mesh-select-pair="${escapeHtml(group.key)}">${escapeHtml(state.servers.find((item) => item.id === peer)?.name || peer)}</button><small>WireGuard Mesh \xB7 ping \u2014</small></div><span class="pill ${link.active ? "up" : "down"} mesh-detail-status">${link.active === true ? "\u0628\u0631\u0642\u0631\u0627\u0631" : link.active === false ? "\u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F" : "\u0628\u0631\u0631\u0633\u06CC \u0646\u0634\u062F\u0647"}</span><code>${escapeHtml(ip)} \u21C4 ${escapeHtml(peerIp)}</code></article>`;
     })).join(""), up = groups.reduce((total2, group) => total2 + group.up, 0), total = groups.reduce((total2, group) => total2 + group.count, 0), reachable = local ? "\u067E\u0646\u0644 \u0641\u0639\u0627\u0644" : status2?.reachable === true ? "SSH \u0645\u062A\u0635\u0644" : status2?.reachable === false ? "SSH \u0642\u0637\u0639" : "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u067E\u0627\u06CC\u0634";
     box.className = "mesh-inspector";
     box.innerHTML = `<div class="mesh-inspector-title"><small>\u0633\u0631\u0648\u0631 \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647</small><strong>${escapeHtml(name)}</strong><code dir="ltr">${escapeHtml(host)}</code></div><div class="mesh-inspector-summary"><b>${escapeHtml(reachable)}</b><span>${groups.length} \u0647\u0645\u0633\u0627\u06CC\u0647 \xB7 ${total} \u062A\u0648\u0646\u0644</span></div>${meshNode ? `<div class="mesh-inspector-summary"><small>IP Mesh</small><b dir="ltr">${escapeHtml(meshNode.mesh_ip)}</b><span>${meshNode.active ? "\u0645\u0633\u06CC\u0631\u0647\u0627 \u0641\u0639\u0627\u0644" : "\u0645\u0633\u06CC\u0631\u0647\u0627 \u0642\u0637\u0639"} \xB7 ${meshNode.routes} \u0645\u0633\u06CC\u0631</span></div>` : ""}<div class="mesh-inspector-summary"><span>${up} \u0628\u0631\u0642\u0631\u0627\u0631 \xB7 ${Math.max(0, total - up)} \u0642\u0637\u0639 \u06CC\u0627 \u0646\u0627\u0645\u0634\u062E\u0635</span></div><div class="mesh-detail-list">${tunnelRows}${routeRows || ""}</div>`;
@@ -9224,7 +9184,7 @@ $("#meshAutoLayout").onclick = () => {
 $("#mesh3dToggle").onclick = () => {
   mesh3d = !mesh3d;
   try {
-    localStorage.setItem(mesh3dKey, String(mesh3d));
+    localStorage.setItem(mesh3dStorage, String(mesh3d));
   } catch {
   }
   applyMesh3d();

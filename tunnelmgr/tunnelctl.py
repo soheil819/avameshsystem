@@ -38,6 +38,7 @@ from mesh_diagnostics import (
     SNAPSHOT_SAFE_CODES,
     MeshSnapshotError,
     format_mesh_snapshot_error,
+    has_mesh_host_routes,
     is_transient_snapshot_read_error,
     parse_mesh_profile_status,
     parse_remote_snapshot_error,
@@ -51,7 +52,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="epsilon.04"
+APP_VERSION="epsilon.06"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -1601,12 +1602,16 @@ def server_remote(server,payload):
         +"   entry['status']=status"+nl
         +"  items[profile_id]=entry"+nl
         +" out={'items':items}"+nl)
-    route_ops="elif op=='mesh-keygen':"+nl+" private=subprocess.run(['/usr/bin/wg','genkey'],capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" public=subprocess.run(['/usr/bin/wg','pubkey'],input=private+'\\n',capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" out={'private_key':private,'public_key':public}"+nl+"elif op=='mesh-profile':"+nl+" request=d.get('request',{})"+nl+" profile_id=str(request.get('id',''));action=request.get('action')"+nl+" allowed=profile_id=='inventory' and action=='list' or profile_id.startswith('rmesh-') and action in ('read','status','validate','create','update','prepare','start','stop','delete')"+nl+" if request.get('op')!='profile' or request.get('group')!='network' or not allowed:raise ValueError('invalid routed mesh profile request')"+nl+" out=t.privileged(request)"+nl+"elif op=='mesh-view-store':"+nl+" snapshot=d.get('snapshot')"+nl+" if not isinstance(snapshot,dict) or snapshot.get('schema')!=1 or snapshot.get('source')!='central' or not isinstance(snapshot.get('nodes'),list) or not isinstance(snapshot.get('links'),list):raise ValueError('invalid shared Mesh view')"+nl+" raw=json.dumps(snapshot,ensure_ascii=False,separators=(',',':'))"+nl+" if len(raw.encode('utf-8'))>1000000:raise ValueError('shared Mesh view is too large')"+nl+" dest=pathlib.Path('/var/lib/tunnelmgr/shared-mesh-view.json');dest.parent.mkdir(mode=0o700,parents=True,exist_ok=True)"+nl+" tmp=dest.with_name(dest.name+'.tmp');tmp.write_text(raw,encoding='utf-8');os.chmod(tmp,0o600);os.replace(tmp,dest)"+nl+" out={'ok':True}"+nl+"elif op=='network-info':"+nl+" out=t.network_snapshot()"
+    route_ops="elif op=='mesh-keygen':"+nl+" private=subprocess.run(['/usr/bin/wg','genkey'],capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" public=subprocess.run(['/usr/bin/wg','pubkey'],input=private+'\\n',capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" out={'private_key':private,'public_key':public}"+nl+"elif op=='mesh-profile':"+nl+" request=d.get('request',{})"+nl+" profile_id=str(request.get('id',''));action=request.get('action')"+nl+" allowed=profile_id=='inventory' and action=='list' or profile_id.startswith('rmesh-') and action in ('read','status','validate','create','update','prepare','start','stop','delete','mesh-legacy-cold-check') or profile_id.startswith('rmesh-ipsec-') and action=='mesh-legacy-cold-retire' or profile_id=='rmesh-wg-route-address' and action in ('mesh-route-reconcile','mesh-wg-boot-arm','mesh-wg-boot-disarm') or profile_id=='rmesh-routes' and action in ('mesh-legacy-address-attest','mesh-legacy-routing-pause','mesh-legacy-routing-restore')"+nl+" if request.get('op')!='profile' or request.get('group')!='network' or not allowed:raise ValueError('invalid routed mesh profile request')"+nl+" out=t.privileged(request)"+nl+"elif op=='mesh-view-store':"+nl+" snapshot=d.get('snapshot')"+nl+" if not isinstance(snapshot,dict) or snapshot.get('schema')!=1 or snapshot.get('source')!='central' or not isinstance(snapshot.get('nodes'),list) or not isinstance(snapshot.get('links'),list):raise ValueError('invalid shared Mesh view')"+nl+" raw=json.dumps(snapshot,ensure_ascii=False,separators=(',',':'))"+nl+" if len(raw.encode('utf-8'))>1000000:raise ValueError('shared Mesh view is too large')"+nl+" dest=pathlib.Path('/var/lib/tunnelmgr/shared-mesh-view.json');dest.parent.mkdir(mode=0o700,parents=True,exist_ok=True)"+nl+" tmp=dest.with_name(dest.name+'.tmp');tmp.write_text(raw,encoding='utf-8');os.chmod(tmp,0o600);os.replace(tmp,dest)"+nl+" out={'ok':True}"+nl+"elif op=='network-info':"+nl+" out=t.network_snapshot()"
     route_ops=route_ops.replace("elif op=='mesh-profile':",batch_ops+"elif op=='mesh-profile':",1)
     code=code.replace("elif op=='network-info':"+nl+" out=t.network_snapshot()",route_ops,1)
     route_dispatch=("elif op=='mesh-route-exchange':"+nl
         +" out=t.mesh_self_route.exchange(t.BASE,d.get('offer'),d.get('receipt')) if hasattr(t,'mesh_self_route') else {'ok':True,'unsupported':True}"+nl)
     code=code.replace("elif op=='network-info':",route_dispatch+"elif op=='network-info':",1)
+    code=code.replace("elif op=='network-info':",
+        "elif op=='mesh-wg-host-check':"+nl+" out=t.mesh_wg_host_check(d.get('links'),static=d.get('static',False))"+nl+
+        "elif op=='mesh-wg-verify':"+nl+" out=t.mesh_wg_verify_host(d.get('checks'))"+nl+
+        "elif op=='network-info':",1)
     guarded_code="import json\ntry:\n exec(compile("+repr(code)+", '<tunnelmgr-remote>', 'exec'))\nexcept Exception as exc:\n print(json.dumps({'error':str(exc)},ensure_ascii=False))"
     remote="runuser -u tunnelmgr -- env TUNNELMGR_HOME=/var/lib/tunnelmgr /usr/bin/python3 -c "+shlex.quote(guarded_code)
     return _run_server_remote(server,payload,remote)
@@ -1696,17 +1701,542 @@ def _run_server_remote(server,payload,remote):
     if isinstance(result,dict) and result.get("error"):raise RuntimeError(result["error"])
     return result
 
-def routed_mesh_live_plan(data=None,progress=None):
+def _mesh_wg_error(sid, error, fallback):
+    # Older managers return exception text over SSH. Never reflect arbitrary
+    # remote text (which may include command output or secrets) into the panel.
+    node = 'Core (local)' if sid == 'local' else sid
+    reason = str(error)
+    label = 'The isolated Mesh WireGuard backend'
+    messages = {
+        f'{label} is not enabled on this host':
+            'مجوز WireGuard Mesh فعال نیست. پس از بررسی تونل‌ها روی همین نود اجرا کنید: sudo /opt/tunnelmgr/scripts/tunnelmgr mesh-wg enable --confirm',
+        f'The enable file for {label} is unsafe':
+            'مجوز ناامن است. مالکیت root، نوع فایل و مجوز نوشتن فایل mesh-wireguard-experimental و پوشهٔ /etc/tunnelmgr را بررسی کنید.',
+        f'The enable file for {label} cannot be checked':
+            'حساب tunnelmgr نمی‌تواند مجوز را بررسی کند. دسترسی به /etc/tunnelmgr را بررسی کنید.',
+        'A separate migration is required for active or unverified Mesh profiles':
+            'پروفایل Mesh فعال یا تأییدنشده وجود دارد. پیش از ساخت، وضعیت مش قبلی و نیاز به مهاجرت را بررسی کنید.',
+        'Mesh WireGuard requires complete UDP listener inventory': 'فهرست پورت‌های UDP ناقص است.',
+        'Base tunnel is no longer registered': 'تونل پایه دیگر ثبت نشده است.',
+        'Base tunnel has no supported dedicated interface': 'تونل پایه باید رابط اختصاصی L3 داشته باشد.',
+        'The selected endpoints do not match the registered base tunnel': 'آدرس‌های داخلی با تونل ثبت‌شده مطابقت ندارند.',
+        'Mesh UDP endpoints must be private base tunnel addresses': 'فقط آدرس‌های خصوصی داخل تونل پایه مجازند.',
+        'Base tunnel is not an eligible live L3 device': 'رابط L3 تونل پایه غیرفعال یا پشتیبانی‌نشده است.',
+        'Base source address was not observed on its device': 'آدرس داخلی مبدأ روی رابط تونل پایه پیدا نشد.',
+        'Base peer route does not use the exact expected device and source': 'مسیر همتا مستقیماً از رابط و مبدأ تونل پایه عبور نمی‌کند.',
+        'Base tunnel peer did not respond through its own interface': 'همتا از داخل رابط تونل پایه به ping پاسخ نداد.',
+    }
+    for tool in ('/usr/bin/wg', '/usr/sbin/ip', '/usr/bin/ping'):
+        messages[f'Mesh tool unavailable: {tool}'] = f'ابزار {tool} موجود یا قابل اجرا نیست.'
+    return ValueError(f'{node} — {messages.get(reason, fallback)}')
+
+
+def _require_mesh_controller():
+    from mesh_wg_profile import require_lab_opt_in
+    try:
+        require_lab_opt_in()
+    except ValueError as error:
+        raise _mesh_wg_error('local', error, 'مجوز WireGuard Mesh قابل تأیید نیست.') from None
+
+
+def mesh_wg_host_check(links, static=False):
+    """Read-only probes of registered base tunnels on an opted-in lab host."""
+    from dataclasses import asdict
+    from mesh_wg_profile import require_lab_opt_in, require_mesh_tools
+    from mesh_wg_underlay import verify_underlay, _ip
+    require_lab_opt_in()
+    require_mesh_tools()
+    if not isinstance(links,list) or not 1<=len(links)<=128:
+        raise ValueError('Invalid Mesh base-tunnel inventory request')
+    snapshot=network_snapshot()
+    if snapshot.get('udp_inventory_ok') is not True:
+        raise RuntimeError('Mesh WireGuard requires complete UDP listener inventory')
+    if type(static) is not bool:
+        raise ValueError('Invalid WireGuard Mesh preflight mode')
+    if not static and (snapshot.get('tcp_inventory_ok') is not True or 179 in snapshot['tcp_ports']):
+        raise RuntimeError('Mesh lab BGP cannot reserve TCP 179')
+    slots=set()
+    for family in ('-4','-6'):
+        for row in ip_json(family,'rule','show')+ip_json(family,'route','show','table','all'):
+            try:table=int(row.get('table'))
+            except (TypeError,ValueError):table=0
+            priority=row.get('priority')
+            if 51001<=table<=53048:slots.add(table-51000)
+            if type(priority) is int and 1001<=priority<=3048:slots.add(priority-1000)
+    evidence={}
+    for requested in links:
+        if not isinstance(requested,dict) or set(requested)!={'id','tunnel','source','endpoint'}:
+            raise ValueError('Malformed Mesh link evidence request')
+        ident,tunnel=requested['id'],requested['tunnel']
+        if not all(isinstance(value,str) and ID.fullmatch(value) for value in (ident,tunnel)) or ident in evidence:
+            raise ValueError('Invalid Mesh base tunnel identity')
+        item=find(tunnel)
+        if not item:
+            raise ValueError('Base tunnel is no longer registered')
+        meta=item.get('metadata') or {}
+        device=tunnel_interface(item)
+        if (not isinstance(device,str) or not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}',device)
+                or device=='lo' or device.startswith('amw')):
+            raise ValueError('Base tunnel has no supported dedicated interface')
+        source,peer=(_ip(requested[x]) for x in ('source','endpoint'))
+        declared=(meta.get('tun_local'),meta.get('tun_remote'))
+        if any(not isinstance(value,str) for value in declared) or (
+                source,peer)!=tuple(str(ipaddress.IPv4Interface(value).ip) for value in declared):
+            raise ValueError('The selected endpoints do not match the registered base tunnel')
+        facts=[ip_json('-details','link','show','dev',device),
+               ip_json('-4','addr','show','dev',device),
+               ip_json('-4','route','get',peer,'from',source)]
+        if any(len(part)!=1 for part in facts):
+            raise ValueError('A single verified base path is required')
+        found=verify_underlay(device,source,peer,link=facts[0][0],address=facts[1][0],route=facts[2][0])
+        probe=subprocess.run(['/usr/bin/ping','-4','-n','-c','1','-W','2','-I',device,peer],
+                             capture_output=True,timeout=4)
+        if probe.returncode!=0:
+            raise ValueError('Base tunnel peer did not respond through its own interface')
+        evidence[ident]=asdict(found)
+    return dict(ok=True,evidence=evidence,reservations=dict(ready=True,slots=sorted(slots),
+                interfaces=snapshot['interfaces'],udp_ports=snapshot['udp_ports']))
+
+
+def _mesh_wg_blocking_profiles(sid,servers,rows):
+    blocked=[]
+    for ident,row in sorted(rows.items()):
+        cfg=row.get('config')
+        if not isinstance(cfg,dict) or cfg.get('kind')!='ipsec-xfrm' or not ident.startswith('rmesh-ipsec-'):
+            blocked.append(ident)
+            continue
+        result=_routed_mesh_profile_action(sid,servers,ident,'mesh-legacy-cold-check')
+        if not isinstance(result,dict) or result.get('ok') is not True or result.get('cold') is not True:
+            blocked.append(ident)
+    return blocked
+
+
+def _hot_stage_baseline(sid,servers,rows,expected_pool):
+    from mesh_wg_route_host import validate_borrowed
+    saved={ident:entry['config'] for ident,entry in rows.items()}
+    for ident,cfg in saved.items():
+        kind=cfg.get('kind')
+        if ((ident,kind) not in {('rmesh-routes','routes'),('rmesh-bgp','mesh-bgp')}
+                and not (ident.startswith('rmesh-ipsec-') and kind=='ipsec-xfrm')):
+            raise ValueError('The active legacy Mesh generation is mixed or already staged')
+    if not {'rmesh-routes','rmesh-bgp'}<=saved.keys():
+        raise ValueError('A complete active legacy Mesh source is required')
+    source=saved['rmesh-routes'].get('mesh_ip')
+    if any(saved[ident].get('mesh_ip')!=source or saved[ident].get('mesh_pool')!=expected_pool
+           for ident in ('rmesh-routes','rmesh-bgp')):
+        raise ValueError('Migration must use the exact legacy Mesh pool and IP')
+    receipt=_routed_mesh_profile_call(sid,servers,{'op':'profile','group':'network',
+        'id':'rmesh-routes','action':'mesh-legacy-address-attest'})
+    if not isinstance(receipt,dict) or receipt.get('ok') is not True or receipt.get('pool')!=expected_pool:
+        raise ValueError('The old Mesh address could not be attested')
+    borrowed=receipt.get('borrowed')
+    if not isinstance(borrowed,dict):
+        raise ValueError('No verified old Mesh address binding')
+    validate_borrowed({'source':source},borrowed)
+    return saved,borrowed
+
+
+def routed_mesh_wireguard_preflight(material=False, *, static=False, migrate=False):
+    """Verify every proposed endpoint without creating profiles or keys."""
+    from mesh_wg_profile import require_lab_opt_in,require_migration_opt_in,underlay
+    if migrate and not static:raise ValueError('Hot staging only supports static WireGuard')
+    if migrate:require_migration_opt_in()
+    else:require_lab_opt_in()
+    plan=routed_mesh_live_plan(wireguard_only=True) if static else routed_mesh_live_plan()
+    if not plan.get('ready'):
+        pair=next(iter(plan.get('disconnected',[])),{})
+        raise ValueError(f"{pair.get('from','Core')} ↔ {pair.get('to','Mesh')} — مسیر پیوسته روی تونل‌های پایه پیدا نشد. پیش‌نمایش مسیر را بررسی کنید.")
+    servers={item['id']:item for item in server_rows()}
+    if static and not 1 <= len(servers) <= 7:
+        raise ValueError('برای WireGuard Mesh باید بین ۲ تا ۸ نود با احتساب Core وجود داشته باشد.')
+    requests={sid:[] for sid in ('local',*servers)}
+    for link in plan['links']:
+        if not link.get('up'):
+            continue
+        for sid in (link['a'],link['b']):
+            base=link['underlay'][sid]
+            requests[sid].append(dict(id=link['id'],tunnel=base['tunnel_id'],
+                                      source=base['source'],endpoint=base['endpoint']))
+    evidence={}; reservations={}
+    for sid,links in requests.items():
+        failure='وضعیت پروفایل‌های قبلی Mesh قابل تأیید نیست. دسترسی به مدیر نود را بررسی کنید.'
+        try:
+            previous=_routed_mesh_profile_snapshot(sid,servers,phase='lab.preflight')
+            if migrate:
+                baseline,borrowed=_hot_stage_baseline(sid,servers,previous,plan['address_pools']['mesh_pool'])
+            elif _mesh_wg_blocking_profiles(sid,servers,previous):
+                raise ValueError('A separate migration is required for active or unverified Mesh profiles')
+            failure='بررسی تونل‌های پایه کامل نشد. دسترسی، نسخهٔ نود و مسیرهای داخلی را بررسی کنید.'
+            if sid=='local':
+                reply=mesh_wg_host_check(links,static=True) if static else mesh_wg_host_check(links)
+            else:
+                request={'op':'mesh-wg-host-check','links':links}
+                if static:request['static']=True
+                reply=server_remote(servers[sid],request)
+            if reply.get('ok') is not True or set(reply['evidence'])!={row['id'] for row in links}:
+                raise ValueError('The node did not verify every requested base tunnel')
+            failure='شواهد مسیر داخلی یا فهرست منابع نود ناقص است.'
+            resources=reply['reservations']
+            if resources.get('ready') is not True or not all(
+                    isinstance(resources.get(field),list) for field in ('udp_ports','interfaces','slots')):
+                raise ValueError('Incomplete Mesh resources')
+            reservations[sid]=dict(resources)
+            if migrate:
+                reservations[sid].update(legacy_snapshot=baseline,borrowed=borrowed)
+            for row in links:
+                ident=row['id']
+                verified=underlay(reply['evidence'][ident])
+                if (verified.local, verified.peer) != (row['source'], row['endpoint']):
+                    raise ValueError('The selected endpoints do not match the registered base tunnel')
+                evidence[ident,sid]=verified
+        except Exception as error:
+            if migrate:
+                raise RuntimeError(f'{sid}: attested unchanged legacy IP, migration opt-in and verified base paths are required') from None
+            raise _mesh_wg_error(sid,error,failure) from None
+    if migrate:
+        plan={**plan,'nodes':[{**node,'mesh_ip':reservations[node['id']]['borrowed']['source']}
+                              for node in plan['nodes']]}
+        if len({node['mesh_ip'] for node in plan['nodes']})!=len(plan['nodes']):
+            raise ValueError('Original Mesh addresses are duplicated')
+    if material:
+        return plan,servers,evidence,reservations
+    return {'ok':True,'nodes':len(requests),'verified_endpoints':sum(map(len,requests.values()))}
+
+
+def mesh_wg_verify_host(checks):
+    from mesh_wg_profile import require_lab_opt_in
+    from mesh_wg_underlay import _ip
+    require_lab_opt_in()
+    if not isinstance(checks,list) or not 1<=len(checks)<=32:
+        raise ValueError('Invalid WireGuard Mesh checks')
+    for check in checks:
+        if not isinstance(check,dict) or set(check)!={'source','peer','devices','routed'}:
+            raise ValueError('Invalid WireGuard Mesh check')
+        source,peer=_ip(check['source']),_ip(check['peer'])
+        devices=check['devices']
+        if (not isinstance(devices,list) or not 1<=len(devices)<=32
+                or any(not isinstance(dev,str) or not re.fullmatch(r'amw[a-f0-9]{8}',dev) for dev in devices)
+                or (type(check['routed']) is not bool and check['routed']!='static')):
+            raise ValueError('Invalid WireGuard Mesh interface')
+        rows=ip_json('-4','route','get',peer,'from',source)
+        if len(rows)!=1 or rows[0].get('dev') not in devices:
+            return {'ok':False}
+        device=rows[0]['dev']
+        owned=ip_json('-details','link','show','dev',device)
+        if (len(owned)!=1 or owned[0].get('ifalias')!='avamesh-wg:'+device
+                or (owned[0].get('linkinfo') or {}).get('info_kind')!='wireguard'):
+            return {'ok':False}
+        if check['routed']=='static':
+            installed=ip_json('-4','route','show','table','54000','proto','185','exact',peer+'/32')
+            if (str(rows[0].get('table'))!='54000' or len(installed)!=1
+                    or installed[0].get('dev')!=device or installed[0].get('prefsrc')!=source
+                    or installed[0].get('dst') not in {peer,peer+'/32'}):
+                return {'ok':False}
+        elif check['routed']:
+            installed=ip_json('-4','route','show','proto','bird','exact',peer+'/32')
+            if not any(row.get('dst') in {peer,peer+'/32'} for row in installed):
+                return {'ok':False}
+        result=subprocess.run(['/usr/bin/ping','-4','-n','-c','1','-W','1','-I',device,'-I',source,peer],
+                              capture_output=True,timeout=3)
+        if result.returncode:
+            return {'ok':False}
+    return {'ok':True}
+
+
+def mesh_wireguard_apply_process(inventory,automatic,progress, *, static=False,migrate=False,enroll_fresh_boot=False):
+    from mesh_wg_apply import apply_fresh_generation
+    from mesh_wg_plan import profiles_for_mesh
+    from mesh_wg_profile import require_lab_opt_in,require_migration_opt_in
+    global MONITOR_SERVERS,MONITOR_TUNNELS
+    if enroll_fresh_boot and (migrate or not static):
+        raise ValueError('Fresh Mesh boot enrollment needs a fresh static generation')
+    if migrate and not static:raise ValueError('Hot staging only supports static WireGuard')
+    if migrate:require_migration_opt_in()
+    else:require_lab_opt_in()
+    if automatic:
+        raise ValueError('Automatic reconciliation is unavailable on the Mesh WireGuard lab backend')
+    MONITOR_SERVERS,MONITOR_TUNNELS=inventory
+    options={'static':True} if static else {}
+    if migrate:options['migrate']=True
+    plan,servers,evidence,reservations=routed_mesh_wireguard_preflight(material=True,**options)
+    if len(servers)>7:
+        raise ValueError('The laboratory Apply supports at most eight nodes')
+    existing={sid:{} for sid in ('local',*servers)}
+    keys={(link,sid):_routed_mesh_keypair(sid,servers) for link,sid in sorted(evidence)}
+    configured=profiles_for_mesh(plan,evidence=evidence,keys=keys,reservations=reservations,existing=existing,static_routes=static)
+
+    def do(sid,ident,action,cfg=None,expected=None):
+        result=_routed_mesh_profile_action(sid,servers,ident,action,cfg,expected)
+        if not isinstance(result,dict) or result.get('ok') is not True:
+            raise RuntimeError('Bad reply from Mesh profile manager')
+        return result
+
+    def check(groups):
+        pending=set(groups)
+        deadline=time.monotonic()+35
+        while pending and time.monotonic()<deadline:
+            for sid in tuple(sorted(pending)):
+                rows=groups[sid]
+                value=mesh_wg_verify_host(rows) if sid=='local' else server_remote(
+                    servers[sid],{'op':'mesh-wg-verify','checks':rows})
+                if isinstance(value,dict) and value.get('ok') is True:
+                    pending.discard(sid)
+            if pending:
+                time.sleep(0.5)
+        return not pending
+
+    def links(profiles):
+        return check({sid:[dict(source=cfg['inner_local'].split('/')[0],peer=cfg['inner_peer'].split('/')[0],
+                                devices=[cfg['interface']],routed=False)
+                           for cfg in rows.values() if cfg['kind']=='mesh-wireguard']
+                      for sid,rows in profiles.items()})
+
+    def forwarding(profiles):
+        addresses={sid:rows['rmesh-bgp']['mesh_ip'] for sid,rows in profiles.items()}
+        return check({sid:[dict(source=addresses[sid],peer=addr,routed=True,
+                                devices=[cfg['interface'] for cfg in rows.values() if cfg['kind']=='mesh-wireguard'])
+                           for other,addr in addresses.items() if other!=sid]
+                      for sid,rows in profiles.items()})
+
+    def snapshot(sid):
+        return _routed_mesh_profile_snapshot(sid,servers,phase='lab.apply')
+
+    def progress_adapter(phase):
+        progress('mesh.apply.phase.wireguard_'+phase)
+
+    retirement={}
+    def inventory(sid):
+        rows=snapshot(sid)
+        if migrate:
+            baseline,borrowed=_hot_stage_baseline(sid,servers,rows,plan['address_pools']['mesh_pool'])
+            old=reservations[sid]
+            if baseline!=old['legacy_snapshot'] or borrowed!=old['borrowed']:
+                raise ValueError('The original Mesh generation changed after attestation')
+            return []
+        blocked=_mesh_wg_blocking_profiles(sid,servers,rows)
+        if static and not blocked:
+            retirement[sid]={ident:row['config'] for ident,row in rows.items()
+                             if ident.startswith('rmesh-ipsec-')}
+        return blocked
+
+    callbacks=dict(inventory=inventory,
+        validate=lambda sid,ident,cfg:do(sid,ident,'validate',cfg),
+        create=lambda sid,ident,cfg:do(sid,ident,'create',cfg),
+        start=lambda sid,ident:do(sid,ident,'start'),
+        read=lambda sid,ident:(snapshot(sid).get(ident) or {}).get('config'),
+        delete=lambda sid,ident,cfg:do(sid,ident,'delete',expected=cfg),
+        progress=progress_adapter)
+    if not static:
+        return apply_fresh_generation(configured,verify_links=links,
+                                      verify_forwarding=forwarding,**callbacks)
+    from mesh_wg_static_apply import apply_static_generation
+    tokens={sid:secrets.token_hex(12) for sid in configured}
+    def route_profile(sid,manifest,stage,up):
+        kind='mesh-wg-route-address' if stage else 'mesh-wg-route-select'
+        ident='r'+kind
+        cfg=dict(kind=kind,token=tokens[sid],table=54000,priority=3200,manifest=manifest)
+        if migrate:cfg['borrowed']=reservations[sid]['borrowed']
+        if up:
+            do(sid,ident,'validate',cfg)
+            do(sid,ident,'create',cfg)
+            do(sid,ident,'start')
+        else:
+            current=callbacks['read'](sid,ident)
+            if current is None:return
+            if current!=cfg:
+                raise RuntimeError('Static Mesh route profile changed during rollback')
+            do(sid,ident,'delete',expected=cfg)
+    def static_forwarding(generation):
+        return check({sid:[dict(source=row['routes']['source'],peer=route['prefix'].split('/')[0],
+                                devices=[route['device']],routed='static')
+                           for route in row['routes']['routes']]
+                      for sid,row in generation.items()})
+    def set_boot(sid,arm):
+        token=tokens[sid]
+        result=_routed_mesh_profile_call(sid,servers,{
+            'op':'profile','group':'network','id':'rmesh-wg-route-address',
+            'action':'mesh-wg-boot-arm' if arm else 'mesh-wg-boot-disarm','token':token})
+        return (isinstance(result,dict) and result.get('ok') is True
+                and result.get('token')==token and result.get('armed') is arm)
+    boot_callbacks=dict(enroll_boot=lambda sid:set_boot(sid,True),
+                        disarm_boot=lambda sid:set_boot(sid,False)) if enroll_fresh_boot else {}
+    result=apply_static_generation(configured,**callbacks,**boot_callbacks,
+        verify_links=lambda items:links({sid:row['links'] for sid,row in items.items()}),
+        stage=lambda sid,manifest:route_profile(sid,manifest,True,True),
+        activate=lambda sid,manifest:route_profile(sid,manifest,False,True),
+        deactivate=lambda sid,manifest:route_profile(sid,manifest,False,False),
+        unstage=lambda sid,manifest:route_profile(sid,manifest,True,False),
+        verify_forwarding=static_forwarding,
+        confirm=lambda:progress('mesh.apply.phase.cleanup_old'))
+    if migrate:
+        # Keep every old profile, address and routing service intact at this stage.
+        return {**result,'migration_staged':True,
+                'legacy_profiles_preserved':sum(len(v['legacy_snapshot']) for v in reservations.values())}
+    if enroll_fresh_boot:
+        result={**result,'boot_enrolled':True}
+    # The transaction returned only after all replacement paths passed.
+    # Retirement failures must leave the working new generation in place.
+    retired=0
+    retained=[]
+    for sid,rows in sorted(retirement.items()):
+        for ident,previous in sorted(rows.items()):
+            try:
+                receipt=do(sid,ident,'mesh-legacy-cold-retire',expected=previous)
+                if receipt.get('retired') is not True or receipt.get('rollback_saved') is not True:
+                    raise RuntimeError('Legacy Mesh retirement is not confirmed')
+                retired+=1
+            except Exception:
+                retained.append({'node':sid,'profile':ident})
+    return {**result,'legacy_retired':retired,'legacy_retained':retained} if retired or retained else result
+
+
+def mesh_wireguard_reconcile_process(inventory,progress):
+    from mesh_wg_profile import require_lab_opt_in
+    from mesh_wg_reconcile import apply_updates,compute_updates,installed_generation
+    require_lab_opt_in()
+    global MONITOR_SERVERS,MONITOR_TUNNELS
+    MONITOR_SERVERS,MONITOR_TUNNELS=inventory
+    servers={row['id']:row for row in server_rows()}
+    if not 1<=len(servers)<=7:
+        raise ValueError('Static Mesh reconcile requires a registered laboratory topology')
+    nodes=('local',*sorted(servers))
+
+    def snapshot(sid):
+        rows=_routed_mesh_profile_snapshot(sid,servers,phase='lab.reconcile')
+        config={}
+        for ident,row in rows.items():
+            body=row['config']
+            if body.get('kind')=='ipsec-xfrm' and ident.startswith('rmesh-ipsec-'):
+                result=_routed_mesh_profile_action(sid,servers,ident,'mesh-legacy-cold-check')
+                if isinstance(result,dict) and result.get('ok') is True and result.get('cold') is True:
+                    continue
+            config[ident]=body
+        return sid,config
+
+    progress('mesh.apply.phase.wireguard_reconcile_inventory')
+    with ThreadPoolExecutor(max_workers=len(nodes)) as pool:
+        configs,members=installed_generation(dict(pool.map(snapshot,nodes)))
+    if not configs:return {'ok':True,'nodes':0,'routes_changed':0,'skipped':'not_provisioned'}
+
+    def endpoint_ready(pair):
+        sid,cfg=pair
+        check=dict(source=cfg['inner_local'].split('/')[0],peer=cfg['inner_peer'].split('/')[0],
+                   devices=[cfg['interface']],routed=False)
+        try:
+            reply=mesh_wg_verify_host([check]) if sid=='local' else server_remote(
+                servers[sid],{'op':'mesh-wg-verify','checks':[check]})
+        except Exception as error:
+            raise _mesh_wg_error(sid,error,'بررسی مسیرهای مش موجود ممکن نشد. ارتباط با نود را بررسی کنید.') from None
+        if not isinstance(reply,dict) or type(reply.get('ok')) is not bool:
+            raise RuntimeError('A Mesh node did not report endpoint health')
+        return reply['ok']
+
+    progress('mesh.apply.phase.wireguard_reconcile_probe')
+    endpoints=[(ident,sid,cfg) for ident,peers in sorted(members.items()) for sid,cfg in sorted(peers.items())]
+    with ThreadPoolExecutor(max_workers=min(len(endpoints),8)) as pool:
+        results=list(pool.map(lambda row:endpoint_ready(row[1:]),endpoints))
+    unhealthy={ident for (ident,_,_),ok in zip(endpoints,results) if not ok}
+    updates=compute_updates(configs,members,set(members)-unhealthy)
+
+    def write(sid,previous,prefix,replacement):
+        progress('mesh.apply.phase.wireguard_reconcile_route:'+sid)
+        reply=_routed_mesh_profile_call(sid,servers,{
+            'op':'profile','group':'network','id':'rmesh-wg-route-address',
+            'action':'mesh-route-reconcile','previous':previous,'prefix':prefix,
+            'replacement':replacement})
+        if not isinstance(reply,dict) or reply.get('ok') is not True:
+            raise RuntimeError('The Mesh node did not acknowledge a route update')
+        return reply.get('config')
+
+    apply_updates(configs,updates,write)
+    return {'ok':True,'nodes':len(nodes),'routes_changed':len(updates),
+            'healthy_links':len(members)-len(unhealthy)}
+
+
+def mesh_wireguard_static_apply_process(inventory,automatic,progress,*,enroll_fresh_boot=False):
+    if automatic:return mesh_wireguard_reconcile_process(inventory,progress)
+    return mesh_wireguard_apply_process(inventory,automatic,progress,static=True,enroll_fresh_boot=enroll_fresh_boot)
+
+
+def mesh_wireguard_hot_stage_process(inventory,automatic,progress):
+    return mesh_wireguard_apply_process(inventory,automatic,progress,static=True,migrate=True)
+
+
+def mesh_wireguard_pause_legacy_process(inventory,automatic,progress):
+    """Lab only: verify all replacement paths, then pause only old routing."""
+    from mesh_wg_profile import require_legacy_pause_opt_in
+    from mesh_wg_route_profile import validate as validate_routes
+    require_legacy_pause_opt_in()
+    if automatic:raise ValueError('The lab legacy pause requires a separate request')
+    servers={row['id']:row for row in server_rows()}
+    if not 1<=len(servers)<=7:
+        raise ValueError('A registered laboratory topology is required')
+    nodes=('local',*sorted(servers))
+    manifests={}
+    for sid in nodes:
+        rows=_routed_mesh_profile_snapshot(sid,servers,phase='lab.migration.pause')
+        address=(rows.get('rmesh-wg-route-address') or {}).get('config')
+        selector=(rows.get('rmesh-wg-route-select') or {}).get('config')
+        validate_routes(address,'rmesh-wg-route-address')
+        validate_routes(selector,'rmesh-wg-route-select')
+        if address!={**selector,'kind':'mesh-wg-route-address'} or not address.get('borrowed'):
+            raise ValueError('Every node must retain its staged legacy address binding')
+        manifests[sid]=address['manifest']
+    ips={row['source']+'/32' for row in manifests.values()}
+    if len(ips)!=len(nodes) or len({row['pool'] for row in manifests.values()})!=1:
+        raise ValueError('A consistent staged Mesh address pool is required')
+    def verify_paths(step):
+        for sid,manifest in manifests.items():
+            progress('mesh.apply.phase.wireguard_migration_'+step+':'+sid)
+            if {row['prefix'] for row in manifest['routes']}!=ips-{manifest['source']+'/32'}:
+                raise ValueError('A staged node lacks a route to another original Mesh IP')
+            checks=[dict(source=manifest['source'],peer=row['prefix'].split('/')[0],
+                         devices=[row['device']],routed='static') for row in manifest['routes']]
+            reply=mesh_wg_verify_host(checks) if sid=='local' else server_remote(
+                servers[sid],{'op':'mesh-wg-verify','checks':checks})
+            if not isinstance(reply,dict) or reply.get('ok') is not True:
+                raise ValueError('End-to-end staged WireGuard traffic was not verified')
+
+    verify_paths('verify')
+
+    attempted=[]
+    progress('mesh.apply.phase.cleanup_old')
+    try:
+        for sid in nodes:
+            attempted.append(sid)
+            reply=_routed_mesh_profile_call(sid,servers,{
+                'op':'profile','group':'network','id':'rmesh-routes','action':'mesh-legacy-routing-pause'})
+            if (not isinstance(reply,dict) or reply.get('ok') is not True
+                    or reply.get('paused') is not True or reply.get('rollback_saved') is not True):
+                raise RuntimeError('A node did not confirm the dedicated legacy pause')
+        verify_paths('confirm')
+    except Exception:
+        uncertain=[]
+        for sid in reversed(attempted):
+            try:
+                reply=_routed_mesh_profile_call(sid,servers,{
+                    'op':'profile','group':'network','id':'rmesh-routes','action':'mesh-legacy-routing-restore'})
+                if not isinstance(reply,dict) or reply.get('restored') is not True:
+                    uncertain.append(sid)
+            except Exception:
+                uncertain.append(sid)
+        if uncertain:
+            raise RuntimeError('Legacy pause failed and recovery needs review on: '+', '.join(uncertain)) from None
+        raise RuntimeError('Legacy pause failed; prior routing restored') from None
+    return {'ok':True,'nodes':len(nodes),'legacy_routing_paused':True,'legacy_profiles_retained':True}
+
+
+def routed_mesh_live_plan(data=None,progress=None,*,wireguard_only=False):
     """Serialize read-only Mesh planning against apply, reconcile, and delete."""
     if progress is not None:progress('mesh.plan.phase.waiting_for_lock')
     if not ROUTED_MESH_APPLY_LOCK.acquire(timeout=ROUTED_MESH_LOCK_WAIT_SECONDS):
         raise RuntimeError('Mesh is busy with another operation; wait for it to finish, then refresh.')
     try:
-        return _routed_mesh_live_plan_locked(data,progress=progress)
+        return _routed_mesh_live_plan_locked(data,progress=progress,wireguard_only=wireguard_only) if wireguard_only else _routed_mesh_live_plan_locked(data,progress=progress)
     finally:
         ROUTED_MESH_APPLY_LOCK.release()
 
-def _routed_mesh_live_plan_locked(data=None,progress=None):
+def _routed_mesh_live_plan_locked(data=None,progress=None,*,wireguard_only=False):
     """Create a read-only routed-mesh plan from the latest server inventory."""
     def report(phase):
         if progress is not None:progress(phase)
@@ -1731,14 +2261,20 @@ def _routed_mesh_live_plan_locked(data=None,progress=None):
     status_ids={item.get('id') for item in statuses}
     if 'local' not in status_ids:statuses.insert(0,local)
     if set(servers)-status_ids:
-        raise RuntimeError('Server tunnel inventory is still loading; retry shortly')
+        missing=', '.join(sorted(set(servers)-status_ids))
+        raise RuntimeError(f'{missing} — Server tunnel inventory is still loading; retry shortly')
     snapshots={'local':network_snapshot()}
     remotes=[item for item in statuses if item.get('id')!='local']
     report('mesh.plan.phase.read_network:local')
     with ThreadPoolExecutor(max_workers=min(8,max(1,len(remotes)))) as pool:
         def read_network(status):
             report(f"mesh.plan.phase.read_network:{status['id']}")
-            return status['id'],server_remote(servers[status['id']],{'op':'network-info'})
+            try:
+                return status['id'],server_remote(servers[status['id']],{'op':'network-info'})
+            except Exception:
+                if not wireguard_only:
+                    raise
+                raise RuntimeError(f"{status['id']} — دریافت اطلاعات شبکه ممکن نشد. ارتباط با مدیر نود را بررسی کنید.") from None
         results=list(pool.map(read_network,remotes))
     snapshots.update(results)
     # Our own deterministic XFRM/WireGuard devices must not look like
@@ -1760,7 +2296,12 @@ def _routed_mesh_live_plan_locked(data=None,progress=None):
             raise format_mesh_snapshot_error(
                 phase=plan_phase,node_id=sid,profile_id='inventory',
                 step='list',detail=error) from error
-        return sid,managed_mesh_resources(profile_configs)
+        try:
+            return sid,managed_mesh_resources(profile_configs)
+        except ValueError:
+            if not wireguard_only:
+                raise
+            raise ValueError(f'{sid} — اطلاعات پروفایل قبلی Mesh نامعتبر است. وضعیت قبلی را پیش از مهاجرت بررسی کنید.') from None
     with ThreadPoolExecutor(max_workers=min(8,max(1,len(profile_requests)))) as pool:
         mesh_profiles=dict(pool.map(managed_mesh_interfaces,profile_requests))
     for sid,owned in mesh_profiles.items():
@@ -1780,12 +2321,12 @@ def _routed_mesh_live_plan_locked(data=None,progress=None):
     return routed_mesh_inventory_plan(statuses,snapshots,
         link_pool=link_pool,
         mesh_pool=mesh_pool,
-        max_paths=data.get('max_paths',16))
+        max_paths=data.get('max_paths',16),**({'wireguard_only':True} if wireguard_only else {}))
 
 def routed_mesh_plan_async_worker(report_progress,data=None):
     """Build a live inventory preview outside the HTTP request."""
     report_progress('mesh.plan.phase.check_inventory')
-    result=routed_mesh_live_plan(data,progress=report_progress)
+    result=routed_mesh_live_plan(data,progress=report_progress,wireguard_only=True)
     report_progress('mesh.plan.phase.completed')
     return result
 
@@ -1991,7 +2532,8 @@ def _routed_mesh_ipsec_status(progress=None):
         # A node stays active when a redundant XFRM edge is unavailable. The
         # edge's own health/configuration is reported on the link row; treating
         # that one edge as a node-wide outage would defeat Mesh failover.
-        is_active=bool(route_state.get('active') and bgp_state.get('active'))
+        required={f"{peer['mesh_ip']}/32" for peer_id,peer in node_plans.items() if peer_id!=sid}
+        is_active=bool(route_state.get('active') and has_mesh_host_routes(bgp_state,required))
         nodes.append({'id':sid,'mesh_ip':node['mesh_ip'],'active':is_active,'configured':is_configured,
                       'routes':int(bgp_state.get('route_count') or 0),
                       'links':sum(sid in (link['a'],link['b']) for link in plan['links'])})
@@ -2010,11 +2552,12 @@ def _routed_mesh_ipsec_status(progress=None):
     observed={sid:(states.get('rmesh-bgp',{}).get('bird') or {})
               for sid,states in states_by_node.items()}
     healthy_links=healthy_mesh_links(node_ids,plan['links'],desired,observed)
-    applied=bool(plan.get('ready') and nodes and
+    routing_verified=bool(plan.get('ready') and nodes and
                  all(node['active'] and node['configured'] for node in nodes) and
                  all(link['configured'] for link in links) and
-                 mesh_graph_connected(node_ids,plan['links'],healthy_links) and not stale)
-    result={'ok':True,'installed':True,'applied':applied,'ready':bool(plan.get('ready')),'nodes':nodes,'links':links,
+                 mesh_graph_connected(node_ids,plan['links'],healthy_links))
+    applied=routing_verified and not stale
+    result={'ok':True,'installed':True,'applied':applied,'routing_verified':routing_verified,'ready':bool(plan.get('ready')),'nodes':nodes,'links':links,
             'node_count':len(nodes),'link_count':len(links),'active_link_count':sum(link['active'] for link in links),
             'route_count':routes,'address_pools':plan.get('address_pools',{}),'stale_profiles':stale,
             'warnings':plan.get('warnings',[]),'notices':plan.get('notices',[]),
@@ -2092,13 +2635,106 @@ def _routed_mesh_wireguard_status_legacy():
     cache_shared_mesh_status(result)
     return result
 
+def _routed_mesh_static_status(progress=None):
+    """Report only installed static Mesh; never ask old IPsec or BIRD for status."""
+    from mesh_wg_reconcile import compute_updates,installed_generation
+
+    def report(phase):
+        if progress is not None:progress(phase)
+
+    servers={row['id']:row for row in server_rows()}
+    node_ids=('local',*sorted(servers))
+    def inventory(sid):
+        rows=_routed_mesh_profile_snapshot(sid,servers,include_status=False,phase='status.read_profiles')
+        return sid,{ident:entry['config'] for ident,entry in rows.items()}
+
+    report('mesh.status.phase.check_topology')
+    with ThreadPoolExecutor(max_workers=min(8,len(node_ids))) as pool:
+        snapshots=dict(pool.map(inventory,node_ids))
+    mesh_rows={sid:{ident:cfg for ident,cfg in rows.items() if ident.startswith('rmesh-wg-')}
+               for sid,rows in snapshots.items()}
+    legacy=[{'server':sid,'id':ident} for sid,rows in snapshots.items()
+            for ident in sorted(rows) if ident not in mesh_rows[sid]]
+    result=dict(empty_routed_mesh_status({}),backend='wireguard-static',legacy_profiles=len(legacy),
+                forwarding_verified=False,routing_verified=False)
+    if not any(mesh_rows.values()):
+        if legacy:
+            result.update(installed=True,state='legacy',stale_profiles=legacy,
+                          nodes=[{'id':sid,'active':None} for sid in node_ids],node_count=len(node_ids))
+        else:
+            result.update(state='absent')
+        return result
+
+    try:
+        configs,members=installed_generation(mesh_rows)
+        if not configs or set(configs)!=set(node_ids):
+            raise ValueError('Missing WireGuard address leases')
+        # This is a read-only consistency check: no update is applied here.
+        compute_updates(configs,members,set(members))
+        if any(cfg['table']!=54000 for cfg in configs.values()):
+            raise ValueError('Unknown WireGuard routing table')
+    except ValueError:
+        result.update(installed=True,state='unknown',stale_profiles=legacy,
+                      nodes=[{'id':sid,'active':None} for sid in node_ids],node_count=len(node_ids))
+        return result
+
+    def verify(sid,checks):
+        try:
+            reply=mesh_wg_verify_host(checks) if sid=='local' else server_remote(
+                servers[sid],{'op':'mesh-wg-verify','checks':checks})
+        except (RuntimeError,OSError,subprocess.TimeoutExpired):
+            return None
+        return reply['ok'] if isinstance(reply,dict) and type(reply.get('ok')) is bool else None
+
+    def inspect_link(item):
+        ident,ends=item
+        a,b=sorted(ends)
+        def local_ip(cfg):return cfg['inner_local'].split('/')[0]
+        ready=[]
+        for sid,config in sorted(ends.items()):
+            ready.append(verify(sid,[dict(source=local_ip(config),peer=config['inner_peer'].split('/')[0],
+                                          devices=[config['interface']],routed=False)]))
+        return {'id':ident,'a':a,'b':b,'active':False if False in ready else (True if all(ready) else None),'configured':True,
+                'locals':{sid:local_ip(cfg) for sid,cfg in ends.items()}}
+
+    def inspect_routes(sid):
+        manifest=configs[sid]['manifest']
+        rows=manifest['routes']
+        destinations={cfg['manifest']['source']+'/32' for other,cfg in configs.items() if other!=sid}
+        complete={row['prefix'] for row in rows}==destinations
+        verified=bool(rows) and verify(sid,[dict(source=manifest['source'],peer=row['prefix'].split('/')[0],
+                                                devices=[row['device']],routed='static') for row in rows])
+        return {'id':sid,'mesh_ip':manifest['source'],'active':complete and verified,
+                'configured':complete,'routes':len(rows),'verified_routes':len(rows) if verified else 0}
+
+    report('mesh.status.phase.wireguard_probe')
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        links=list(pool.map(inspect_link,sorted(members.items())))
+        nodes=list(pool.map(inspect_routes,node_ids))
+    forwarding=all(node['active'] is True for node in nodes)
+    inactive=[row['id'] for row in links if row['active'] is False]
+    unknown=any(row['active'] is None for row in nodes+links)
+    result.update(installed=True,ready=not unknown,applied=forwarding and not legacy and not unknown,
+                  state='mixed' if legacy else ('unknown' if unknown else ('verified' if forwarding else 'degraded')),
+                  forwarding_verified=forwarding,routing_verified=forwarding,
+                  nodes=nodes,links=links,stale_profiles=legacy,
+                  retryable_links=inactive,node_count=len(nodes),link_count=len(links),
+                  active_link_count=sum(row['active'] is True for row in links),
+                  route_count=sum(node['routes'] for node in nodes),
+                  verified_route_count=sum(node['verified_routes'] for node in nodes),
+                  address_pools={'mesh_pool':configs['local']['manifest']['pool']})
+    return result
+
+
 def routed_mesh_status(progress=None):
-    """Report live IPsec underlay, BFD/BGP adjacency, and installed routes."""
+    """Read static WireGuard Mesh status under the same lock as Apply."""
     if progress is not None:progress('mesh.status.phase.waiting_for_lock')
     if not ROUTED_MESH_APPLY_LOCK.acquire(timeout=ROUTED_MESH_STATUS_LOCK_WAIT_SECONDS):
         raise RuntimeError('Mesh is busy with another operation; live status read stopped after waiting four minutes.')
     try:
-        return _routed_mesh_ipsec_status(progress=progress)
+        result=_routed_mesh_static_status(progress=progress)
+        cache_shared_mesh_status(result)
+        return result
     finally:
         ROUTED_MESH_APPLY_LOCK.release()
 
@@ -2349,6 +2985,14 @@ def mesh_view_sync_loop():
         time.sleep(15)
 
 
+def mesh_wg_candidates():
+    # The general refresh also sends unbound probes and queries legacy services.
+    # Only use monitor data to nominate candidates. Fresh creation re-reads the
+    # registry, addresses, routes and bound peer probes on both ends in preflight.
+    with MONITOR_LOCK:
+        return list(MONITOR_SERVERS), dict(MONITOR_TUNNELS)
+
+
 def mesh_apply_inventory():
     global MONITOR_TUNNELS,MONITOR_SERVERS
     servers=server_rows()
@@ -2377,19 +3021,55 @@ def mesh_apply_inventory():
               file=sys.stderr,flush=True)
     return inventory
 
+def _reject_legacy_mesh_on_wireguard_lab():
+    from mesh_wg_profile import require_lab_opt_in
+    try:
+        require_lab_opt_in()
+    except ValueError:
+        return
+    raise ValueError('Legacy Mesh Apply and Delete are disabled on a WireGuard lab controller')
+
+
 def mesh_apply_process(inventory,automatic,progress):
-    global MONITOR_SERVERS,MONITOR_TUNNELS
-    MONITOR_SERVERS,MONITOR_TUNNELS=inventory
-    return _routed_mesh_ipsec_apply_locked(auto_reconcile=automatic,progress=progress)
+    """The normal panel job never falls back to the legacy routing engine."""
+    _require_mesh_controller()
+    if automatic:
+        return mesh_wireguard_static_apply_process(inventory,automatic,progress)
+
+    # Repeated Apply on an installed generation must not generate new keys,
+    # allocate new addresses, or stage a second set of interfaces.
+    local=_routed_mesh_profile_snapshot('local',{},phase='apply.check_generation')
+    if any(ident.startswith('rmesh-wg-') for ident in local):
+        result=mesh_wireguard_reconcile_process(inventory,progress)
+        if result.get('skipped'):
+            raise ValueError('The installed WireGuard Mesh is incomplete; no new generation was staged')
+        status=_routed_mesh_static_status(progress=progress)
+        return {**result,'backend':'wireguard-static','forwarding_verified':status['forwarding_verified'],
+                'links':status['link_count'],'status':status,'cleanup_warnings':status['stale_profiles']}
+
+    from mesh_wg_cold_boot import _BOOT_GATE
+    enroll=os.path.lexists(_BOOT_GATE)
+    result=(mesh_wireguard_static_apply_process(inventory,automatic,progress,enroll_fresh_boot=True)
+            if enroll else mesh_wireguard_static_apply_process(inventory,automatic,progress))
+    return {**result,'backend':'wireguard-static','forwarding_verified':True,
+            'links':result['link_endpoints']//2,'cleanup_warnings':result.get('legacy_retained',[])}
 
 def cache_apply_result(result):
     if isinstance(result.get('status'),dict):
         cache_shared_mesh_status(result['status'])
 
 ROUTED_MESH_APPLY_OPERATION=MeshApplyJob(
-    ROUTED_MESH_APPLY_LOCK,mesh_apply_inventory,mesh_apply_process,cache_apply_result)
+    ROUTED_MESH_APPLY_LOCK,mesh_wg_candidates,mesh_apply_process,cache_apply_result)
+ROUTED_MESH_WG_LAB_OPERATION=MeshApplyJob(
+    ROUTED_MESH_APPLY_LOCK,mesh_apply_inventory,mesh_wireguard_static_apply_process,lambda result:None)
+ROUTED_MESH_WG_MIGRATION_OPERATION=MeshApplyJob(
+    ROUTED_MESH_APPLY_LOCK,mesh_apply_inventory,mesh_wireguard_hot_stage_process,lambda result:None)
+ROUTED_MESH_WG_PAUSE_LEGACY_OPERATION=MeshApplyJob(
+    ROUTED_MESH_APPLY_LOCK,mesh_apply_inventory,mesh_wireguard_pause_legacy_process,lambda result:None)
+
 
 def routed_mesh_delete(progress=None):
+    _reject_legacy_mesh_on_wireguard_lab()
     """Remove every managed Mesh profile from the panel and registered nodes."""
     def report(phase):
         if progress is not None:progress(phase)
@@ -2452,19 +3132,14 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
     node_ids={node['id'] for node in plan['nodes']}
     all_servers={'local',*servers}
     if node_ids!=all_servers:raise ValueError('The Mesh plan changed while inventory was loading; retry.')
+    # Upgrading a remote manager is a separate, potentially disruptive
+    # operation and must never precede a fail-closed Mesh snapshot.
     upgraded=[]
     if not auto_reconcile:
         for sid,server in servers.items():
             version=server_remote(server,{'op':'list'}).get('app_version')
             if mesh_manager_needs_update(version,APP_VERSION):
-                report(f'mesh.apply.phase.sync_server:{sid}')
-                install_remote(server);upgraded.append(sid)
-        if upgraded:
-            report('mesh.apply.phase.recheck_topology')
-            with _mesh_phase_scope('apply.recheck'):
-                plan=routed_mesh_live_plan(progress=report)
-            if not plan.get('ready') or {node['id'] for node in plan['nodes']}!=all_servers:
-                raise ValueError('The tunnel topology changed while Mesh runtime packages were being installed; retry.')
+                raise ValueError(f'{sid}: update the remote manager separately before applying Mesh.')
 
     current={sid:{} for sid in all_servers}
     active={sid:{} for sid in all_servers}
@@ -2495,7 +3170,9 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
         was_active=active[sid].get(pid,False)
         change_key=(sid,pid)
         if old!=config:
-            changes.append({'server':sid,'id':pid,'old':old,'active':was_active});tracked_changes.add(change_key)
+            if change_key not in tracked_changes:
+                changes.append({'server':sid,'id':pid,'old':old,'active':was_active})
+                tracked_changes.add(change_key)
             seamless_bgp=bool(was_active and old and old.get('kind')=='mesh-bgp' and config.get('kind')=='mesh-bgp')
             if was_active and not seamless_bgp:_routed_mesh_profile_action(sid,servers,pid,'stop')
             if old:_routed_mesh_profile_action(sid,servers,pid,'update',config,old)
@@ -2570,11 +3247,12 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
             plan=dict(plan)
             plan['links']=[dict(link,up=False) if link['id'] in failed_links else link
                            for link in plan['links']]
-            possible_links={link['id'] for link in plan['links'] if link.get('up')}
-            plan['ready']=mesh_graph_connected(all_servers,plan['links'],possible_links)
+            from mesh_routing import replan_mesh_routes
+            plan=replan_mesh_routes(plan)
             if not plan['ready']:
                 raise RuntimeError('An IPsec link failed and the remaining healthy tunnel paths do not connect every Mesh node.')
             desired=desired_mesh_profiles(plan,current)
+            _routed_mesh_validate_profiles(servers,desired,progress=report)
         # Install BIRD before replacing the old route profile. The old route
         # profile retains the Mesh loopback address while BGP converges.
         report('mesh.apply.phase.start_bgp')
@@ -2608,33 +3286,30 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
         # Wait until BIRD has installed the other nodes' Mesh host routes.
         deadline=time.monotonic()+15
         report('mesh.apply.phase.verify_routes')
+        mesh_hosts={node['id']:f"{node['mesh_ip']}/32" for node in plan['nodes']}
         while time.monotonic()<deadline:
-            if all(int((read_bird(sid) or {}).get('route_count') or 0)>=len(all_servers)-1 for sid in all_servers):break
+            if all(has_mesh_host_routes(read_bird(sid) or {},
+                    {prefix for peer,prefix in mesh_hosts.items() if peer!=sid})
+                    for sid in all_servers):break
             time.sleep(0.5)
         else:
             raise RuntimeError('BGP sessions are up but Mesh routes did not appear in the kernel; deployment is rolled back.')
 
-        cleanup_warnings=[]
-        # Retire old WireGuard profiles only after the new routing plane is live.
-        report('mesh.apply.phase.cleanup_old')
-        for sid in sorted(all_servers):
-            for pid in sorted(set(current[sid])-set(desired[sid])):
-                try:
-                    _routed_mesh_profile_action(sid,servers,pid,'delete')
-                    current[sid].pop(pid,None);active[sid].pop(pid,None)
-                except Exception as error:
-                    cleanup_warnings.append({'server':sid,'profile':pid,'error':str(error)[-300:]})
+        # Still reversible here: validate the new forwarding graph before
+        # ever deleting old profiles. Stale inventory is not a traffic failure.
         report('mesh.apply.phase.final_check')
         with _mesh_phase_scope('apply.final_check'):
-            status=routed_mesh_status(progress=report)
-        if not status.get('applied') and not cleanup_warnings:
-            failures=verification_failures(status)
-            if not failures:failures=['live Mesh health requirements were not satisfied']
-            print('Mesh final verification failed: '+json.dumps({'failures':failures,'nodes':status.get('nodes',[]),'links':status.get('links',[]),'stale_profiles':status.get('stale_profiles',[])},ensure_ascii=False),file=sys.stderr,flush=True)
-            raise RuntimeError('Mesh final verification failed: '+'; '.join(failures)[:1000])
+            status=_routed_mesh_ipsec_status(progress=report)
+        if not status.get('routing_verified'):
+            failures=verification_failures(dict(status,stale_profiles=[]))
+            raise RuntimeError('Mesh final verification failed: '+
+                               '; '.join(failures or ['new forwarding graph is not verified']))
+        # Keep obsolete profiles for explicit, separate retirement. Snapshot,
+        # audit or cleanup failures cannot trigger destructive post-commit rollback.
         return {'ok':True,'ready':True,'backend':'ipsec-bgp-bfd','nodes':len(all_servers),
                 'links':len(plan['links']),'upgraded_servers':upgraded,'status':status,
-                'cleanup_warnings':cleanup_warnings}
+                'cleanup_pending':bool(status.get('stale_profiles')),
+                'cleanup_warnings':[]}
     except Exception:
         # Roll back profile changes in reverse order. Because route profiles
         # are changed last, the old WireGuard forwarding is restored first.
@@ -2671,12 +3346,18 @@ def reconcile_mesh_after_topology_change(reasons):
     # reconcile the central multi-server Mesh.
     if not server_rows():
         return
-    operation=ROUTED_MESH_APPLY_OPERATION.start('reconcile: '+', '.join(reasons)[:320],automatic=True)
+    from mesh_wg_profile import _GATE,require_lab_opt_in
+    if not os.path.lexists(_GATE):
+        # Never renew a legacy Mesh behind the operator's back.
+        return
+    require_lab_opt_in()
+    operation=ROUTED_MESH_APPLY_OPERATION.start(
+        'reconcile: '+', '.join(reasons)[:320],automatic=True)
     if operation['state']=='cancelled':return
     if operation['state']!='completed':raise RuntimeError(operation['error'])
     result=operation['result']
     print('routed Mesh topology reconciled after '+', '.join(reasons)+': '
-          f"{result.get('links',0)} links across {result.get('nodes',0)} nodes",
+          f"{result.get('healthy_links',result.get('links',0))} links across {result.get('nodes',0)} nodes",
           file=sys.stderr,flush=True)
 
 def _routed_mesh_apply_locked(auto_reconcile=False):
@@ -2812,9 +3493,9 @@ def mesh_reconcile_loop():
             if ROUTED_MESH_APPLY_OPERATION.status()['state'] in ('running','queued'):continue
             # A status read includes the current plan and installed profiles.
             status=routed_mesh_status()
-            if not status.get('ready') or not any(node.get('active') for node in status.get('nodes',[])):
+            if status.get('state') not in ('verified','degraded') or not status.get('ready'):
                 continue
-            if not status.get('applied') or status.get('retryable_links'):
+            if not (status.get('applied') or status.get('routing_verified')) or status.get('retryable_links'):
                 queue_mesh_reconcile('stable-topology-drift')
         except Exception as error:
             print(f'routed Mesh reconciliation: {error}',file=sys.stderr,flush=True)
@@ -2862,7 +3543,7 @@ def mesh_status_refresh_loop():
         except Exception as error:
             print(f'routed Mesh status refresh: {error}',file=sys.stderr,flush=True)
 
-SLAVE_SYNC_PACKAGES=("ca-certificates","curl","python3","iproute2","haproxy","wireguard-tools","openvpn","iperf3","strongswan-swanctl","charon-systemd","libstrongswan-extra-plugins","libcharon-extra-plugins","bird2","openssl","certbot","kmod","qrencode","openssh-client","python3-cryptography")
+SLAVE_SYNC_PACKAGES=("ca-certificates","curl","python3","iproute2","iputils-ping","haproxy","wireguard-tools","openvpn","iperf3","strongswan-swanctl","charon-systemd","libstrongswan-extra-plugins","libcharon-extra-plugins","bird2","openssl","certbot","kmod","qrencode","openssh-client","python3-cryptography")
 
 def slave_package_lock():
     lock={}
@@ -6048,7 +6729,7 @@ def server(host,port):
                     telegram_resources_enabled=settings.get(status['id'],True),
                     telegram_resource_metrics=metrics.get(status['id'],list(RESOURCE_REPORT_METRICS))) for status in statuses]})
             if route=="/api/v1/mesh/routed-apply-status":
-                if role!="admin":return self.send(403,{"error":"admin role required"})
+                if not self.ava_service_admin(role):return self.send(403,{"error":"HTTPS web administrator required"})
                 return self.send(200,ROUTED_MESH_APPLY_OPERATION.status())
             if route=="/api/v1/mesh/routed-status":
                 if server_rows():return self.send(200,routed_mesh_status_snapshot())
@@ -6360,6 +7041,100 @@ def server(host,port):
                 except (ValueError,TypeError):
                     return self.send(400,{'error':'Invalid credential request'})
                 return self.send(200,status)
+            if self.path in ("/api/v1/mesh/routed-apply",
+                             "/api/v1/mesh/routed-apply-status",
+                             "/api/v1/mesh/routed-apply-cancel",
+                             "/api/v1/mesh/routed-delete"):
+                try:
+                    size=int(self.headers.get('Content-Length','0'))
+                    if self.headers.get('Transfer-Encoding') or not 1<=size<=1024:
+                        raise ValueError()
+                    raw=self.rfile.read(size)
+                    if len(raw)!=size:
+                        raise ValueError()
+                except (ValueError,OSError):
+                    self.close_connection=True
+                    return self.send(400,{'error':'Invalid Mesh maintenance request'})
+                role=self.role()
+                if not role:
+                    return self.send(401,{'error':'Sign in required'})
+                if (not self.ava_service_admin(role) or not self.same_origin_ava()
+                        or self.headers.get_content_type()!='application/json'):
+                    return self.send(403,{'error':'Same-origin HTTPS web administrator required'})
+                try:
+                    body=json.loads(raw)
+                    if not isinstance(body,dict):
+                        raise ValueError('Invalid Mesh maintenance request')
+                    if self.path=="/api/v1/mesh/routed-delete":
+                        return self.send(409,{'error':'Unrestricted Mesh deletion is disabled; exact ownership and a rollback plan are required.'})
+                    if self.path.endswith(('-status','-cancel')):
+                        if set(body)-{'id'} or ('id' in body and not (
+                                isinstance(body['id'],str) and 1<=len(body['id'])<=64)):
+                            raise ValueError('Invalid Mesh job ID')
+                        if self.path.endswith('-status'):
+                            return self.send(200,ROUTED_MESH_APPLY_OPERATION.status(body.get('id')))
+                        return self.send(200,ROUTED_MESH_APPLY_OPERATION.cancel(body.get('id')))
+                    if body:
+                        raise ValueError('A server-derived Mesh topology is required')
+                    _require_mesh_controller()
+                    return self.send(202,ROUTED_MESH_APPLY_OPERATION.start(self.session()["name"]))
+                except (ValueError,TypeError,RuntimeError) as error:
+                    return self.send(400,{'error':str(error)[:250]})
+            if self.path in ("/api/v1/mesh/routed-wireguard-preflight",
+                             "/api/v1/mesh/routed-wireguard-apply",
+                             "/api/v1/mesh/routed-wireguard-apply-status",
+                             "/api/v1/mesh/routed-wireguard-migration-stage-preflight",
+                             "/api/v1/mesh/routed-wireguard-migration-stage",
+                             "/api/v1/mesh/routed-wireguard-migration-stage-status",
+                             "/api/v1/mesh/routed-wireguard-migration-pause",
+                             "/api/v1/mesh/routed-wireguard-migration-pause-status"):
+                try:
+                    size=int(self.headers.get('Content-Length','0'))
+                    if self.headers.get('Transfer-Encoding') or not 1<=size<=1024:
+                        raise ValueError()
+                    raw=self.rfile.read(size)
+                    if len(raw)!=size:
+                        raise ValueError()
+                except (ValueError,OSError):
+                    self.close_connection=True
+                    return self.send(400,{'error':'Invalid WireGuard Mesh lab request'})
+                role=self.role()
+                if not role:
+                    return self.send(401,{'error':'Sign in required'})
+                if (not self.ava_service_admin(role) or not self.same_origin_ava()
+                        or self.headers.get_content_type()!='application/json'):
+                    return self.send(403,{'error':'Same-origin HTTPS web administrator required'})
+                try:
+                    body=json.loads(raw)
+                    if not isinstance(body,dict):
+                        raise ValueError('Invalid WireGuard Mesh lab request')
+                    from mesh_wg_profile import require_lab_opt_in,require_legacy_pause_opt_in,require_migration_opt_in
+                    migration='-migration-stage' in self.path
+                    pause='-migration-pause' in self.path
+                    if pause:
+                        require_legacy_pause_opt_in()
+                        job=ROUTED_MESH_WG_PAUSE_LEGACY_OPERATION
+                    elif migration:
+                        require_migration_opt_in()
+                        job=ROUTED_MESH_WG_MIGRATION_OPERATION
+                    else:
+                        if self.path.endswith('-preflight'):
+                            _require_mesh_controller()
+                        else:
+                            require_lab_opt_in()
+                        job=ROUTED_MESH_WG_LAB_OPERATION
+                    if self.path.endswith('-status'):
+                        if set(body)-{'id'} or ('id' in body and not isinstance(body['id'],str)):
+                            raise ValueError('Invalid WireGuard Mesh lab job')
+                        return self.send(200,job.status(body.get('id')))
+                    if body:
+                        raise ValueError('A server-derived Mesh topology is required')
+                    if self.path.endswith('-preflight'):
+                        return self.send(200,routed_mesh_wireguard_preflight(static=True,migrate=True) if migration
+                                         else routed_mesh_wireguard_preflight(static=True))
+                    return self.send(202,job.start(self.session()["name"]))
+                except (ValueError,TypeError,RuntimeError) as error:
+                    return self.send(400,{'error':str(error)[:250]})
             role=self.role()
             if not role:return self.send(401,{"error":"unauthorized"})
             if role==MANAGER_ROLE:
@@ -6779,14 +7554,6 @@ def server(host,port):
                     return self.send(202,request_mesh_status_refresh(force=True))
                 if self.path=="/api/v1/mesh/routed-status-operation":
                     return self.send(200,ROUTED_MESH_STATUS_OPERATION.status())
-                if self.path=="/api/v1/mesh/routed-apply":
-                    return self.send(202,ROUTED_MESH_APPLY_OPERATION.start(self.session()["name"]))
-                if self.path=="/api/v1/mesh/routed-apply-cancel":
-                    return self.send(200,ROUTED_MESH_APPLY_OPERATION.cancel(self.body().get("id")))
-                if self.path=="/api/v1/mesh/routed-apply-status":
-                    return self.send(200,ROUTED_MESH_APPLY_OPERATION.status(self.body().get("id")))
-                if self.path=="/api/v1/mesh/routed-delete":
-                    return self.send(202,ROUTED_MESH_DELETE_OPERATION.start(routed_mesh_delete_async_worker))
                 if self.path=="/api/v1/mesh/routed-delete-status":
                     return self.send(200,ROUTED_MESH_DELETE_OPERATION.status())
                 match=re.fullmatch(r"/api/v1/mesh/(apply|status)/([a-z0-9][a-z0-9_-]{0,47})",self.path)

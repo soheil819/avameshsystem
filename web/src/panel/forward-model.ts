@@ -17,7 +17,7 @@ export type TunnelRecord = {
   [key: string]: any;
 };
 
-export type MeshNode = { id: string; mesh_ip?: string; active?: boolean };
+export type MeshNode = { id: string; mesh_ip?: string; active?: boolean | null };
 export type ForwardBackend = {
   target_type?: string;
   runtime_id?: string;

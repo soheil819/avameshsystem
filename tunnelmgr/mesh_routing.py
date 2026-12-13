@@ -241,7 +241,7 @@ def render_ospf_config(node_plan: dict, links: list[dict], mesh_interface: str =
 def routed_mesh_inventory_plan(statuses: object, snapshots: object,
                                link_pool: str = "172.29.0.0/16",
                                mesh_pool: str = "10.253.0.0/16",
-                               max_paths: int = 16) -> dict:
+                               max_paths: int = 16, *, mesh_address_book=None, wireguard_only=False) -> dict:
     """Build a plan from the panel's live server/tunnel inventory.
 
     This is deliberately a read-only planning step. Existing L3 tunnel peer
@@ -295,20 +295,26 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
         if conflict:
             raise ValueError(f"{name} {pool} overlaps an existing route/address network {conflict}; choose an unused private pool")
 
-    mesh_ips = {}
-    mesh_network = pools["mesh_pool"]
-    mesh_host_count = max(0, mesh_network.num_addresses - 2)
-    used_mesh_ips = set()
-    for node in nodes:
-        if mesh_host_count < len(nodes):raise ValueError("mesh_pool is too small for all servers")
-        slot = zlib.crc32(node["id"].encode("utf-8")) % mesh_host_count
-        for _ in range(mesh_host_count):
-            address = str(mesh_network.network_address + 1 + slot)
-            if address not in used_mesh_ips:break
-            slot = (slot + 1) % mesh_host_count
-        else:raise ValueError("mesh_pool is too small for all servers")
-        used_mesh_ips.add(address);mesh_ips[node["id"]] = address
-        node["mesh_ip"] = mesh_ips[node["id"]]
+    if mesh_address_book is not None:
+        from mesh_wg_addresses import allocate_mesh_addresses
+        candidate_book=allocate_mesh_addresses(server_ids,pools["mesh_pool"],mesh_address_book)
+        for node in nodes:
+            node["mesh_ip"]=candidate_book[node["id"]]
+    else:
+        mesh_ips = {}
+        mesh_network = pools["mesh_pool"]
+        mesh_host_count = max(0, mesh_network.num_addresses - 2)
+        used_mesh_ips = set()
+        for node in nodes:
+            if mesh_host_count < len(nodes):raise ValueError("mesh_pool is too small for all servers")
+            slot = zlib.crc32(node["id"].encode("utf-8")) % mesh_host_count
+            for _ in range(mesh_host_count):
+                address = str(mesh_network.network_address + 1 + slot)
+                if address not in used_mesh_ips:break
+                slot = (slot + 1) % mesh_host_count
+            else:raise ValueError("mesh_pool is too small for all servers")
+            used_mesh_ips.add(address);mesh_ips[node["id"]] = address
+            node["mesh_ip"] = mesh_ips[node["id"]]
 
     endpoints = {}
     blockers = []
@@ -356,7 +362,7 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
             endpoint = {"node": sid, "local": str(local_ip),
                 "peer": str(peer_ip), "transport": transport,
                 "up": active and reachable, "active": active, "reachable": reachable}
-            if transport in IPSEC_TUNNEL_TRANSPORTS:
+            if not wireguard_only and transport in IPSEC_TUNNEL_TRANSPORTS:
                 # strongSwan excludes its own IKE UDP sockets from XFRM policy
                 # processing. A second IKE_SA addressed to the inner selectors
                 # therefore cannot be carried by this same IKEv2 tunnel. Use
@@ -404,28 +410,34 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
         used_link_slots.add(slot)
         subnet = ipaddress.IPv4Network((int(link_network.network_address) + slot * 2, 31))
         suffix = format(zlib.crc32(tunnel_id.encode("utf-8")) & 0xffffff, "06x")
-        if_id = int.from_bytes(hashlib.sha256(tunnel_id.encode("utf-8")).digest()[:4], "big") or 1
-        if if_id in used_if_ids:
-            raise ValueError("deterministic XFRM interface ID collision; rename a tunnel ID")
-        iface_name = "ipsec" + format(if_id, "x")
+        link_id = "link-" + suffix
+        if wireguard_only:
+            if_id = None
+            iface_name = "amw" + hashlib.sha256(link_id.encode("utf-8")).hexdigest()[:8]
+        else:
+            if_id = int.from_bytes(hashlib.sha256(tunnel_id.encode("utf-8")).digest()[:4], "big") or 1
+            if if_id in used_if_ids:
+                raise ValueError("deterministic XFRM interface ID collision; rename a tunnel ID")
+            used_if_ids.add(if_id)
+            iface_name = "ipsec" + format(if_id, "x")
+        backend = "WireGuard" if wireguard_only else "XFRM"
         if iface_name in used_link_ids:
-            raise ValueError("deterministic XFRM interface name collision; rename a tunnel ID")
+            raise ValueError(f"deterministic {backend} interface name collision; rename a tunnel ID")
         if iface_name in used_interfaces[a] or iface_name in used_interfaces[b]:
-            raise ValueError(f"planned XFRM interface {iface_name} already exists; choose another tunnel ID or remove the conflicting interface")
+            raise ValueError(f"planned {backend} interface {iface_name} already exists; choose another tunnel ID or remove the conflicting interface")
         used_link_ids.add(iface_name)
-        used_if_ids.add(if_id)
         addresses = list(subnet)
         link_underlay = {}
         for node, endpoint in ((a, left), (b, right)):
             link_underlay[node] = {"endpoint": endpoint["peer"], "source": endpoint["local"],
                                    "tunnel_id": tunnel_id, "transport": endpoint["transport"]}
-            if endpoint["transport"] in IPSEC_TUNNEL_TRANSPORTS:
+            if not wireguard_only and endpoint["transport"] in IPSEC_TUNNEL_TRANSPORTS:
                 link_underlay[node]["ike_source"] = endpoint["ike_source"]
                 link_underlay[node]["ike_endpoint"] = endpoint["ike_endpoint"]
         is_up = bool(left["up"] and right["up"])
         if not is_up:
             blockers.append({"tunnel": tunnel_id, "reason": "tunnel is not both active and reachable; retained as a down edge"})
-        links.append({"id": "link-" + suffix, "a": a, "b": b,
+        links.append({"id": link_id, "a": a, "b": b,
             "interface_a": iface_name, "interface_b": iface_name,
             "local_a": str(addresses[0]), "peer_a": str(addresses[1]),
             "local_b": str(addresses[1]), "peer_b": str(addresses[0]),
@@ -434,6 +446,8 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
             "underlay": link_underlay})
 
     plan = routed_mesh_plan(nodes, links, max_paths=max_paths)
+    if mesh_address_book is not None:
+        plan["mesh_address_book"] = candidate_book
     plan["source"] = "live-inventory"
     plan["address_pools"] = {name: str(pool) for name, pool in pools.items()}
     plan["warnings"] = blockers
@@ -441,3 +455,22 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
     underlay_by_id={link["id"]:link["underlay"] for link in links}
     for link in plan["links"]:link["underlay"]=underlay_by_id[link["id"]]
     return plan
+
+
+def replan_mesh_routes(plan: dict) -> dict:
+    """Recompute routes after a planned XFRM link fails activation."""
+    inputs = []
+    for edge in plan["links"]:
+        a, b = edge["a"], edge["b"]
+        inputs.append({**edge, "interface_a": edge["interfaces"][a],
+                       "interface_b": edge["interfaces"][b],
+                       "local_a": edge["locals"][a], "local_b": edge["locals"][b],
+                       "peer_a": edge["peers"][a], "peer_b": edge["peers"][b]})
+    by_id = {edge["id"]: edge for edge in plan["links"]}
+    fresh = routed_mesh_plan([{"id": node["id"], "mesh_ip": node["mesh_ip"]}
+                              for node in plan["nodes"]], inputs, plan.get("max_paths", 16))
+    for edge in fresh["links"]:
+        previous = by_id[edge["id"]]
+        if "underlay" in previous:
+            edge["underlay"] = previous["underlay"]
+    return {**plan, **fresh}

@@ -50,6 +50,7 @@ const fa: LocaleDefinition = {
     'mesh.status.phase.starting': 'شروع خواندن وضعیت Mesh',
     'mesh.status.phase.waiting_for_lock': 'انتظار برای پایان عملیات Mesh جاری',
     'mesh.status.phase.check_topology': 'بررسی توپولوژی Mesh',
+    'mesh.status.phase.wireguard_probe': 'آزمون مسیرها و لینک‌های WireGuard مش',
     'mesh.status.phase.list_profiles': 'خواندن فهرست پروفایل‌های {server}',
     'mesh.status.phase.read_profile': 'خواندن پروفایل {profile} از {server}',
     'mesh.status.phase.completed': 'خواندن وضعیت Mesh کامل شد',

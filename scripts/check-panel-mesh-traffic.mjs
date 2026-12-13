@@ -58,3 +58,13 @@ test('traffic separates missing and zero forward counters, isolates LTR values i
     assert.match(root.innerHTML, /ارسال <bdi dir="ltr" class="traffic-value">/);
   } finally { globalThis.document=previous; }
 });
+
+test('Mesh map labels and generated panel identify routed links as WireGuard', async () => {
+  for (const path of ['web/src/panel/app.ts', 'web/assets/panel-app.js']) {
+    const panel = await readFile(path, 'utf8');
+    assert.match(panel, /WireGuard Mesh/);
+    assert.doesNotMatch(panel, /IPsec\/BGP Mesh/);
+  }
+  const install = await readFile('web/index.html', 'utf8');
+  assert.match(install, /value="ipsec-ikev2"/, 'standalone IPsec is still offered');
+});

@@ -169,6 +169,7 @@ BIRD_WAS_PRESENT=0
 if command -v bird >/dev/null 2>&1; then BIRD_WAS_PRESENT=1; fi
 command -v curl >/dev/null 2>&1 || PACKAGES="$PACKAGES curl"
 command -v ip >/dev/null 2>&1 || PACKAGES="$PACKAGES iproute2"
+command -v ping >/dev/null 2>&1 || PACKAGES="$PACKAGES iputils-ping"
 command -v haproxy >/dev/null 2>&1 || PACKAGES="$PACKAGES haproxy"
 command -v wg >/dev/null 2>&1 || PACKAGES="$PACKAGES wireguard-tools"
 command -v openvpn >/dev/null 2>&1 || PACKAGES="$PACKAGES openvpn"
@@ -198,6 +199,23 @@ if [ -n "$PACKAGES" ] || [ -s "$ROOT/runtime/slave-package-lock.json" ]; then
         python3 "$ROOT/scripts/sync-dependencies.py" "$ROOT/runtime/slave-package-lock.json"
     fi
     if [ -n "$PACKAGES" ]; then apt_with_lock_retry install -y $PACKAGES; fi
+fi
+# Verify actual executable readiness before enabling managed services.
+# Do not call these checks or install their packages for panel-only MMD updates.
+if ! /usr/bin/python3 -c 'import cryptography.fernet' ||
+   ! /usr/bin/wg --version >/dev/null 2>&1 ||
+   ! /usr/bin/ping -V >/dev/null 2>&1 ||
+   ! [ -x /usr/sbin/birdc ]; then
+    echo 'Core prerequisites missing or unusable: check python3-cryptography, wireguard-tools, iputils-ping and bird2.' >&2
+    exit 1
+fi
+if ! /usr/sbin/bird -p -c /dev/stdin <<'BIRD_CONFIG'
+router id 127.0.0.1;
+protocol device core_dependency_check { scan time 5; }
+BIRD_CONFIG
+then
+    echo 'BIRD 2 could not parse a minimal configuration; check its package and runtime libraries.' >&2
+    exit 1
 fi
 if [ "$BIRD_WAS_PRESENT" -eq 0 ] && systemctl list-unit-files --no-legend 2>/dev/null | awk '$1 == "bird.service" { found=1 } END { exit !found }'; then
     # BIRD was just installed for the isolated avameshsystem instance. Its package
@@ -273,6 +291,17 @@ install -d -o root -g tunnelmgr -m 0750 /etc/avatun
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/openconnect_runner.py" /opt/tunnelmgr/tunnelmgr/openconnect_runner.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/topology.py" /opt/tunnelmgr/tunnelmgr/topology.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/mesh_routing.py" "$ROOT/tunnelmgr/mesh_underlay.py" /opt/tunnelmgr/tunnelmgr/
+install -o root -g root -m 0644 \
+    "$ROOT/tunnelmgr/mesh_wg_address_state.py" "$ROOT/tunnelmgr/mesh_wg_addresses.py" \
+    "$ROOT/tunnelmgr/mesh_wg_apply.py" "$ROOT/tunnelmgr/mesh_wg_cold_boot.py" \
+    "$ROOT/tunnelmgr/mesh_wg_legacy_switch.py" "$ROOT/tunnelmgr/mesh_wg_link.py" \
+    "$ROOT/tunnelmgr/mesh_wg_migration.py" "$ROOT/tunnelmgr/mesh_wg_plan.py" \
+    "$ROOT/tunnelmgr/mesh_wg_profile.py" "$ROOT/tunnelmgr/mesh_wg_reconcile.py" \
+    "$ROOT/tunnelmgr/mesh_wg_retirement.py" "$ROOT/tunnelmgr/mesh_wg_route_host.py" \
+    "$ROOT/tunnelmgr/mesh_wg_route_manager.py" "$ROOT/tunnelmgr/mesh_wg_route_profile.py" \
+    "$ROOT/tunnelmgr/mesh_wg_route_stage.py" "$ROOT/tunnelmgr/mesh_wg_routes.py" \
+    "$ROOT/tunnelmgr/mesh_wg_static_apply.py" "$ROOT/tunnelmgr/mesh_wg_underlay.py" \
+    /opt/tunnelmgr/tunnelmgr/
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/pango_engine.py" "$ROOT/tunnelmgr/pango_manager.py" /opt/tunnelmgr/tunnelmgr/
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/mesh_ipsec.py" "$ROOT/tunnelmgr/mesh_bgp.py" "$ROOT/tunnelmgr/mesh_backend.py" "$ROOT/tunnelmgr/mesh_failover.py" "$ROOT/tunnelmgr/mesh_runtime.py" "$ROOT/tunnelmgr/mesh_inventory.py" "$ROOT/tunnelmgr/mesh_cleanup.py" "$ROOT/tunnelmgr/mesh_status.py" "$ROOT/tunnelmgr/mesh_operation.py" "$ROOT/tunnelmgr/mesh_apply_job.py" "$ROOT/tunnelmgr/mesh_diagnostics.py" "$ROOT/tunnelmgr/mesh_version.py" "$ROOT/tunnelmgr/mesh_systemd.py" "$ROOT/tunnelmgr/forward_mesh.py" /opt/tunnelmgr/tunnelmgr/
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/tunnel_lifecycle.py" /opt/tunnelmgr/tunnelmgr/tunnel_lifecycle.py
@@ -338,6 +367,7 @@ install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-xray.service" /etc/systemd/sy
 install -d -o tunnelmgr -g tunnelmgr -m 0700 /var/lib/tunnelmgr/xray /var/lib/tunnelmgr/proxy-lines
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-network@.service" /etc/systemd/system/
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-mesh-routing.service" /etc/systemd/system/
+install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-mesh-wireguard-recovery.service" /etc/systemd/system/
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-openvpn@.service" /etc/systemd/system/
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-ocserv@.service" "$ROOT/packaging/systemd/tunnelmgr-openconnect@.service" /etc/systemd/system/
 install -d -o root -g root -m 0700 /etc/tunnelmgr/openvpn
@@ -411,3 +441,12 @@ fi
 if [ "$ipsec_mode" = system ] && [ "${AVATUN_INSTALL_DEFER_BACKHAUL:-0}" != "1" ]; then
     install_backhaul
 fi
+
+cat <<'MESH'
+Optional WireGuard Mesh (experimental). Installation leaves consent unchanged.
+On Core and each participating node, check locally with
+  sudo /opt/tunnelmgr/scripts/tunnelmgr mesh-wg status
+Only after reviewing the existing private L3 tunnels, opt in on each host with
+  sudo /opt/tunnelmgr/scripts/tunnelmgr mesh-wg enable --confirm
+Use the panel readiness check before creating a new Mesh. Active legacy Mesh requires separate migration.
+MESH

@@ -60,7 +60,7 @@ On Debian or Ubuntu with systemd, use Bash as a regular user with sudo access. Y
 
 3. Review the extracted files, then run the printed `sudo bash` command. To install a different version, replace `epsilon.02` with its exact tag from [GitHub Releases](https://github.com/soheil819/avameshsystem/releases). Never pipe a script from the mutable `main` branch into a privileged shell.
 
-The installer upgrades APT packages, installs runtime dependencies, and starts the panel on TCP 8765. Save the randomly generated initial `admin` password shown in the terminal. Linux amd64 builds include the Backhaul and Pango cores.
+The installer installs missing runtime dependencies and starts the panel on TCP 8765. On recognized MMD hosts it does not run APT. Save the randomly generated initial `admin` password shown in the terminal. Linux amd64 builds include the Backhaul and Pango cores.
 
 - [English operator guide](docs/guides/en.md)
 - [راهنمای فارسی](docs/guides/fa.md)

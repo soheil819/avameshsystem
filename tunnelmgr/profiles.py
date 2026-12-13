@@ -18,13 +18,15 @@ from mesh_ipsec import render_mesh_ipsec_profile
 from mesh_runtime import mesh_bgp_status, mesh_ipsec_status, prepare_ipsec_xfrm
 from mesh_systemd import routes_unit_dropin
 
-NETWORK_KINDS=('gre','ipip','gretap','geneve','vxlan','sit-6to4','sit-isatap','erspan','gre-fou','ipip-fou','sit-fou','l2tpv3','ipsec-ikev2','ipsec-esp-udp','esp','wireguard','openvpn','openconnect','routes','ipsec-xfrm','mesh-bgp')
+from mesh_wg_route_manager import PROFILE_IDS as STATIC_MESH_IDS, PROFILE_KINDS as STATIC_MESH_KINDS
+
+NETWORK_KINDS=('gre','ipip','gretap','geneve','vxlan','sit-6to4','sit-isatap','erspan','gre-fou','ipip-fou','sit-fou','l2tpv3','ipsec-ikev2','ipsec-esp-udp','esp','wireguard','openvpn','openconnect','routes','ipsec-xfrm','mesh-bgp','mesh-wireguard')+tuple(sorted(STATIC_MESH_KINDS))
 IPSEC_XFRM_RESTART_TIMEOUT=240
 
 def ensure_kernel_modules(cfg):
     kind=cfg.get('kind')
     modules={
-        'wireguard':('wireguard',),'openvpn':('tun',),'openconnect':('tun',),
+        'wireguard':('wireguard',),'mesh-wireguard':('wireguard',),'openvpn':('tun',),'openconnect':('tun',),
         'gre':('ip_gre',),'gretap':('ip_gre',),'gre-fou':('fou','ip_gre'),
         'ipip':('ipip',),'ipip-fou':('fou','ipip'),
         'geneve':('geneve',),'vxlan':('vxlan',),
@@ -108,6 +110,10 @@ def validate(group, cfg):
             raise ValueError('Every node needs a reachable SSH endpoint')
         return
     kind=cfg.get('kind')
+    if kind=='mesh-wireguard':
+        from mesh_wg_profile import validate as validate_mesh_wireguard
+        validate_mesh_wireguard(cfg)
+        return
     if kind=='ipsec-xfrm':
         allowed={'kind','local_node','remote_node','connection_name','child_name','interface','if_id','local_underlay','remote_underlay','inner_local','inner_peer','psk','swanctl_conf','active','initiator','force_udp_encapsulation'}
         if set(cfg)-allowed or allowed-{'initiator','force_udp_encapsulation'}-set(cfg):raise ValueError('Invalid route-based Mesh IPsec profile properties')
@@ -291,6 +297,25 @@ def manage(req, ident):
     action = req['action']
     if action == 'list':
         return {'items': sorted(p.stem for p in directory.glob('*.json') if group=='mesh' or json.loads(p.read_text()).get('kind') in NETWORK_KINDS)}
+    if group=='network' and action in ('mesh-legacy-routing-pause','mesh-legacy-routing-restore'):
+        if ident!='rmesh-routes':
+            raise ValueError('Only the dedicated legacy Mesh routing may be paused')
+        from mesh_wg_legacy_switch import pause,restore
+        return (pause if action=='mesh-legacy-routing-pause' else restore)(directory)
+    if group=='network' and action=='mesh-legacy-address-attest':
+        if ident!='rmesh-routes':
+            raise ValueError('Only the managed Mesh routes may attest a legacy address')
+        from mesh_wg_route_manager import attest_legacy_address
+        return attest_legacy_address(directory)
+    if group=='network' and action in ('mesh-wg-boot-arm','mesh-wg-boot-disarm'):
+        from mesh_wg_cold_boot import rpc
+        return rpc(directory,req,ident)
+    if group=='network' and ident in STATIC_MESH_IDS:
+        from mesh_wg_route_manager import manage as manage_static_mesh_routes
+        return manage_static_mesh_routes(req,ident,path)
+    cfg=req.get('config')
+    if isinstance(cfg,dict) and cfg.get('kind') in STATIC_MESH_KINDS:
+        raise ValueError('Static Mesh route profiles require a reserved name')
     old = json.loads(path.read_text()) if path.exists() else None
     if old and group=='network' and old.get('kind') not in NETWORK_KINDS:
         raise ValueError('Reserved network profile')
@@ -298,6 +323,19 @@ def manage(req, ident):
             and old.get('kind') in ('ipsec-xfrm','ipsec-ikev2','ipsec-esp-udp')
             and 'ike_udp_port' not in old):
         ike_runtime.require_system_ike()
+    if group=='network' and action=='status' and old and old.get('kind')=='ipsec-xfrm':
+        try:
+            ike_runtime.require_system_ike()
+        except RuntimeError:
+            # The imported record can still say active after an interrupted
+            # rollback. On external-IPsec hosts, report inactive only when
+            # systemd, config and the kernel all prove it, without swanctl.
+            from mesh_wg_migration import is_cold
+            if is_cold(ident,old):
+                status={'child_sa_installed':False,'legacy_cold':True}
+                return {'ok':True,'output':'ActiveState=inactive\nMESH_IPSEC_STATUS='+
+                        json.dumps(status,separators=(',',':'))}
+            raise
     if action=='prepare':
         if group!='network' or not old or old.get('kind')!='ipsec-xfrm':
             raise ValueError('Only an existing Mesh IPsec profile can be prepared')
@@ -308,10 +346,28 @@ def manage(req, ident):
     if group=='network' and action=='ike-verify' and old:return ike_runtime.verify(old,ident)
     if action=='read' and old is not None:
         return {'config':old}
+    if action=='mesh-legacy-cold-retire' and group=='network':
+        from mesh_wg_retirement import retire
+        return retire(path,ident,req.get('previous'))
+    if action=='mesh-legacy-cold-check' and group=='network':
+        from mesh_wg_profile import require_lab_opt_in
+        from mesh_wg_migration import is_cold
+        require_lab_opt_in()
+        return {'ok':True,'cold':is_cold(ident,old)}
     unit = f'tunnelmgr-{group}@{ident}.service'
+    if (group=='network' and action in ('validate','create','update')
+            and isinstance(req.get('config'),dict) and req['config'].get('kind')=='ipsec-xfrm'):
+        # Refuse the legacy Mesh backend before any profile writes on an MMD
+        # host. The private runtime for base IKEv2 is not a Mesh backend.
+        ike_runtime.require_system_ike()
+    if (group=='network' and action in ('validate','create','update')
+            and isinstance(req.get('config'),dict) and req['config'].get('kind')=='mesh-wireguard'):
+        from mesh_wg_profile import require_lab_opt_in, validate as validate_mesh_wireguard
+        require_lab_opt_in()
+        validate_mesh_wireguard(req['config'],ident)
     if action=='validate' and group=='network':
         cfg=req['config'];validate(group,cfg)
-        if cfg.get('kind') not in ('routes','mesh-bgp','ipsec-xfrm','ipsec-ikev2','ipsec-esp-udp','esp','sit-6to4','sit-isatap'):
+        if cfg.get('kind') not in ('routes','mesh-bgp','mesh-wireguard','ipsec-xfrm','ipsec-ikev2','ipsec-esp-udp','esp','sit-6to4','sit-isatap'):
             device=Path('/sys/class/net')/cfg['interface']
             if device.exists():
                 if not old or old.get('interface')!=cfg['interface']:raise ValueError('The requested tunnel interface is already in use')
@@ -440,7 +496,9 @@ def manage(req, ident):
             output+='\nMESH_BGP_STATUS='+json.dumps(mesh_bgp_status(),separators=(',',':'))
         return {'ok':True,'output':output}
     if old and group=='network' and action=='delete' and old.get('kind') in NETWORK_KINDS:
-        if old.get('kind') not in ('routes','ipsec-xfrm','mesh-bgp','ipsec-ikev2','ipsec-esp-udp','esp','sit-6to4','sit-isatap','openvpn','openconnect'):
+        if 'previous' in req and req['previous']!=old:
+            raise ValueError('Mesh profile changed before cleanup; no existing profile was removed')
+        if old.get('kind') not in ('routes','ipsec-xfrm','mesh-bgp','mesh-wireguard','ipsec-ikev2','ipsec-esp-udp','esp','sit-6to4','sit-isatap','openvpn','openconnect'):
             verify_tunnel_link(old['interface'],old['kind'])
         # XFRM teardown can spend 12s terminating the CHILD_SA, 20s reloading
         # swanctl, and 20s removing the interface. Allow additional systemd
@@ -468,7 +526,7 @@ def manage(req, ident):
         # ExecStop is skipped for inactive/failed oneshot units. Explicit cleanup
         # must run while the old JSON still exists, even if systemd did nothing.
         apply(old,False,ident)
-        if old.get('kind') not in ('routes','ipsec-xfrm','mesh-bgp','ipsec-ikev2','ipsec-esp-udp','esp','sit-6to4','sit-isatap','openvpn','openconnect'):
+        if old.get('kind') not in ('routes','ipsec-xfrm','mesh-bgp','mesh-wireguard','ipsec-ikev2','ipsec-esp-udp','esp','sit-6to4','sit-isatap','openvpn','openconnect'):
             remove_managed_link(old['interface'],old['kind'])
         if old.get('kind') in ('ipsec-ikev2','ipsec-esp-udp') and 'ike_udp_port' not in old:
             safe=re.sub(r'[^a-zA-Z0-9_-]','_',old['interface'])
