@@ -6,6 +6,16 @@ if [ "$(id -u)" -ne 0 ]; then
     exit 1
 fi
 
+# Only this local operation runs as root. The panel cannot grant consent.
+if [ "${1-}" = mesh-wg ]; then
+    shift
+    exec /usr/bin/python3 -IB -c '
+import sys
+sys.path.insert(0, "/opt/tunnelmgr/tunnelmgr")
+from mesh_wg_profile import setup_cli
+setup_cli(sys.argv[1:])' "$@"
+fi
+
 if [ ! -x /usr/sbin/runuser ]; then
     echo "runuser is required to access the avameshsystem service account." >&2
     exit 1

@@ -7678,6 +7678,34 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
   const planButton = document.querySelector("#meshRoutedPlan");
   const output = document.querySelector("#meshRoutedPlanResult");
   const jobButton = document.querySelector("#meshApplyJob");
+  const readiness = document.createElement("button");
+  readiness.type = "button";
+  readiness.id = "meshWgReadiness";
+  readiness.className = "ghost";
+  readiness.textContent = "\u0628\u0631\u0631\u0633\u06CC \u0622\u0645\u0627\u062F\u06AF\u06CC \u0633\u0627\u062E\u062A \u0645\u0634 \u062C\u062F\u06CC\u062F";
+  applyButton?.before(readiness);
+  const notice = document.createElement("div");
+  notice.setAttribute("role", "status");
+  notice.hidden = true;
+  output?.before(notice);
+  readiness.addEventListener("click", async () => {
+    if (getRole() !== "admin" || !applyButton || applyButton.disabled) return;
+    applyButton.disabled = readiness.disabled = true;
+    notice.hidden = false;
+    notice.className = "mesh-routed-result";
+    notice.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC \u0645\u062C\u0648\u0632\u0647\u0627 \u0648 \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u062F\u0627\u062E\u0644\u06CC \u062A\u0648\u0646\u0644\u200C\u0647\u0627\u06CC \u0645\u0648\u062C\u0648\u062F\u2026";
+    try {
+      const check = await api2("/api/v1/mesh/routed-wireguard-preflight", { method: "POST", body: "{}" });
+      if (check.ok !== true) throw new Error("\u0646\u062A\u06CC\u062C\u0647\u0654 \u0628\u0631\u0631\u0633\u06CC \u0642\u0627\u0628\u0644 \u062A\u0623\u06CC\u06CC\u062F \u0646\u06CC\u0633\u062A.");
+      notice.className = "mesh-routed-result is-ready";
+      notice.textContent = `\u0645\u062C\u0648\u0632 \u0648 \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u062F\u0627\u062E\u0644\u06CC \u0631\u0648\u06CC ${check.nodes} \u0646\u0648\u062F \u0648 ${check.verified_endpoints} \u0633\u0631 \u062A\u0648\u0646\u0644 \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F. \u0628\u0631\u0627\u06CC \u0633\u0627\u062E\u062A\u060C \xAB\u0627\u0639\u0645\u0627\u0644 Mesh\xBB \u0631\u0627 \u0628\u0632\u0646\u06CC\u062F.`;
+    } catch (error) {
+      notice.className = "mesh-routed-result is-error";
+      notice.textContent = error instanceof Error ? error.message : String(error);
+    } finally {
+      applyButton.disabled = readiness.disabled = false;
+    }
+  });
   jobButton?.addEventListener("click", async () => {
     if (!output || getRole() !== "admin") return;
     try {
@@ -7710,6 +7738,8 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
   function syncRole() {
     const canManage = getRole() === "admin";
     if (jobButton) jobButton.hidden = !canManage;
+    readiness.hidden = !canManage;
+    notice.hidden = !canManage || !notice.textContent;
     if (applyButton) applyButton.hidden = !canManage;
   }
   applyButton?.addEventListener("click", async () => {
@@ -7717,7 +7747,9 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
     if (!window.confirm(
       "Mesh \u0628\u0627 WireGuard \u0631\u0648\u06CC \u062A\u0648\u0646\u0644\u200C\u0647\u0627\u06CC \u0641\u0639\u0627\u0644 \u0633\u0627\u062E\u062A\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F. \u0627\u06AF\u0631 \u0645\u0634 \u0642\u0628\u0644\u06CC \u0641\u0639\u0627\u0644 \u0628\u0627\u0634\u062F \u06CC\u0627 \u0648\u0636\u0639\u06CC\u062A\u0634 \u0645\u0634\u062E\u0635 \u0646\u0628\u0627\u0634\u062F\u060C \u0627\u0639\u0645\u0627\u0644 \u0628\u062F\u0648\u0646 \u062A\u063A\u06CC\u06CC\u0631 \u0645\u062A\u0648\u0642\u0641 \u0645\u06CC\u200C\u0634\u0648\u062F. \u0627\u062F\u0627\u0645\u0647 \u0628\u062F\u0647\u0645\u061F"
     )) return;
-    const controls = [applyButton, planButton].filter(
+    notice.textContent = "";
+    notice.hidden = true;
+    const controls = [applyButton, planButton, readiness].filter(
       (button5) => Boolean(button5)
     );
     controls.forEach((button5) => {
@@ -7765,8 +7797,10 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
         }
       }
     } catch (error) {
-      output.className = "mesh-routed-result is-error";
-      output.textContent = `\u0627\u0639\u0645\u0627\u0644 Mesh \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F: ${error instanceof Error ? error.message : String(error)}`;
+      output.textContent = "";
+      notice.hidden = false;
+      notice.className = "mesh-routed-result is-error";
+      notice.textContent = `\u0627\u0639\u0645\u0627\u0644 Mesh \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F: ${error instanceof Error ? error.message : String(error)}`;
     } finally {
       controls.forEach((button5) => {
         button5.disabled = false;
@@ -8678,11 +8712,11 @@ function renderTunnelCards() {
   $("#tunnelCards").innerHTML = cards || `<div class="empty">${query ? "\u062A\u0648\u0646\u0644\u06CC \u0628\u0627 \u0627\u06CC\u0646 \u062C\u0633\u062A\u200C\u0648\u062C\u0648 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F." : "\u0647\u0646\u0648\u0632 \u062A\u0648\u0646\u0644\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A."}</div>`;
 }
 var meshLayoutKey = "tunnelmgr.mesh.layout.v2";
-var meshZoomKey = "tunnelmgr.mesh.zoom.v1";
-var mesh3dKey = "tunnelmgr.mesh.3d.v1";
+var meshZoomStorage = "tunnelmgr.mesh.zoom.v1";
+var mesh3dStorage = "tunnelmgr.mesh.3d.v1";
 var mesh3d = (() => {
   try {
-    return localStorage.getItem(mesh3dKey) !== "false";
+    return localStorage.getItem(mesh3dStorage) !== "false";
   } catch {
     return true;
   }
@@ -8704,7 +8738,7 @@ var meshPositions = (() => {
 })();
 var meshZoom = (() => {
   try {
-    const z = Number(localStorage.getItem(meshZoomKey));
+    const z = Number(localStorage.getItem(meshZoomStorage));
     return Number.isFinite(z) && z >= 0.55 && z <= 1.4 ? z : 1;
   } catch {
     return 1;
@@ -8713,7 +8747,7 @@ var meshZoom = (() => {
 function setMeshZoom(value) {
   meshZoom = Math.round(Math.max(0.55, Math.min(1.4, value)) * 100) / 100;
   try {
-    localStorage.setItem(meshZoomKey, String(meshZoom));
+    localStorage.setItem(meshZoomStorage, String(meshZoom));
   } catch {
   }
   renderMeshGraph();
@@ -9150,7 +9184,7 @@ $("#meshAutoLayout").onclick = () => {
 $("#mesh3dToggle").onclick = () => {
   mesh3d = !mesh3d;
   try {
-    localStorage.setItem(mesh3dKey, String(mesh3d));
+    localStorage.setItem(mesh3dStorage, String(mesh3d));
   } catch {
   }
   applyMesh3d();

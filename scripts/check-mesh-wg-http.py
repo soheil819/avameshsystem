@@ -92,7 +92,11 @@ class ApplyEndpoint(unittest.TestCase):
                 self.assertEqual(send(port,root,STANDARD,reader)[0],403)
                 self.assertEqual(send(port,root,STANDARD,mobile)[0],403)
                 self.assertEqual(send(port,root,STANDARD,admin,origin="https://other.invalid")[0],403)
-                self.assertIn("not enabled",send(port,root,STANDARD,admin)[1]["error"])
+                for path in (STANDARD, "/api/v1/mesh/routed-wireguard-preflight"):
+                    code, result = send(port,root,path,admin)
+                    self.assertEqual(code,400)
+                    self.assertIn("Core (local)",result["error"])
+                    self.assertIn("mesh-wg enable --confirm",result["error"])
                 standard.start.assert_not_called()
                 self.assertEqual(send(port,root,DELETE,admin)[0],409)
                 old_delete.start.assert_not_called()

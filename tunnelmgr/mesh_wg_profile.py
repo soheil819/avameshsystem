@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import fcntl
 import ipaddress
+import os
 import re
 import stat
 import subprocess
@@ -21,17 +22,58 @@ _EXPECTED = {"kind","interface","base_local","base_peer","inner_local","inner_pe
 
 def _require_marker(path,label):
     try:
-        mode=path.lstat()
         parent=path.parent.lstat()
-    except OSError:
+        mode=path.lstat()
+    except FileNotFoundError:
         raise ValueError(f"{label} is not enabled on this host") from None
-    if (not stat.S_ISREG(mode.st_mode) or mode.st_uid != 0 or mode.st_mode & 0o022
-            or not stat.S_ISDIR(parent.st_mode) or parent.st_uid != 0 or parent.st_mode & 0o022):
+    except OSError:
+        raise ValueError(f"The enable file for {label} cannot be checked") from None
+    if (not _safe_directory(parent) or not stat.S_ISREG(mode.st_mode)
+            or mode.st_uid != 0 or mode.st_mode & 0o022):
         raise ValueError(f"The enable file for {label} is unsafe")
+
+
+def _safe_directory(info):
+    return stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022
 
 
 def require_lab_opt_in():
     _require_marker(_GATE,"The isolated Mesh WireGuard backend")
+
+
+def require_mesh_tools():
+    for program in ("/usr/bin/wg", "/usr/sbin/ip", "/usr/bin/ping"):
+        if not os.access(program, os.X_OK) or not os.path.isfile(program):
+            raise ValueError(f"Mesh tool unavailable: {program}")
+
+
+def setup_cli(args):
+    """Local root CLI only. Never accept a path, a node or another gate."""
+    if os.geteuid() != 0:
+        raise SystemExit("Run as root on the intended Mesh node")
+    if args not in (["status"], ["enable", "--confirm"]):
+        raise SystemExit("Usage: sudo /opt/tunnelmgr/scripts/tunnelmgr mesh-wg {status|enable --confirm}")
+    try:
+        if args[0] == "enable":
+            require_mesh_tools()
+            directory=os.open(_GATE.parent, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+            try:
+                if not _safe_directory(os.fstat(directory)):
+                    raise ValueError("Unsafe /etc/tunnelmgr directory. Check ownership and permissions")
+                try:
+                    marker=os.open(_GATE.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                                   0o600, dir_fd=directory)
+                except FileExistsError:
+                    pass  # Validate the existing file without following or repairing it.
+                else:
+                    os.close(marker)
+            finally:
+                os.close(directory)
+        require_lab_opt_in()
+        require_mesh_tools()
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"Mesh WireGuard: {error}") from None
+    print("Mesh WireGuard: local opt-in and tools OK. Check all base paths in the panel before Apply.")
 
 
 def require_migration_opt_in():

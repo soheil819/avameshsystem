@@ -52,7 +52,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="epsilon.05"
+APP_VERSION="epsilon.06"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -1701,12 +1701,51 @@ def _run_server_remote(server,payload,remote):
     if isinstance(result,dict) and result.get("error"):raise RuntimeError(result["error"])
     return result
 
+def _mesh_wg_error(sid, error, fallback):
+    # Older managers return exception text over SSH. Never reflect arbitrary
+    # remote text (which may include command output or secrets) into the panel.
+    node = 'Core (local)' if sid == 'local' else sid
+    reason = str(error)
+    label = 'The isolated Mesh WireGuard backend'
+    messages = {
+        f'{label} is not enabled on this host':
+            'مجوز WireGuard Mesh فعال نیست. پس از بررسی تونل‌ها روی همین نود اجرا کنید: sudo /opt/tunnelmgr/scripts/tunnelmgr mesh-wg enable --confirm',
+        f'The enable file for {label} is unsafe':
+            'مجوز ناامن است. مالکیت root، نوع فایل و مجوز نوشتن فایل mesh-wireguard-experimental و پوشهٔ /etc/tunnelmgr را بررسی کنید.',
+        f'The enable file for {label} cannot be checked':
+            'حساب tunnelmgr نمی‌تواند مجوز را بررسی کند. دسترسی به /etc/tunnelmgr را بررسی کنید.',
+        'A separate migration is required for active or unverified Mesh profiles':
+            'پروفایل Mesh فعال یا تأییدنشده وجود دارد. پیش از ساخت، وضعیت مش قبلی و نیاز به مهاجرت را بررسی کنید.',
+        'Mesh WireGuard requires complete UDP listener inventory': 'فهرست پورت‌های UDP ناقص است.',
+        'Base tunnel is no longer registered': 'تونل پایه دیگر ثبت نشده است.',
+        'Base tunnel has no supported dedicated interface': 'تونل پایه باید رابط اختصاصی L3 داشته باشد.',
+        'The selected endpoints do not match the registered base tunnel': 'آدرس‌های داخلی با تونل ثبت‌شده مطابقت ندارند.',
+        'Mesh UDP endpoints must be private base tunnel addresses': 'فقط آدرس‌های خصوصی داخل تونل پایه مجازند.',
+        'Base tunnel is not an eligible live L3 device': 'رابط L3 تونل پایه غیرفعال یا پشتیبانی‌نشده است.',
+        'Base source address was not observed on its device': 'آدرس داخلی مبدأ روی رابط تونل پایه پیدا نشد.',
+        'Base peer route does not use the exact expected device and source': 'مسیر همتا مستقیماً از رابط و مبدأ تونل پایه عبور نمی‌کند.',
+        'Base tunnel peer did not respond through its own interface': 'همتا از داخل رابط تونل پایه به ping پاسخ نداد.',
+    }
+    for tool in ('/usr/bin/wg', '/usr/sbin/ip', '/usr/bin/ping'):
+        messages[f'Mesh tool unavailable: {tool}'] = f'ابزار {tool} موجود یا قابل اجرا نیست.'
+    return ValueError(f'{node} — {messages.get(reason, fallback)}')
+
+
+def _require_mesh_controller():
+    from mesh_wg_profile import require_lab_opt_in
+    try:
+        require_lab_opt_in()
+    except ValueError as error:
+        raise _mesh_wg_error('local', error, 'مجوز WireGuard Mesh قابل تأیید نیست.') from None
+
+
 def mesh_wg_host_check(links, static=False):
     """Read-only probes of registered base tunnels on an opted-in lab host."""
     from dataclasses import asdict
-    from mesh_wg_profile import require_lab_opt_in
-    from mesh_wg_underlay import verify_underlay
+    from mesh_wg_profile import require_lab_opt_in, require_mesh_tools
+    from mesh_wg_underlay import verify_underlay, _ip
     require_lab_opt_in()
+    require_mesh_tools()
     if not isinstance(links,list) or not 1<=len(links)<=128:
         raise ValueError('Invalid Mesh base-tunnel inventory request')
     snapshot=network_snapshot()
@@ -1739,7 +1778,7 @@ def mesh_wg_host_check(links, static=False):
         if (not isinstance(device,str) or not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}',device)
                 or device=='lo' or device.startswith('amw')):
             raise ValueError('Base tunnel has no supported dedicated interface')
-        source,peer=(str(ipaddress.IPv4Address(requested[x])) for x in ('source','endpoint'))
+        source,peer=(_ip(requested[x]) for x in ('source','endpoint'))
         declared=(meta.get('tun_local'),meta.get('tun_remote'))
         if any(not isinstance(value,str) for value in declared) or (
                 source,peer)!=tuple(str(ipaddress.IPv4Interface(value).ip) for value in declared):
@@ -1805,8 +1844,11 @@ def routed_mesh_wireguard_preflight(material=False, *, static=False, migrate=Fal
     else:require_lab_opt_in()
     plan=routed_mesh_live_plan(wireguard_only=True) if static else routed_mesh_live_plan()
     if not plan.get('ready'):
-        raise ValueError('Mesh topology is not connected')
+        pair=next(iter(plan.get('disconnected',[])),{})
+        raise ValueError(f"{pair.get('from','Core')} ↔ {pair.get('to','Mesh')} — مسیر پیوسته روی تونل‌های پایه پیدا نشد. پیش‌نمایش مسیر را بررسی کنید.")
     servers={item['id']:item for item in server_rows()}
+    if static and not 1 <= len(servers) <= 7:
+        raise ValueError('برای WireGuard Mesh باید بین ۲ تا ۸ نود با احتساب Core وجود داشته باشد.')
     requests={sid:[] for sid in ('local',*servers)}
     for link in plan['links']:
         if not link.get('up'):
@@ -1817,12 +1859,14 @@ def routed_mesh_wireguard_preflight(material=False, *, static=False, migrate=Fal
                                       source=base['source'],endpoint=base['endpoint']))
     evidence={}; reservations={}
     for sid,links in requests.items():
+        failure='وضعیت پروفایل‌های قبلی Mesh قابل تأیید نیست. دسترسی به مدیر نود را بررسی کنید.'
         try:
             previous=_routed_mesh_profile_snapshot(sid,servers,phase='lab.preflight')
             if migrate:
                 baseline,borrowed=_hot_stage_baseline(sid,servers,previous,plan['address_pools']['mesh_pool'])
             elif _mesh_wg_blocking_profiles(sid,servers,previous):
                 raise ValueError('A separate migration is required for active or unverified Mesh profiles')
+            failure='بررسی تونل‌های پایه کامل نشد. دسترسی، نسخهٔ نود و مسیرهای داخلی را بررسی کنید.'
             if sid=='local':
                 reply=mesh_wg_host_check(links,static=True) if static else mesh_wg_host_check(links)
             else:
@@ -1831,15 +1875,24 @@ def routed_mesh_wireguard_preflight(material=False, *, static=False, migrate=Fal
                 reply=server_remote(servers[sid],request)
             if reply.get('ok') is not True or set(reply['evidence'])!={row['id'] for row in links}:
                 raise ValueError('The node did not verify every requested base tunnel')
-            reservations[sid]=dict(reply['reservations'])
+            failure='شواهد مسیر داخلی یا فهرست منابع نود ناقص است.'
+            resources=reply['reservations']
+            if resources.get('ready') is not True or not all(
+                    isinstance(resources.get(field),list) for field in ('udp_ports','interfaces','slots')):
+                raise ValueError('Incomplete Mesh resources')
+            reservations[sid]=dict(resources)
             if migrate:
                 reservations[sid].update(legacy_snapshot=baseline,borrowed=borrowed)
-            for ident,item in reply['evidence'].items():
-                evidence[ident,sid]=underlay(item)
-        except Exception:
-            requirement=('attested unchanged legacy IP, migration opt-in and verified base paths'
-                         if migrate else 'lab opt-in, empty Mesh state and verified base paths')
-            raise RuntimeError(f'{sid}: {requirement} are required') from None
+            for row in links:
+                ident=row['id']
+                verified=underlay(reply['evidence'][ident])
+                if (verified.local, verified.peer) != (row['source'], row['endpoint']):
+                    raise ValueError('The selected endpoints do not match the registered base tunnel')
+                evidence[ident,sid]=verified
+        except Exception as error:
+            if migrate:
+                raise RuntimeError(f'{sid}: attested unchanged legacy IP, migration opt-in and verified base paths are required') from None
+            raise _mesh_wg_error(sid,error,failure) from None
     if migrate:
         plan={**plan,'nodes':[{**node,'mesh_ip':reservations[node['id']]['borrowed']['source']}
                               for node in plan['nodes']]}
@@ -2069,8 +2122,11 @@ def mesh_wireguard_reconcile_process(inventory,progress):
         sid,cfg=pair
         check=dict(source=cfg['inner_local'].split('/')[0],peer=cfg['inner_peer'].split('/')[0],
                    devices=[cfg['interface']],routed=False)
-        reply=mesh_wg_verify_host([check]) if sid=='local' else server_remote(
-            servers[sid],{'op':'mesh-wg-verify','checks':[check]})
+        try:
+            reply=mesh_wg_verify_host([check]) if sid=='local' else server_remote(
+                servers[sid],{'op':'mesh-wg-verify','checks':[check]})
+        except Exception as error:
+            raise _mesh_wg_error(sid,error,'بررسی مسیرهای مش موجود ممکن نشد. ارتباط با نود را بررسی کنید.') from None
         if not isinstance(reply,dict) or type(reply.get('ok')) is not bool:
             raise RuntimeError('A Mesh node did not report endpoint health')
         return reply['ok']
@@ -2205,14 +2261,20 @@ def _routed_mesh_live_plan_locked(data=None,progress=None,*,wireguard_only=False
     status_ids={item.get('id') for item in statuses}
     if 'local' not in status_ids:statuses.insert(0,local)
     if set(servers)-status_ids:
-        raise RuntimeError('Server tunnel inventory is still loading; retry shortly')
+        missing=', '.join(sorted(set(servers)-status_ids))
+        raise RuntimeError(f'{missing} — Server tunnel inventory is still loading; retry shortly')
     snapshots={'local':network_snapshot()}
     remotes=[item for item in statuses if item.get('id')!='local']
     report('mesh.plan.phase.read_network:local')
     with ThreadPoolExecutor(max_workers=min(8,max(1,len(remotes)))) as pool:
         def read_network(status):
             report(f"mesh.plan.phase.read_network:{status['id']}")
-            return status['id'],server_remote(servers[status['id']],{'op':'network-info'})
+            try:
+                return status['id'],server_remote(servers[status['id']],{'op':'network-info'})
+            except Exception:
+                if not wireguard_only:
+                    raise
+                raise RuntimeError(f"{status['id']} — دریافت اطلاعات شبکه ممکن نشد. ارتباط با مدیر نود را بررسی کنید.") from None
         results=list(pool.map(read_network,remotes))
     snapshots.update(results)
     # Our own deterministic XFRM/WireGuard devices must not look like
@@ -2234,7 +2296,12 @@ def _routed_mesh_live_plan_locked(data=None,progress=None,*,wireguard_only=False
             raise format_mesh_snapshot_error(
                 phase=plan_phase,node_id=sid,profile_id='inventory',
                 step='list',detail=error) from error
-        return sid,managed_mesh_resources(profile_configs)
+        try:
+            return sid,managed_mesh_resources(profile_configs)
+        except ValueError:
+            if not wireguard_only:
+                raise
+            raise ValueError(f'{sid} — اطلاعات پروفایل قبلی Mesh نامعتبر است. وضعیت قبلی را پیش از مهاجرت بررسی کنید.') from None
     with ThreadPoolExecutor(max_workers=min(8,max(1,len(profile_requests)))) as pool:
         mesh_profiles=dict(pool.map(managed_mesh_interfaces,profile_requests))
     for sid,owned in mesh_profiles.items():
@@ -2918,6 +2985,14 @@ def mesh_view_sync_loop():
         time.sleep(15)
 
 
+def mesh_wg_candidates():
+    # The general refresh also sends unbound probes and queries legacy services.
+    # Only use monitor data to nominate candidates. Fresh creation re-reads the
+    # registry, addresses, routes and bound peer probes on both ends in preflight.
+    with MONITOR_LOCK:
+        return list(MONITOR_SERVERS), dict(MONITOR_TUNNELS)
+
+
 def mesh_apply_inventory():
     global MONITOR_TUNNELS,MONITOR_SERVERS
     servers=server_rows()
@@ -2957,8 +3032,7 @@ def _reject_legacy_mesh_on_wireguard_lab():
 
 def mesh_apply_process(inventory,automatic,progress):
     """The normal panel job never falls back to the legacy routing engine."""
-    from mesh_wg_profile import require_lab_opt_in
-    require_lab_opt_in()
+    _require_mesh_controller()
     if automatic:
         return mesh_wireguard_static_apply_process(inventory,automatic,progress)
 
@@ -2985,7 +3059,7 @@ def cache_apply_result(result):
         cache_shared_mesh_status(result['status'])
 
 ROUTED_MESH_APPLY_OPERATION=MeshApplyJob(
-    ROUTED_MESH_APPLY_LOCK,mesh_apply_inventory,mesh_apply_process,cache_apply_result)
+    ROUTED_MESH_APPLY_LOCK,mesh_wg_candidates,mesh_apply_process,cache_apply_result)
 ROUTED_MESH_WG_LAB_OPERATION=MeshApplyJob(
     ROUTED_MESH_APPLY_LOCK,mesh_apply_inventory,mesh_wireguard_static_apply_process,lambda result:None)
 ROUTED_MESH_WG_MIGRATION_OPERATION=MeshApplyJob(
@@ -7002,8 +7076,7 @@ def server(host,port):
                         return self.send(200,ROUTED_MESH_APPLY_OPERATION.cancel(body.get('id')))
                     if body:
                         raise ValueError('A server-derived Mesh topology is required')
-                    from mesh_wg_profile import require_lab_opt_in
-                    require_lab_opt_in()
+                    _require_mesh_controller()
                     return self.send(202,ROUTED_MESH_APPLY_OPERATION.start(self.session()["name"]))
                 except (ValueError,TypeError,RuntimeError) as error:
                     return self.send(400,{'error':str(error)[:250]})
@@ -7045,7 +7118,10 @@ def server(host,port):
                         require_migration_opt_in()
                         job=ROUTED_MESH_WG_MIGRATION_OPERATION
                     else:
-                        require_lab_opt_in()
+                        if self.path.endswith('-preflight'):
+                            _require_mesh_controller()
+                        else:
+                            require_lab_opt_in()
                         job=ROUTED_MESH_WG_LAB_OPERATION
                     if self.path.endswith('-status'):
                         if set(body)-{'id'} or ('id' in body and not isinstance(body['id'],str)):

@@ -441,3 +441,12 @@ fi
 if [ "$ipsec_mode" = system ] && [ "${AVATUN_INSTALL_DEFER_BACKHAUL:-0}" != "1" ]; then
     install_backhaul
 fi
+
+cat <<'MESH'
+Optional WireGuard Mesh (experimental). Installation leaves consent unchanged.
+On Core and each participating node, check locally with
+  sudo /opt/tunnelmgr/scripts/tunnelmgr mesh-wg status
+Only after reviewing the existing private L3 tunnels, opt in on each host with
+  sudo /opt/tunnelmgr/scripts/tunnelmgr mesh-wg enable --confirm
+Use the panel readiness check before creating a new Mesh. Active legacy Mesh requires separate migration.
+MESH

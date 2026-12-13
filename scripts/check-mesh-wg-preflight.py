@@ -31,6 +31,7 @@ class HostCheck(unittest.TestCase):
         facts=[[dict(ifname="ipip1",mtu=1380,flags=["UP"],linkinfo=dict(info_kind="ipip"))],
                [dict(ifname="ipip1",addr_info=[dict(family="inet",local="10.8.0.1")])],[route]]
         with patch.object(mesh_wg_profile,"require_lab_opt_in"), \
+             patch.object(mesh_wg_profile,"require_mesh_tools"), \
              patch.object(tunnelctl,"network_snapshot",return_value=snapshot), \
              patch.object(tunnelctl,"find",return_value=item), \
              patch.object(tunnelctl,"ip_json",side_effect=[[],[],[],[],*facts]) as ip, \
