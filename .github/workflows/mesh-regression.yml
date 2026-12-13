@@ -1,7 +1,7 @@
 name: Mesh offline regression
 on:
   push:
-    branches: ['release/epsilon.08']
+    branches: ['release/epsilon.08', 'release/epsilon.09']
   pull_request:
     paths:
       - 'tunnelmgr/**'
@@ -31,7 +31,7 @@ jobs:
             python3 -B "${script}"
           done
       - name: Exercise group consent in the real Chromium UI
-        if: github.ref_name == 'release/epsilon.08'
+        if: github.ref_name == 'release/epsilon.08' || github.ref_name == 'release/epsilon.09'
         run: |
           python3 -m venv "$RUNNER_TEMP/mesh-browser"
           "$RUNNER_TEMP/mesh-browser/bin/python" -m pip install playwright==1.56.0
@@ -70,7 +70,7 @@ jobs:
           MESH_LEASE: ${{ matrix.mesh_lease }}
         run: bash scripts/test-mesh-staged-vm.sh "$MESH_LEASE"
   archive-candidate:
-    if: github.event_name == 'push' && github.ref_name == 'release/epsilon.08'
+    if: github.event_name == 'push' && (github.ref_name == 'release/epsilon.08' || github.ref_name == 'release/epsilon.09')
     needs: [offline, staged-vm]
     runs-on: ubuntu-latest
     steps:
@@ -80,13 +80,18 @@ jobs:
       - name: Build the release candidate with the signing runner's archive format
         run: |
           set -euo pipefail
-          python3 scripts/check-release-version.py epsilon.08
+          tag="${GITHUB_REF_NAME#release/}"
+          python3 scripts/check-release-version.py "$tag"
           mkdir -p dist
-          git archive --format=tar.gz --prefix=avameshsystem-epsilon.08/ "$GITHUB_SHA" > dist/avameshsystem-epsilon.08.tar.gz
-          test "$(git get-tar-commit-id < <(gzip -dc dist/avameshsystem-epsilon.08.tar.gz))" = "$GITHUB_SHA"
+          archive="dist/avameshsystem-$tag.tar.gz"
+          git archive --format=tar.gz --prefix="avameshsystem-$tag/" "$GITHUB_SHA" > "$archive"
+          test "$(git get-tar-commit-id < <(gzip -dc "$archive"))" = "$GITHUB_SHA"
+          sha256sum "$archive" | tee dist/archive.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: epsilon.08-audited-candidate
-          path: dist/avameshsystem-epsilon.08.tar.gz
+          name: ${{ github.ref_name == 'release/epsilon.09' && 'epsilon.09' || 'epsilon.08' }}-audited-candidate
+          path: |
+            dist/avameshsystem-*.tar.gz
+            dist/archive.sha256
           if-no-files-found: error
           retention-days: 3

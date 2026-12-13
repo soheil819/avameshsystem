@@ -54,7 +54,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="epsilon.08"
+APP_VERSION="epsilon.09"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -1714,7 +1714,7 @@ def _mesh_wg_error(sid, error, fallback):
     label = 'The isolated Mesh WireGuard backend'
     messages = {
         f'{label} is not enabled on this host':
-            'مجوز WireGuard Mesh فعال نیست. در پنل «فعال‌سازی گروهی مجوز Mesh» را بزنید و فهرست نودها را بررسی کنید.',
+            'مجوز WireGuard Mesh فعال نیست. در پنل «ساخت/اعمال Mesh» را بزنید و فهرست نودها را بررسی کنید.',
         f'The enable file for {label} is unsafe':
             'مجوز ناامن است. مالکیت root، نوع فایل و مجوز نوشتن فایل mesh-wireguard-experimental و پوشهٔ /etc/tunnelmgr را بررسی کنید.',
         f'The enable file for {label} cannot be checked':
@@ -7138,7 +7138,7 @@ def server(host,port):
                             return self.send(200,ROUTED_MESH_APPLY_OPERATION.status(body.get('id')))
                         return self.send(200,ROUTED_MESH_APPLY_OPERATION.cancel(body.get('id')))
                     _require_mesh_controller()
-                    if set(body)!={'ticket','confirm'}:
+                    if set(body) not in ({'ticket','confirm'},{'ticket','confirm','generation'}):
                         raise ValueError(enrollment.STALE)
                     session=self.session()
                     def authorized_build():

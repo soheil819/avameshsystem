@@ -250,7 +250,7 @@ class Entry(unittest.TestCase):
             self.assertEqual(job.status()['state'],'idle')
             self.assertFalse((root/'core').exists())
             wg.setup_cli(['enable','--confirm'])
-            for case, expected in [('disabled','فعال‌سازی گروهی'), ('unsafe','ناامن'), ('escape','رابط'),
+            for case, expected in [('disabled','ساخت/اعمال Mesh'), ('unsafe','ناامن'), ('escape','رابط'),
                                    ('secret','دسترسی'), ('tool','/usr/bin/wg'), ('legacy','مهاجرت')]:
                 (root/'case').write_text(case)
                 if case!='disabled':
@@ -306,22 +306,21 @@ class Entry(unittest.TestCase):
                 apply=page.locator('#meshRoutedApply')
                 report=page.locator('#meshWgConsent')
                 confirm=page.locator('#meshWgConfirm')
+                expect(page.locator('#meshWgEnroll')).to_have_count(0)
+                expect(page.locator('#meshWgReadiness')).to_have_count(0)
                 apply.click(timeout=8000)
                 expect(report).to_contain_text('edge')
                 self.assertFalse((root/'core').exists())
                 self.assertEqual(job.status()['state'],'idle')
-                confirm.click()
-                expect(confirm).to_contain_text('تأیید نهایی',timeout=10000)
-                self.assertTrue((root/'core').exists() and (root/'edge').exists())
-                self.assertEqual(job.status()['state'],'idle')
-                self.assertNotIn('create ',(root/'events').read_text())
                 page.locator('#meshWgCancel').click()
                 expect(apply).to_be_enabled()
+                self.assertFalse((root/'core').exists())
                 self.assertEqual(job.status()['state'],'idle')
                 apply.click()
-                expect(confirm).to_contain_text('تأیید نهایی')
+                expect(confirm).to_be_visible()
                 confirm.click()
-                expect(page.locator('#meshRoutedPlanResult')).to_contain_text('تأیید نهایی موفق بود',timeout=10000)
+                expect(page.locator('#meshRoutedPlanResult')).to_contain_text('تأیید نهایی موفق بود',timeout=12000)
+                self.assertTrue((root/'core').exists() and (root/'edge').exists())
                 self.assertEqual(job.status()['result']['backend'],'wireguard-static')
             finally:
                 browser.close()

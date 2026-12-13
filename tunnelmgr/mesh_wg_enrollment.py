@@ -382,11 +382,16 @@ class Coordinator:
             final = inspect(nodes,'inspect',digest,privileged)
             if result == 'complete':
                 try:
-                    if current() != nodes or any(row['state']!='enabled' for row in final.values()):
+                    if stop.is_set():
+                        result = 'cancelled'
+                    elif not authorized() or current() != nodes or any(row['state']!='enabled' for row in final.values()):
                         result = 'changed'
                 except Exception:
                     result = 'changed'
-            return dict(result=result, nodes=report(nodes,final,actions))
+            reply = dict(result=result, generation=digest, nodes=report(nodes,final,actions))
+            if result == 'complete':
+                reply['continue_ticket'] = self.issue(session, 'ready', nodes, digest)
+            return reply
         finally:
             with self.control:
                 self.active = None

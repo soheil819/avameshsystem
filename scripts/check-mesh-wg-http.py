@@ -28,6 +28,7 @@ PAUSE="/api/v1/mesh/routed-wireguard-migration-pause"
 def send(port,root,path,token=None,origin="https://panel.test:8765",body=None):
     tls=ssl.create_default_context(cafile=str(root/"fullchain.pem"))
     tls.check_hostname=False
+    tls.verify_flags&=~getattr(ssl,"VERIFY_X509_STRICT",0)
     headers={"Host":"panel.test:8765","Content-Type":"application/json","Origin":origin}
     if token:
         headers["Cookie"]="tunnelmgr_session="+token
@@ -96,7 +97,7 @@ class ApplyEndpoint(unittest.TestCase):
                     code, result = send(port,root,path,admin)
                     self.assertEqual(code,400)
                     self.assertIn("Core (local)",result["error"])
-                    self.assertIn("فعال‌سازی گروهی",result["error"])
+                    self.assertIn("ساخت/اعمال Mesh",result["error"])
                 standard.start.assert_not_called()
                 self.assertEqual(send(port,root,DELETE,admin)[0],409)
                 old_delete.start.assert_not_called()

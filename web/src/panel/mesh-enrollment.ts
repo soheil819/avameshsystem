@@ -1,6 +1,7 @@
 type Client = (path: string, options: RequestInit) => Promise<any>;
 type Row = { id: string; host: string; state: string; outcome: string };
-type Review = { nodes: Row[]; ticket?: string; generation: string; result?: string };
+type Review = { nodes: Row[]; ticket?: string; generation: string; result?: string; continue_ticket?: string };
+type ReadyResult = { mode: string; endpoints?: number; generation: string; nodes?: Row[]; ticket: string };
 
 const states: Record<string, string> = {
   enabled: 'مجوز فعال است',
@@ -15,21 +16,19 @@ const states: Record<string, string> = {
 };
 
 const outcomes: Record<string, string> = {
-  complete: 'مجوز همهٔ نودها تأیید شد. پیش از Apply، آمادگی مسیرهای داخلی را جداگانه بررسی کنید.',
-  interrupted: 'فعال‌سازی متوقف شد. وضعیت نهایی هر نود را در فهرست ببینید.',
-  changed: 'شرایط تغییر کرده است. پیش از تلاش مجدد، فهرست را بازبینی کنید.',
-  cancelled: 'ادامهٔ فعال‌سازی لغو شد. مجوزهایی که تا این لحظه ثبت شده‌اند باقی می‌مانند.',
+  complete: 'مجوز همهٔ نودها تأیید شد.',
+  interrupted: 'فعال‌سازی مجوز متوقف شد و Apply اجرا نشد. وضعیت نهایی هر نود را در فهرست ببینید.',
+  changed: 'شرایط یا فهرست تغییر کرده است و Apply اجرا نشد. پیش از تلاش مجدد، فهرست را بازبینی کنید.',
+  cancelled: 'ادامهٔ عملیات پیش از Apply لغو شد. مجوزهایی که تا این لحظه ثبت شده‌اند باقی می‌مانند.',
 };
 
-export function attachMeshEnrollment(api: Client, getRole: () => string, apply: HTMLButtonElement,
-  readiness: HTMLButtonElement, output: HTMLElement, build: (ticket: string) => Promise<void>) {
-  const button = document.createElement('button');
-  button.id = 'meshWgEnroll';
-  button.type = 'button';
-  button.className = 'ghost';
-  button.textContent = 'فعال‌سازی گروهی مجوز Mesh';
-  readiness.before(button);
-
+export function attachMeshEnrollment(
+  api: Client,
+  getRole: () => string,
+  apply: HTMLButtonElement,
+  output: HTMLElement,
+  build: (ticket: string, generation?: string) => Promise<void>,
+) {
   const panel = document.createElement('section');
   panel.id = 'meshWgConsent';
   panel.hidden = true;
@@ -42,7 +41,7 @@ export function attachMeshEnrollment(api: Client, getRole: () => string, apply: 
   const confirm = document.createElement('button');
   confirm.id = 'meshWgConfirm';
   confirm.type = 'button';
-  confirm.textContent = 'تأیید و فعال‌سازی مجوزهای مشخص‌شده';
+  confirm.textContent = 'تأیید آگاهانه و ساخت/اعمال Mesh';
   const cancel = document.createElement('button');
   cancel.id = 'meshWgCancel';
   cancel.type = 'button';
@@ -58,31 +57,39 @@ export function attachMeshEnrollment(api: Client, getRole: () => string, apply: 
   remove.className = 'ghost';
   remove.textContent = 'حذف Mesh';
   apply.after(remove);
-  apply.textContent = 'ساخت / اعمال Mesh';
+  apply.textContent = 'ساخت/اعمال Mesh';
   const plan = document.querySelector<HTMLButtonElement>('#meshRoutedPlan');
   let ticket = '';
   let next: (() => Promise<void>) | undefined;
   let running = false;
   let epoch = 0;
+  let cancellable = false;
+  let cancelled = false;
+
   function busy(value: boolean) {
-    apply.disabled = readiness.disabled = button.disabled = remove.disabled = value;
+    apply.disabled = remove.disabled = value;
     if (plan) plan.disabled = value;
   }
+
   function sync() {
-    remove.hidden = button.hidden = getRole() !== 'admin';
-    if (button.hidden) {
+    remove.hidden = getRole() !== 'admin';
+    if (remove.hidden) {
       ++epoch;
       next = undefined;
       running = false;
+      cancellable = false;
+      cancelled = false;
       panel.hidden = true;
       list.replaceChildren();
       busy(false);
     }
   }
-  function show(data: Review) {
+
+  function show(data: Pick<Review, 'nodes' | 'ticket' | 'result'>) {
     list.replaceChildren();
     for (const row of data.nodes) {
       const item = document.createElement('li');
+      item.dataset.nodeId = row.id;
       const name = document.createElement('bdi');
       name.dir = 'ltr';
       name.textContent = row.id + (row.host ? ' · ' + row.host : '');
@@ -94,10 +101,21 @@ export function attachMeshEnrollment(api: Client, getRole: () => string, apply: 
       list.append(item);
     }
   }
+
+  function markFailedNode(message: string) {
+    const prefix = message.includes(' — ') ? message.split(' — ')[0] : '';
+    const targetId = prefix === 'Core (local)' ? 'local' : prefix;
+    if (!targetId) return;
+    for (const item of Array.from(list.querySelectorAll<HTMLLIElement>('li'))) {
+      if (item.dataset.nodeId === targetId && !item.textContent?.includes('ناموفق در بررسی آمادگی')) {
+        item.append(' · ناموفق در بررسی آمادگی');
+      }
+    }
+  }
+
   const post = (operation: string, body: object) => api('/api/v1/mesh/wg-consent-' + operation,
     { method: 'POST', body: JSON.stringify(body) });
 
-  let enabling = false;
   function ask(label: string, key: string, action: () => Promise<void>) {
     ticket = key;
     next = action;
@@ -105,10 +123,12 @@ export function attachMeshEnrollment(api: Client, getRole: () => string, apply: 
     cancel.textContent = label.includes('بازگرداندن') ? 'بستن' : 'لغو';
     actions.hidden = cancel.disabled = confirm.hidden = false;
   }
+
   async function step(fn: () => Promise<void>) {
     if (running || getRole() !== 'admin') return;
     const request = ++epoch;
     running = true;
+    cancelled = false;
     next = undefined;
     panel.hidden = false;
     actions.hidden = true;
@@ -117,13 +137,15 @@ export function attachMeshEnrollment(api: Client, getRole: () => string, apply: 
       await fn();
     } catch (error) {
       if (request === epoch) {
-        const warning = enabling ? ' وضعیت نهایی را دوباره بررسی کنید.' : '';
-        summary.textContent = (error instanceof Error ? error.message : 'ارتباط قطع شد.') + warning;
+        const warning = cancellable ? ' وضعیت نهایی را دوباره بررسی کنید.' : '';
+        const message = (error instanceof Error ? error.message : 'ارتباط قطع شد.') + warning;
+        markFailedNode(message);
+        summary.textContent = message;
         list.querySelectorAll('input').forEach(input => { input.value = ''; });
       }
     } finally {
       if (request === epoch) {
-        enabling = running = false;
+        cancellable = running = false;
         if (!next) {
           actions.hidden = true;
           busy(false);
@@ -131,6 +153,7 @@ export function attachMeshEnrollment(api: Client, getRole: () => string, apply: 
       }
     }
   }
+
   async function identities(done: () => Promise<void>) {
     const request = epoch;
     list.replaceChildren();
@@ -165,55 +188,112 @@ export function attachMeshEnrollment(api: Client, getRole: () => string, apply: 
       if (getRole() === 'admin' && !panel.hidden) await done();
     });
   }
-  async function ready() {
+
+  async function checkReadyAndAsk(expectedGeneration: string, reviewedNodes: Row[]) {
     const request = epoch;
-    summary.textContent = 'مجوزها تأیید شد. در حال بررسی مسیرهای خصوصی و وضعیت مش…';
-    const check = await post('ready', {});
+    summary.textContent = 'مجوز همهٔ نودها فعال است. در حال بررسی خودکار آمادگی مسیرهای خصوصی و وضعیت مش…';
+    let check: ReadyResult;
+    try {
+      check = await post('ready', { generation: expectedGeneration });
+    } catch (error) {
+      if (request !== epoch) return;
+      const message = error instanceof Error ? error.message : 'بررسی آمادگی ناموفق بود.';
+      markFailedNode(message);
+      summary.textContent = 'بررسی آمادگی پیش از Apply متوقف شد: ' + message;
+      return;
+    }
     if (request !== epoch) return;
+    if (check.nodes?.length) show({ nodes: check.nodes });
+    else show({ nodes: reviewedNodes });
+    if (check.generation !== expectedGeneration) {
+      if (check.ticket) void post('cancel', { ticket: check.ticket }).catch(() => {});
+      summary.textContent = 'فهرست یا نسل تغییر کرده است. پیش از Apply متوقف شد.';
+      return;
+    }
     summary.textContent = check.mode === 'existing'
-      ? 'مش موجود شناسایی شد. بازبینی و اصلاح مسیرهای همین نسل را تأیید می‌کنید؟'
-      : 'آمادگی ' + check.endpoints + ' سر تونل تأیید شد. ساخت مش روی نودهای فهرست‌شده، رابط و مسیرهای اختصاصی WireGuard ایجاد می‌کند. ادامه می‌دهید؟';
-    ask('تأیید نهایی و اعمال Mesh', check.ticket, async () => {
+      ? 'هویت، مجوز و وضعیت مش موجود روی همهٔ نودها بررسی شد. بازبینی و اعمال مسیرهای همین فهرست و نسل را تأیید می‌کنید؟'
+      : 'هویت، مجوز و آمادگی ' + (check.endpoints || 0) + ' سر تونل روی همهٔ نودها تأیید شد. با این تأیید، ساخت/اعمال مش روی همین فهرست، نسل و نشست مدیر انجام می‌شود. ادامه می‌دهید؟';
+    ask('تأیید آگاهانه و ساخت/اعمال Mesh', check.ticket, async () => {
       panel.hidden = true;
-      await build(check.ticket);
+      await build(check.ticket, check.generation);
     });
   }
-  async function review(create: boolean) {
+
+  async function unifiedBuild() {
     const request = epoch;
     list.replaceChildren();
-    summary.textContent = 'در حال بررسی آمادگی و مجوز نودها…';
+    summary.textContent = 'در حال بررسی خودکار هویت، آمادگی و مجوز نودها…';
     const data: Review = await post('review', {});
     if (request !== epoch) return;
     show(data);
     if (!data.ticket) {
       if (!data.nodes.every(row => row.state === 'enabled')) {
-        summary.textContent = 'مجوزی تغییر نکرد. ابتدا موارد ناموفق را بررسی کنید.';
+        summary.textContent = 'بررسی آمادگی متوقف شد و Apply اجرا نشد. وضعیت هر نود را در فهرست ببینید و موارد ناموفق را برطرف کنید.';
         return;
       }
-      if (create) return ready();
-      summary.textContent = 'مجوز همهٔ نودها از قبل فعال است.';
-      return;
+      return checkReadyAndAsk(data.generation, data.nodes);
     }
-    summary.textContent = 'فقط مجوزهای مشخص‌شده فعال می‌شوند. لغو حین کار پیش از نود بعدی اثر می‌کند. مجوزهای ثبت‌شده باقی می‌مانند. ساخت مش به تأیید نهایی جداگانه نیاز دارد.';
-    ask('تأیید و فعال‌سازی مجوزهای مشخص‌شده', data.ticket, async () => {
+    summary.textContent = 'وضعیت همهٔ نودها بررسی شد. با این تأیید آگاهانه برای همین فهرست، نسل و نشست مدیر، ابتدا مجوزهای مشخص‌شده ثبت می‌شوند، سپس آمادگی مسیرهای داخلی خودکار بررسی می‌شود و تنها پس از موفقیت همهٔ مراحل، ساخت/اعمال Mesh ادامه می‌یابد. لغو حین کار پیش از نود بعدی اثر می‌کند.';
+    ask('تأیید آگاهانه و ساخت/اعمال Mesh', data.ticket, async () => {
       const active = epoch;
-      enabling = true;
+      cancellable = true;
+      cancelled = false;
       actions.hidden = false;
       confirm.hidden = true;
-      summary.textContent = 'در حال بررسی مجدد و ثبت مجوزها…';
+      cancel.disabled = false;
+      summary.textContent = 'مرحلهٔ ۱ از ۲: در حال ثبت مجوز Mesh روی نودهای مشخص‌شده…';
       const result: Review = await post('enable', { ticket, generation: data.generation, confirm: true });
       if (active !== epoch) return;
-      enabling = false;
-      actions.hidden = true;
       show(result);
-      summary.textContent = outcomes[result.result || ''] || 'وضعیت مجوزها را دوباره بررسی کنید.';
-      if (create && result.result === 'complete') await ready();
+      if (cancelled || result.result !== 'complete' || !result.continue_ticket || result.generation !== data.generation) {
+        if (result.continue_ticket) void post('cancel', { ticket: result.continue_ticket }).catch(() => {});
+        cancellable = false;
+        actions.hidden = true;
+        summary.textContent = (cancelled ? outcomes.cancelled : outcomes[result.result || ''])
+          || 'ثبت مجوز کامل نشد و Apply اجرا نشد. وضعیت نهایی هر نود را در فهرست ببینید.';
+        return;
+      }
+      ticket = result.continue_ticket;
+      summary.textContent = 'مرحلهٔ ۲ از ۲: مجوز همهٔ نودها ثبت شد. در حال بررسی خودکار آمادگی مسیرهای داخلی و وضعیت مش…';
+      let check: ReadyResult;
+      try {
+        check = await post('ready', { ticket: result.continue_ticket, generation: data.generation, confirm: true });
+      } catch (error) {
+        if (active !== epoch) return;
+        cancellable = false;
+        actions.hidden = true;
+        const message = error instanceof Error ? error.message : 'بررسی آمادگی ناموفق بود.';
+        markFailedNode(message);
+        summary.textContent = 'بررسی آمادگی پیش از Apply متوقف شد: ' + message;
+        return;
+      }
+      if (active !== epoch) return;
+      if (cancelled) {
+        if (check.ticket) void post('cancel', { ticket: check.ticket }).catch(() => {});
+        cancellable = false;
+        actions.hidden = true;
+        summary.textContent = 'عملیات پیش از Apply لغو شد. مجوزهای ثبت‌شده باقی می‌مانند و Apply اجرا نشد.';
+        return;
+      }
+      if (check.generation !== data.generation) {
+        if (check.ticket) void post('cancel', { ticket: check.ticket }).catch(() => {});
+        cancellable = false;
+        actions.hidden = true;
+        summary.textContent = 'فهرست یا نسل تغییر کرده است. پیش از Apply متوقف شد.';
+        return;
+      }
+      cancellable = false;
+      actions.hidden = true;
+      panel.hidden = true;
+      await build(check.ticket, check.generation);
     });
   }
+
   const labels: Record<string, string> = {
     empty: 'بدون مورد', ready: 'آماده', blocked: 'مالکیت یا امکان بازگشت تأیید نشد',
     removed: 'حذف شد', restored: 'بازگردانده شد', untouched: 'بدون تغییر', uncertain: 'نتیجه نامعلوم، نیازمند بررسی',
   };
+
   async function deletion(scope: string, op = 'preview') {
     const request = epoch;
     summary.textContent = op === 'preview' ? 'در حال بررسی مالکیت منابع و راه برگشت…' : 'در حال اجرای عملیات روی منابع تأییدشده…';
@@ -241,6 +321,7 @@ export function attachMeshEnrollment(api: Client, getRole: () => string, apply: 
         : result.result === 'restored' ? 'بازگردانی تأیید شد.' : 'عملیات کامل نشد. نتیجهٔ هر نود و موارد نامعلوم را بررسی کنید.';
     }
   }
+
   remove.addEventListener('click', () => step(async () => {
     summary.textContent = 'محدودهٔ حذف را انتخاب کنید. پیش‌نمایش تغییری ایجاد نمی‌کند.';
     list.replaceChildren();
@@ -257,28 +338,29 @@ export function attachMeshEnrollment(api: Client, getRole: () => string, apply: 
       await identities(() => deletion(chosen));
     });
   }));
-  button.addEventListener('click', () => step(() => identities(() => review(false))));
-  apply.addEventListener('click', () => step(() => identities(() => review(true))));
+
+  apply.addEventListener('click', () => step(() => identities(() => unifiedBuild())));
   confirm.addEventListener('click', () => { if (next) void step(next); });
   cancel.addEventListener('click', async () => {
-    if (getRole() !== 'admin' || (running && !enabling)) return;
+    if (getRole() !== 'admin' || (running && !cancellable)) return;
     const request = epoch;
+    cancelled = true;
     cancel.disabled = confirm.hidden = true;
     next = undefined;
     summary.textContent = 'درخواست لغو…';
     try {
       if (ticket) await post('cancel', { ticket });
-      if (request === epoch && !running) summary.textContent = 'لغو شد. هیچ مجوزی تغییر نکرد. تغییرات قبلی حفظ شدند.';
+      if (request === epoch && !running) summary.textContent = 'لغو شد. هیچ مجوزی تغییر نکرد و Apply اجرا نشد.';
     } catch {
-      if (request === epoch) summary.textContent = 'لغو تأیید نشد. وضعیت را دوباره بررسی کنید.';
+      if (request === epoch && !running) summary.textContent = 'لغو تأیید نشد. وضعیت را دوباره بررسی کنید.';
     } finally {
       if (request === epoch && !running) {
         actions.hidden = true;
-        list.replaceChildren();
+        if (list.querySelector('input, select')) list.replaceChildren();
         busy(false);
       }
     }
   });
   sync();
-  return { sync, button, remove, hide: () => { panel.hidden = true; } };
+  return { sync, remove, hide: () => { panel.hidden = true; } };
 }

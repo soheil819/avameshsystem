@@ -154,10 +154,21 @@ class Boundary(unittest.TestCase):
                 self.assertEqual(f.post('enable',body)[0],409)
             self.assertFalse(f.writes)
             body=consent(f)
-            self.assertEqual(f.post('enable',body)[1]['result'],'complete')
+            done=f.post('enable',body)[1]
+            self.assertEqual(done['result'],'complete')
+            self.assertEqual(done['generation'],body['generation'])
+            self.assertIn('continue_ticket',done)
             self.assertEqual(f.post('enable',body)[0],409)
             self.assertEqual(f.writes,['alpha','bravo','charlie'])
             self.assertNotIn('ticket',f.post('review')[1])
+            # Continuation ticket is bound to the exact session, roster, generation and single-use.
+            cont=dict(ticket=done['continue_ticket'],generation=body['generation'],confirm=True)
+            self.assertEqual(f.post('ready',cont,user=panel._new_session('admin','admin'))[0],409)
+            self.assertEqual(f.post('ready',dict(cont,generation='0'*64))[0],409)
+            self.assertEqual(f.post('ready',dict(cont,confirm=1))[0],409)
+            self.assertEqual(f.post('ready',cont)[0],409)
+            # Re-verify that interrupted/cancelled/changed never issue a continue_ticket.
+            self.assertNotIn('continue_ticket',f.post('review')[1])
 
     def test_unsupported_or_changed_node_stops_every_write(self):
         with setup() as f:
@@ -183,6 +194,7 @@ class Boundary(unittest.TestCase):
                 f.fault=fault
                 reply=f.post('enable',consent(f))[1]
                 self.assertEqual(reply['result'],'interrupted')
+                self.assertNotIn('continue_ticket',reply)
                 self.assertEqual(f.writes,['alpha','bravo'])
                 self.assertEqual([r['state'] for r in reply['nodes']],['enabled',state,'disabled','enabled'])
                 self.assertEqual(reply['nodes'][1]['outcome'],'uncertain')
@@ -203,6 +215,7 @@ class Boundary(unittest.TestCase):
                 f.release.set()
                 t.join(5)
             self.assertEqual(result[0][1]['result'],'cancelled')
+            self.assertNotIn('continue_ticket',result[0][1])
             self.assertEqual(f.writes,['alpha'])
             with patch.object(panel.ROUTED_MESH_APPLY_OPERATION,'status',return_value={'state':'queued'}):
                 self.assertEqual(f.post('review')[0],409)
@@ -395,9 +408,13 @@ class Panel(unittest.TestCase):
                 expect(page.locator('#app')).to_be_visible()
                 return page
             viewer=open_page(f.viewer)
-            expect(viewer.locator('#meshWgEnroll')).to_be_hidden()
+            expect(viewer.locator('#meshWgEnroll')).to_have_count(0)
+            expect(viewer.locator('#meshWgReadiness')).to_have_count(0)
+            expect(viewer.locator('#meshRoutedApply')).to_be_hidden()
             page=open_page(f.admin)
-            review=page.locator('#meshWgEnroll')
+            expect(page.locator('#meshWgEnroll')).to_have_count(0)
+            expect(page.locator('#meshWgReadiness')).to_have_count(0)
+            apply=page.locator('#meshRoutedApply')
             confirm=page.locator('#meshWgConfirm')
             cancel=page.locator('#meshWgCancel')
             report=page.locator('#meshWgConsent')
@@ -480,7 +497,7 @@ class Panel(unittest.TestCase):
                 expect(report).to_contain_text('بدون تغییر')
                 self.assertFalse(f.writes)
 
-            review.click()
+            apply.click()
             expect(report.locator('li')).to_have_count(4)
             expect(report).to_contain_text('192.0.2.2')
             expect(report).to_contain_text('Core')
@@ -488,11 +505,11 @@ class Panel(unittest.TestCase):
             expect(report).to_contain_text('هیچ مجوزی تغییر نکرد')
             self.assertFalse(f.writes)
             f.fault='version'
-            review.click()
+            apply.click()
             expect(report).to_contain_text('سازگار نیست')
             expect(confirm).to_be_hidden()
             f.fault='wait'
-            review.click()
+            apply.click()
             confirm.click()
             try:
                 self.assertTrue(f.blocked.wait(4))
@@ -501,19 +518,19 @@ class Panel(unittest.TestCase):
                 self.assertEqual(response.value.status,200)
             finally:
                 f.release.set()
-            expect(report).to_contain_text('ادامهٔ فعال‌سازی لغو شد')
+            expect(report).to_contain_text('لغو شد')
             self.assertEqual(f.writes,['alpha'])
             f.fault='timeout'
-            review.click()
+            apply.click()
             confirm.click()
-            expect(report).to_contain_text('فعال‌سازی متوقف شد')
+            expect(report).to_contain_text('متوقف شد')
             expect(report.locator('li').nth(1)).to_contain_text('قطعی نبود')
             self.assertEqual(f.writes,['alpha','bravo'])
             f.fault=''
-            review.click()
+            apply.click()
             with page.expect_request('**/wg-consent-enable') as sent:
                 confirm.click()
-            expect(report).to_contain_text('مجوز همهٔ نودها تأیید شد')
+            expect(report).to_contain_text('بررسی آمادگی پیش از Apply متوقف شد')
             replay=page.evaluate('''async ([url, body]) => (await fetch(url, {
                 method:'POST', headers:{'Content-Type':'application/json'}, body
             })).status''',[URL+'enable',sent.value.post_data])

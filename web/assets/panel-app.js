@@ -7685,18 +7685,12 @@ var states4 = {
   unknown: "\u0648\u0636\u0639\u06CC\u062A \u0646\u0627\u0645\u0639\u0644\u0648\u0645 \u0627\u0633\u062A. \u0627\u0631\u062A\u0628\u0627\u0637\u060C \u06A9\u0644\u06CC\u062F \u0645\u06CC\u0632\u0628\u0627\u0646 \u0648 \u0646\u0633\u062E\u0647 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F"
 };
 var outcomes = {
-  complete: "\u0645\u062C\u0648\u0632 \u0647\u0645\u0647\u0654 \u0646\u0648\u062F\u0647\u0627 \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F. \u067E\u06CC\u0634 \u0627\u0632 Apply\u060C \u0622\u0645\u0627\u062F\u06AF\u06CC \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u062F\u0627\u062E\u0644\u06CC \u0631\u0627 \u062C\u062F\u0627\u06AF\u0627\u0646\u0647 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F.",
-  interrupted: "\u0641\u0639\u0627\u0644\u200C\u0633\u0627\u0632\u06CC \u0645\u062A\u0648\u0642\u0641 \u0634\u062F. \u0648\u0636\u0639\u06CC\u062A \u0646\u0647\u0627\u06CC\u06CC \u0647\u0631 \u0646\u0648\u062F \u0631\u0627 \u062F\u0631 \u0641\u0647\u0631\u0633\u062A \u0628\u0628\u06CC\u0646\u06CC\u062F.",
-  changed: "\u0634\u0631\u0627\u06CC\u0637 \u062A\u063A\u06CC\u06CC\u0631 \u06A9\u0631\u062F\u0647 \u0627\u0633\u062A. \u067E\u06CC\u0634 \u0627\u0632 \u062A\u0644\u0627\u0634 \u0645\u062C\u062F\u062F\u060C \u0641\u0647\u0631\u0633\u062A \u0631\u0627 \u0628\u0627\u0632\u0628\u06CC\u0646\u06CC \u06A9\u0646\u06CC\u062F.",
-  cancelled: "\u0627\u062F\u0627\u0645\u0647\u0654 \u0641\u0639\u0627\u0644\u200C\u0633\u0627\u0632\u06CC \u0644\u063A\u0648 \u0634\u062F. \u0645\u062C\u0648\u0632\u0647\u0627\u06CC\u06CC \u06A9\u0647 \u062A\u0627 \u0627\u06CC\u0646 \u0644\u062D\u0638\u0647 \u062B\u0628\u062A \u0634\u062F\u0647\u200C\u0627\u0646\u062F \u0628\u0627\u0642\u06CC \u0645\u06CC\u200C\u0645\u0627\u0646\u0646\u062F."
+  complete: "\u0645\u062C\u0648\u0632 \u0647\u0645\u0647\u0654 \u0646\u0648\u062F\u0647\u0627 \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F.",
+  interrupted: "\u0641\u0639\u0627\u0644\u200C\u0633\u0627\u0632\u06CC \u0645\u062C\u0648\u0632 \u0645\u062A\u0648\u0642\u0641 \u0634\u062F \u0648 Apply \u0627\u062C\u0631\u0627 \u0646\u0634\u062F. \u0648\u0636\u0639\u06CC\u062A \u0646\u0647\u0627\u06CC\u06CC \u0647\u0631 \u0646\u0648\u062F \u0631\u0627 \u062F\u0631 \u0641\u0647\u0631\u0633\u062A \u0628\u0628\u06CC\u0646\u06CC\u062F.",
+  changed: "\u0634\u0631\u0627\u06CC\u0637 \u06CC\u0627 \u0641\u0647\u0631\u0633\u062A \u062A\u063A\u06CC\u06CC\u0631 \u06A9\u0631\u062F\u0647 \u0627\u0633\u062A \u0648 Apply \u0627\u062C\u0631\u0627 \u0646\u0634\u062F. \u067E\u06CC\u0634 \u0627\u0632 \u062A\u0644\u0627\u0634 \u0645\u062C\u062F\u062F\u060C \u0641\u0647\u0631\u0633\u062A \u0631\u0627 \u0628\u0627\u0632\u0628\u06CC\u0646\u06CC \u06A9\u0646\u06CC\u062F.",
+  cancelled: "\u0627\u062F\u0627\u0645\u0647\u0654 \u0639\u0645\u0644\u06CC\u0627\u062A \u067E\u06CC\u0634 \u0627\u0632 Apply \u0644\u063A\u0648 \u0634\u062F. \u0645\u062C\u0648\u0632\u0647\u0627\u06CC\u06CC \u06A9\u0647 \u062A\u0627 \u0627\u06CC\u0646 \u0644\u062D\u0638\u0647 \u062B\u0628\u062A \u0634\u062F\u0647\u200C\u0627\u0646\u062F \u0628\u0627\u0642\u06CC \u0645\u06CC\u200C\u0645\u0627\u0646\u0646\u062F."
 };
-function attachMeshEnrollment(api2, getRole, apply, readiness, output, build) {
-  const button5 = document.createElement("button");
-  button5.id = "meshWgEnroll";
-  button5.type = "button";
-  button5.className = "ghost";
-  button5.textContent = "\u0641\u0639\u0627\u0644\u200C\u0633\u0627\u0632\u06CC \u06AF\u0631\u0648\u0647\u06CC \u0645\u062C\u0648\u0632 Mesh";
-  readiness.before(button5);
+function attachMeshEnrollment(api2, getRole, apply, output, build) {
   const panel = document.createElement("section");
   panel.id = "meshWgConsent";
   panel.hidden = true;
@@ -7709,7 +7703,7 @@ function attachMeshEnrollment(api2, getRole, apply, readiness, output, build) {
   const confirm2 = document.createElement("button");
   confirm2.id = "meshWgConfirm";
   confirm2.type = "button";
-  confirm2.textContent = "\u062A\u0623\u06CC\u06CC\u062F \u0648 \u0641\u0639\u0627\u0644\u200C\u0633\u0627\u0632\u06CC \u0645\u062C\u0648\u0632\u0647\u0627\u06CC \u0645\u0634\u062E\u0635\u200C\u0634\u062F\u0647";
+  confirm2.textContent = "\u062A\u0623\u06CC\u06CC\u062F \u0622\u06AF\u0627\u0647\u0627\u0646\u0647 \u0648 \u0633\u0627\u062E\u062A/\u0627\u0639\u0645\u0627\u0644 Mesh";
   const cancel = document.createElement("button");
   cancel.id = "meshWgCancel";
   cancel.type = "button";
@@ -7724,22 +7718,26 @@ function attachMeshEnrollment(api2, getRole, apply, readiness, output, build) {
   remove.className = "ghost";
   remove.textContent = "\u062D\u0630\u0641 Mesh";
   apply.after(remove);
-  apply.textContent = "\u0633\u0627\u062E\u062A / \u0627\u0639\u0645\u0627\u0644 Mesh";
+  apply.textContent = "\u0633\u0627\u062E\u062A/\u0627\u0639\u0645\u0627\u0644 Mesh";
   const plan = document.querySelector("#meshRoutedPlan");
   let ticket = "";
   let next;
   let running = false;
   let epoch = 0;
+  let cancellable = false;
+  let cancelled = false;
   function busy(value) {
-    apply.disabled = readiness.disabled = button5.disabled = remove.disabled = value;
+    apply.disabled = remove.disabled = value;
     if (plan) plan.disabled = value;
   }
   function sync() {
-    remove.hidden = button5.hidden = getRole() !== "admin";
-    if (button5.hidden) {
+    remove.hidden = getRole() !== "admin";
+    if (remove.hidden) {
       ++epoch;
       next = void 0;
       running = false;
+      cancellable = false;
+      cancelled = false;
       panel.hidden = true;
       list.replaceChildren();
       busy(false);
@@ -7749,6 +7747,7 @@ function attachMeshEnrollment(api2, getRole, apply, readiness, output, build) {
     list.replaceChildren();
     for (const row of data.nodes) {
       const item = document.createElement("li");
+      item.dataset.nodeId = row.id;
       const name = document.createElement("bdi");
       name.dir = "ltr";
       name.textContent = row.id + (row.host ? " \xB7 " + row.host : "");
@@ -7757,11 +7756,20 @@ function attachMeshEnrollment(api2, getRole, apply, readiness, output, build) {
       list.append(item);
     }
   }
+  function markFailedNode(message2) {
+    const prefix = message2.includes(" \u2014 ") ? message2.split(" \u2014 ")[0] : "";
+    const targetId = prefix === "Core (local)" ? "local" : prefix;
+    if (!targetId) return;
+    for (const item of Array.from(list.querySelectorAll("li"))) {
+      if (item.dataset.nodeId === targetId && !item.textContent?.includes("\u0646\u0627\u0645\u0648\u0641\u0642 \u062F\u0631 \u0628\u0631\u0631\u0633\u06CC \u0622\u0645\u0627\u062F\u06AF\u06CC")) {
+        item.append(" \xB7 \u0646\u0627\u0645\u0648\u0641\u0642 \u062F\u0631 \u0628\u0631\u0631\u0633\u06CC \u0622\u0645\u0627\u062F\u06AF\u06CC");
+      }
+    }
+  }
   const post3 = (operation, body) => api2(
     "/api/v1/mesh/wg-consent-" + operation,
     { method: "POST", body: JSON.stringify(body) }
   );
-  let enabling = false;
   function ask(label3, key, action3) {
     ticket = key;
     next = action3;
@@ -7773,6 +7781,7 @@ function attachMeshEnrollment(api2, getRole, apply, readiness, output, build) {
     if (running || getRole() !== "admin") return;
     const request = ++epoch;
     running = true;
+    cancelled = false;
     next = void 0;
     panel.hidden = false;
     actions.hidden = true;
@@ -7781,15 +7790,17 @@ function attachMeshEnrollment(api2, getRole, apply, readiness, output, build) {
       await fn();
     } catch (error) {
       if (request === epoch) {
-        const warning = enabling ? " \u0648\u0636\u0639\u06CC\u062A \u0646\u0647\u0627\u06CC\u06CC \u0631\u0627 \u062F\u0648\u0628\u0627\u0631\u0647 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F." : "";
-        summary.textContent = (error instanceof Error ? error.message : "\u0627\u0631\u062A\u0628\u0627\u0637 \u0642\u0637\u0639 \u0634\u062F.") + warning;
+        const warning = cancellable ? " \u0648\u0636\u0639\u06CC\u062A \u0646\u0647\u0627\u06CC\u06CC \u0631\u0627 \u062F\u0648\u0628\u0627\u0631\u0647 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F." : "";
+        const message2 = (error instanceof Error ? error.message : "\u0627\u0631\u062A\u0628\u0627\u0637 \u0642\u0637\u0639 \u0634\u062F.") + warning;
+        markFailedNode(message2);
+        summary.textContent = message2;
         list.querySelectorAll("input").forEach((input) => {
           input.value = "";
         });
       }
     } finally {
       if (request === epoch) {
-        enabling = running = false;
+        cancellable = running = false;
         if (!next) {
           actions.hidden = true;
           busy(false);
@@ -7831,47 +7842,103 @@ function attachMeshEnrollment(api2, getRole, apply, readiness, output, build) {
       if (getRole() === "admin" && !panel.hidden) await done();
     });
   }
-  async function ready() {
+  async function checkReadyAndAsk(expectedGeneration, reviewedNodes) {
     const request = epoch;
-    summary.textContent = "\u0645\u062C\u0648\u0632\u0647\u0627 \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F. \u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u062E\u0635\u0648\u0635\u06CC \u0648 \u0648\u0636\u0639\u06CC\u062A \u0645\u0634\u2026";
-    const check = await post3("ready", {});
+    summary.textContent = "\u0645\u062C\u0648\u0632 \u0647\u0645\u0647\u0654 \u0646\u0648\u062F\u0647\u0627 \u0641\u0639\u0627\u0644 \u0627\u0633\u062A. \u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC \u062E\u0648\u062F\u06A9\u0627\u0631 \u0622\u0645\u0627\u062F\u06AF\u06CC \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u062E\u0635\u0648\u0635\u06CC \u0648 \u0648\u0636\u0639\u06CC\u062A \u0645\u0634\u2026";
+    let check;
+    try {
+      check = await post3("ready", { generation: expectedGeneration });
+    } catch (error) {
+      if (request !== epoch) return;
+      const message2 = error instanceof Error ? error.message : "\u0628\u0631\u0631\u0633\u06CC \u0622\u0645\u0627\u062F\u06AF\u06CC \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.";
+      markFailedNode(message2);
+      summary.textContent = "\u0628\u0631\u0631\u0633\u06CC \u0622\u0645\u0627\u062F\u06AF\u06CC \u067E\u06CC\u0634 \u0627\u0632 Apply \u0645\u062A\u0648\u0642\u0641 \u0634\u062F: " + message2;
+      return;
+    }
     if (request !== epoch) return;
-    summary.textContent = check.mode === "existing" ? "\u0645\u0634 \u0645\u0648\u062C\u0648\u062F \u0634\u0646\u0627\u0633\u0627\u06CC\u06CC \u0634\u062F. \u0628\u0627\u0632\u0628\u06CC\u0646\u06CC \u0648 \u0627\u0635\u0644\u0627\u062D \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u0647\u0645\u06CC\u0646 \u0646\u0633\u0644 \u0631\u0627 \u062A\u0623\u06CC\u06CC\u062F \u0645\u06CC\u200C\u06A9\u0646\u06CC\u062F\u061F" : "\u0622\u0645\u0627\u062F\u06AF\u06CC " + check.endpoints + " \u0633\u0631 \u062A\u0648\u0646\u0644 \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F. \u0633\u0627\u062E\u062A \u0645\u0634 \u0631\u0648\u06CC \u0646\u0648\u062F\u0647\u0627\u06CC \u0641\u0647\u0631\u0633\u062A\u200C\u0634\u062F\u0647\u060C \u0631\u0627\u0628\u0637 \u0648 \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u0627\u062E\u062A\u0635\u0627\u0635\u06CC WireGuard \u0627\u06CC\u062C\u0627\u062F \u0645\u06CC\u200C\u06A9\u0646\u062F. \u0627\u062F\u0627\u0645\u0647 \u0645\u06CC\u200C\u062F\u0647\u06CC\u062F\u061F";
-    ask("\u062A\u0623\u06CC\u06CC\u062F \u0646\u0647\u0627\u06CC\u06CC \u0648 \u0627\u0639\u0645\u0627\u0644 Mesh", check.ticket, async () => {
+    if (check.nodes?.length) show({ nodes: check.nodes });
+    else show({ nodes: reviewedNodes });
+    if (check.generation !== expectedGeneration) {
+      if (check.ticket) void post3("cancel", { ticket: check.ticket }).catch(() => {
+      });
+      summary.textContent = "\u0641\u0647\u0631\u0633\u062A \u06CC\u0627 \u0646\u0633\u0644 \u062A\u063A\u06CC\u06CC\u0631 \u06A9\u0631\u062F\u0647 \u0627\u0633\u062A. \u067E\u06CC\u0634 \u0627\u0632 Apply \u0645\u062A\u0648\u0642\u0641 \u0634\u062F.";
+      return;
+    }
+    summary.textContent = check.mode === "existing" ? "\u0647\u0648\u06CC\u062A\u060C \u0645\u062C\u0648\u0632 \u0648 \u0648\u0636\u0639\u06CC\u062A \u0645\u0634 \u0645\u0648\u062C\u0648\u062F \u0631\u0648\u06CC \u0647\u0645\u0647\u0654 \u0646\u0648\u062F\u0647\u0627 \u0628\u0631\u0631\u0633\u06CC \u0634\u062F. \u0628\u0627\u0632\u0628\u06CC\u0646\u06CC \u0648 \u0627\u0639\u0645\u0627\u0644 \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u0647\u0645\u06CC\u0646 \u0641\u0647\u0631\u0633\u062A \u0648 \u0646\u0633\u0644 \u0631\u0627 \u062A\u0623\u06CC\u06CC\u062F \u0645\u06CC\u200C\u06A9\u0646\u06CC\u062F\u061F" : "\u0647\u0648\u06CC\u062A\u060C \u0645\u062C\u0648\u0632 \u0648 \u0622\u0645\u0627\u062F\u06AF\u06CC " + (check.endpoints || 0) + " \u0633\u0631 \u062A\u0648\u0646\u0644 \u0631\u0648\u06CC \u0647\u0645\u0647\u0654 \u0646\u0648\u062F\u0647\u0627 \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F. \u0628\u0627 \u0627\u06CC\u0646 \u062A\u0623\u06CC\u06CC\u062F\u060C \u0633\u0627\u062E\u062A/\u0627\u0639\u0645\u0627\u0644 \u0645\u0634 \u0631\u0648\u06CC \u0647\u0645\u06CC\u0646 \u0641\u0647\u0631\u0633\u062A\u060C \u0646\u0633\u0644 \u0648 \u0646\u0634\u0633\u062A \u0645\u062F\u06CC\u0631 \u0627\u0646\u062C\u0627\u0645 \u0645\u06CC\u200C\u0634\u0648\u062F. \u0627\u062F\u0627\u0645\u0647 \u0645\u06CC\u200C\u062F\u0647\u06CC\u062F\u061F";
+    ask("\u062A\u0623\u06CC\u06CC\u062F \u0622\u06AF\u0627\u0647\u0627\u0646\u0647 \u0648 \u0633\u0627\u062E\u062A/\u0627\u0639\u0645\u0627\u0644 Mesh", check.ticket, async () => {
       panel.hidden = true;
-      await build(check.ticket);
+      await build(check.ticket, check.generation);
     });
   }
-  async function review(create) {
+  async function unifiedBuild() {
     const request = epoch;
     list.replaceChildren();
-    summary.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC \u0622\u0645\u0627\u062F\u06AF\u06CC \u0648 \u0645\u062C\u0648\u0632 \u0646\u0648\u062F\u0647\u0627\u2026";
+    summary.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC \u062E\u0648\u062F\u06A9\u0627\u0631 \u0647\u0648\u06CC\u062A\u060C \u0622\u0645\u0627\u062F\u06AF\u06CC \u0648 \u0645\u062C\u0648\u0632 \u0646\u0648\u062F\u0647\u0627\u2026";
     const data = await post3("review", {});
     if (request !== epoch) return;
     show(data);
     if (!data.ticket) {
       if (!data.nodes.every((row) => row.state === "enabled")) {
-        summary.textContent = "\u0645\u062C\u0648\u0632\u06CC \u062A\u063A\u06CC\u06CC\u0631 \u0646\u06A9\u0631\u062F. \u0627\u0628\u062A\u062F\u0627 \u0645\u0648\u0627\u0631\u062F \u0646\u0627\u0645\u0648\u0641\u0642 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F.";
+        summary.textContent = "\u0628\u0631\u0631\u0633\u06CC \u0622\u0645\u0627\u062F\u06AF\u06CC \u0645\u062A\u0648\u0642\u0641 \u0634\u062F \u0648 Apply \u0627\u062C\u0631\u0627 \u0646\u0634\u062F. \u0648\u0636\u0639\u06CC\u062A \u0647\u0631 \u0646\u0648\u062F \u0631\u0627 \u062F\u0631 \u0641\u0647\u0631\u0633\u062A \u0628\u0628\u06CC\u0646\u06CC\u062F \u0648 \u0645\u0648\u0627\u0631\u062F \u0646\u0627\u0645\u0648\u0641\u0642 \u0631\u0627 \u0628\u0631\u0637\u0631\u0641 \u06A9\u0646\u06CC\u062F.";
         return;
       }
-      if (create) return ready();
-      summary.textContent = "\u0645\u062C\u0648\u0632 \u0647\u0645\u0647\u0654 \u0646\u0648\u062F\u0647\u0627 \u0627\u0632 \u0642\u0628\u0644 \u0641\u0639\u0627\u0644 \u0627\u0633\u062A.";
-      return;
+      return checkReadyAndAsk(data.generation, data.nodes);
     }
-    summary.textContent = "\u0641\u0642\u0637 \u0645\u062C\u0648\u0632\u0647\u0627\u06CC \u0645\u0634\u062E\u0635\u200C\u0634\u062F\u0647 \u0641\u0639\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u0644\u063A\u0648 \u062D\u06CC\u0646 \u06A9\u0627\u0631 \u067E\u06CC\u0634 \u0627\u0632 \u0646\u0648\u062F \u0628\u0639\u062F\u06CC \u0627\u062B\u0631 \u0645\u06CC\u200C\u06A9\u0646\u062F. \u0645\u062C\u0648\u0632\u0647\u0627\u06CC \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u0628\u0627\u0642\u06CC \u0645\u06CC\u200C\u0645\u0627\u0646\u0646\u062F. \u0633\u0627\u062E\u062A \u0645\u0634 \u0628\u0647 \u062A\u0623\u06CC\u06CC\u062F \u0646\u0647\u0627\u06CC\u06CC \u062C\u062F\u0627\u06AF\u0627\u0646\u0647 \u0646\u06CC\u0627\u0632 \u062F\u0627\u0631\u062F.";
-    ask("\u062A\u0623\u06CC\u06CC\u062F \u0648 \u0641\u0639\u0627\u0644\u200C\u0633\u0627\u0632\u06CC \u0645\u062C\u0648\u0632\u0647\u0627\u06CC \u0645\u0634\u062E\u0635\u200C\u0634\u062F\u0647", data.ticket, async () => {
+    summary.textContent = "\u0648\u0636\u0639\u06CC\u062A \u0647\u0645\u0647\u0654 \u0646\u0648\u062F\u0647\u0627 \u0628\u0631\u0631\u0633\u06CC \u0634\u062F. \u0628\u0627 \u0627\u06CC\u0646 \u062A\u0623\u06CC\u06CC\u062F \u0622\u06AF\u0627\u0647\u0627\u0646\u0647 \u0628\u0631\u0627\u06CC \u0647\u0645\u06CC\u0646 \u0641\u0647\u0631\u0633\u062A\u060C \u0646\u0633\u0644 \u0648 \u0646\u0634\u0633\u062A \u0645\u062F\u06CC\u0631\u060C \u0627\u0628\u062A\u062F\u0627 \u0645\u062C\u0648\u0632\u0647\u0627\u06CC \u0645\u0634\u062E\u0635\u200C\u0634\u062F\u0647 \u062B\u0628\u062A \u0645\u06CC\u200C\u0634\u0648\u0646\u062F\u060C \u0633\u067E\u0633 \u0622\u0645\u0627\u062F\u06AF\u06CC \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u062F\u0627\u062E\u0644\u06CC \u062E\u0648\u062F\u06A9\u0627\u0631 \u0628\u0631\u0631\u0633\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F \u0648 \u062A\u0646\u0647\u0627 \u067E\u0633 \u0627\u0632 \u0645\u0648\u0641\u0642\u06CC\u062A \u0647\u0645\u0647\u0654 \u0645\u0631\u0627\u062D\u0644\u060C \u0633\u0627\u062E\u062A/\u0627\u0639\u0645\u0627\u0644 Mesh \u0627\u062F\u0627\u0645\u0647 \u0645\u06CC\u200C\u06CC\u0627\u0628\u062F. \u0644\u063A\u0648 \u062D\u06CC\u0646 \u06A9\u0627\u0631 \u067E\u06CC\u0634 \u0627\u0632 \u0646\u0648\u062F \u0628\u0639\u062F\u06CC \u0627\u062B\u0631 \u0645\u06CC\u200C\u06A9\u0646\u062F.";
+    ask("\u062A\u0623\u06CC\u06CC\u062F \u0622\u06AF\u0627\u0647\u0627\u0646\u0647 \u0648 \u0633\u0627\u062E\u062A/\u0627\u0639\u0645\u0627\u0644 Mesh", data.ticket, async () => {
       const active = epoch;
-      enabling = true;
+      cancellable = true;
+      cancelled = false;
       actions.hidden = false;
       confirm2.hidden = true;
-      summary.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC \u0645\u062C\u062F\u062F \u0648 \u062B\u0628\u062A \u0645\u062C\u0648\u0632\u0647\u0627\u2026";
+      cancel.disabled = false;
+      summary.textContent = "\u0645\u0631\u062D\u0644\u0647\u0654 \u06F1 \u0627\u0632 \u06F2: \u062F\u0631 \u062D\u0627\u0644 \u062B\u0628\u062A \u0645\u062C\u0648\u0632 Mesh \u0631\u0648\u06CC \u0646\u0648\u062F\u0647\u0627\u06CC \u0645\u0634\u062E\u0635\u200C\u0634\u062F\u0647\u2026";
       const result = await post3("enable", { ticket, generation: data.generation, confirm: true });
       if (active !== epoch) return;
-      enabling = false;
-      actions.hidden = true;
       show(result);
-      summary.textContent = outcomes[result.result || ""] || "\u0648\u0636\u0639\u06CC\u062A \u0645\u062C\u0648\u0632\u0647\u0627 \u0631\u0627 \u062F\u0648\u0628\u0627\u0631\u0647 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F.";
-      if (create && result.result === "complete") await ready();
+      if (cancelled || result.result !== "complete" || !result.continue_ticket || result.generation !== data.generation) {
+        if (result.continue_ticket) void post3("cancel", { ticket: result.continue_ticket }).catch(() => {
+        });
+        cancellable = false;
+        actions.hidden = true;
+        summary.textContent = (cancelled ? outcomes.cancelled : outcomes[result.result || ""]) || "\u062B\u0628\u062A \u0645\u062C\u0648\u0632 \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F \u0648 Apply \u0627\u062C\u0631\u0627 \u0646\u0634\u062F. \u0648\u0636\u0639\u06CC\u062A \u0646\u0647\u0627\u06CC\u06CC \u0647\u0631 \u0646\u0648\u062F \u0631\u0627 \u062F\u0631 \u0641\u0647\u0631\u0633\u062A \u0628\u0628\u06CC\u0646\u06CC\u062F.";
+        return;
+      }
+      ticket = result.continue_ticket;
+      summary.textContent = "\u0645\u0631\u062D\u0644\u0647\u0654 \u06F2 \u0627\u0632 \u06F2: \u0645\u062C\u0648\u0632 \u0647\u0645\u0647\u0654 \u0646\u0648\u062F\u0647\u0627 \u062B\u0628\u062A \u0634\u062F. \u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC \u062E\u0648\u062F\u06A9\u0627\u0631 \u0622\u0645\u0627\u062F\u06AF\u06CC \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u062F\u0627\u062E\u0644\u06CC \u0648 \u0648\u0636\u0639\u06CC\u062A \u0645\u0634\u2026";
+      let check;
+      try {
+        check = await post3("ready", { ticket: result.continue_ticket, generation: data.generation, confirm: true });
+      } catch (error) {
+        if (active !== epoch) return;
+        cancellable = false;
+        actions.hidden = true;
+        const message2 = error instanceof Error ? error.message : "\u0628\u0631\u0631\u0633\u06CC \u0622\u0645\u0627\u062F\u06AF\u06CC \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F.";
+        markFailedNode(message2);
+        summary.textContent = "\u0628\u0631\u0631\u0633\u06CC \u0622\u0645\u0627\u062F\u06AF\u06CC \u067E\u06CC\u0634 \u0627\u0632 Apply \u0645\u062A\u0648\u0642\u0641 \u0634\u062F: " + message2;
+        return;
+      }
+      if (active !== epoch) return;
+      if (cancelled) {
+        if (check.ticket) void post3("cancel", { ticket: check.ticket }).catch(() => {
+        });
+        cancellable = false;
+        actions.hidden = true;
+        summary.textContent = "\u0639\u0645\u0644\u06CC\u0627\u062A \u067E\u06CC\u0634 \u0627\u0632 Apply \u0644\u063A\u0648 \u0634\u062F. \u0645\u062C\u0648\u0632\u0647\u0627\u06CC \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u0628\u0627\u0642\u06CC \u0645\u06CC\u200C\u0645\u0627\u0646\u0646\u062F \u0648 Apply \u0627\u062C\u0631\u0627 \u0646\u0634\u062F.";
+        return;
+      }
+      if (check.generation !== data.generation) {
+        if (check.ticket) void post3("cancel", { ticket: check.ticket }).catch(() => {
+        });
+        cancellable = false;
+        actions.hidden = true;
+        summary.textContent = "\u0641\u0647\u0631\u0633\u062A \u06CC\u0627 \u0646\u0633\u0644 \u062A\u063A\u06CC\u06CC\u0631 \u06A9\u0631\u062F\u0647 \u0627\u0633\u062A. \u067E\u06CC\u0634 \u0627\u0632 Apply \u0645\u062A\u0648\u0642\u0641 \u0634\u062F.";
+        return;
+      }
+      cancellable = false;
+      actions.hidden = true;
+      panel.hidden = true;
+      await build(check.ticket, check.generation);
     });
   }
   const labels5 = {
@@ -7924,32 +7991,32 @@ function attachMeshEnrollment(api2, getRole, apply, readiness, output, build) {
       await identities(() => deletion(chosen));
     });
   }));
-  button5.addEventListener("click", () => step(() => identities(() => review(false))));
-  apply.addEventListener("click", () => step(() => identities(() => review(true))));
+  apply.addEventListener("click", () => step(() => identities(() => unifiedBuild())));
   confirm2.addEventListener("click", () => {
     if (next) void step(next);
   });
   cancel.addEventListener("click", async () => {
-    if (getRole() !== "admin" || running && !enabling) return;
+    if (getRole() !== "admin" || running && !cancellable) return;
     const request = epoch;
+    cancelled = true;
     cancel.disabled = confirm2.hidden = true;
     next = void 0;
     summary.textContent = "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0644\u063A\u0648\u2026";
     try {
       if (ticket) await post3("cancel", { ticket });
-      if (request === epoch && !running) summary.textContent = "\u0644\u063A\u0648 \u0634\u062F. \u0647\u06CC\u0686 \u0645\u062C\u0648\u0632\u06CC \u062A\u063A\u06CC\u06CC\u0631 \u0646\u06A9\u0631\u062F. \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A \u0642\u0628\u0644\u06CC \u062D\u0641\u0638 \u0634\u062F\u0646\u062F.";
+      if (request === epoch && !running) summary.textContent = "\u0644\u063A\u0648 \u0634\u062F. \u0647\u06CC\u0686 \u0645\u062C\u0648\u0632\u06CC \u062A\u063A\u06CC\u06CC\u0631 \u0646\u06A9\u0631\u062F \u0648 Apply \u0627\u062C\u0631\u0627 \u0646\u0634\u062F.";
     } catch {
-      if (request === epoch) summary.textContent = "\u0644\u063A\u0648 \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F. \u0648\u0636\u0639\u06CC\u062A \u0631\u0627 \u062F\u0648\u0628\u0627\u0631\u0647 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F.";
+      if (request === epoch && !running) summary.textContent = "\u0644\u063A\u0648 \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F. \u0648\u0636\u0639\u06CC\u062A \u0631\u0627 \u062F\u0648\u0628\u0627\u0631\u0647 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F.";
     } finally {
       if (request === epoch && !running) {
         actions.hidden = true;
-        list.replaceChildren();
+        if (list.querySelector("input, select")) list.replaceChildren();
         busy(false);
       }
     }
   });
   sync();
-  return { sync, button: button5, remove, hide: () => {
+  return { sync, remove, hide: () => {
     panel.hidden = true;
   } };
 }
@@ -7960,39 +8027,14 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
   const planButton = document.querySelector("#meshRoutedPlan");
   const output = document.querySelector("#meshRoutedPlanResult");
   const jobButton = document.querySelector("#meshApplyJob");
-  const readiness = document.createElement("button");
-  readiness.type = "button";
-  readiness.id = "meshWgReadiness";
-  readiness.className = "ghost";
-  readiness.textContent = "\u0628\u0631\u0631\u0633\u06CC \u0622\u0645\u0627\u062F\u06AF\u06CC \u0633\u0627\u062E\u062A \u0645\u0634 \u062C\u062F\u06CC\u062F";
-  applyButton?.before(readiness);
   const notice = document.createElement("div");
   notice.setAttribute("role", "status");
   notice.hidden = true;
   output?.before(notice);
-  const enrollment = applyButton && output ? attachMeshEnrollment(api2, getRole, applyButton, readiness, output, build) : null;
-  for (const control of [enrollment?.button, enrollment?.remove, applyButton]) control?.addEventListener("click", () => {
+  const enrollment = applyButton && output ? attachMeshEnrollment(api2, getRole, applyButton, output, build) : null;
+  for (const control of [enrollment?.remove, applyButton]) control?.addEventListener("click", () => {
     notice.hidden = true;
     notice.textContent = "";
-  });
-  readiness.addEventListener("click", async () => {
-    if (getRole() !== "admin" || !applyButton || applyButton.disabled) return;
-    enrollment?.hide();
-    applyButton.disabled = readiness.disabled = true;
-    notice.hidden = false;
-    notice.className = "mesh-routed-result";
-    notice.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0631\u0631\u0633\u06CC \u0645\u062C\u0648\u0632\u0647\u0627 \u0648 \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u062F\u0627\u062E\u0644\u06CC \u062A\u0648\u0646\u0644\u200C\u0647\u0627\u06CC \u0645\u0648\u062C\u0648\u062F\u2026";
-    try {
-      const check = await api2("/api/v1/mesh/routed-wireguard-preflight", { method: "POST", body: "{}" });
-      if (check.ok !== true) throw new Error("\u0646\u062A\u06CC\u062C\u0647\u0654 \u0628\u0631\u0631\u0633\u06CC \u0642\u0627\u0628\u0644 \u062A\u0623\u06CC\u06CC\u062F \u0646\u06CC\u0633\u062A.");
-      notice.className = "mesh-routed-result is-ready";
-      notice.textContent = `\u0645\u062C\u0648\u0632 \u0648 \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u062F\u0627\u062E\u0644\u06CC \u0631\u0648\u06CC ${check.nodes} \u0646\u0648\u062F \u0648 ${check.verified_endpoints} \u0633\u0631 \u062A\u0648\u0646\u0644 \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F. \u0628\u0631\u0627\u06CC \u0633\u0627\u062E\u062A\u060C \xAB\u0627\u0639\u0645\u0627\u0644 Mesh\xBB \u0631\u0627 \u0628\u0632\u0646\u06CC\u062F.`;
-    } catch (error) {
-      notice.className = "mesh-routed-result is-error";
-      notice.textContent = error instanceof Error ? error.message : String(error);
-    } finally {
-      applyButton.disabled = readiness.disabled = false;
-    }
   });
   jobButton?.addEventListener("click", async () => {
     if (!output || getRole() !== "admin") return;
@@ -8027,16 +8069,15 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
     enrollment?.sync();
     const canManage = getRole() === "admin";
     if (jobButton) jobButton.hidden = !canManage;
-    readiness.hidden = !canManage;
     notice.hidden = !canManage || !notice.textContent;
     if (applyButton) applyButton.hidden = !canManage;
   }
-  async function build(ticket) {
+  async function build(ticket, generation) {
     if (getRole() !== "admin" || !output || !applyButton) return;
     notice.textContent = "";
     notice.hidden = true;
     enrollment?.hide();
-    const controls = [applyButton, planButton, readiness, enrollment?.button].filter(
+    const controls = [applyButton, planButton, enrollment?.remove].filter(
       (button5) => Boolean(button5)
     );
     controls.forEach((button5) => {
@@ -8045,7 +8086,8 @@ function createMeshMaintenance({ api: api2, getRole, refreshStatus, t }) {
     output.className = "mesh-routed-result";
     output.textContent = t("mesh.apply.started");
     try {
-      const started = await api2("/api/v1/mesh/routed-apply", { method: "POST", body: JSON.stringify({ ticket, confirm: true }) });
+      const payload = generation ? { ticket, generation, confirm: true } : { ticket, confirm: true };
+      const started = await api2("/api/v1/mesh/routed-apply", { method: "POST", body: JSON.stringify(payload) });
       let failures = 0;
       while (true) {
         await new Promise((resolve) => window.setTimeout(resolve, 2500));

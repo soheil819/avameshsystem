@@ -144,18 +144,32 @@ def dispatch(p,action,body,session,authorized):
     bad=next((n for n in nodes if n.problem),None)
     if bad:
         raise Notice(bad.name+' — ابتدا هویت میزبان را از مسیر ساخت مش تأیید کنید.')
-    if action=='ready' and not body:
-        states=wg.inspect(nodes,'inspect',wg.generation(nodes),p.privileged)
+    if action=='ready':
+        digest=wg.generation(nodes)
+        if not body:
+            pass
+        elif set(body)=={'generation'} and isinstance(body['generation'],str):
+            if body['generation']!=digest:
+                raise ValueError(wg.STALE)
+        elif set(body)=={'ticket','generation','confirm'} and isinstance(body['generation'],str):
+            expected=manager.take(session,'ready',body,nodes)
+            if body['generation']!=digest or expected!=digest:
+                raise ValueError(wg.STALE)
+        else:
+            raise ValueError(wg.STALE)
+        states=wg.inspect(nodes,'inspect',digest,p.privileged)
         if any(s['state']!='enabled' for s in states.values()):
             raise Notice('مجوز یا سازگاری یکی از نودها تغییر کرده است. دوباره بررسی کنید.')
         approval=ready(p,nodes)
-        if live(p)!=nodes or not authorized():
+        if live(p)!=nodes or wg.generation(nodes)!=digest or not authorized():
             raise ValueError(wg.STALE)
         return dict(mode=approval['mode'],endpoints=approval.get('endpoints',0),
-                    ticket=manager.issue(session,'build',nodes,(wg.generation(nodes),approval)))
-    if action=='build' and set(body)=={'ticket','confirm'}:
+                    generation=digest,nodes=wg.report(nodes,states),
+                    ticket=manager.issue(session,'build',nodes,(digest,approval)))
+    if action=='build' and set(body) in ({'ticket','confirm'},{'ticket','confirm','generation'}):
         approval=manager.take(session,'build',body,nodes)
-        if not authorized():
+        digest=wg.generation(nodes)
+        if ('generation' in body and body['generation']!=approval[0]) or approval[0]!=digest or not authorized():
             raise ValueError(wg.STALE)
         manager.reviews.clear()
         manager.pending.clear()

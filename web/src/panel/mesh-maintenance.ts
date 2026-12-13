@@ -17,41 +17,15 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
   const output = document.querySelector<HTMLElement>('#meshRoutedPlanResult');
   const jobButton = document.querySelector<HTMLButtonElement>('#meshApplyJob');
 
-  const readiness = document.createElement('button');
-  readiness.type = 'button';
-  readiness.id = 'meshWgReadiness';
-  readiness.className = 'ghost';
-  readiness.textContent = 'بررسی آمادگی ساخت مش جدید';
-  applyButton?.before(readiness);
   // Keep actionable errors visible across background Mesh status refreshes.
   const notice = document.createElement('div');
   notice.setAttribute('role', 'status');
   notice.hidden = true;
   output?.before(notice);
-  const enrollment = applyButton && output ? attachMeshEnrollment(api, getRole, applyButton, readiness, output, build) : null;
-  for (const control of [enrollment?.button, enrollment?.remove, applyButton]) control?.addEventListener('click', () => {
+  const enrollment = applyButton && output ? attachMeshEnrollment(api, getRole, applyButton, output, build) : null;
+  for (const control of [enrollment?.remove, applyButton]) control?.addEventListener('click', () => {
     notice.hidden = true;
     notice.textContent = '';
-  });
-
-  readiness.addEventListener('click', async () => {
-    if (getRole() !== 'admin' || !applyButton || applyButton.disabled) return;
-    enrollment?.hide();
-    applyButton.disabled = readiness.disabled = true;
-    notice.hidden = false;
-    notice.className = 'mesh-routed-result';
-    notice.textContent = 'در حال بررسی مجوزها و مسیرهای داخلی تونل‌های موجود…';
-    try {
-      const check = await api('/api/v1/mesh/routed-wireguard-preflight', { method: 'POST', body: '{}' });
-      if (check.ok !== true) throw new Error('نتیجهٔ بررسی قابل تأیید نیست.');
-      notice.className = 'mesh-routed-result is-ready';
-      notice.textContent = `مجوز و مسیرهای داخلی روی ${check.nodes} نود و ${check.verified_endpoints} سر تونل تأیید شد. برای ساخت، «اعمال Mesh» را بزنید.`;
-    } catch (error) {
-      notice.className = 'mesh-routed-result is-error';
-      notice.textContent = error instanceof Error ? error.message : String(error);
-    } finally {
-      applyButton.disabled = readiness.disabled = false;
-    }
   });
 
   jobButton?.addEventListener('click', async () => {
@@ -89,24 +63,24 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
     enrollment?.sync();
     const canManage = getRole() === 'admin';
     if (jobButton) jobButton.hidden = !canManage;
-    readiness.hidden = !canManage;
     notice.hidden = !canManage || !notice.textContent;
     if (applyButton) applyButton.hidden = !canManage;
   }
 
-  async function build(ticket: string) {
+  async function build(ticket: string, generation?: string) {
     if (getRole() !== 'admin' || !output || !applyButton) return;
     notice.textContent = '';
     notice.hidden = true;
     enrollment?.hide();
-    const controls = [applyButton, planButton, readiness, enrollment?.button].filter(
+    const controls = [applyButton, planButton, enrollment?.remove].filter(
       (button): button is HTMLButtonElement => Boolean(button),
     );
     controls.forEach((button) => { button.disabled = true; });
     output.className = 'mesh-routed-result';
     output.textContent = t('mesh.apply.started');
     try {
-      const started = await api('/api/v1/mesh/routed-apply', { method: 'POST', body: JSON.stringify({ ticket, confirm: true }) });
+      const payload = generation ? { ticket, generation, confirm: true } : { ticket, confirm: true };
+      const started = await api('/api/v1/mesh/routed-apply', { method: 'POST', body: JSON.stringify(payload) });
       let failures = 0;
       while (true) {
         await new Promise((resolve) => window.setTimeout(resolve, 2500));
