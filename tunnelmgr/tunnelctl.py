@@ -1748,7 +1748,7 @@ def mesh_wg_host_check(links, static=False):
     """Read-only probes of registered base tunnels on an opted-in lab host."""
     from dataclasses import asdict
     from mesh_wg_profile import require_lab_opt_in, require_mesh_tools
-    from mesh_wg_underlay import verify_underlay, _ip
+    from mesh_wg_underlay import verify_underlay, _ip, l2tp_link_candidate
     require_lab_opt_in()
     require_mesh_tools()
     if not isinstance(links,list) or not 1<=len(links)<=128:
@@ -1793,7 +1793,15 @@ def mesh_wg_host_check(links, static=False):
                ip_json('-4','route','get',peer,'from',source)]
         if any(len(part)!=1 for part in facts):
             raise ValueError('A single verified base path is required')
-        found=verify_underlay(device,source,peer,link=facts[0][0],address=facts[1][0],route=facts[2][0])
+        l2tp_attested=False
+        if meta.get('transport')=='l2tpv3' and l2tp_link_candidate(facts[0][0]):
+            profile=meta.get('native_profile')
+            if isinstance(profile,str) and ID.fullmatch(profile):
+                proof=privileged(dict(op='profile',group='network',id=profile,action='mesh-l2tp-proof',
+                                      interface=device,source=str(source),endpoint=str(peer)),timeout=10)
+                l2tp_attested=proof.get('ok') is True
+        found=verify_underlay(device,source,peer,link=facts[0][0],address=facts[1][0],route=facts[2][0],
+                             l2tp_attested=l2tp_attested)
         probe=subprocess.run(['/usr/bin/ping','-4','-n','-c','1','-W','2','-I',device,peer],
                              capture_output=True,timeout=4)
         if probe.returncode!=0:
@@ -7081,6 +7089,7 @@ def server(host,port):
                 return self.send(200,status)
             if self.path in ("/api/v1/mesh/wg-consent-identities",
                              "/api/v1/mesh/wg-consent-trust",
+                             "/api/v1/mesh/wg-consent-trustfile",
                              "/api/v1/mesh/wg-consent-ready",
                              "/api/v1/mesh/wg-consent-preview",
                              "/api/v1/mesh/wg-consent-remove",
@@ -7094,7 +7103,8 @@ def server(host,port):
                              "/api/v1/mesh/routed-delete"):
                 try:
                     size=int(self.headers.get('Content-Length','0'))
-                    if self.headers.get('Transfer-Encoding') or not 1<=size<=1024:
+                    limit=65536 if self.path.endswith('-trustfile') else 1024
+                    if self.headers.get('Transfer-Encoding') or not 1<=size<=limit:
                         raise ValueError()
                     raw=self.rfile.read(size)
                     if len(raw)!=size:

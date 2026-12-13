@@ -136,13 +136,22 @@ def topology(root,simple=True):
         facts = [[], [], [], [], [dict(ifname='ipip1', flags=['UP'], mtu=1380, linkinfo=dict(info_kind='ipip'))],
                  [dict(ifname='ipip1', addr_info=[dict(family='inet',local=a)])],
                  [{'dev':dev,'from':a,'dst':b}]]
+        if node=='edge' and mode in ('l2tp','l2tp_unproved'):
+            item={**item,'metadata':{**item['metadata'],'transport':'l2tpv3','native_profile':'native-private-link'}}
+            facts[4][0].pop('linkinfo')
+            facts[4][0]['link_type']='ether'
+        def proof(req, timeout):
+            assert mode in ('l2tp','l2tp_unproved') and node=='edge' and req==dict(
+                op='profile',group='network',id='native-private-link',action='mesh-l2tp-proof',
+                interface='ipip1',source=a,endpoint=b)
+            return {'ok':mode=='l2tp'}
         def ping(argv, **kwargs):
             assert argv[0]=='/usr/bin/ping' and argv[-3:]==['-I','ipip1',b]
             record('bound '+node)
             return Mock(returncode=0)
         with patch.object(wg,'_GATE', root/('core' if node=='local' else 'edge')), \
              patch.object(panel,'find',return_value=item), patch.object(panel,'ip_json',side_effect=facts), \
-             patch.object(panel,'subprocess',Mock(run=ping)):
+             patch.object(panel,'subprocess',Mock(run=ping)), patch.object(panel,'privileged',side_effect=proof):
             return real_check(links, static)
     def rpc(server, data):
         assert server['id']=='edge'
@@ -220,6 +229,21 @@ def fixture(simple=True):
 
 
 class Entry(unittest.TestCase):
+    def test_live_l2tp_needs_root_kernel_attestation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            for mode in ('l2tp_unproved','l2tp'):
+                (root/'case').write_text(mode)
+                for gate in ('core','edge'):
+                    (root/gate).touch(mode=0o600,exist_ok=True)
+                with sandbox(root), topology(root):
+                    if mode=='l2tp':
+                        _,_,evidence,_=panel.routed_mesh_wireguard_preflight(material=True,static=True)
+                        self.assertEqual(len(evidence),2)
+                    else:
+                        with self.assertRaisesRegex(ValueError,'edge'):
+                            panel.routed_mesh_wireguard_preflight(material=True,static=True)
+
     def test_real_https_and_spawn(self):
         with fixture() as (root,port,token,job):
             def send(path,body=None):

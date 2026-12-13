@@ -129,6 +129,34 @@ def consent(fleet):
 
 
 class Boundary(unittest.TestCase):
+    def test_bulk_trust_file_matches_hashed_hosts_and_rejects_bad_evidence(self):
+        import hmac
+        with setup() as f:
+            f.servers[1]['proxy_server_id']='alpha'
+            f.trusted.clear()
+            plan=identity.plan(f.servers,f.root)
+            a,b=host_blob(),host_blob()
+            salt=b's'*20
+            hash_name='|1|'+base64.b64encode(salt).decode()+'|'+base64.b64encode(
+                hmac.digest(salt,b'192.0.2.1','sha1')).decode()
+            line=f'{hash_name} ssh-ed25519 {a}\n'
+            jump=f'192.0.2.2 ssh-ed25519 {b}\n'
+            self.assertEqual(identity.trusted_file(plan,jump),{})
+            self.assertEqual(identity.trusted_file(plan,line+jump),
+                             {'alpha':identity.fingerprint(a),'bravo':identity.fingerprint(b)})
+            with self.assertRaises(ValueError):
+                identity.trusted_file(plan,line+f'192.0.2.1 ssh-ed25519 {b}\n')
+            with self.assertRaises(ValueError):
+                identity.trusted_file(plan,line+f'@revoked * ssh-ed25519 {a}\n')
+            self.assertEqual(f.post('trustfile',{'known_hosts':line},user=f.viewer)[0],403)
+            status,review=f.post('trustfile',{'known_hosts':line})
+            self.assertEqual(status,200)
+            body=dict(ticket=review['ticket'],confirm=True)
+            self.assertEqual(f.post('trustfile',body,user=panel._new_session('admin','admin'))[0],409)
+            f.servers[1]['created_at']='changed'
+            self.assertEqual(f.post('trustfile',body)[0],409)
+            self.assertFalse(f.trusted or f.calls)
+
     def test_exact_system_ssh_trust_is_read_only_and_rejects_unsafe_entries(self):
         real_fstat = os.fstat
         with tempfile.TemporaryDirectory() as tmp, patch.object(
@@ -491,19 +519,22 @@ class Panel(unittest.TestCase):
             with patch.object(identity,'probe',side_effect=probe),patch.object(panel,'privileged',side_effect=append):
                 apply=page.locator('#meshRoutedApply')
                 apply.click()
-                fields=report.locator('input')
-                expect(fields).to_have_count(3)
+                expect(report.locator('input')).to_have_count(0)
                 expect(report).to_contain_text('از طریق alpha')
-                for i in range(3):
-                    fields.nth(i).fill(identity.fingerprint(host_blob()))
-                confirm.click()
-                expect(report).to_contain_text('تعویض نمی‌شود')
+                report.get_by_role('button',name='ثبت گروهی هویت در سرورها').click()
+                def upload(keys):
+                    contents=''.join(f'{ip} ssh-ed25519 {key}\n' for ip,key in keys.items())
+                    page.locator('#serverMeshTrustFile').set_input_files(
+                        dict(name='known_hosts',mimeType='text/plain',buffer=contents.encode()))
+                    page.locator('#serverMeshTrustReview').click()
+                    page.locator('#serverMeshTrustCommit').click()
+                upload({ip:host_blob() for ip in hosts})
+                expect(page.locator('#serverMeshTrustStatus')).to_contain_text('جایگزین نمی‌شود')
                 self.assertFalse(f.trusted or f.writes)
+                upload(hosts)
+                expect(page.locator('#serverMeshTrustStatus')).to_contain_text('3 هویت ثبت شد')
+                page.locator('[data-page="mesh"]').click()
                 apply.click()
-                expect(fields).to_have_count(3)
-                for i,key in enumerate(hosts.values()):
-                    fields.nth(i).fill(identity.fingerprint(key))
-                confirm.click()
                 expect(report).to_contain_text('برای فعال‌سازی')
                 self.assertEqual(len(f.trusted),3)
                 self.assertTrue(any('StrictHostKeyChecking=yes' in cmd for cmd in commands))

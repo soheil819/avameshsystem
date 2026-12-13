@@ -159,6 +159,80 @@ export function createServerManagement({ state, api, refreshAll, runPanelUpdate,
     finally { button.disabled = false; }
   });
 
+  const trustForm = element<HTMLFormElement>('#serverMeshTrustForm');
+  const trustFile = element<HTMLInputElement>('#serverMeshTrustFile');
+  const trustReview = element<HTMLButtonElement>('#serverMeshTrustReview');
+  const trustCommit = element<HTMLButtonElement>('#serverMeshTrustCommit');
+  const trustStatus = element<HTMLElement>('#serverMeshTrustStatus');
+  const trustRows = element<HTMLElement>('#serverMeshTrustRows');
+  let trustTicket = '';
+  let trustBusy = false;
+  const trustPost = (body: object) => api('/api/v1/mesh/wg-consent-trustfile', {
+    method: 'POST', body: JSON.stringify(body),
+  });
+  const trustLabels: Record<string, string> = {
+    known: 'از قبل معتبر', matched: 'آمادهٔ تطبیق', missing: 'کلید نود یا واسطه در فایل پیدا نشد',
+  };
+
+  function clearTrustReview() {
+    trustTicket = '';
+    if (trustCommit) trustCommit.hidden = true;
+    trustRows?.replaceChildren();
+  }
+  trustFile?.addEventListener('change', clearTrustReview);
+  trustForm?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (state.role !== 'admin' || trustBusy || !trustFile || !trustCommit || !trustStatus || !trustReview || !trustRows) return;
+    clearTrustReview();
+    const file = trustFile.files?.[0];
+    if (!file || file.size < 1 || file.size > 32768) {
+      trustStatus.textContent = 'یک فایل known_hosts تا ۳۲ کیلوبایت انتخاب کن.';
+      return;
+    }
+    trustBusy = trustReview.disabled = trustFile.disabled = true;
+    try {
+      const knownHosts = await file.text();
+      if (/-----BEGIN [^\r\n]*PRIVATE KEY-----/.test(knownHosts)) {
+        throw new Error('این فایل کلید خصوصی است؛ هیچ چیزی ارسال نشد.');
+      }
+      const result = await trustPost({ known_hosts: knownHosts }) as {
+        nodes: {id:string; host:string; state:string}[]; ticket?: string;
+      };
+      for (const node of result.nodes) {
+        const item = document.createElement('li');
+        item.textContent = node.id + ' · ' + (trustLabels[node.state] || 'وضعیت نامشخص');
+        trustRows.append(item);
+      }
+      trustTicket = result.ticket || '';
+      trustCommit.hidden = !trustTicket;
+      trustStatus.textContent = trustTicket ? 'فهرست را بررسی کن. ثبت فقط بعد از تطبیق زندهٔ کلیدها انجام می‌شود.'
+        : result.nodes.every(n => n.state === 'known') ? 'هویت همهٔ نودها از قبل ثبت شده است.' : 'کلید جدید قابل تطبیق پیدا نشد.';
+    } catch (error) {
+      trustStatus.textContent = messageFrom(error);
+    } finally {
+      trustBusy = trustReview.disabled = trustFile.disabled = false;
+      trustFile.value = '';
+    }
+  });
+  trustCommit?.addEventListener('click', async () => {
+    if (state.role !== 'admin' || trustBusy || !trustTicket || !trustStatus || !trustReview || !trustFile) return;
+    const ticket = trustTicket;
+    trustTicket = '';
+    trustCommit.hidden = true;
+    trustBusy = trustReview.disabled = trustFile.disabled = true;
+    trustStatus.textContent = 'در حال تطبیق زندهٔ کلید نودها و واسطه‌های ثبت‌شده…';
+    try {
+      const result = await trustPost({ ticket, confirm: true }) as { registered: number; remaining: number };
+      trustRows?.replaceChildren();
+      trustStatus.textContent = result.registered + ' هویت ثبت شد. ' + (result.remaining
+        ? result.remaining + ' نود هنوز کلید معتبر ندارد.' : 'هویت همهٔ نودها آماده است؛ Mesh تغییری نکرد.');
+    } catch (error) {
+      trustStatus.textContent = messageFrom(error);
+    } finally {
+      trustBusy = trustReview.disabled = trustFile.disabled = false;
+    }
+  });
+
   const installPanel = element<HTMLInputElement>('#serverForm [name=install]');
   const registerSubmit = element<HTMLButtonElement>('#serverRegisterSubmit');
   function renderRegisterAction(): void {

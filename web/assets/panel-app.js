@@ -6836,6 +6836,77 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
       button5.disabled = false;
     }
   });
+  const trustForm = element12("#serverMeshTrustForm");
+  const trustFile = element12("#serverMeshTrustFile");
+  const trustReview = element12("#serverMeshTrustReview");
+  const trustCommit = element12("#serverMeshTrustCommit");
+  const trustStatus = element12("#serverMeshTrustStatus");
+  const trustRows = element12("#serverMeshTrustRows");
+  let trustTicket = "";
+  let trustBusy = false;
+  const trustPost = (body) => api2("/api/v1/mesh/wg-consent-trustfile", {
+    method: "POST",
+    body: JSON.stringify(body)
+  });
+  const trustLabels = {
+    known: "\u0627\u0632 \u0642\u0628\u0644 \u0645\u0639\u062A\u0628\u0631",
+    matched: "\u0622\u0645\u0627\u062F\u0647\u0654 \u062A\u0637\u0628\u06CC\u0642",
+    missing: "\u06A9\u0644\u06CC\u062F \u0646\u0648\u062F \u06CC\u0627 \u0648\u0627\u0633\u0637\u0647 \u062F\u0631 \u0641\u0627\u06CC\u0644 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F"
+  };
+  function clearTrustReview() {
+    trustTicket = "";
+    if (trustCommit) trustCommit.hidden = true;
+    trustRows?.replaceChildren();
+  }
+  trustFile?.addEventListener("change", clearTrustReview);
+  trustForm?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (state2.role !== "admin" || trustBusy || !trustFile || !trustCommit || !trustStatus || !trustReview || !trustRows) return;
+    clearTrustReview();
+    const file = trustFile.files?.[0];
+    if (!file || file.size < 1 || file.size > 32768) {
+      trustStatus.textContent = "\u06CC\u06A9 \u0641\u0627\u06CC\u0644 known_hosts \u062A\u0627 \u06F3\u06F2 \u06A9\u06CC\u0644\u0648\u0628\u0627\u06CC\u062A \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646.";
+      return;
+    }
+    trustBusy = trustReview.disabled = trustFile.disabled = true;
+    try {
+      const knownHosts = await file.text();
+      if (/-----BEGIN [^\r\n]*PRIVATE KEY-----/.test(knownHosts)) {
+        throw new Error("\u0627\u06CC\u0646 \u0641\u0627\u06CC\u0644 \u06A9\u0644\u06CC\u062F \u062E\u0635\u0648\u0635\u06CC \u0627\u0633\u062A\u061B \u0647\u06CC\u0686 \u0686\u06CC\u0632\u06CC \u0627\u0631\u0633\u0627\u0644 \u0646\u0634\u062F.");
+      }
+      const result = await trustPost({ known_hosts: knownHosts });
+      for (const node2 of result.nodes) {
+        const item = document.createElement("li");
+        item.textContent = node2.id + " \xB7 " + (trustLabels[node2.state] || "\u0648\u0636\u0639\u06CC\u062A \u0646\u0627\u0645\u0634\u062E\u0635");
+        trustRows.append(item);
+      }
+      trustTicket = result.ticket || "";
+      trustCommit.hidden = !trustTicket;
+      trustStatus.textContent = trustTicket ? "\u0641\u0647\u0631\u0633\u062A \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646. \u062B\u0628\u062A \u0641\u0642\u0637 \u0628\u0639\u062F \u0627\u0632 \u062A\u0637\u0628\u06CC\u0642 \u0632\u0646\u062F\u0647\u0654 \u06A9\u0644\u06CC\u062F\u0647\u0627 \u0627\u0646\u062C\u0627\u0645 \u0645\u06CC\u200C\u0634\u0648\u062F." : result.nodes.every((n) => n.state === "known") ? "\u0647\u0648\u06CC\u062A \u0647\u0645\u0647\u0654 \u0646\u0648\u062F\u0647\u0627 \u0627\u0632 \u0642\u0628\u0644 \u062B\u0628\u062A \u0634\u062F\u0647 \u0627\u0633\u062A." : "\u06A9\u0644\u06CC\u062F \u062C\u062F\u06CC\u062F \u0642\u0627\u0628\u0644 \u062A\u0637\u0628\u06CC\u0642 \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F.";
+    } catch (error) {
+      trustStatus.textContent = messageFrom11(error);
+    } finally {
+      trustBusy = trustReview.disabled = trustFile.disabled = false;
+      trustFile.value = "";
+    }
+  });
+  trustCommit?.addEventListener("click", async () => {
+    if (state2.role !== "admin" || trustBusy || !trustTicket || !trustStatus || !trustReview || !trustFile) return;
+    const ticket = trustTicket;
+    trustTicket = "";
+    trustCommit.hidden = true;
+    trustBusy = trustReview.disabled = trustFile.disabled = true;
+    trustStatus.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062A\u0637\u0628\u06CC\u0642 \u0632\u0646\u062F\u0647\u0654 \u06A9\u0644\u06CC\u062F \u0646\u0648\u062F\u0647\u0627 \u0648 \u0648\u0627\u0633\u0637\u0647\u200C\u0647\u0627\u06CC \u062B\u0628\u062A\u200C\u0634\u062F\u0647\u2026";
+    try {
+      const result = await trustPost({ ticket, confirm: true });
+      trustRows?.replaceChildren();
+      trustStatus.textContent = result.registered + " \u0647\u0648\u06CC\u062A \u062B\u0628\u062A \u0634\u062F. " + (result.remaining ? result.remaining + " \u0646\u0648\u062F \u0647\u0646\u0648\u0632 \u06A9\u0644\u06CC\u062F \u0645\u0639\u062A\u0628\u0631 \u0646\u062F\u0627\u0631\u062F." : "\u0647\u0648\u06CC\u062A \u0647\u0645\u0647\u0654 \u0646\u0648\u062F\u0647\u0627 \u0622\u0645\u0627\u062F\u0647 \u0627\u0633\u062A\u061B Mesh \u062A\u063A\u06CC\u06CC\u0631\u06CC \u0646\u06A9\u0631\u062F.");
+    } catch (error) {
+      trustStatus.textContent = messageFrom11(error);
+    } finally {
+      trustBusy = trustReview.disabled = trustFile.disabled = false;
+    }
+  });
   const installPanel = element12("#serverForm [name=install]");
   const registerSubmit = element12("#serverRegisterSubmit");
   function renderRegisterAction() {
@@ -7815,32 +7886,29 @@ function attachMeshEnrollment(api2, getRole, apply, output, build) {
     const data = await post3("identities", {});
     if (request !== epoch) return;
     if (!data.ticket) return done();
-    summary.textContent = "\u0628\u0631\u0627\u06CC \u0647\u0631 \u0646\u0648\u062F \u062C\u062F\u06CC\u062F \u0627\u062B\u0631 \u0627\u0646\u06AF\u0634\u062A SHA256 \u06A9\u0644\u06CC\u062F \u0645\u06CC\u0632\u0628\u0627\u0646 Ed25519 \u0631\u0627 \u0627\u0632 \u0645\u0646\u0628\u0639 \u0645\u0633\u062A\u0642\u0644 \u0648 \u0645\u0648\u0631\u062F \u0627\u0639\u062A\u0645\u0627\u062F \u0645\u062B\u0644 \u06A9\u0646\u0633\u0648\u0644 \u0627\u0631\u0627\u0626\u0647\u200C\u062F\u0647\u0646\u062F\u0647 \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F. \u067E\u0646\u0644 \u0641\u0642\u0637 \u067E\u0633 \u0627\u0632 \u062A\u0637\u0628\u06CC\u0642 \u0647\u0645\u0647\u0654 \u0645\u0648\u0627\u0631\u062F\u060C \u0627\u0639\u062A\u0645\u0627\u062F \u0631\u0627 \u0631\u0648\u06CC Core \u062B\u0628\u062A \u0645\u06CC\u200C\u06A9\u0646\u062F.";
-    const fields = /* @__PURE__ */ new Map();
-    for (const row of data.nodes) {
+    void post3("cancel", { ticket: data.ticket }).catch(() => {
+    });
+    summary.textContent = "\u0647\u0648\u06CC\u062A SSH \u0628\u0639\u0636\u06CC \u0646\u0648\u062F\u0647\u0627 \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A. \u062F\u0631 \xAB\u0633\u0631\u0648\u0631\u0647\u0627\xBB \u06CC\u06A9\u200C\u0628\u0627\u0631 \u0641\u0627\u06CC\u0644 \u0627\u0639\u062A\u0645\u0627\u062F \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F\u061B \u0627\u06CC\u0646\u062C\u0627 \u0646\u06CC\u0627\u0632\u06CC \u0628\u0647 \u0648\u0627\u0631\u062F \u06A9\u0631\u062F\u0646 \u0627\u062B\u0631\u0627\u0646\u06AF\u0634\u062A \u0646\u06CC\u0633\u062A.";
+    for (const row2 of data.nodes) {
+      if (!row2.unknown) continue;
       const item = document.createElement("li");
-      const label3 = document.createElement("label");
-      label3.textContent = row.id + " \xB7 " + row.host + (row.via ? " \u0627\u0632 \u0637\u0631\u06CC\u0642 " + row.via : "");
-      if (row.unknown) {
-        const input = document.createElement("input");
-        input.dir = "ltr";
-        input.autocomplete = "off";
-        input.placeholder = "SHA256:\u2026";
-        input.maxLength = 50;
-        input.spellcheck = false;
-        fields.set(row.id, input);
-        label3.append(input);
-      } else label3.append(" \xB7 \u0642\u0628\u0644\u0627\u064B \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F\u0647");
-      item.append(label3);
+      item.textContent = row2.id + (row2.via ? " \u0627\u0632 \u0637\u0631\u06CC\u0642 " + row2.via : "");
       list.append(item);
     }
-    ask("\u062A\u0637\u0628\u06CC\u0642 \u0648 \u062B\u0628\u062A \u0647\u0648\u06CC\u062A\u200C\u0647\u0627", data.ticket, async () => {
-      summary.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u062A\u0637\u0628\u06CC\u0642 \u0627\u062B\u0631 \u0627\u0646\u06AF\u0634\u062A\u200C\u0647\u0627\u2026";
-      const fingerprints = Object.fromEntries([...fields].map(([id, field3]) => [id, field3.value.trim()]));
-      const result = await post3("trust", { ticket, confirm: true, fingerprints });
-      if (result.ok !== true) throw new Error("\u0627\u0639\u062A\u0645\u0627\u062F \u062B\u0628\u062A \u0646\u0634\u062F.");
-      if (getRole() === "admin" && !panel.hidden) await done();
+    const go = document.createElement("button");
+    go.type = "button";
+    go.textContent = "\u062B\u0628\u062A \u06AF\u0631\u0648\u0647\u06CC \u0647\u0648\u06CC\u062A \u062F\u0631 \u0633\u0631\u0648\u0631\u0647\u0627";
+    go.addEventListener("click", () => {
+      document.querySelector('[data-page="servers"]')?.click();
+      const trust = document.querySelector("#serverMeshTrust");
+      if (trust) {
+        trust.open = true;
+        trust.scrollIntoView({ block: "center" });
+      }
     });
+    const row = document.createElement("li");
+    row.append(go);
+    list.append(row);
   }
   async function checkReadyAndAsk(expectedGeneration, reviewedNodes) {
     const request = epoch;

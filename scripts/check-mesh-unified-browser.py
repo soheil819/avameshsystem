@@ -260,6 +260,7 @@ class FirefoxBiDi:
             appHidden: document.querySelector('#app')?.hidden,
             consentHidden: document.querySelector('#meshWgConsent')?.hidden,
             consentText: document.querySelector('#meshWgConsent')?.textContent,
+            trustStatus: document.querySelector('#serverMeshTrustStatus')?.textContent,
             planResult: document.querySelector('#meshRoutedPlanResult')?.textContent,
             applyDisabled: document.querySelector('#meshRoutedApply')?.disabled,
             confirmHidden: document.querySelector('#meshWgConfirm')?.hidden,
@@ -528,28 +529,30 @@ class UnifiedMeshBrowserTests(unittest.TestCase):
                 with seal_ctx, patch.object(identity, 'probe', side_effect=probe), \
                      patch.object(panel, 'privileged', side_effect=append):
                     self.bidi.click(ctx, '#meshRoutedApply')
-                    self.bidi.wait_until(ctx, "document.querySelectorAll('#meshWgConsent input').length === 3", desc='3 fingerprint inputs')
+                    self.bidi.wait_until(ctx, "document.querySelector('#meshWgConsent li button')", desc='manage identities link')
+                    self.assertEqual(self.bidi.eval(ctx, "document.querySelectorAll('#meshWgConsent input').length"), 0)
                     self.assertIn('از طریق alpha', self.bidi.eval(ctx, "document.querySelector('#meshWgConsent').textContent"))
-                    # Wrong fingerprints -> rejected, nothing stored.
-                    wrong_fps = [identity.fingerprint(enrollment_mod.host_blob()) for _ in range(3)]
-                    self.bidi.eval(ctx, f"""(() => {{
-                        const vals = {json.dumps(wrong_fps)};
-                        document.querySelectorAll('#meshWgConsent input').forEach((inp, i) => {{ inp.value = vals[i]; }});
-                    }})()""")
-                    self.bidi.click(ctx, '#meshWgConfirm')
-                    self.bidi.wait_until(ctx, "document.querySelector('#meshWgConsent')?.textContent?.includes('تعویض نمی‌شود')", desc='bad fingerprint rejected')
+                    self.bidi.click(ctx, '#meshWgConsent li button')
+                    self.bidi.wait_until(ctx, "document.querySelector('#serverMeshTrust').open", desc='trust UI in servers')
+                    def import_file(data):
+                        self.bidi.eval(ctx, f"""(() => {{
+                            const dt = new DataTransfer();
+                            dt.items.add(new File([{json.dumps(data)}], 'known_hosts', {{type: 'text/plain'}}));
+                            const input = document.querySelector('#serverMeshTrustFile');
+                            input.files = dt.files;
+                            input.dispatchEvent(new Event('change'));
+                        }})()""")
+                        self.bidi.click(ctx, '#serverMeshTrustReview')
+                        self.bidi.wait_until(ctx, "document.querySelector('#serverMeshTrustCommit').hidden === false", desc='one bulk approval')
+                        self.bidi.click(ctx, '#serverMeshTrustCommit')
+                    import_file(''.join(f'{ip} ssh-ed25519 {enrollment_mod.host_blob()}\n' for ip in hosts))
+                    self.bidi.wait_until(ctx, "document.querySelector('#serverMeshTrustStatus').textContent.includes('جایگزین نمی‌شود')", desc='wrong key rejected')
                     self.assertFalse(f.trusted or f.writes)
-
-                    # Correct independent fingerprints -> trust registered via pinned jump, automatically enters review!
+                    import_file(''.join(f'{ip} ssh-ed25519 {key}\n' for ip, key in hosts.items()))
+                    self.bidi.wait_until(ctx, "document.querySelector('#serverMeshTrustStatus').textContent.includes('3 هویت ثبت شد')", desc='bulk registration complete')
+                    self.bidi.click(ctx, '[data-page="mesh"]')
                     self.bidi.click(ctx, '#meshRoutedApply')
-                    self.bidi.wait_until(ctx, "document.querySelectorAll('#meshWgConsent input').length === 3", desc='3 fingerprint inputs retry')
-                    good_fps = [identity.fingerprint(key) for key in hosts.values()]
-                    self.bidi.eval(ctx, f"""(() => {{
-                        const vals = {json.dumps(good_fps)};
-                        document.querySelectorAll('#meshWgConsent input').forEach((inp, i) => {{ inp.value = vals[i]; }});
-                    }})()""")
-                    self.bidi.click(ctx, '#meshWgConfirm')
-                    self.bidi.wait_until(ctx, "document.querySelector('#meshWgConsent')?.textContent?.includes('برای فعال‌سازی')", desc='auto-entered review after trust')
+                    self.bidi.wait_until(ctx, "document.querySelector('#meshWgConsent')?.textContent?.includes('برای فعال‌سازی')", desc='clean build review after import')
                     self.assertEqual(len(f.trusted), 3)
                     self.assertTrue(any('StrictHostKeyChecking=yes' in cmd for cmd in commands))
                     self.bidi.click(ctx, '#meshWgCancel')

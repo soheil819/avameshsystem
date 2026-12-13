@@ -87,16 +87,64 @@ def probe(argv):
     return proc.stdout.decode('ascii')
 
 
-def enroll(nodes, supplied, current, privileged, authorized):
+def trusted_file(nodes, content):
+    """Match an administrator's existing OpenSSH trust file, including hashed IPs."""
+    if (not isinstance(content,str) or not 1<=len(content.encode('utf-8'))<=32768
+            or re.search(r'-----BEGIN [^\r\n]*PRIVATE KEY-----',content)):
+        raise ValueError(ERROR)
+    wanted = {n.host:n for n in nodes if n.pin=='pending'}
+    selected, revoked = {}, set()
+    for line in content.splitlines():
+        parts = line.split()
+        if not parts or parts[0].startswith('#'):
+            continue
+        if parts[0]=='@revoked' and len(parts)>=4 and parts[2]=='ssh-ed25519':
+            revoked.add(parts[3])
+        if len(parts)<3 or parts[0].startswith('@') or parts[1]!='ssh-ed25519':
+            continue
+        host, _, encoded = parts[:3]
+        if host.startswith('|1|'):
+            try:
+                _, _, salt, saved = host.split('|')
+                salt, saved = (base64.b64decode(x,validate=True) for x in (salt,saved))
+                if len(salt)!=20 or len(saved)!=20:
+                    continue
+                matches={addr for addr in wanted if hmac.compare_digest(
+                    hmac.digest(salt,addr.encode('ascii'),'sha1'),saved)}
+            except ValueError:
+                continue
+        elif any(c in host for c in '!*?[]|'):
+            continue
+        else:
+            matches=wanted.keys() & set(host.split(','))
+        if not matches:
+            continue
+        fingerprint(encoded)
+        for addr in matches:
+            selected.setdefault(addr,set()).add(encoded)
+    supplied={}
+    for addr, keys in selected.items():
+        if len(keys)!=1 or keys & revoked:
+            raise ValueError(ERROR)
+        supplied[wanted[addr].name]=fingerprint(next(iter(keys)))
+    # A missing destination's jump must be trusted already or in this same batch.
+    return {n.name:supplied[n.name] for n in nodes if n.name in supplied and (
+        n.jump is None or n.jump.pin!='pending' or n.jump.name in supplied)}
+
+
+def enroll(nodes, supplied, current, privileged, authorized, *, partial=False):
     from dataclasses import replace
     unknown={n.name for n in nodes if n.pin=='pending'}
-    if not unknown or not isinstance(supplied,dict) or set(supplied)!=unknown or not all(
-            isinstance(x,str) and FP.fullmatch(x) for x in supplied.values()):
+    if (not unknown or not isinstance(supplied,dict) or not supplied or not set(supplied)<=unknown
+            or (not partial and set(supplied)!=unknown)
+            or not all(isinstance(x,str) and FP.fullmatch(x) for x in supplied.values())
+            or any(n.name in supplied and n.jump and n.jump.pin=='pending'
+                   and n.jump.name not in supplied for n in nodes)):
         raise ValueError(ERROR)
     confirmed={}
     additions={}
     for node in sorted(nodes,key=lambda n:n.jump is not None):
-        if node.name in unknown:
+        if node.name in supplied:
             expected=supplied[node.name]
             hop=confirmed[node.jump.name] if node.jump else None
             encoded=collect(node,hop,expected)

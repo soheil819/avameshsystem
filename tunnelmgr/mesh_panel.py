@@ -122,7 +122,7 @@ def execute(p,nodes,plan,authorized,restore=False):
 
 def dispatch(p,action,body,session,authorized):
     manager=p.MESH_CONSENT
-    if action in ('identities','trust'):
+    if action in ('identities','trust','trustfile'):
         def current():
             return identity.plan(p.server_rows(),p.BASE)
         try:
@@ -134,10 +134,24 @@ def dispatch(p,action,body,session,authorized):
                 if any(r['unknown'] for r in rows):
                     result['ticket']=manager.issue(session,'trust',nodes)
                 return result
+            if action=='trustfile':
+                if set(body)=={'known_hosts'}:
+                    supplied=identity.trusted_file(nodes,body['known_hosts'])
+                    rows=[dict(id=n.name,host=n.host,state=('known' if n.pin!='pending' else
+                              'matched' if n.name in supplied else 'missing')) for n in nodes]
+                    return dict(nodes=rows,ticket=manager.issue(session,'trustfile',nodes,supplied) if supplied else None)
+                if set(body)=={'ticket','confirm'}:
+                    supplied=manager.take(session,'trustfile',body,nodes)
+                    identity.enroll(nodes,supplied,current,p.privileged,authorized,partial=True)
+                    return dict(ok=True,registered=len(supplied),remaining=sum(n.pin=='pending' for n in current()))
             if action=='trust' and set(body)=={'ticket','confirm','fingerprints'}:
                 manager.take(session,action,body,nodes)
                 return identity.enroll(nodes,body['fingerprints'],current,p.privileged,authorized)
-        except Exception:
+        except Exception as error:
+            if action=='trustfile':
+                if isinstance(error,ValueError) and str(error)==wg.STALE:
+                    raise
+                raise Notice('تطبیق فایل اعتماد با نود یا واسطه تأیید نشد. هیچ کلیدی جایگزین نمی‌شود.') from None
             raise Notice('کلید یا نشانی ثبت‌شده، هویت مدیریتی و اثر انگشت مستقل مقصد و واسطه را بررسی کنید. کلید قبلی تعویض نمی‌شود.') from None
         raise ValueError(wg.STALE)
     nodes=live(p)

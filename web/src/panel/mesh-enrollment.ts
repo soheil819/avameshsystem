@@ -161,32 +161,28 @@ export function attachMeshEnrollment(
     const data = await post('identities', {});
     if (request !== epoch) return;
     if (!data.ticket) return done();
-    summary.textContent = 'برای هر نود جدید اثر انگشت SHA256 کلید میزبان Ed25519 را از منبع مستقل و مورد اعتماد مثل کنسول ارائه‌دهنده وارد کنید. پنل فقط پس از تطبیق همهٔ موارد، اعتماد را روی Core ثبت می‌کند.';
-    const fields = new Map<string, HTMLInputElement>();
+    void post('cancel', { ticket: data.ticket }).catch(() => {});
+    summary.textContent = 'هویت SSH بعضی نودها ثبت نشده است. در «سرورها» یک‌بار فایل اعتماد را وارد کنید؛ اینجا نیازی به وارد کردن اثرانگشت نیست.';
     for (const row of data.nodes) {
+      if (!row.unknown) continue;
       const item = document.createElement('li');
-      const label = document.createElement('label');
-      label.textContent = row.id + ' · ' + row.host + (row.via ? ' از طریق ' + row.via : '');
-      if (row.unknown) {
-        const input = document.createElement('input');
-        input.dir = 'ltr';
-        input.autocomplete = 'off';
-        input.placeholder = 'SHA256:…';
-        input.maxLength = 50;
-        input.spellcheck = false;
-        fields.set(row.id, input);
-        label.append(input);
-      } else label.append(' · قبلاً تأیید شده');
-      item.append(label);
+      item.textContent = row.id + (row.via ? ' از طریق ' + row.via : '');
       list.append(item);
     }
-    ask('تطبیق و ثبت هویت‌ها', data.ticket, async () => {
-      summary.textContent = 'در حال تطبیق اثر انگشت‌ها…';
-      const fingerprints = Object.fromEntries([...fields].map(([id, field]) => [id, field.value.trim()]));
-      const result = await post('trust', { ticket, confirm: true, fingerprints });
-      if (result.ok !== true) throw new Error('اعتماد ثبت نشد.');
-      if (getRole() === 'admin' && !panel.hidden) await done();
+    const go = document.createElement('button');
+    go.type = 'button';
+    go.textContent = 'ثبت گروهی هویت در سرورها';
+    go.addEventListener('click', () => {
+      document.querySelector<HTMLElement>('[data-page="servers"]')?.click();
+      const trust = document.querySelector<HTMLDetailsElement>('#serverMeshTrust');
+      if (trust) {
+        trust.open = true;
+        trust.scrollIntoView({ block: 'center' });
+      }
     });
+    const row = document.createElement('li');
+    row.append(go);
+    list.append(row);
   }
 
   async function checkReadyAndAsk(expectedGeneration: string, reviewedNodes: Row[]) {

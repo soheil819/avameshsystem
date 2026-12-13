@@ -16,7 +16,8 @@ _PRIVATE = tuple(ipaddress.IPv4Network(x) for x in ("10.0.0.0/8", "172.16.0.0/12
 # Restrict the first revision to L3 devices where a host route can be bound
 # to a dedicated kernel tunnel interface. In particular, policy-only IPsec
 # on lo is NOT equivalent to an isolated IKEv2 XFRM device.
-_BASE_KIND = frozenset({"xfrm", "wireguard", "tun", "ipip", "gre", "sit", "vti", "l2tp"})
+_BASE_KIND = frozenset({"xfrm", "wireguard", "tun", "ipip", "gre", "sit", "vti"})
+_L2TP_FIELDS = ("tunnel_id", "peer_tunnel_id", "session_id", "peer_session_id")
 _OVERHEAD_V4 = 60
 
 
@@ -35,8 +36,26 @@ class Underlay:
     mtu: int
 
 
+def l2tp_link_candidate(link):
+    """Linux l2tp_eth can omit IFLA_INFO_KIND entirely."""
+    kind=(link.get("linkinfo") or {}).get("info_kind")
+    return kind in ("l2tp","l2tpeth") or (kind is None and link.get("link_type")=="ether")
+
+
+def kernel_l2tp_session(rows, device, profile=None):
+    """Accept only a unique live kernel pseudowire bound to the exact device."""
+    if not isinstance(rows,list):
+        return False
+    matches=[row for row in rows if isinstance(row,dict) and row.get("interface")==device]
+    if len(matches)!=1:
+        return False
+    row=matches[0]
+    return all(type(row.get(field)) is int and 1<=row[field]<=4294967295 and
+               (profile is None or row[field]==int(profile[field])) for field in _L2TP_FIELDS)
+
+
 def verify_underlay(device: str, local: str, peer: str, *, link: dict,
-                    address: dict, route: dict) -> Underlay:
+                    address: dict, route: dict, l2tp_attested: bool = False) -> Underlay:
     """Validate fresh kernel link, address and route evidence before planning.
 
     The caller must additionally prove that the configured base tunnel owns
@@ -48,7 +67,8 @@ def verify_underlay(device: str, local: str, peer: str, *, link: dict,
     local, peer = _ip(local), _ip(peer)
     info = link.get("linkinfo") or {}
     if (local == peer or link.get("ifname") != device
-            or info.get("info_kind") not in _BASE_KIND
+            or not (info.get("info_kind") in _BASE_KIND or
+                    (l2tp_attested is True and l2tp_link_candidate(link)))
             or "UP" not in link.get("flags", [])):
         raise ValueError("Base tunnel is not an eligible live L3 device")
     if (address.get("ifname") != device

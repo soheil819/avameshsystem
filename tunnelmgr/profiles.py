@@ -344,6 +344,19 @@ def manage(req, ident):
         return {'ok':True,'output':'Mesh IPsec config loaded; initiation is deferred until both peers are prepared.'}
     if group=='network' and action=='ike-capability':return ike_runtime.capability()
     if group=='network' and action=='ike-verify' and old:return ike_runtime.verify(old,ident)
+    if group=='network' and action=='mesh-l2tp-proof':
+        from mesh_wg_underlay import _ip, kernel_l2tp_session
+        if set(req)!={'op','group','id','action','interface','source','endpoint'} or (
+                not old or old.get('kind')!='l2tpv3' or old.get('interface')!=req['interface']):
+            raise ValueError('Not a matching managed L2TPv3 profile')
+        validate(group,old)
+        endpoints=tuple(str(ipaddress.IPv4Interface(old[k]).ip) for k in ('inner_local','inner_peer'))
+        if (_ip(req['source']),_ip(req['endpoint']))!=endpoints:
+            raise ValueError('L2TPv3 endpoints do not match the saved profile')
+        result=subprocess.run(['/usr/sbin/ip','-json','l2tp','show','session'],
+                              capture_output=True,text=True,timeout=8)
+        return {'ok':result.returncode==0 and kernel_l2tp_session(
+                json.loads(result.stdout),req['interface'],old) }
     if action=='read' and old is not None:
         return {'config':old}
     if action=='mesh-legacy-cold-retire' and group=='network':

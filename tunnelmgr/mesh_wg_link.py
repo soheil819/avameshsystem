@@ -11,7 +11,7 @@ import json
 import re
 from collections.abc import Callable
 
-from mesh_wg_underlay import Underlay, compile_policy, overlay_mtu, verify_underlay
+from mesh_wg_underlay import Underlay, compile_policy, overlay_mtu, verify_underlay, l2tp_link_candidate, kernel_l2tp_session
 
 
 def _wg_key(key: str) -> str:
@@ -63,8 +63,15 @@ def activate(*, call: Callable, overlay_id: str, left: Underlay, right: Underlay
     base_path=json.loads(ip("-json","-4","route","get",left.peer,"from",left.local))
     if any(len(rows)!=1 for rows in (base_link,base_addr,base_path)):
         raise ValueError("Base tunnel needs exactly one verified path")
+    l2tp_attested=False
+    if l2tp_link_candidate(base_link[0]):
+        try:
+            l2tp_attested=kernel_l2tp_session(json.loads(ip("-json","l2tp","show","session")),left.device)
+        except (ValueError,RuntimeError,OSError):
+            pass
     current=verify_underlay(left.device,left.local,left.peer,
-                            link=base_link[0],address=base_addr[0],route=base_path[0])
+                            link=base_link[0],address=base_addr[0],route=base_path[0],
+                            l2tp_attested=l2tp_attested)
     if current!=left:
         raise ValueError("Base tunnel changed after the plan was formed")
     routes = sum((json.loads(ip("-json",family,"route","show","table","all"))
