@@ -18,6 +18,8 @@ def installed_generation(snapshots):
         address=rows.get("rmesh-wg-route-address")
         selector=rows.get("rmesh-wg-route-select")
         if address is None and selector is None:
+            if rows:
+                raise ValueError("A node has Mesh profiles without a complete address lease")
             continue
         validate_address_profile(address,"rmesh-wg-route-address")
         validate_address_profile(selector,"rmesh-wg-route-select")
@@ -34,8 +36,11 @@ def installed_generation(snapshots):
                 raise ValueError("An existing non-WireGuard Mesh profile requires a separate migration")
     if not configs:
         return {},{}
-    if set(configs)!=set(snapshots) or not 2<=len(configs)<=8:
+    if not 2<=len(configs)<=8:
         raise ValueError("The installed Mesh generation is incomplete or membership changed")
+    if (len({cfg["manifest"]["pool"] for cfg in configs.values()})!=1
+            or len({cfg["manifest"]["source"] for cfg in configs.values()})!=len(configs)):
+        raise ValueError("Mesh membership requires one pool and unique addresses")
     for endpoints in members.values():
         if len(endpoints)!=2:
             raise ValueError("An installed WireGuard link has no verified reverse peer")
@@ -54,6 +59,50 @@ def profile_id(link_id):
 
 def base_profile_id(tunnel_id):
     return profile_id("link-"+format(zlib.crc32(tunnel_id.encode()) & 0xffffff,"06x"))
+
+
+def join_candidates(plan, configs, members):
+    """Only attach a new leaf to a verified existing generation."""
+    if not plan or any(cfg.get("borrowed") for cfg in configs.values()):
+        return []
+    return sorted(((edge["a"] if edge["b"] in configs else edge["b"],edge)
+                   for edge in topology_additions(plan,members)
+                   if (edge["a"] in configs)!=(edge["b"] in configs)),
+                  key=lambda row:(row[0],row[1]["id"]))
+
+
+def leave_candidates(plan, configs, members, registry, snapshots):
+    """Link health is not removal; require fresh evidence of last-carrier absence."""
+    if not plan:
+        return []
+    attached={sid for pair in members.values() for sid in pair}
+    inventoried={edge[end] for edge in plan["links"] for end in ("a","b")}
+    leaves=[]
+    for sid,cfg in sorted(configs.items()):
+        if len(configs)-len(leaves)<=2 or sid in attached|inventoried:
+            continue
+        if cfg.get("borrowed") or cfg["manifest"]["routes"]:
+            continue
+        if set(snapshots[sid])!={"rmesh-wg-route-address","rmesh-wg-route-select"}:
+            continue
+        # The inventory must be complete. An already-cleaned route-only node
+        # can retry on the next pass if it has no registered base tunnels.
+        if (registry and set(registry)==set(snapshots)
+                and isinstance(registry[sid].get("base_tunnels"),list)
+                and isinstance(registry[sid].get("interfaces"),list)
+                and not registry[sid]["base_tunnels"]):
+            leaves.append(sid)
+    return leaves
+
+
+def leaf_updates(configs,members,healthy,joining):
+    """Do not reroute any existing pair as a side effect of admitting a leaf."""
+    updates=compute_updates(configs,members,healthy)
+    prefix=configs[joining]["manifest"]["source"]+"/32"
+    updates=[row for row in updates if row[0]==joining or row[1]==prefix]
+    if (len(updates)!=2*(len(configs)-1) or any(row[2] is None for row in updates)):
+        raise ValueError("The joining node cannot reach every installed Mesh member")
+    return updates
 
 
 def topology_additions(plan, members):
@@ -161,6 +210,60 @@ def stage_pair(ident, pair, *, action, read, verify, progress):
         if isinstance(error,ApplyCancelled):
             raise
         raise MeshLinkStageRejected("New Mesh link did not pass staging") from None
+
+def commit_leaf_join(node,ident,pair,configs,updates,*,action,read,write,verify,arm):
+    """Add owned route leases only after the new private WireGuard pair passed."""
+    address="rmesh-wg-route-address"
+    selector="rmesh-wg-route-select"
+    lease=configs[node]
+    staged=[]
+    def exact(actual,expected):
+        if not isinstance(actual,dict) or not isinstance(expected,dict):
+            return actual==expected
+        def normalized(cfg):
+            manifest=cfg["manifest"]
+            return {**cfg,"manifest":{**manifest,"routes":sorted(manifest["routes"],key=lambda r:r["prefix"])}}
+        return normalized(actual)==normalized(expected)
+
+    try:
+        for profile,config in ((address,lease),(selector,{**lease,"kind":"mesh-wg-route-select"})):
+            if read(node,profile) is not None:
+                raise RuntimeError("The new host already has a Mesh lease")
+            action(node,profile,"validate",config=config)
+            staged.append((profile,config))
+            action(node,profile,"create",config=config)
+            action(node,profile,"start")
+        current=apply_verified_updates(configs,updates,write,verify)
+    except Exception as error:
+        # Never remove the new devices while even one existing table may
+        # still reference them. Do not mask an uncertain route write.
+        try:
+            for sid,original in configs.items():
+                if sid==node:
+                    continue
+                if not exact(read(sid,address),original) or not exact(
+                        read(sid,selector),{**original,"kind":"mesh-wg-route-select"}):
+                    raise RuntimeError("An existing lease was not restored")
+            for profile,cfg in reversed(staged):
+                found=read(node,profile)
+                if found is not None:
+                    if not exact(found,cfg):
+                        raise RuntimeError("The new lease changed before cleanup")
+                    action(node,profile,"delete",previous=found)
+            for sid,cfg in sorted(pair.items()):
+                if read(sid,ident)!=cfg:
+                    raise RuntimeError("The staged link changed before cleanup")
+                action(sid,ident,"delete",previous=cfg)
+        except Exception:
+            raise RuntimeError("Mesh membership join cleanup needs review: "+node) from None
+        if isinstance(error,ApplyCancelled):
+            raise
+        raise MeshLinkStageRejected("New Mesh member did not pass routing verification") from None
+    # Forwarding is confirmed. An ambiguous boot action must not tear down
+    # the live member; keep its generation intact and report failure.
+    arm()
+    return current
+
 
 def compute_updates(configs,members,healthy):
     if not isinstance(healthy,set) or not healthy<=members.keys():

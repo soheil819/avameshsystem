@@ -61,9 +61,12 @@ class PanelReconcile(unittest.TestCase):
             state[node][request["id"]]=updated
             state[node]["rmesh-wg-route-select"]={**updated,"kind":"mesh-wg-route-select"}
             return {"ok":True,"config":updated}
-        def start(owner,automatic):
-            self.assertTrue(automatic)
-            value=panel.mesh_apply_process(([],{}),automatic,lambda phase:None)
+        def start(owner,automatic,background):
+            self.assertTrue(automatic and background)
+            return {"id":"fixture-reconcile"}
+        def wait_result(job_id):
+            self.assertEqual(job_id,"fixture-reconcile")
+            value=panel.mesh_apply_process(([],{}),True,lambda phase:None)
             results.append(value)
             return {"state":"completed","result":value}
         def on_event(reasons):
@@ -75,7 +78,7 @@ class PanelReconcile(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             gate=Path(root)/"lab"
             gate.touch()
-            with patch.object(mesh_wg_profile,"_GATE",gate),                  patch.object(mesh_wg_profile,"require_lab_opt_in",return_value=None),                  patch.object(panel,"server_rows",return_value=servers),                  patch.object(panel,"ROUTED_MESH_APPLY_OPERATION",Mock(start=start)),                  patch.object(panel,"_routed_mesh_ipsec_apply_locked",Mock()) as legacy,                  patch.object(panel,"_routed_mesh_profile_snapshot",side_effect=lambda n,*a,**k:{
+            with patch.object(mesh_wg_profile,"_GATE",gate),                  patch.object(mesh_wg_profile,"require_lab_opt_in",return_value=None),                  patch.object(panel,"server_rows",return_value=servers),                  patch.object(panel,"ROUTED_MESH_APPLY_OPERATION",Mock(start=start,wait_result=wait_result)),                  patch.object(panel,"_routed_mesh_ipsec_apply_locked",Mock()) as legacy,                  patch.object(panel,"_routed_mesh_profile_snapshot",side_effect=lambda n,*a,**k:{
                      ident:{"config":cfg} for ident,cfg in state[n].items()}),                  patch.object(panel,"mesh_wg_verify_host",side_effect=endpoints),                  patch.object(panel,"server_remote",side_effect=lambda server,payload:endpoints(payload["checks"])),                  patch.object(panel,"_routed_mesh_profile_call",side_effect=write):
                 runner=panel.MeshEventCoordinator(on_event,debounce_seconds=1.0,max_batch_seconds=1.2)
                 runner.start()
@@ -274,7 +277,7 @@ class PanelStatus(unittest.TestCase):
              patch.object(panel,"_routed_mesh_ipsec_status",side_effect=AssertionError("legacy read")), \
              patch.object(panel,"_routed_mesh_profile_action",side_effect=AssertionError("profile action")), \
              patch.object(panel,"_routed_mesh_profile_call",side_effect=AssertionError("profile mutation")), \
-             patch.object(panel,"cache_shared_mesh_status") as cache:
+             patch.object(panel,"cache_shared_mesh_status",side_effect=lambda status:status) as cache:
             status=panel.routed_mesh_status()
             cache.assert_called_once_with(status)
         return status,probes

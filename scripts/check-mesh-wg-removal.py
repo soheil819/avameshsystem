@@ -97,6 +97,52 @@ class Removal(unittest.TestCase):
         stack.enter_context(patch.object(rm.boot,'_state',return_value='inactive'))
         return self.request('active')
 
+    def route_only(self):
+        self.active()
+        for ident in rm.inventory('active'):
+            if ident not in (rm.ADDRESS,rm.SELECT):
+                (self.folder/(ident+'.json')).unlink()
+        address=rm.inventory('active')[rm.ADDRESS]
+        address['manifest']['routes']=[]
+        self.save(rm.ADDRESS,address)
+        self.save(rm.SELECT,{**address,'kind':'mesh-wg-route-select'})
+        return self.request('active')
+
+    def test_route_only_node_can_preview_remove_and_restore_exact_lease(self):
+        req=self.route_only()
+        original=rm.inventory('active')
+        ops=[]
+        def operate(ident,action,config):
+            ops.append((ident,action))
+            self.assertEqual(config,original[ident])
+            if action=='delete':
+                (self.folder/(ident+'.json')).unlink()
+        with patch.object(rm,'run',return_value='[]'),patch.object(rm,'operate',side_effect=operate):
+            self.assertEqual(rm.handle(req)['state'],'ready')
+            self.assertFalse(ops)
+            self.assertEqual(rm.handle(dict(req,action='remove'))['state'],'removed')
+            self.assertEqual(rm.inventory('active'),{})
+            self.assertEqual(rm.handle(dict(req,action='restore'))['state'],'restored')
+            self.assertEqual(rm.inventory('active'),original)
+        self.assertEqual(ops,[(rm.SELECT,'delete'),(rm.ADDRESS,'delete'),
+                              (rm.ADDRESS,'start'),(rm.SELECT,'start')])
+        rm.owned_link.assert_not_called()
+
+    def test_route_only_cleanup_still_requires_exact_verified_empty_table(self):
+        self.route_only()
+        original=rm.inventory('active')
+        address=original[rm.ADDRESS]
+        address['manifest']['routes']=[dict(prefix='10.10.0.2/32',via='10.9.1.1',
+                                         device='amwffeeddcc',edge='missing-link')]
+        self.save(rm.ADDRESS,address)
+        self.save(rm.SELECT,{**address,'kind':'mesh-wg-route-select'})
+        original=rm.inventory('active')
+        with patch.object(rm,'operate') as mutate:
+            with self.assertRaises(ValueError):
+                rm.handle(self.request('active'))
+            mutate.assert_not_called()
+        self.assertEqual(rm.inventory('active'),original)
+
     def test_active_rejects_foreign_routes_and_invalid_requests(self):
         req=self.active()
         dev=next(v['interface'] for v in rm.inventory('active').values() if 'interface' in v)

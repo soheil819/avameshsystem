@@ -6,6 +6,9 @@ export type RoutedMeshStatus = {
   stale_profiles?: unknown[];
   retryable_links?: string[];
   installed?: boolean;
+  publication?: number;
+  wireguard_removed?: boolean;
+  excluded_nodes?: string[];
   state?: 'absent' | 'legacy' | 'mixed' | 'unknown' | 'verified' | 'degraded';
   verified_route_count?: number;
   forwarding_verified?: boolean;

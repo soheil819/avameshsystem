@@ -54,7 +54,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="epsilon.10"
+APP_VERSION="epsilon.11"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -104,21 +104,28 @@ ROUTED_MESH_DELETE_OPERATION=MeshApplyOperation(
 SHARED_MESH_STATUS_LOCK=threading.Lock()
 SHARED_MESH_STATUS={}
 SHARED_MESH_STATUS_UPDATED_AT=0
+SHARED_MESH_STATUS_PUBLICATION=0
 SHARED_MESH_STATUS_LAST_ERROR=None
 SHARED_MESH_STATUS_LAST_ATTEMPT=0.0
 SHARED_MESH_STATUS_REFRESH_LOCK=threading.Lock()
 SHARED_MESH_STATUS_MAX_AGE_SECONDS=120
 SHARED_MESH_STATUS_RETRY_SECONDS=15
 
-def cache_shared_mesh_status(result):
+def cache_shared_mesh_status(result, *, previous_publication=None):
     global MONITOR_TUNNELS_REVISION,SHARED_MESH_STATUS_UPDATED_AT,SHARED_MESH_STATUS_LAST_ERROR
+    global SHARED_MESH_STATUS_PUBLICATION
     with SHARED_MESH_STATUS_LOCK:
-        SHARED_MESH_STATUS.clear();SHARED_MESH_STATUS.update(result)
+        if previous_publication is not None and previous_publication!=SHARED_MESH_STATUS_PUBLICATION:
+            return None
+        SHARED_MESH_STATUS_PUBLICATION=max(SHARED_MESH_STATUS_PUBLICATION+1,time.time_ns()//1_000_000)
+        published={**result,'publication':SHARED_MESH_STATUS_PUBLICATION}
+        SHARED_MESH_STATUS.clear();SHARED_MESH_STATUS.update(published)
         SHARED_MESH_STATUS_UPDATED_AT=int(time.time())
         SHARED_MESH_STATUS_LAST_ERROR=None
     with MONITOR_TUNNELS_CONDITION:
         MONITOR_TUNNELS_REVISION+=1
         MONITOR_TUNNELS_CONDITION.notify_all()
+    return published
 
 def request_mesh_status_refresh(force=False):
     """Coalesce refresh requests and suppress rapid retries after read failures."""
@@ -155,6 +162,7 @@ def mark_shared_mesh_tunnel_loss(server_ids,reason):
     if not affected:return
     with SHARED_MESH_STATUS_LOCK:
         current=dict(SHARED_MESH_STATUS)
+        publication=SHARED_MESH_STATUS_PUBLICATION
     if not current.get('links'):return
     links=[];changed=False
     for link in current.get('links',[]):
@@ -170,7 +178,7 @@ def mark_shared_mesh_tunnel_loss(server_ids,reason):
     graph_links=[{**link,'up':link.get('active') is True} for link in links]
     status={**current,'nodes':nodes,'links':links,'applied':False,'ready':mesh_graph_connected(node_ids,graph_links,active_ids),
             'active_link_count':len(active_ids),'stale':True,'stale_reason':str(reason)[:200]}
-    cache_shared_mesh_status(status)
+    cache_shared_mesh_status(status,previous_publication=publication)
 SERVER_REMOTE_LOCKS={}
 SERVER_REMOTE_LOCKS_LOCK=threading.Lock()
 SSH_FALLBACK_ROUTER=SSHFallbackRouter()
@@ -1857,14 +1865,15 @@ def routed_mesh_wireguard_preflight(material=False, *, static=False, migrate=Fal
     if migrate and not static:raise ValueError('Hot staging only supports static WireGuard')
     if migrate:require_migration_opt_in()
     else:require_lab_opt_in()
-    plan=routed_mesh_live_plan(wireguard_only=True) if static else routed_mesh_live_plan()
+    plan=(routed_mesh_live_plan(wireguard_only=True,skip_isolated=True) if static and not migrate
+          else routed_mesh_live_plan(wireguard_only=True) if static else routed_mesh_live_plan())
     if not plan.get('ready'):
         pair=next(iter(plan.get('disconnected',[])),{})
         raise ValueError(f"{pair.get('from','Core')} ↔ {pair.get('to','Mesh')} — مسیر پیوسته روی تونل‌های پایه پیدا نشد. پیش‌نمایش مسیر را بررسی کنید.")
     servers={item['id']:dict(item,_wg_pinned=True) for item in server_rows()}
     if static and not 1 <= len(servers) <= 7:
         raise ValueError('برای WireGuard Mesh باید بین ۲ تا ۸ نود با احتساب Core وجود داشته باشد.')
-    requests={sid:[] for sid in ('local',*servers)}
+    requests={node['id']:[] for node in plan['nodes']}
     for link in plan['links']:
         if not link.get('up'):
             continue
@@ -1873,7 +1882,8 @@ def routed_mesh_wireguard_preflight(material=False, *, static=False, migrate=Fal
             requests[sid].append(dict(id=link['id'],tunnel=base['tunnel_id'],
                                       source=base['source'],endpoint=base['endpoint']))
     evidence={}; reservations={}
-    for sid,links in requests.items():
+    for sid in ('local',*servers):
+        links=requests.get(sid)
         failure='وضعیت پروفایل‌های قبلی Mesh قابل تأیید نیست. دسترسی به مدیر نود را بررسی کنید.'
         try:
             previous=_routed_mesh_profile_snapshot(sid,servers,phase='lab.preflight')
@@ -1881,6 +1891,9 @@ def routed_mesh_wireguard_preflight(material=False, *, static=False, migrate=Fal
                 baseline,borrowed=_hot_stage_baseline(sid,servers,previous,plan['address_pools']['mesh_pool'])
             elif _mesh_wg_blocking_profiles(sid,servers,previous):
                 raise ValueError('A separate migration is required for active or unverified Mesh profiles')
+            if links is None:
+                # Excluded hosts still have to prove they do not hold a live generation.
+                continue
             failure='بررسی تونل‌های پایه کامل نشد. دسترسی، نسخهٔ نود و مسیرهای داخلی را بررسی کنید.'
             if sid=='local':
                 reply=mesh_wg_host_check(links,static=True) if static else mesh_wg_host_check(links)
@@ -1915,7 +1928,9 @@ def routed_mesh_wireguard_preflight(material=False, *, static=False, migrate=Fal
             raise ValueError('Original Mesh addresses are duplicated')
     if material:
         return plan,servers,evidence,reservations
-    return {'ok':True,'nodes':len(requests),'verified_endpoints':sum(map(len,requests.values()))}
+    checked={'ok':True,'nodes':len(requests),'verified_endpoints':sum(map(len,requests.values()))}
+    if plan.get('excluded_nodes'):checked['excluded_nodes']=plan['excluded_nodes']
+    return checked
 
 
 def mesh_wg_verify_host(checks):
@@ -1981,7 +1996,7 @@ def mesh_wireguard_apply_process(inventory,automatic,progress, *, static=False,m
             raise ValueError(enrollment.STALE)
     if len(servers)>7:
         raise ValueError('The laboratory Apply supports at most eight nodes')
-    existing={sid:{} for sid in ('local',*servers)}
+    existing={node['id']:{} for node in plan['nodes']}
     keys={(link,sid):_routed_mesh_keypair(sid,servers) for link,sid in sorted(evidence)}
     configured=profiles_for_mesh(plan,evidence=evidence,keys=keys,reservations=reservations,existing=existing,static_routes=static)
 
@@ -2090,13 +2105,14 @@ def mesh_wireguard_apply_process(inventory,automatic,progress, *, static=False,m
     if enroll_fresh_boot:
         result={**result,'boot_enrolled':True}
     # Retiring cold IPsec records requires a separate, reviewed scope.
-    return result
+    return {**result,'excluded_nodes':plan.get('excluded_nodes',[])} if plan.get('excluded_nodes') else result
 
 
 def mesh_wireguard_reconcile_process(inventory,progress):
     from mesh_wg_profile import require_lab_opt_in, underlay, validate
     from mesh_wg_reconcile import (MeshLinkStageRejected,apply_verified_updates,compiled_addition,compute_updates,
-        installed_generation,profile_id,proven_removed,route_references,stage_pair,topology_additions)
+        installed_generation,join_candidates,leaf_updates,leave_candidates,profile_id,proven_removed,
+        route_references,stage_pair,topology_additions)
     require_lab_opt_in()
     global MONITOR_SERVERS,MONITOR_TUNNELS
     MONITOR_SERVERS,MONITOR_TUNNELS=inventory
@@ -2155,7 +2171,7 @@ def mesh_wireguard_reconcile_process(inventory,progress):
             except (RuntimeError,OSError,subprocess.TimeoutExpired):pass
     retired={ident:pair for ident,pair in absence_candidates.items()
              if proven_removed(ident,pair,registry)}
-    leases={sid:rows.get('rmesh-wg-route-address') for sid,rows in snapshots.items()}
+    leases={sid:rows.get('rmesh-wg-route-address') for sid,rows in snapshots.items() if rows}
     for ident,pair in retired.items():
         # Can resume a partial deletion after a crash only when the exact
         # surviving owned interface is unused and its carrier is still absent.
@@ -2163,7 +2179,7 @@ def mesh_wireguard_reconcile_process(inventory,progress):
             for sid in pair:snapshots[sid].pop(ident)
     configs,members=installed_generation(snapshots)
     if not configs:return {'ok':True,'nodes':0,'routes_changed':0,'skipped':'not_provisioned'}
-    mesh_pool=configs['local']['manifest']['pool']
+    mesh_pool=next(iter(configs.values()))['manifest']['pool']
     if plan and plan['address_pools']['mesh_pool']!=mesh_pool:
         plan=None
 
@@ -2187,29 +2203,35 @@ def mesh_wireguard_reconcile_process(inventory,progress):
             if time.monotonic()>=deadline:return False
             time.sleep(.5)
 
+    def compile_link(edge,leases,pairs):
+        evidence,reservations={},{}
+        for sid in (edge['a'],edge['b']):
+            base=edge['underlay'][sid]
+            request=dict(id=edge['id'],tunnel=base['tunnel_id'],source=base['source'],endpoint=base['endpoint'])
+            reply=mesh_wg_host_check([request],static=True) if sid=='local' else server_remote(
+                servers[sid],{'op':'mesh-wg-host-check','links':[request],'static':True})
+            if reply.get('ok') is not True or set(reply['evidence'])!={edge['id']}:
+                raise RuntimeError('Incomplete base-link proof')
+            evidence[edge['id'],sid]=underlay(reply['evidence'][edge['id']])
+            reservations[sid]=reply['reservations']
+        keys={(edge['id'],sid):_routed_mesh_keypair(sid,servers) for sid in reservations}
+        return compiled_addition(edge,pool=mesh_pool,link_pool=plan['address_pools']['link_pool'],
+            configs=leases,members=pairs,evidence=evidence,keys=keys,reservations=reservations)
+
+    def read(sid,ident):return snapshot(sid).get(ident)
+
     added=[]
     failed=[]
     for edge in topology_additions(plan,present) if plan else []:
+        if edge['a'] not in configs or edge['b'] not in configs:
+            continue
         ident=profile_id(edge['id'])
         progress('mesh.apply.phase.wireguard_attest_link:'+ident)
-        evidence,reservations={},{}
         try:
-            for sid in (edge['a'],edge['b']):
-                base=edge['underlay'][sid]
-                request=dict(id=edge['id'],tunnel=base['tunnel_id'],source=base['source'],endpoint=base['endpoint'])
-                reply=mesh_wg_host_check([request],static=True) if sid=='local' else server_remote(
-                    servers[sid],{'op':'mesh-wg-host-check','links':[request],'static':True})
-                if reply.get('ok') is not True or set(reply['evidence'])!={edge['id']}:
-                    raise RuntimeError('Incomplete base-link proof')
-                evidence[edge['id'],sid]=underlay(reply['evidence'][edge['id']])
-                reservations[sid]=reply['reservations']
-            keys={(edge['id'],sid):_routed_mesh_keypair(sid,servers) for sid in reservations}
-            pair=compiled_addition(edge,pool=mesh_pool,link_pool=plan['address_pools']['link_pool'],
-                configs=configs,members=members,evidence=evidence,keys=keys,reservations=reservations)
+            pair=compile_link(edge,configs,members)
         except (RuntimeError,ValueError,TypeError,KeyError,OSError,subprocess.SubprocessError):
             failed.append(ident)
             continue
-        def read(sid,ident):return snapshot(sid).get(ident)
         try:stage_pair(ident,pair,action=execute,read=read,verify=verify_pair,progress=progress)
         except MeshLinkStageRejected:
             failed.append(ident)
@@ -2235,11 +2257,12 @@ def mesh_wireguard_reconcile_process(inventory,progress):
             raise RuntimeError('The Mesh node did not acknowledge a route update')
         return reply.get('config')
 
-    def verify_routes(updates):
+    def verify_routes(updates,leases=None):
+        if leases is None:leases=configs
         checks={}
         for sid,prefix,route in updates:
             if route is not None:
-                checks.setdefault(sid,[]).append(dict(source=configs[sid]['manifest']['source'],
+                checks.setdefault(sid,[]).append(dict(source=leases[sid]['manifest']['source'],
                     peer=prefix.split('/')[0],devices=[route['device']],routed='static'))
         with ThreadPoolExecutor(max_workers=max(1,len(checks))) as pool:
             return all(pool.map(lambda entry:verify(*entry),checks.items()))
@@ -2261,12 +2284,89 @@ def mesh_wireguard_reconcile_process(inventory,progress):
                     raise RuntimeError('A retired Mesh profile changed before cleanup')
                 execute(sid,ident,'delete',previous=cfg)
             removed.append(ident)
+    members={pid:pair for pid,pair in members.items() if pid not in removed}
+    left=[]
+    # Fresh host inventory (not only the cached monitor) is required before
+    # retiring any host lease. Never delete a managed server registration.
+    route_only=[sid for sid in current if not any(sid in pair for pair in members.values())]
+    if plan and route_only and len(current)>2:
+        if not retired:
+            try:
+                with ThreadPoolExecutor(max_workers=len(nodes)) as pool:
+                    registry=dict(zip(nodes,pool.map(fresh_registry,nodes)))
+            except (RuntimeError,OSError,subprocess.SubprocessError):
+                registry={}
+        leave_snapshots={**snapshots,**{sid:snapshot(sid) for sid in route_only}}
+        if registry:
+            import mesh_removal as removal
+            roster={node.name:node for node in mesh_panel.live(sys.modules[__name__])}
+            for sid in leave_candidates(plan,current,members,registry,leave_snapshots):
+                if sid not in roster:
+                    continue
+                progress('mesh.apply.phase.wireguard_leave:'+sid)
+                removal_plan={'transaction':secrets.token_hex(32),'scope':'active',
+                              'digests':{sid:removal.digest(leave_snapshots[sid])}}
+                outcome=mesh_panel.node_action(sys.modules[__name__],roster[sid],removal_plan,'remove')
+                if outcome.get('state')=='restored':
+                    continue
+                if outcome.get('state')!='removed' or snapshot(sid):
+                    raise RuntimeError('Mesh membership removal could not be verified: '+sid)
+                current.pop(sid)
+                left.append(sid)
 
-    result={'ok':True,'nodes':len(nodes),'routes_changed':len(updates),
+    joined=[]
+    # Admit one verified attachment per new node. Once it is a member, the
+    # ordinary reconcile path can add its other eligible links on later runs.
+    if not left:
+        for sid,edge in join_candidates(plan,current,members):
+            if sid in current or snapshot(sid):
+                continue
+            ident=profile_id(edge['id'])
+            progress('mesh.apply.phase.wireguard_join:'+sid)
+            try:
+                from mesh_wg_addresses import allocate_mesh_addresses
+                addresses={node:cfg['manifest']['source'] for node,cfg in current.items()}
+                address=allocate_mesh_addresses((*current,sid),mesh_pool,addresses)[sid]
+                lease=dict(kind='mesh-wg-route-address',token=secrets.token_hex(12),table=54000,priority=3200,
+                           manifest=dict(source=address,pool=mesh_pool,terminal='unreachable',routes=[]))
+                expanded={**current,sid:lease}
+                pair=compile_link(edge,expanded,members)
+                candidates={**members,ident:pair}
+                join_routes=leaf_updates(expanded,candidates,healthy|{ident},sid)
+            except (RuntimeError,ValueError,TypeError,KeyError,OSError,subprocess.SubprocessError):
+                failed.append(ident)
+                continue
+            try:
+                stage_pair(ident,pair,action=execute,read=read,verify=verify_pair,progress=progress)
+            except MeshLinkStageRejected:
+                failed.append(ident)
+                continue
+            from mesh_wg_reconcile import commit_leaf_join
+            def arm():
+                reply=_routed_mesh_profile_call(sid,servers,{
+                    'op':'profile','group':'network','id':'rmesh-wg-route-address',
+                    'action':'mesh-wg-boot-arm','token':lease['token']})
+                if reply.get('ok') is not True or reply.get('token')!=lease['token'] or reply.get('armed') is not True:
+                    raise RuntimeError('Mesh boot enrollment could not be verified: '+sid)
+            try:
+                current=commit_leaf_join(sid,ident,pair,expanded,join_routes,action=execute,read=read,
+                    write=write,verify=lambda changes:verify_routes(changes,expanded),arm=arm)
+            except MeshLinkStageRejected:
+                failed.append(ident)
+                continue
+            members=candidates
+            healthy.add(ident)
+            updates.extend(join_routes)
+            added.append(ident)
+            joined.append(sid)
+
+    result={'ok':True,'nodes':len(current),'routes_changed':len(updates),
             'links_added':len(added),'links_removed':len(removed),
             'healthy_links':len(healthy),'pending_links':failed,
             'topology_readable':plan is not None}
-    if updates or added or removed:
+    if joined:result['nodes_joined']=joined
+    if left:result['nodes_left']=left
+    if updates or added or removed or left:
         result['status']=_routed_mesh_static_status(progress=progress)
     return result
 
@@ -2344,17 +2444,19 @@ def mesh_wireguard_pause_legacy_process(inventory,automatic,progress):
     return {'ok':True,'nodes':len(nodes),'legacy_routing_paused':True,'legacy_profiles_retained':True}
 
 
-def routed_mesh_live_plan(data=None,progress=None,*,wireguard_only=False):
+def routed_mesh_live_plan(data=None,progress=None,*,wireguard_only=False,skip_isolated=False):
     """Serialize read-only Mesh planning against apply, reconcile, and delete."""
     if progress is not None:progress('mesh.plan.phase.waiting_for_lock')
     if not ROUTED_MESH_APPLY_LOCK.acquire(timeout=ROUTED_MESH_LOCK_WAIT_SECONDS):
         raise RuntimeError('Mesh is busy with another operation; wait for it to finish, then refresh.')
     try:
-        return _routed_mesh_live_plan_locked(data,progress=progress,wireguard_only=wireguard_only) if wireguard_only else _routed_mesh_live_plan_locked(data,progress=progress)
+        options={'wireguard_only':True} if wireguard_only else {}
+        if skip_isolated:options['skip_isolated']=True
+        return _routed_mesh_live_plan_locked(data,progress=progress,**options)
     finally:
         ROUTED_MESH_APPLY_LOCK.release()
 
-def _routed_mesh_live_plan_locked(data=None,progress=None,*,wireguard_only=False):
+def _routed_mesh_live_plan_locked(data=None,progress=None,*,wireguard_only=False,skip_isolated=False):
     """Create a read-only routed-mesh plan from the latest server inventory."""
     def report(phase):
         if progress is not None:progress(phase)
@@ -2415,7 +2517,7 @@ def _routed_mesh_live_plan_locked(data=None,progress=None,*,wireguard_only=False
                 phase=plan_phase,node_id=sid,profile_id='inventory',
                 step='list',detail=error) from error
         try:
-            return sid,managed_mesh_resources(profile_configs)
+            return sid,managed_mesh_resources(profile_configs,wireguard_only=wireguard_only)
         except ValueError:
             if not wireguard_only:
                 raise
@@ -2428,6 +2530,11 @@ def _routed_mesh_live_plan_locked(data=None,progress=None,*,wireguard_only=False
     resources=list(mesh_profiles.values())
     current_link_pools=sorted({pool for row in resources for pool in row['link_pools']})
     current_mesh_pools=sorted({pool for row in resources for pool in row['mesh_pools']})
+    if wireguard_only:
+        static_link_pools=sorted({pool for row in resources for pool in row['static_link_pools']})
+        static_mesh_pools=sorted({pool for row in resources for pool in row['static_mesh_pools']})
+        if static_link_pools:current_link_pools=static_link_pools
+        if static_mesh_pools:current_mesh_pools=static_mesh_pools
     mesh_pool=data.get('mesh_pool')
     if mesh_pool is None:
         mesh_pool=choose_private_pool(snapshots,preferred=current_mesh_pools,
@@ -2439,12 +2546,13 @@ def _routed_mesh_live_plan_locked(data=None,progress=None,*,wireguard_only=False
     return routed_mesh_inventory_plan(statuses,snapshots,
         link_pool=link_pool,
         mesh_pool=mesh_pool,
-        max_paths=data.get('max_paths',16),**({'wireguard_only':True} if wireguard_only else {}))
+        max_paths=data.get('max_paths',16),**({'wireguard_only':True} if wireguard_only else {}),
+        **({'skip_isolated':True} if skip_isolated else {}))
 
 def routed_mesh_plan_async_worker(report_progress,data=None):
     """Build a live inventory preview outside the HTTP request."""
     report_progress('mesh.plan.phase.check_inventory')
-    result=routed_mesh_live_plan(data,progress=report_progress,wireguard_only=True)
+    result=routed_mesh_live_plan(data,progress=report_progress,wireguard_only=True,skip_isolated=True)
     report_progress('mesh.plan.phase.completed')
     return result
 
@@ -2785,7 +2893,7 @@ def _routed_mesh_static_status(progress=None):
 
     try:
         configs,members=installed_generation(mesh_rows)
-        if not configs or set(configs)!=set(node_ids):
+        if not configs:
             raise ValueError('Missing WireGuard address leases')
         # This is a read-only consistency check: no update is applied here.
         compute_updates(configs,members,set(members))
@@ -2828,7 +2936,7 @@ def _routed_mesh_static_status(progress=None):
     report('mesh.status.phase.wireguard_probe')
     with ThreadPoolExecutor(max_workers=8) as pool:
         links=list(pool.map(inspect_link,sorted(members.items())))
-        nodes=list(pool.map(inspect_routes,node_ids))
+        nodes=list(pool.map(inspect_routes,sorted(configs)))
     forwarding=all(node['active'] is True for node in nodes)
     inactive=[row['id'] for row in links if row['active'] is False]
     unknown=any(row['active'] is None for row in nodes+links)
@@ -2840,7 +2948,8 @@ def _routed_mesh_static_status(progress=None):
                   active_link_count=sum(row['active'] is True for row in links),
                   route_count=sum(node['routes'] for node in nodes),
                   verified_route_count=sum(node['verified_routes'] for node in nodes),
-                  address_pools={'mesh_pool':configs['local']['manifest']['pool']})
+                  excluded_nodes=sorted(set(node_ids)-set(configs)),
+                  address_pools={'mesh_pool':next(iter(configs.values()))['manifest']['pool']})
     return result
 
 
@@ -2851,8 +2960,7 @@ def routed_mesh_status(progress=None):
         raise RuntimeError('Mesh is busy with another operation; live status read stopped after waiting four minutes.')
     try:
         result=_routed_mesh_static_status(progress=progress)
-        cache_shared_mesh_status(result)
-        return result
+        return cache_shared_mesh_status(result)
     finally:
         ROUTED_MESH_APPLY_LOCK.release()
 
@@ -3174,7 +3282,8 @@ def _mesh_apply_checked(inventory,automatic,progress):
     # Repeated Apply on an installed generation must not generate new keys,
     # allocate new addresses, or stage a second set of interfaces.
     local=_routed_mesh_profile_snapshot('local',{},phase='apply.check_generation')
-    if any(ident.startswith('rmesh-wg-') for ident in local):
+    approval=_BUILD_APPROVAL.get()
+    if (approval and approval[1]['mode']=='existing') or any(ident.startswith('rmesh-wg-') for ident in local):
         if _BUILD_APPROVAL.get() and _BUILD_APPROVAL.get()[1]['mode']!='existing':
             raise ValueError(enrollment.STALE)
         result=mesh_wireguard_reconcile_process(inventory,progress)
@@ -3205,18 +3314,55 @@ def mesh_consent_request(action, body, session, authorized):
     def current():
         return enrollment.roster(server_rows(), BASE)
 
+    primary = ROUTED_MESH_APPLY_OPERATION
+    other_jobs = (ROUTED_MESH_WG_LAB_OPERATION, ROUTED_MESH_WG_MIGRATION_OPERATION,
+                  ROUTED_MESH_WG_PAUSE_LEGACY_OPERATION)
+    priority = body.get('scope') == 'active' and (
+        (action == 'preview' and set(body) == {'scope'})
+        or (action == 'remove' and set(body) == {'ticket','confirm','scope'}))
     with MESH_CONSENT.exclusive():
-        jobs = (ROUTED_MESH_APPLY_OPERATION, ROUTED_MESH_WG_LAB_OPERATION,
-                ROUTED_MESH_WG_MIGRATION_OPERATION, ROUTED_MESH_WG_PAUSE_LEGACY_OPERATION)
-        if (any(job.status()['state'] in ('queued','running') for job in jobs)
-                or not ROUTED_MESH_APPLY_LOCK.acquire(blocking=False)):
+        if priority:
+            if not authorized():
+                raise ValueError(enrollment.STALE)
+            if action == 'remove':
+                MESH_CONSENT.check_removal_ticket(session,body)
+        live_job = primary.status()
+        pending = live_job['state'] in ('queued','running')
+        if (any(job.status()['state'] in ('queued','running') for job in other_jobs)
+                or (pending and not (priority and live_job.get('automatic')))):
+            raise ValueError(enrollment.BUSY)
+        if priority:
+            # Admission blocks new reconcile jobs while the current one finishes
+            # its safe route transaction. Never cancel it or preempt the lock.
+            deadline = time.monotonic() + ROUTED_MESH_LOCK_WAIT_SECONDS
+            if ((pending and not primary.wait_idle(ROUTED_MESH_LOCK_WAIT_SECONDS))
+                    or not ROUTED_MESH_APPLY_LOCK.acquire(timeout=max(0,deadline-time.monotonic()))):
+                raise ValueError(enrollment.BUSY)
+        elif not ROUTED_MESH_APPLY_LOCK.acquire(blocking=False):
             raise ValueError(enrollment.BUSY)
         try:
+            if priority and not authorized():
+                raise ValueError(enrollment.STALE)
             if action == 'review' and not body:
                 return MESH_CONSENT.review(session,current,privileged)
             if action == 'enable':
                 return MESH_CONSENT.confirm(session,body,current,privileged,authorized)
-            return mesh_panel.dispatch(sys.modules[__name__],action,body,session,authorized)
+            reply=mesh_panel.dispatch(sys.modules[__name__],action,body,session,authorized)
+            if action in ('remove','restore'):
+                if body.get('scope')=='active':
+                    # The exact all-node removal receipt is enough to retire the
+                    # active graph immediately. The next live read classifies any
+                    # surviving legacy Mesh or re-verifies restored/uncertain state.
+                    removed=reply.get('result')=='removed'
+                    status={**empty_routed_mesh_status({}),'state':'unknown','stale':True,
+                            'installed':not removed,'wireguard_removed':removed}
+                    reply={**reply,'status':cache_shared_mesh_status(status)}
+                # If an older status worker is queued, its read uses the same
+                # lock and will run after this mutation and cache publication.
+                try:request_mesh_status_refresh(force=True)
+                except Exception as error:
+                    print(f'Mesh maintenance status refresh: {type(error).__name__}',file=sys.stderr,flush=True)
+            return reply
         finally:
             ROUTED_MESH_APPLY_LOCK.release()
 
@@ -6760,11 +6906,17 @@ def server(host,port):
                             def payload():
                                 with SHARED_MESH_STATUS_LOCK:
                                     cached_mesh=dict(SHARED_MESH_STATUS)
+                                    mesh_updated_at=SHARED_MESH_STATUS_UPDATED_AT
+                                    mesh_error=SHARED_MESH_STATUS_LAST_ERROR
                                 tunnels=[{'id':ident,'server_id':'local','health':value} for ident,value in health.items()]
                                 for status in statuses:
                                     if status.get('id')=='local':continue
                                     tunnels.extend({'id':item.get('id'),'server_id':status['id'],'health':item.get('health'),'live':item.get('live')} for item in status.get('tunnels',[]) if item.get('id'))
-                                mesh={key:cached_mesh[key] for key in ('installed','applied','ready','nodes','links','node_count','link_count','active_link_count','route_count','stale','stale_reason') if key in cached_mesh}
+                                mesh={key:cached_mesh[key] for key in ('installed','applied','ready','nodes','links','node_count','link_count','active_link_count','route_count','stale','stale_reason','state','publication','wireguard_removed','forwarding_verified','verified_route_count','stale_profiles','retryable_links','excluded_nodes') if key in cached_mesh}
+                                age=max(0,int(time.time())-mesh_updated_at)
+                                mesh.update(updated_at=mesh_updated_at or None,age_seconds=age if mesh_updated_at else None,
+                                            stale=bool(cached_mesh.get('stale')) or age>SHARED_MESH_STATUS_MAX_AGE_SECONDS,
+                                            last_error=mesh_error)
                                 return {'revision':revision,'checked_at':int(time.time()),'tunnels':tunnels,'servers':[{'id':item.get('id'),'reachable':item.get('reachable')} for item in statuses],'mesh':mesh if mesh.get('nodes') is not None and mesh.get('links') is not None else None}
                             self.wfile.write(tunnel_event.encode(revision,payload))
                             last_revision=revision

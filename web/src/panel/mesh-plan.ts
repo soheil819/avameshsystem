@@ -1,6 +1,7 @@
 import { ApiNetworkError } from '../shared/api';
 
 export type RoutedMeshInventoryPlan = {
+  excluded_nodes?: string[];
   ready: boolean;
   nodes: Array<{ id: string; mesh_ip?: string; routes: Array<{ prefix: string; nexthops: Array<{ via: string; interface: string }> }> }>;
   eligible_tunnel_count: number;

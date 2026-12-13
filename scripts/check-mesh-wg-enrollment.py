@@ -302,6 +302,83 @@ class Boundary(unittest.TestCase):
             with patch.object(panel.ROUTED_MESH_APPLY_OPERATION,'status',return_value={'state':'queued'}):
                 self.assertEqual(f.post('review')[0],409)
 
+    def test_active_removal_reserves_priority_over_reconcile_and_revalidates(self):
+        for changed in (False, True):
+            with self.subTest(changed=changed), setup() as f:
+                started = threading.Event()
+                waiting = threading.Event()
+                draining = threading.Event()
+                job = panel.MeshApplyJob(panel.ROUTED_MESH_APPLY_LOCK, lambda: None,
+                                         lambda *_: None, lambda _: None)
+                profile = 'rmesh-wg-route-address'
+
+                def snapshot(controller, nodes, scope):
+                    return {n.name: {profile: {'generation': draining.is_set() and changed}} for n in nodes}
+
+                def node_action(controller, node, plan, action):
+                    if action == 'inspect':
+                        return {'state': 'ready', 'boot': False}
+                    self.assertTrue(draining.is_set())
+                    return {'state': 'removed'}
+
+                def run(cancel, automatic, approval):
+                    with job.lock:
+                        with job.condition:
+                            job.state['state'] = 'running'
+                        started.set()
+                        self.assertTrue(f.release.wait(5))
+                        draining.set()
+                    job._finish('completed', {})
+
+                wait_idle = job.wait_idle
+
+                def wait(timeout):
+                    waiting.set()
+                    return wait_idle(timeout)
+
+                with patch.object(panel,'ROUTED_MESH_APPLY_OPERATION',job), \
+                     patch.object(job,'_run',side_effect=run), \
+                     patch.object(job,'wait_idle',side_effect=wait), \
+                     patch.object(actions,'snapshot',side_effect=snapshot), \
+                     patch.object(actions,'node_action',side_effect=node_action) as calls, \
+                     patch.object(panel,'request_mesh_status_refresh') as refresh:
+                    code, preview = f.post('preview', {'scope':'active'})
+                    self.assertEqual(code, 200)
+                    manager = panel.MESH_CONSENT
+                    outcome, results = [], []
+                    background = threading.Thread(target=lambda: outcome.append(
+                        manager.start(job,'reconcile',automatic=True)))
+                    background.start()
+                    removal = threading.Thread(target=lambda: results.append(f.post(
+                        'remove',{'scope':'active','ticket':preview['ticket'],'confirm':True})))
+                    try:
+                        self.assertTrue(started.wait(4))
+                        self.assertEqual(f.post('remove',{'scope':'active','ticket':'invalid','confirm':True})[0],409)
+                        self.assertFalse(waiting.is_set())
+                        removal.start()
+                        self.assertTrue(waiting.wait(4))
+                        with self.assertRaisesRegex(ValueError, enroll.BUSY):
+                            manager.start(job,'new reconcile',automatic=True)
+                        self.assertFalse(any(c.args[-1] == 'remove' for c in calls.call_args_list))
+                    finally:
+                        f.release.set()
+                        background.join(6)
+                        if removal.ident is not None:
+                            removal.join(6)
+                    self.assertEqual(outcome[0]['state'],'completed')
+                    code, reply = results[0]
+                    deletes = [c.args[1].name for c in calls.call_args_list if c.args[-1] == 'remove']
+                    if changed:
+                        self.assertEqual((code,reply['error'],deletes), (409,enroll.STALE,[]))
+                        refresh.assert_not_called()
+                    else:
+                        self.assertEqual((code,reply['result'],len(deletes)),(200,'removed',4))
+                        self.assertIn('undo',reply)
+                        self.assertTrue(reply['status']['wireguard_removed'])
+                        self.assertEqual((reply['status']['nodes'],reply['status']['links']),([],[]))
+                        self.assertEqual(panel.routed_mesh_status_snapshot(False)['status'],reply['status'])
+                        refresh.assert_called_once_with(force=True)
+
     def test_role_revocation_during_enable_and_fresh_core_last(self):
         with setup() as f:
             f.fault='wait'

@@ -209,7 +209,39 @@ def check(before=False):
         backups=list((CFG/"mesh-wireguard-retired").glob(COLD_ID+".*.json"))
         assert len(backups)==1 and backups[0].read_bytes()==before_bytes
         print("Fresh Mesh reboot tolerated the independently confirmed cold XFRM record; exact archive verified.")
+        verify_route_only_removal(address)
     print("Exact Mesh lease and real bidirectional WireGuard traffic confirmed over the independent IPIP carrier.")
+
+
+def verify_route_only_removal(address):
+    """Match the Core state after losing its last base tunnel, on a booted VM."""
+    import mesh_removal as removal
+    from mesh_wg_consent import VERSION
+    from profiles import manage
+    lease=dict(op="profile",group="network",id=removal.ADDRESS,action="mesh-route-reconcile",
+               previous=address,prefix=PEER+"/32",replacement=None)
+    updated=manage(lease,removal.ADDRESS)["config"]
+    assert not updated["manifest"]["routes"]
+    original_link=json.loads((NETWORK/(ID+".json")).read_text())
+    assert manage(dict(op="profile",group="network",id=ID,action="delete",previous=original_link),ID)["ok"]
+    assert not (NETWORK/(ID+".json")).exists()
+    assert cmd("ping","-4","-n","-c","1","-W","2","-I",BASE,"10.201.0.2")
+    expected=removal.inventory("active")
+    req=dict(op="mesh-removal",id="mesh",node="local",scope="active",version=VERSION,
+             action="inspect",transaction="f"*64,digest=removal.digest(expected))
+    assert set(expected)=={removal.ADDRESS,removal.SELECT}
+    assert removal.handle(req)=={"state":"ready","boot":True}
+    assert removal.handle(dict(req,action="remove"))=={"state":"removed"}
+    assert not removal.inventory("active")
+    assert boot._unit_file_state(boot._RECOVERY)=="disabled"
+    assert not any(rule.get("priority")==address["priority"] for rule in json.loads(ip("-json","-4","rule","show")))
+    assert not any(row["local"]==LOCAL for device in json.loads(ip("-json","-4","addr","show"))
+                   for row in device["addr_info"])
+    assert cmd("ping","-4","-n","-c","1","-W","2","-I",BASE,"10.201.0.2")
+    assert removal.handle(dict(req,action="restore"))=={"state":"restored"}
+    assert removal.inventory("active")==expected
+    assert removal.handle(dict(req,action="inspect"))=={"state":"ready","boot":True}
+    print("Route-only Core: verified reversible Mesh cleanup and untouched base carrier.")
 
 
 if __name__=="__main__":

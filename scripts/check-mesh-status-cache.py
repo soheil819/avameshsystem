@@ -28,15 +28,15 @@ def check():
     entered=threading.Event();release=threading.Event()
     snapshot={'nodes':[{'id':'local'}],'links':[],'active_link_count':0}
     try:
-        panel.cache_shared_mesh_status(snapshot)
+        published=panel.cache_shared_mesh_status(snapshot)
         fresh=panel.routed_mesh_status_snapshot()
-        assert fresh['status']==snapshot and fresh['stale'] is False
+        assert fresh['status']==published and fresh['stale'] is False
         assert fresh['updated_at'] is not None and fresh['refreshing'] is False
 
         # A real status worker publishes its successful live read to central cache.
         panel.routed_mesh_status=lambda progress=None:snapshot
         assert panel.routed_mesh_status_async_worker(lambda phase:None)==snapshot
-        assert panel.routed_mesh_status_snapshot()['status']==snapshot
+        assert panel.routed_mesh_status_snapshot()['status']==published
 
         def slow_worker(progress):
             entered.set();release.wait(2)
@@ -49,7 +49,7 @@ def check():
         assert second['id']==first['id'],(first,second)
         release.set()
         wait_for(lambda:panel.ROUTED_MESH_STATUS_OPERATION.status()['state']=='completed')
-        assert panel.routed_mesh_status_snapshot()['status']==snapshot
+        assert panel.routed_mesh_status_snapshot()['status']==published
 
         # A failed forced refresh keeps the last successful snapshot and exposes its error.
         fail_entered=threading.Event();fail_release=threading.Event()
@@ -68,7 +68,13 @@ def check():
         fail_release.set()
         wait_for(lambda:panel.ROUTED_MESH_STATUS_OPERATION.status()['state']=='failed')
         failed=panel.routed_mesh_status_snapshot(trigger_stale_refresh=False)
-        assert failed['status']==snapshot and 'test refresh failure' in failed['last_error']
+        assert failed['status']==published and 'test refresh failure' in failed['last_error']
+
+        # A concurrent tunnel-loss event must not resurrect the pre-removal graph.
+        removed=panel.cache_shared_mesh_status({'nodes':[],'links':[],'wireguard_removed':True})
+        assert removed['publication']>published['publication']
+        assert panel.cache_shared_mesh_status(snapshot,previous_publication=published['publication']) is None
+        assert panel.routed_mesh_status_snapshot(trigger_stale_refresh=False)['status']==removed
 
         # Startup warmup waits for monitor inventory, then queues one forced read.
         calls=[]

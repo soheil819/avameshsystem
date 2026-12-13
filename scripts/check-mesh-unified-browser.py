@@ -498,6 +498,72 @@ class UnifiedMeshBrowserTests(unittest.TestCase):
             finally:
                 self.bidi.close_context(uc)
 
+    def test_active_delete_updates_receipt_map_and_other_open_tab(self):
+        def snapshot(p,nodes,scope):
+            return {n.name:{'rmesh-wg-route-address':{}} for n in nodes}
+        def node_action(p,node,plan,action):
+            return {'state':'ready','boot':False} if action=='inspect' else {'state':'removed'}
+
+        # Keep the background read queued so the immediate update can only
+        # come from the authoritative mutation receipt and its live event.
+        def no_refresh(force=False):
+            return {'state':'completed'}
+
+        with enrollment_mod.setup() as f, \
+             patch.object(actions,'snapshot',side_effect=snapshot), \
+             patch.object(actions,'node_action',side_effect=node_action), \
+             patch.object(panel,'request_mesh_status_refresh',side_effect=no_refresh):
+            origin=f'https://127.0.0.1:{f.port}'
+            active=panel.cache_shared_mesh_status(dict(installed=True,state='verified',applied=True,
+                nodes=[dict(id='local',mesh_ip='10.252.0.1',active=True,configured=True)],
+                links=[],link_count=1,active_link_count=1))
+            a,creator=self.bidi.new_context(origin,f.admin)
+            b,observer=self.bidi.new_context(origin,panel._new_session('admin','admin'))
+            try:
+                status="document.querySelector('#meshRoutedPlanResult')?.textContent"
+                consent="document.querySelector('#meshWgConsent')"
+                for ctx in (creator,observer):
+                    self.bidi.wait_until(ctx,f"{status}?.includes('10.252.0.1')",desc='existing Mesh loaded')
+                    self.bidi.click(ctx,'#meshRemove')
+                    self.bidi.eval(ctx,"document.querySelector('#meshRemoveScope').value='active'")
+                    self.bidi.click(ctx,'#meshWgConfirm')
+                    self.bidi.wait_until(ctx,
+                        "document.querySelector('#meshWgConfirm')?.textContent?.includes('حذف مش فعال') && !document.querySelector('#meshWgConfirm').hidden",
+                        desc='active preview')
+                self.bidi.eval(observer, """(() => {
+                    const fetchReal=window.fetch.bind(window);
+                    window.fetch=(input,init)=>String(input).endsWith('/wg-consent-remove')
+                      ? Promise.resolve(new Response(JSON.stringify({error:'عملیات Mesh در حال اجرا است. پس از پایان دوباره بررسی کنید.'}),
+                          {status:409,headers:{'Content-Type':'application/json'}})) : fetchReal(input,init);
+                })()""")
+                self.bidi.click(observer,'#meshWgConfirm')
+                self.bidi.wait_until(observer,f"{consent}?.textContent?.includes('عملیات Mesh در حال اجرا است')",
+                                     desc='earlier failure remains visible before deletion')
+                self.bidi.click(creator,'#meshWgConfirm')
+                self.bidi.wait_until(creator,
+                    f"{consent}?.textContent?.includes('مش فعال WireGuard حذف شد') && document.querySelector('#meshWgConfirm')?.textContent?.includes('بازگرداندن')",
+                    desc='removal receipt and undo')
+                for ctx in (creator,observer):
+                    self.bidi.wait_until(ctx,f"{status}?.includes('مش فعال WireGuard حذف شد') && !{status}?.includes('10.252.0.1')",
+                                        desc='new map status without manual reload')
+                self.bidi.wait_until(observer,f"{consent}?.hidden",desc='obsolete busy error removed')
+                old={'status':active,'stale':False,'refreshing':False,'updated_at':42,'age_seconds':0,'last_error':None}
+                self.bidi.eval(creator, """(() => {
+                    const fetchReal=window.fetch.bind(window);
+                    window.fetch=(input,init)=>String(input).endsWith('/routed-status') && init?.method!=='POST'
+                      ? (window.__oldMeshSnapshotSeen = true, window.fetch = fetchReal, Promise.resolve(new Response(JSON.stringify("""+json.dumps(old)+"""),
+                        {headers:{'Content-Type':'application/json'}}))) : fetchReal(input,init);
+                })()""")
+                self.bidi.wait_until(creator,'window.__oldMeshSnapshotSeen',desc='delayed old snapshot processed')
+                self.assertNotIn('10.252.0.1',self.bidi.eval(creator,status))
+                # A following verified live read replaces the transitional receipt in the map.
+                panel.cache_shared_mesh_status({**panel.empty_routed_mesh_status({}),'state':'absent'})
+                for ctx in (creator,observer):
+                    self.bidi.wait_until(ctx,f"{status}?.includes('مش ساخته نشده است')",desc='verified absent result')
+            finally:
+                self.bidi.close_context(b)
+                self.bidi.close_context(a)
+
     def test_identity_bootstrap_faults_mid_cancel_and_safe_delete_preserved(self):
         with enrollment_mod.setup() as f:
             origin = f'https://127.0.0.1:{f.port}'

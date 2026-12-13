@@ -368,11 +368,34 @@ class Coordinator:
             self.admission.release()
 
     def start(self, job, *args, **kwargs):
+        automatic = kwargs.get('automatic', False)
         with self.exclusive():
+            if automatic:
+                # Reserve the job while serialized, but don't occupy admission
+                # throughout reconciliation: a confirmed removal can wait its turn.
+                started = job.start(*args, **kwargs, background=True)
             with self.control:
                 self.pending.clear()
-                self.reviews.clear()
-            return job.start(*args, **kwargs)
+                if automatic:
+                    # Removal still compares a fresh ownership snapshot before
+                    # executing. Starting a probe alone need not revoke its ticket.
+                    self.reviews = {k:v for k,v in self.reviews.items()
+                                    if v[2] in ('remove','restore')}
+                else:
+                    self.reviews.clear()
+            if not automatic:
+                return job.start(*args, **kwargs)
+        return job.wait_result(started['id'])
+
+    def check_removal_ticket(self, session, body):
+        """Check consent before reserving priority; take() consumes it after waiting."""
+        ticket = body.get('ticket')
+        with self.control:
+            row = self.reviews.get(ticket) if isinstance(ticket, str) else None
+            if (not row or row[0] is not session or row[1] <= time.monotonic()
+                    or row[2] != 'remove' or row[4]['scope'] != 'active'
+                    or body.get('confirm') is not True):
+                raise ValueError(STALE)
 
     def issue(self, session, action, nodes, value=None):
         now=time.monotonic()

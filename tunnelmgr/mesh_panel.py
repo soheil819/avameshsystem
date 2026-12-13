@@ -17,7 +17,8 @@ def live(p):
 def path_digest(plan,evidence):
     rows=[(ident,sid,vars(path)) for (ident,sid),path in sorted(evidence.items())]
     links=sorted((l['id'],s,end['tunnel_id']) for l in plan['links'] for s,end in l['underlay'].items())
-    return removal.digest([links,rows,plan['address_pools']])
+    membership=sorted((n['id'],n['mesh_ip']) for n in plan['nodes'])
+    return removal.digest([membership,links,rows,plan['address_pools']])
 
 
 def snapshot(p,nodes,scope):
@@ -33,8 +34,6 @@ def snapshot(p,nodes,scope):
     if scope=='active' and any(result.values()):
         from mesh_wg_reconcile import installed_generation,compute_updates
         leases,edges=installed_generation(result)
-        if set(leases)!=set(result):
-            raise Notice('نسل مش فعال کامل نیست.')
         compute_updates(leases,edges,set(edges))
     return result
 
@@ -42,15 +41,16 @@ def snapshot(p,nodes,scope):
 def ready(p,nodes):
     configs=snapshot(p,nodes,'active')
     if any(configs.values()):
-        return dict(mode='existing',digest=removal.digest(configs))
+        return dict(mode='existing',digest=removal.digest(configs),excluded_nodes=sorted(sid for sid,rows in configs.items() if not rows))
     try:
         plan,_,evidence,_=p.routed_mesh_wireguard_preflight(material=True,static=True)
     except Exception as error:
         # Only the controller's translated, bounded readiness messages can reach this view.
-        if ' — ' in str(error) and str(error).split(' — ')[0] in {n.name for n in nodes}|{'Core (local)'}:
+        if ' — ' in str(error) and set(str(error).split(' — ')[0].split(' ↔ ')) <= ({n.name for n in nodes}|{'Core (local)'}):
             raise Notice(str(error)[:230]) from None
         raise Notice('مسیرهای خصوصی و اتصال دو سر تونل‌های پایه تأیید نشدند.') from None
-    return dict(mode='fresh',digest=path_digest(plan,evidence),endpoints=len(evidence))
+    return dict(mode='fresh',digest=path_digest(plan,evidence),endpoints=len(evidence),
+                excluded_nodes=plan.get('excluded_nodes',[]))
 
 
 def node_action(p,node,plan,action):
@@ -177,7 +177,7 @@ def dispatch(p,action,body,session,authorized):
         approval=ready(p,nodes)
         if live(p)!=nodes or wg.generation(nodes)!=digest or not authorized():
             raise ValueError(wg.STALE)
-        return dict(mode=approval['mode'],endpoints=approval.get('endpoints',0),
+        return dict(mode=approval['mode'],endpoints=approval.get('endpoints',0),excluded_nodes=approval.get('excluded_nodes',[]),
                     generation=digest,nodes=wg.report(nodes,states),
                     ticket=manager.issue(session,'build',nodes,(digest,approval)))
     if action=='build' and set(body) in ({'ticket','confirm'},{'ticket','confirm','generation'}):

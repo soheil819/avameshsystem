@@ -75,9 +75,21 @@ class MeshApplyJob:
             self.state['cancel_requested'] = True
             return dict(self.state)
 
-    def start(self, owner='admin', *, automatic=False, approval=None):
+    def wait_idle(self, timeout):
+        with self.condition:
+            return self.condition.wait_for(lambda: self.cancel_event is None, timeout)
+
+    def wait_result(self, job_id):
+        with self.condition:
+            self.condition.wait_for(lambda: job_id in self.history
+                                    or self.state.get('id') != job_id)
+            return self.status(job_id)
+
+    def start(self, owner='admin', *, automatic=False, approval=None, background=False):
         with self.condition:
             while self.cancel_event is not None:
+                if background:
+                    raise ValueError('A Mesh apply is already running.')
                 if not automatic:
                     if self.state['automatic']:
                         raise ValueError('A topology reconciliation is running.')
@@ -90,9 +102,9 @@ class MeshApplyJob:
                               state='queued', phase='mesh.apply.phase.waiting_for_lock',
                               started_at=now, updated_at=now, heartbeat_at=now,
                               pid=None, cancel_requested=False, result=None, error=None)
-            if not automatic:
+            if not automatic or background:
                 try:
-                    threading.Thread(target=self._run, args=(cancel, False, approval), daemon=True).start()
+                    threading.Thread(target=self._run, args=(cancel, automatic, approval), daemon=True).start()
                 except Exception as exc:
                     self._finish('failed', str(exc))
                     raise

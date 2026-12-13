@@ -16,13 +16,14 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
   const planButton = document.querySelector<HTMLButtonElement>('#meshRoutedPlan');
   const output = document.querySelector<HTMLElement>('#meshRoutedPlanResult');
   const jobButton = document.querySelector<HTMLButtonElement>('#meshApplyJob');
+  let building = false;
 
   // Keep actionable errors visible across background Mesh status refreshes.
   const notice = document.createElement('div');
   notice.setAttribute('role', 'status');
   notice.hidden = true;
   output?.before(notice);
-  const enrollment = applyButton && output ? attachMeshEnrollment(api, getRole, applyButton, output, build) : null;
+  const enrollment = applyButton && output ? attachMeshEnrollment(api, getRole, applyButton, output, build, refreshStatus) : null;
   for (const control of [enrollment?.remove, applyButton]) control?.addEventListener('click', () => {
     notice.hidden = true;
     notice.textContent = '';
@@ -33,7 +34,7 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
     try {
       const job = await api('/api/v1/mesh/routed-apply-status');
       if (!['queued', 'running'].includes(job.state)) {
-        output.textContent = job.error || (job.state === 'completed' ? 'آخرین عملیات Mesh تکمیل شد.' : 'عملیات فعالی وجود ندارد.');
+        output.textContent = job.error || (job.state === 'completed' ? 'آخرین ساخت یا همگام‌سازی Mesh تکمیل شد.' : 'عملیات فعالی وجود ندارد.');
         return;
       }
       const detail = [job.owner, phaseLabel(job.phase), job.pid && 'PID ' + job.pid].filter(Boolean).join(' · ');
@@ -69,6 +70,7 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
 
   async function build(ticket: string, generation?: string) {
     if (getRole() !== 'admin' || !output || !applyButton) return;
+    building = true;
     notice.textContent = '';
     notice.hidden = true;
     enrollment?.hide();
@@ -87,7 +89,7 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
         try {
           const operation = await api('/api/v1/mesh/routed-apply-status', {
             method: 'POST', body: JSON.stringify({id: started.id}),
-          }) as { state: string; phase?: string; result?: { nodes?: number; links?: number; status?: RoutedMeshStatus; forwarding_verified?: boolean; cleanup_warnings?: unknown[] }; error?: string };
+          }) as { state: string; phase?: string; result?: { nodes?: number; links?: number; excluded_nodes?: string[]; status?: RoutedMeshStatus; forwarding_verified?: boolean; cleanup_warnings?: unknown[] }; error?: string };
           failures = 0;
           if (operation.state === 'completed') {
             const result = operation.result || {};
@@ -96,6 +98,10 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
             const verified = result.forwarding_verified === true;
             const summary = document.createElement('p');
             summary.textContent = `Mesh روی ${result.nodes || 0} سرور و ${result.links || 0} لینک اعمال شد${verified && cleanupWarningCount === 0 ? '؛ تأیید نهایی موفق بود' : `؛ وضعیت کامل تأیید نشد${cleanupWarningCount ? ` و ${cleanupWarningCount} مورد پاک‌سازی باقی مانده` : ''}`}.`;
+            const excluded = result.excluded_nodes || result.status?.excluded_nodes || [];
+            if (excluded.length) {
+              summary.textContent += ' نودهای خارج از این Mesh: ' + excluded.map(id => id === 'local' ? 'Core' : id).join('، ') + '.';
+            }
             if (verified && cleanupWarningCount === 0) {
               output.prepend(summary);
             } else {
@@ -123,6 +129,7 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
       notice.className = 'mesh-routed-result is-error';
       notice.textContent = `اعمال Mesh کامل نشد: ${error instanceof Error ? error.message : String(error)}`;
     } finally {
+      building = false;
       controls.forEach((button) => { button.disabled = false; });
     }
   }
@@ -134,5 +141,5 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
   });
 
   syncRole();
-  return { syncRole, isDeleting: () => false };
+  return { syncRole, onStatus: (status: RoutedMeshStatus) => enrollment?.onStatus(status), isDeleting: () => false, isBuilding: () => building };
 }

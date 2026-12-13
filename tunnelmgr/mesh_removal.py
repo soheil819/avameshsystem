@@ -111,10 +111,14 @@ def inspect(rows,scope,node):
     require('borrowed' not in address and address['table']==54000 and address['priority']==3200
             and not os.path.lexists(DIRECTORY/(ADDRESS+'.pending'))
             and routes.verify_live_generation(address,rows[SELECT]))
-    for ident,cfg in rows.items():
-        if ident not in (ADDRESS,SELECT):
-            owned_link(ident,cfg)
-    require(len(rows)>2)
+    peers={ident:cfg for ident,cfg in rows.items() if ident not in (ADDRESS,SELECT)}
+    if not peers:
+        # A node can lose its last carrier during reconciliation and still
+        # own its Mesh IP, selector and fail-closed table. Retire that lease
+        # only when the exact owned table has no remote routes left.
+        require(not address['manifest']['routes'])
+    for ident,cfg in peers.items():
+        owned_link(ident,cfg)
     foreign_routes(rows)
     path=DIRECTORY.parent/'mesh-wireguard-retired'/'wireguard-boot.json'
     journal=boot._load_enrollment(path,address)

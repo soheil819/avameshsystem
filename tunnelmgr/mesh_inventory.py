@@ -30,13 +30,44 @@ def _network(value: object) -> ipaddress.IPv4Network | None:
     return result
 
 
-def managed_mesh_resources(profiles: Mapping[str, Mapping[str, object]]) -> dict[str, set]:
+def managed_mesh_resources(profiles: Mapping[str, Mapping[str, object]], *,
+                           wireguard_only: bool = False) -> dict[str, set]:
     """Separate replaceable Mesh resources from legacy Mesh allocations."""
     result: dict[str, set] = {
         "interfaces": set(), "udp_ports": set(),
         "owned_networks": set(), "legacy_networks": set(),
-        "link_pools": set(), "mesh_pools": set(),
+        "link_pools": set(), "mesh_pools": set(), "static_networks": set(),
+        "static_mesh_pools": set(), "static_link_pools": set(),
     }
+    if wireguard_only:
+        from mesh_wg_profile import validate as validate_link
+        from mesh_wg_route_profile import validate as validate_lease
+
+        address = profiles.get("rmesh-wg-route-address")
+        selector = profiles.get("rmesh-wg-route-select")
+        if address is not None and selector is not None:
+            validate_lease(address, "rmesh-wg-route-address")
+            validate_lease(selector, "rmesh-wg-route-select")
+            if address != {**selector, "kind": "mesh-wg-route-address"}:
+                raise ValueError("Installed Mesh address and selector do not match")
+            if not address.get("borrowed"):
+                manifest = address["manifest"]
+                pool = _network(manifest["pool"])
+                result["static_mesh_pools"].add(str(pool))
+                result["static_networks"].update({
+                    pool, _network(manifest["source"]),
+                    *(_network(row["prefix"]) for row in manifest["routes"]),
+                })
+        for ident, config in profiles.items():
+            if not ident.startswith("rmesh-wg-") or config.get("kind") != "mesh-wireguard":
+                continue
+            validate_link(config, ident)
+            left = ipaddress.IPv4Interface(config["inner_local"])
+            right = ipaddress.IPv4Interface(config["inner_peer"])
+            result["static_networks"].update({left.network, _network(left.ip), _network(right.ip)})
+            result["static_link_pools"].update(candidate for candidate in LINK_POOL_CANDIDATES
+                if left.network.subnet_of(ipaddress.IPv4Network(candidate)))
+            result["udp_ports"].add(config["listen_port"])
     for profile_id, config in profiles.items():
         if not profile_id.startswith("rmesh-") or not isinstance(config, Mapping):
             continue
@@ -122,8 +153,16 @@ def filter_owned_mesh_resources(snapshot: Mapping[str, object], resources: Mappi
     networks = []
     owned = [net for raw in resources.get("owned_networks", set())
              if (net := _network(raw)) is not None]
+    static_owned = set(resources.get("static_networks", set()))
+    legacy = resources.get("legacy_networks", set())
     for raw in snapshot.get("networks", []) if isinstance(snapshot.get("networks"), list) else []:
         network = _network(raw)
+        # A flat inventory cannot prove ownership of every subnet contained
+        # by a pool. Only subtract exact installed static resources; a foreign
+        # overlapping network or a matching legacy reservation still blocks.
+        if network is not None and network in static_owned and not any(
+                network.overlaps(item) for item in legacy):
+            continue
         if network is None or not any(network.overlaps(item) for item in owned):
             networks.append(raw)
     result["networks"] = networks

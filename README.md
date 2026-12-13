@@ -8,7 +8,7 @@
     <a href="docs/guides/ru.md">Русский</a> ·
     <a href="docs/guides/zh-CN.md">简体中文</a>
   </p>
-  <p><a href="https://github.com/soheil819/avameshsystem/releases/tag/epsilon.10">epsilon.10 — official release</a> · <a href="CHANGELOG.md">Changelog</a></p>
+  <p><a href="https://github.com/soheil819/avameshsystem/releases/tag/epsilon.11">epsilon.11 — official release</a> · <a href="CHANGELOG.md">Changelog</a></p>
 </div>
 
 ![AvaMeshSystem epsilon.02 dashboard with the network globe and Mesh overview](docs/screenshots/overview-epsilon.01.png)
@@ -38,7 +38,7 @@ On Debian or Ubuntu with systemd, use Bash as a regular user with sudo access. Y
 (
   set -e
   umask 077
-  tag=epsilon.10
+  tag=epsilon.11
   signers=/path/to/trusted/avaTUN-release-allowed-signers
   if [[ ! -f "$signers" || ! -r "$signers" ]]; then
     printf 'Set signers to your independently trusted allowed-signers file.\n' >&2
@@ -58,7 +58,7 @@ On Debian or Ubuntu with systemd, use Bash as a regular user with sudo access. Y
 )
 ```
 
-3. Review the extracted files, then run the printed `sudo bash` command. To install a different version, replace `epsilon.10` with its exact tag from [GitHub Releases](https://github.com/soheil819/avameshsystem/releases). Never pipe a script from the mutable `main` branch into a privileged shell.
+3. Review the extracted files, then run the printed `sudo bash` command. To install a different version, replace `epsilon.11` with its exact tag from [GitHub Releases](https://github.com/soheil819/avameshsystem/releases). Never pipe a script from the mutable `main` branch into a privileged shell.
 
 The installer installs missing runtime dependencies and starts the panel on TCP 8765. On recognized MMD hosts it does not run APT. Save the randomly generated initial `admin` password shown in the terminal. Linux amd64 builds include the Backhaul and Pango cores.
 

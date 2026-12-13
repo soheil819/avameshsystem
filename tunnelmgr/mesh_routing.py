@@ -241,7 +241,8 @@ def render_ospf_config(node_plan: dict, links: list[dict], mesh_interface: str =
 def routed_mesh_inventory_plan(statuses: object, snapshots: object,
                                link_pool: str = "172.29.0.0/16",
                                mesh_pool: str = "10.253.0.0/16",
-                               max_paths: int = 16, *, mesh_address_book=None, wireguard_only=False) -> dict:
+                               max_paths: int = 16, *, mesh_address_book=None, wireguard_only=False,
+                               skip_isolated=False) -> dict:
     """Build a plan from the panel's live server/tunnel inventory.
 
     This is deliberately a read-only planning step. Existing L3 tunnel peer
@@ -445,6 +446,15 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
             "cost": 100, "up": is_up,
             "underlay": link_underlay})
 
+    excluded_nodes = []
+    if wireguard_only and skip_isolated:
+        # Membership derives from paired, healthy underlays only. Do not
+        # choose one non-trivial component over another behind the operator.
+        participating = {edge[end] for edge in links if edge["up"] for end in ("a", "b")}
+        excluded_nodes = sorted(server_ids - participating)
+        if participating:
+            nodes = [node for node in nodes if node["id"] in participating]
+            links = [edge for edge in links if {edge["a"],edge["b"]} <= participating]
     plan = routed_mesh_plan(nodes, links, max_paths=max_paths)
     if mesh_address_book is not None:
         plan["mesh_address_book"] = candidate_book
@@ -452,6 +462,8 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
     plan["address_pools"] = {name: str(pool) for name, pool in pools.items()}
     plan["warnings"] = blockers
     plan["eligible_tunnel_count"] = len(links)
+    if wireguard_only and skip_isolated:
+        plan["excluded_nodes"] = excluded_nodes
     underlay_by_id={link["id"]:link["underlay"] for link in links}
     for link in plan["links"]:link["underlay"]=underlay_by_id[link["id"]]
     return plan

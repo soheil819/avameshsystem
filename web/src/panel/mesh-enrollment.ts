@@ -1,3 +1,5 @@
+import type { RoutedMeshStatus } from './mesh-status';
+
 type Client = (path: string, options: RequestInit) => Promise<any>;
 type Row = { id: string; host: string; state: string; outcome: string };
 type Review = { nodes: Row[]; ticket?: string; generation: string; result?: string; continue_ticket?: string };
@@ -28,6 +30,7 @@ export function attachMeshEnrollment(
   apply: HTMLButtonElement,
   output: HTMLElement,
   build: (ticket: string, generation?: string) => Promise<void>,
+  refreshStatus: (status?: RoutedMeshStatus) => Promise<void>,
 ) {
   const panel = document.createElement('section');
   panel.id = 'meshWgConsent';
@@ -65,6 +68,7 @@ export function attachMeshEnrollment(
   let epoch = 0;
   let cancellable = false;
   let cancelled = false;
+  let staleActiveDelete = false;
 
   function busy(value: boolean) {
     apply.disabled = remove.disabled = value;
@@ -79,6 +83,7 @@ export function attachMeshEnrollment(
       running = false;
       cancellable = false;
       cancelled = false;
+      staleActiveDelete = false;
       panel.hidden = true;
       list.replaceChildren();
       busy(false);
@@ -129,6 +134,7 @@ export function attachMeshEnrollment(
     const request = ++epoch;
     running = true;
     cancelled = false;
+    staleActiveDelete = false;
     next = undefined;
     panel.hidden = false;
     actions.hidden = true;
@@ -292,8 +298,20 @@ export function attachMeshEnrollment(
 
   async function deletion(scope: string, op = 'preview') {
     const request = epoch;
-    summary.textContent = op === 'preview' ? 'در حال بررسی مالکیت منابع و راه برگشت…' : 'در حال اجرای عملیات روی منابع تأییدشده…';
-    const result = await post(op, op === 'preview' ? { scope } : { scope, ticket, confirm: true });
+    summary.textContent = op === 'preview' ? 'در حال بررسی مالکیت منابع و راه برگشت…'
+      : op === 'remove' && scope === 'active'
+        ? 'در حال بررسی درخواست حذف. اگر همگام‌سازی در جریان است، پنل منتظر پایان آن می‌ماند.'
+        : 'در حال اجرای عملیات روی منابع تأییدشده…';
+    let result;
+    try {
+      result = await post(op, op === 'preview' ? { scope } : { scope, ticket, confirm: true });
+    } catch (error) {
+      if (request === epoch && scope === 'active') staleActiveDelete = true;
+      if (op === 'remove' && error instanceof Error && error.message === 'عملیات Mesh در حال اجرا است. پس از پایان دوباره بررسی کنید.') {
+        throw new Error('عملیات Mesh در حال اجرا است. این درخواست حذف ثبت نشد.');
+      }
+      throw error;
+    }
     if (request !== epoch) return;
     list.replaceChildren();
     for (const row of result.nodes) {
@@ -306,15 +324,36 @@ export function attachMeshEnrollment(
     }
     if (result.ticket) {
       const active = scope === 'active';
+      staleActiveDelete = active;
       summary.textContent = (active ? 'حذف مش فعال، ارتباط روی همهٔ مسیرهای اختصاصی این مش را قطع می‌کند.' : 'فقط سوابق غیرفعال و تأییدشدهٔ IPsec Mesh بایگانی می‌شوند.')
         + ' نسخهٔ خصوصی برگشت روی هر نود حفظ می‌شود. محدودهٔ فهرست را تأیید کنید.';
       ask(active ? 'تأیید حذف مش فعال' : 'تأیید پاک‌سازی سوابق قدیمی', result.ticket, () => deletion(scope, 'remove'));
     } else if (result.undo) {
-      summary.textContent = 'عملیات انجام شد. تا سه دقیقه در همین نشست می‌توانید منابع همین درخواست را بازگردانید.';
+      summary.textContent = (scope === 'active' ? 'مش فعال WireGuard حذف شد.' : 'سوابق غیرفعال مش قدیمی پاک‌سازی شد.')
+        + ' تا سه دقیقه در همین نشست می‌توانید منابع همین درخواست را بازگردانید.';
       ask('بازگرداندن همین تغییرات', result.undo, () => deletion(scope, 'restore'));
     } else {
-      summary.textContent = op === 'preview' ? 'حذف مجاز یا موردی برای حذف پیدا نشد.'
-        : result.result === 'restored' ? 'بازگردانی تأیید شد.' : 'عملیات کامل نشد. نتیجهٔ هر نود و موارد نامعلوم را بررسی کنید.';
+      if (op === 'preview') {
+        summary.textContent = result.nodes.some((row: { state: string }) => row.state === 'blocked')
+          ? 'حذف متوقف شد چون بررسی یکی از نودها کامل نشد. هیچ نودی تغییر نکرد.'
+          : 'در این محدوده موردی برای حذف پیدا نشد.';
+      } else {
+        summary.textContent = result.result === 'restored' ? 'بازگردانی تأیید شد.'
+          : 'عملیات کامل نشد. نتیجهٔ هر نود و موارد نامعلوم را بررسی کنید.';
+      }
+    }
+    if (op !== 'preview') void refreshStatus(result.status).catch(() => {});
+  }
+
+  function onStatus(status: RoutedMeshStatus) {
+    const noActiveMesh = status.wireguard_removed === true
+      || (!status.stale && (status.installed === false || status.state === 'legacy'));
+    if (!running && staleActiveDelete && noActiveMesh) {
+      staleActiveDelete = false;
+      next = undefined;
+      ticket = '';
+      list.replaceChildren();
+      actions.hidden = panel.hidden = true;
     }
   }
 
@@ -331,7 +370,8 @@ export function attachMeshEnrollment(
     list.append(item);
     ask('پیش‌نمایش حذف', '', async () => {
       const chosen = scope.value;
-      await identities(() => deletion(chosen));
+      if (chosen === 'active') await deletion(chosen);
+      else await identities(() => deletion(chosen));
     });
   }));
 
@@ -358,5 +398,5 @@ export function attachMeshEnrollment(
     }
   });
   sync();
-  return { sync, remove, hide: () => { panel.hidden = true; } };
+  return { sync, onStatus, remove, hide: () => { panel.hidden = true; } };
 }
