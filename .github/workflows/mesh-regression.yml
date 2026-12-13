@@ -1,7 +1,7 @@
 name: Mesh offline regression
 on:
   push:
-    branches: ['release/epsilon.08', 'release/epsilon.09']
+    branches: ['release/epsilon.08', 'release/epsilon.09', 'test/mesh-incremental-underlays']
   pull_request:
     paths:
       - 'tunnelmgr/**'
