@@ -444,8 +444,9 @@ UMask=0077
                 updated={**old,"manifest":destination_route_manifest(old["manifest"],old["table"],prefix,replacement)}
                 def read_table(table):
                     return json.loads(ns_ip(ns,"-4","-json","route","show","table",str(table)).stdout)
-                with patch.object(mesh_wg_route_profile,"_runtime",side_effect=lambda:nullcontext(
-                    (lambda args:ns_ip(ns,*args).stdout,read_table))):
+                with patch.object(mesh_wg_route_profile,"require_lab_opt_in"), \
+                     patch.object(mesh_wg_route_profile,"_runtime",side_effect=lambda:nullcontext(
+                        (lambda args:ns_ip(ns,*args).stdout,read_table))):
                     mesh_wg_route_profile.reconcile_address_routes(old,updated,prefix,replacement)
                 states[sid][ident]=updated
                 states[sid]["rmesh-wg-route-select"]={**updated,"kind":"mesh-wg-route-select"}
