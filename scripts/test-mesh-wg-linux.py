@@ -553,10 +553,16 @@ with socket.create_connection((sys.argv[2],54321),timeout=15,source_address=(sys
                 actual=replace_with_receipt(by_node[node],tokens[by_node[node]],
                     request["previous"]["manifest"],request["prefix"],request["replacement"])
                 return {"ok":True,"config":{**request["previous"],"manifest":actual}}
-            def start(_owner,automatic):
-                result=panel.mesh_apply_process(([],{}),automatic,lambda _:None)
+            def start(_owner,*,automatic,background):
+                # The controller reserves the automatic job in admission,
+                # then waits for its result after releasing admission.
+                assert automatic and background
+                return {"id":"namespace-reconcile","state":"queued"}
+            def wait_result(job_id):
+                assert job_id=="namespace-reconcile"
+                result=panel.mesh_apply_process(([],{}),True,lambda _:None)
                 results.append(result)
-                return {"state":"completed","result":result}
+                return {"id":job_id,"state":"completed","result":result}
             with patch.object(mesh_wg_profile,"_GATE",gate), \
                  patch.object(mesh_wg_profile,"require_lab_opt_in"), \
                  patch.object(panel,"server_rows",return_value=[{"id":"lab-mid"},{"id":"lab-peer"}]), \
@@ -566,6 +572,7 @@ with socket.create_connection((sys.argv[2],54321),timeout=15,source_address=(sys
                  patch.object(panel,"server_remote",side_effect=lambda server,payload:verify(server["id"],payload["checks"])), \
                  patch.object(panel,"_routed_mesh_profile_call",side_effect=write):
                 job.start.side_effect=start
+                job.wait_result.side_effect=wait_result
                 # Drop reachability below the dedicated synthetic carrier.
                 # The carrier, owned routes and unrelated WireGuard stay up.
                 wire="v"+key+"3a"
