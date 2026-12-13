@@ -5,6 +5,7 @@ import io
 import json
 import os
 import platform
+import re
 import shlex
 import shutil
 import sqlite3
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from contextlib import closing
@@ -253,11 +255,16 @@ class LegacyUpgrade(unittest.TestCase):
         self.fixture(scripts / 'github-update.py', (ROOT / 'scripts/github-update.py').read_bytes(), 0o755)
         self.fixture(scripts / 'github-update-bootstrap.sh',
                      self.sandbox_paths((ROOT / 'scripts/github-update-bootstrap.sh').read_text()).encode(), 0o755)
+        # The real preflight would inspect the host running the fixture.
+        # Exercise its ordinary system-mode result without touching that host.
+        self.fixture(scripts / 'check-strongswan-preflight.sh',
+                     b'#!/bin/sh\nprintf "AVATUN_IPSEC_MODE=system\\n"\n', 0o755)
         self.installer = scripts / 'install-preview.sh'
         original = (ROOT / 'scripts/install-preview.sh').read_text()
         prefix, separator, _ = original.partition('mkdir -p /usr/local/bin')
         self.assertTrue(separator)
-        suffix = original[original.rindex('if [ "${AVATUN_INSTALL_DEFER_BACKHAUL'):]
+        finish = original.rindex('${AVATUN_INSTALL_DEFER_BACKHAUL')
+        suffix = original[original.rfind('\n', 0, finish) + 1:]
         # Keep the real prerequisites, network request and both Backhaul entry
         # points; model the unrelated middle of the installation by staging
         # the panel Python file and systemd package, without host operations.
@@ -272,9 +279,15 @@ class LegacyUpgrade(unittest.TestCase):
             'install -m 0644 "$ROOT/packaging/systemd/tunnelmgr.timer" /etc/systemd/system/tunnelmgr.timer\n'
             'if [ "${AVATUN_UPDATER_BOOTSTRAP:-0}" != 1 ]; then install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-github-update.service" /etc/systemd/system/tunnelmgr-github-update.service; fi\n'
         )
-        self.installer.write_text(self.sandbox_paths(prefix + stage + suffix))
-        self.fixture(archive_root / 'tunnelmgr/tunnelctl.py',
-                     (ROOT / 'tunnelmgr/tunnelctl.py').read_bytes(), 0o644)
+        # The cutoff is inside the system-mode provisioning branch. Close
+        # that branch before substituting the synthetic application staging.
+        self.installer.write_text(self.sandbox_paths(prefix + 'fi\n' + stage + suffix))
+        subprocess.run(['/bin/sh', '-n', str(self.installer)], check=True)
+        # Keep the current GET handlers while pinning the synthetic upgrade version.
+        panel, count = re.subn(rb'^APP_VERSION="[^"]+"$', b'APP_VERSION="delta.22"',
+                               (ROOT / 'tunnelmgr/tunnelctl.py').read_bytes(), flags=re.M)
+        self.assertEqual(count, 1)
+        self.fixture(archive_root / 'tunnelmgr/tunnelctl.py', panel, 0o644)
         self.fixture(archive_root / 'web/index.html', (ROOT / 'web/index.html').read_bytes(), 0o644)
         self.fixture(archive_root / 'packaging/systemd/tunnelmgr.service', b'panel unit v20', 0o644)
         self.fixture(archive_root / 'packaging/systemd/tunnelmgr.timer', b'post-release timer', 0o644)
@@ -463,27 +476,25 @@ else:
         self.release_fixture()
         hermetic = Path(self.env['PATH'].split(os.pathsep)[0])
         (hermetic / 'curl').unlink()
-        for command in ('basename', 'cat', 'chmod', 'cp', 'dirname', 'mktemp', 'rm', 'sh', 'sha256sum'):
+        for command in ('basename', 'cat', 'chmod', 'cp', 'dirname', 'grep', 'mktemp', 'rm', 'sh', 'sha256sum'):
             if not (hermetic / command).exists():
                 (hermetic / command).symlink_to(shutil.which(command))
-        stubs = self.folder / 'http-fixtures'
-        self.fixture(stubs / 'sitecustomize.py', b'''
-import os
-import urllib.error
-import urllib.request
-
-def fail(url, *, timeout):
-    assert url.startswith("https://cli.github.com/") and timeout == 30
-    with open(os.environ["TRACE"], "a") as log:
-        log.write("keyring-python\\n")
-    raise urllib.error.URLError("synthetic signing key download failure")
-
-urllib.request.urlopen = fail
-''', 0o644)
+        # The updater deliberately drops PYTHONPATH. Put the offline failure
+        # at the command boundary instead of asking the real Python to fetch.
+        python = shlex.quote(sys.executable)
+        (hermetic / 'python3').write_text(f'''#!/bin/sh
+if [ "$1" = - ] && [ "$2" = https://cli.github.com/packages/githubcli-archive-keyring.gpg ]; then
+    cat >/dev/null
+    printf 'keyring-python\\n' >> "$TRACE"
+    printf 'synthetic signing key download failure\\n' >&2
+    exit 1
+fi
+exec {python} "$@"
+''')
         paths = (self.packages, self.keyring, self.panel, self.panel_unit)
         before = {path: path.read_bytes() for path in paths}
         backhaul = self.backhaul_files()
-        result = self.run_release(PATH=str(hermetic), PYTHONPATH=str(stubs))
+        result = self.run_release(PATH=str(hermetic))
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn('synthetic signing key download failure', result.stderr)
         trace = self.trace.read_text().splitlines()
@@ -814,10 +825,11 @@ raise SystemExit(result.returncode)
         panel.ThreadingHTTPServer = capture_handler
         panel.db = lambda: SimpleNamespace(close=lambda: None)
         panel.MeshEventCoordinator = lambda *a, **k: SimpleNamespace(start=lambda: None)
-        panel.threading = SimpleNamespace(Thread=lambda **k: SimpleNamespace(start=lambda: None))
+        panel.threading = SimpleNamespace(Lock=threading.Lock, Thread=lambda **k: SimpleNamespace(start=lambda: None))
+        panel.BASE = status_path.parent
         service = 'active' if installing else 'inactive'
         panel.subprocess = SimpleNamespace(run=lambda *a, **k: SimpleNamespace(stdout=service + '\n'))
-        with patch('builtins.print'):
+        with patch('builtins.print'), patch.object(sys, 'path', [str(ROOT / 'tunnelmgr'), *sys.path]):
             panel.server('127.0.0.1', 8765)
         self.assertEqual(codes, [200])
         self.assertEqual(headers['Cache-Control'], 'no-store')
