@@ -1,6 +1,7 @@
-"""Least-privilege AvaMesh tokens. AI proposals never execute network changes."""
+"""Least-privilege AvaMesh tokens. Proposals are inert; explicitly granted execution is separate."""
 import hashlib
 import hmac
+import ipaddress
 import json
 import re
 import secrets
@@ -21,6 +22,8 @@ OPS = {
     "xray.outbound.set": "id outbound_ref",
     "xray.outbound.delete": "id",
 }
+EXEC_OPS = ("tunnel.create", "haproxy.forward.set", "haproxy.forward.delete")
+_EXEC_LOCK = threading.Lock()
 TRANSPORTS = frozenset("ipip gre gretap geneve vxlan sit-6to4 sit-isatap gre-fou ipip-fou sit-fou l2tpv3 ipsec-ikev2 ipsec-esp-udp esp backhaul pango wireguard openvpn".split())
 
 
@@ -37,6 +40,13 @@ def migrate(conn):
     conn.execute("""CREATE TABLE IF NOT EXISTS ai_access_proposals (
         id TEXT PRIMARY KEY, token_id TEXT NOT NULL, body TEXT NOT NULL, expires INTEGER NOT NULL)""")
     conn.execute("CREATE INDEX IF NOT EXISTS ai_access_proposals_token ON ai_access_proposals(token_id)")
+    if "execute" not in {row[1] for row in conn.execute("PRAGMA table_info(ai_access_tokens)")}:
+        conn.execute("ALTER TABLE ai_access_tokens ADD COLUMN execute TEXT NOT NULL DEFAULT '[]'")
+    conn.execute("""CREATE TABLE IF NOT EXISTS ai_access_actions (
+        token_id TEXT NOT NULL, request_id TEXT NOT NULL, request_hash TEXT NOT NULL,
+        operation TEXT NOT NULL, state TEXT NOT NULL, started INTEGER NOT NULL,
+        PRIMARY KEY(token_id,request_id))""")
+
 
 
 def require(ok, code="invalid_request", status=400):
@@ -57,11 +67,16 @@ def digest(value):
 
 def public(row):
     return {"id": row["id"], "label": row["label"], "nodes": sorted(json.loads(row["binding"])),
-            "can_plan": bool(row["plan"]), "expires_at": row["expires"]}
+            "can_plan": bool(row["plan"]), "execute": json.loads(row["execute"]), "expires_at": row["expires"]}
 
 
 def issue(conn, owner, body, registry, now):
-    require(set(body) == {"label", "nodes", "can_plan", "hours"})
+    required = {"label", "nodes", "can_plan", "hours"}
+    require(required <= set(body) <= required | {"execute"})
+    grant = body.get("execute", [])
+    require(type(grant) is list and len(grant) <= len(EXEC_OPS)
+            and all(type(op) is str and op in EXEC_OPS for op in grant)
+            and len(set(grant)) == len(grant), "invalid_operation_permissions")
     label, hours = body["label"], body["hours"]
     require(type(label) is str and 0 < len(label.strip()) <= 60 and label.isprintable())
     require(type(hours) is int and 1 <= hours <= 168 and type(body["can_plan"]) is bool)
@@ -73,8 +88,8 @@ def issue(conn, owner, body, registry, now):
     ident = secrets.token_hex(12)
     secret = f"ava_ai_{ident}.{secrets.token_urlsafe(32)}"
     expires = now + hours * 3600
-    conn.execute("INSERT INTO ai_access_tokens VALUES (?,?,?,?,?,?,?)", (
-        ident, digest(secret), owner, label.strip(), json.dumps({n: registry[n] for n in scope}), body["can_plan"], expires))
+    conn.execute("INSERT INTO ai_access_tokens(id,digest,owner,label,binding,plan,expires,execute) VALUES (?,?,?,?,?,?,?,?)", (
+        ident, digest(secret), owner, label.strip(), json.dumps({n: registry[n] for n in scope}), body["can_plan"], expires, json.dumps(grant)))
     return {"id": ident, "token": secret, "expires_at": expires}
 
 
@@ -181,6 +196,130 @@ def bounded_json(headers, stream):
     return body
 
 
+def ipv4(host):
+    try:
+        addr = ipaddress.IPv4Address(host)
+    except (ValueError, TypeError):
+        raise Invalid(409, "registered_ipv4_required") from None
+    require(not (addr.is_loopback or addr.is_unspecified or addr.is_multicast or
+                 addr.is_link_local or addr.is_reserved), "registered_ipv4_required", 409)
+    return str(addr)
+
+
+def inventory(panel):
+    servers = {row["id"]: row for row in panel.server_rows() if row["id"] != "local"}
+    aliases = {"local": "controller"}
+    for nid, row in servers.items():
+        fields = ("id", "host", "user", "identity", "proxy_server_id", "proxy_line_id", "proxy_host", "proxy_port")
+        aliases[nid] = hashlib.sha256(json.dumps([row.get(k) for k in fields], separators=(",", ":")).encode()).hexdigest()
+    return aliases, servers
+
+
+def run_action(p, action, servers, aliases, allowed):
+    op, params = action["operation"], action["parameters"]
+    ident = params["id"]
+    if op == "tunnel.create":
+        a, b = params["node_a"], params["node_b"]
+        kind = params["transport"]
+        require(kind in ("ipip", "gre"), "transport_not_executable", 409)
+        # No client-supplied hosts or endpoint configuration. The controller has
+        # no bound public IPv4 in the registry and is not an executable endpoint.
+        require(a in servers and b in servers, "registered_endpoints_required", 409)
+        ha, hb = ipv4(servers[a].get("host")), ipv4(servers[b].get("host"))
+        require(ha != hb, "distinct_registered_addresses_required", 409)
+        common = {"id": ident, "transport": kind}
+        if kind == "gre":
+            common["key"] = secrets.randbelow(2**32-1) + 1
+        data = {**common, "action": "create", "server_a": a, "server_b": b,
+                "config_a": {**common, "mode": "client", "outer_local": ha, "outer_peer": hb},
+                "config_b": {**common, "mode": "server", "outer_local": hb, "outer_peer": ha}}
+        require(inventory(p)[0] == aliases, "inventory_changed", 409)
+        result = p.create_native_pair(data, expected_servers={a: servers[a], b: servers[b]})
+        if result.get("ok") is not True:
+            raise RuntimeError("mutation did not confirm")
+    elif op.startswith("haproxy.forward."):
+        node = params["node"]
+        with p.FORWARD_LOCK:
+            require(inventory(p)[0] == aliases, "inventory_changed", 409)
+            view = p.routed_mesh_status_snapshot(trigger_stale_refresh=False)
+            require(view.get("stale") is False, "fresh_mesh_status_required", 409)
+            mesh = p.mesh_address_nodes(view["status"])
+            require(node in mesh, "mesh_address_required", 409)
+            listener = ipaddress.IPv4Address(mesh[node]["mesh_ip"])
+            subnet = ipaddress.IPv4Network("10.252.0.0/16")
+            require(listener in subnet, "mesh_address_required", 409)
+            current = p.forward_rows()
+            existing = next((row for row in current if row["id"] == ident), None)
+            rules = [row for row in current if row.get("server_id","local") == node]
+            if op == "haproxy.forward.delete":
+                require(existing and existing.get("server_id","local") == node
+                        and existing.get("listen_ip") == str(listener) and existing["listen_port"] >= 1024
+                        and existing.get("backends"), "scoped_forward_not_found", 404)
+                for backend in existing["backends"]:
+                    target = backend.get("node_id")
+                    require(backend.get("target_type") == "mesh" and target in allowed and target in mesh
+                            and backend.get("address") == mesh[target]["mesh_ip"]
+                            and ipaddress.IPv4Address(backend["address"]) in subnet, "forward_out_of_scope", 403)
+                p.apply_forward_set(node, [r for r in rules if r["id"] != ident], strict_rule_ids=[],
+                                    expected_server=servers.get(node))
+                with p.db() as c:
+                    c.execute("DELETE FROM port_forwards WHERE id=?", (ident,))
+                return
+            target = params["target_node"]
+            require(target in mesh and target != node and params["listen_port"] >= 1024, "invalid_mesh_forward", 409)
+            backend = ipaddress.IPv4Address(mesh[target]["mesh_ip"])
+            require(backend in subnet and listener != backend, "mesh_address_required", 409)
+            data = {"id": ident, "listen_ip": str(listener), "listen_port": params["listen_port"],
+                    "backend_port": params["target_port"], "backends": [{"target_type": "mesh", "node_id": target,
+                    "address": mesh[target]["mesh_ip"]}]}
+            require(existing is None, "forward_already_exists", 409)
+            config = p.normalize_forward(data, node)
+            p.apply_forward_set(node, rules + [config], strict_rule_ids=[ident], expected_server=servers.get(node))
+            with p.db() as c:
+                c.execute("INSERT INTO port_forwards(id,config) VALUES(?,?)", (ident, json.dumps(config)))
+
+
+def execute(p, credential, body):
+    require(set(body) == {"request_id", "operation", "parameters"})
+    request_id = body["request_id"]
+    require(type(request_id) is str and HEX.fullmatch(request_id), "invalid_request_id")
+    aliases, servers = inventory(p)
+    now = int(time.time())
+    with p.db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        actor = authorize(c, credential, aliases, now)
+        action = validate({key: body[key] for key in ("operation", "parameters")}, actor["nodes"], aliases)
+        op = action["operation"]
+        require(op in actor["execute"], "execution_scope_required", 403)
+        fingerprint = digest(json.dumps(action, sort_keys=True, separators=(",", ":")))
+        prior = c.execute("SELECT state,request_hash FROM ai_access_actions WHERE token_id=? AND request_id=?",
+                          (actor["id"], request_id)).fetchone()
+        if prior:
+            require(prior["request_hash"] == fingerprint, "request_id_conflict", 409)
+            return {"request_id": request_id, "operation": op, "state": prior["state"]}
+        c.execute("DELETE FROM ai_access_actions WHERE started<?", (now - 30*86400,))
+        count = c.execute("SELECT COUNT(*) FROM ai_access_actions WHERE token_id=?", (actor["id"],)).fetchone()[0]
+        require(count < 30, "execution_limit", 429)
+        c.execute("INSERT INTO ai_access_actions VALUES (?,?,?,?,?,?)",
+                  (actor["id"], request_id, fingerprint, op, "running", now))
+    rejection = None
+    try:
+        run_action(p, action, servers, aliases, actor["nodes"])
+        state = "applied"
+    except Invalid as error:
+        state, rejection = "rejected", error
+    except Exception:
+        # A network or process failure may come after side effects. Do not retry
+        # the same action automatically and do not return exception details.
+        state = "needs_verification"
+    with p.db() as c:
+        c.execute("UPDATE ai_access_actions SET state=? WHERE token_id=? AND request_id=?",
+                  (state, actor["id"], request_id))
+    if rejection:
+        raise rejection
+    return {"request_id": request_id, "operation": op, "state": state}
+
+
 def visible_nodes(registry, stored):
     return sorted(n for n, pin in json.loads(stored).items() if registry.get(n) == pin)
 
@@ -236,10 +375,7 @@ def _handle(handler, panel, route, post, rate, admin):
         if post:
             h.connection.settimeout(5)
             body = bounded_json(h.headers, h.rfile)
-        aliases = {"local": "controller"}
-        for row in p.server_rows():
-            payload = [row.get(k) for k in ("id", "host", "user", "identity", "proxy_server_id", "proxy_line_id", "proxy_host", "proxy_port")]
-            aliases[row["id"]] = hashlib.sha256(json.dumps(payload, separators=(",", ":")).encode()).hexdigest()
+        aliases, _ = inventory(p)
         now = int(time.time())
         if admin:
             require(not h.headers.get_all("Authorization") and h.ava_service_admin(h.role()), "web_admin_required", 403)
@@ -264,7 +400,7 @@ def _handle(handler, panel, route, post, rate, admin):
                 if not post:
                     with p.db() as c:
                         items = [public(r) for r in c.execute("SELECT * FROM ai_access_tokens WHERE expires>? ORDER BY expires", (now,))]
-                    return h.send(200, {"items": items, "nodes": sorted(aliases)})
+                    return h.send(200, {"items": items, "nodes": sorted(aliases), "execute": EXEC_OPS})
                 with p.db() as c:
                     c.execute("BEGIN IMMEDIATE")
                     answer = issue(c, h.session()["name"], body, aliases, now)
@@ -305,6 +441,14 @@ def _handle(handler, panel, route, post, rate, admin):
                 outbounds = [dict(row) for row in c.execute("SELECT id FROM proxy_lines ORDER BY id")]
             return h.send(200, scoped_snapshot(actor["nodes"], status, tunnels,
                 p.routed_mesh_status_snapshot(trigger_stale_refresh=False), p.forward_rows(), outbounds))
+        if post and route == "/api/v1/ai/actions":
+            require(bool(actor["execute"]), "execution_scope_required", 403)
+            require(_EXEC_LOCK.acquire(blocking=False), "execution_busy", 409)
+            try:
+                result = execute(p, authorization[0], body)
+            finally:
+                _EXEC_LOCK.release()
+            return h.send(200 if result["state"] == "applied" else 409, result)
         if post and route == "/api/v1/ai/plans":
             with p.db() as c:
                 c.execute("BEGIN IMMEDIATE")

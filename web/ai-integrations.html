@@ -5,12 +5,13 @@
 <title>دسترسی AI آوامش</title>
 <h1>دسترسی AI آوامش</h1>
 <p><a href="/">بازگشت به پنل</a></p>
-<p>توکن فقط وضعیت نودهای منتخب را می‌بیند و در صورت اجازه پیشنهاد ثبت می‌کند. پیشنهادها تنظیمات سرور را تغییر نمی‌دهند.</p>
+<p>توکن به‌صورت پیش‌فرض فقط خواندنی است. مجوز اجرا را فقط برای اتصال مورد اعتماد فعال کن.</p>
 <form id="issue">
 <p><label>نام اتصال <input name="label" required maxlength="60" autocomplete="off"></label></p>
 <fieldset id="nodes"><legend>نودهای مجاز</legend></fieldset>
 <p><label>اعتبار به ساعت، حداکثر ۱۶۸ <input name="hours" type="number" min="1" max="168" value="24" required></label></p>
 <p><label><input name="can_plan" type="checkbox"> اجازهٔ ثبت پیشنهاد</label></p>
+<fieldset id="exec-ops"><legend>مجوز اجرای مستقیم (پیش‌فرض خاموش)</legend></fieldset>
 <button type="submit" disabled>ساخت توکن</button>
 </form>
 <p id="message" role="status"></p>

@@ -30,10 +30,24 @@ async function load() {
     label.append(input, document.createTextNode(' ' + id));
     el('nodes').append(label, document.createElement('br'));
   }
+  const operations = el('exec-ops');
+  const grants = new Set([...operations.querySelectorAll('input:checked')].map(input => input.value));
+  operations.replaceChildren(text('legend', 'مجوز اجرای مستقیم (پیش‌فرض خاموش)'));
+  const names = {'tunnel.create': 'ساخت تونل IPIP یا GRE بین دو نود ثبت‌شده',
+    'haproxy.forward.set': 'ساخت پورت‌فوروارد HAProxy روی IP داخلی Mesh',
+    'haproxy.forward.delete': 'حذف پورت‌فوروارد داخلی Mesh فقط بین نودهای مجاز'};
+  for (const scope of inventory.execute ?? []) {
+    const input = Object.assign(document.createElement('input'), {
+      type: 'checkbox', name: 'execute', value: scope, checked: grants.has(scope),
+    });
+    const label = document.createElement('label');
+    label.append(input, document.createTextNode(' ' + names[scope]));
+    operations.append(label, document.createElement('br'));
+  }
   issue.disabled = !inventory.nodes.length;
   el('tokens').replaceChildren();
   for (const row of inventory.items) {
-    const item = text('li', row.label + ' | ' + row.nodes.join(', ') + ' | تا ' + stamp(row.expires_at) + ' ');
+    const item = text('li', row.label + ' | ' + row.nodes.join(', ') + (row.execute?.length ? ' | اجرا: ' + row.execute.join(', ') : '') + ' | تا ' + stamp(row.expires_at) + ' ');
     const revoke = text('button', 'لغو توکن');
     revoke.type = 'button';
     revoke.addEventListener('click', async () => {
@@ -61,7 +75,7 @@ form.addEventListener('submit', async event => {
   issue.disabled = true;
   try {
     const row = await api('tokens', {label: data.get('label'), nodes: data.getAll('nodes'),
-      can_plan: data.has('can_plan'), hours: Number(data.get('hours'))});
+      can_plan: data.has('can_plan'), execute: data.getAll('execute'), hours: Number(data.get('hours'))});
     secret.value = row.token; reveal.hidden = false; secret.select();
     message.textContent = 'توکن ساخته شد.';
     await load();

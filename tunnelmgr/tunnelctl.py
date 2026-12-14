@@ -196,7 +196,7 @@ ROUTED_MESH_STATUS_LOCK_WAIT_SECONDS=240
 MESH_EVENT_COORDINATOR=None
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
 
-DB_SCHEMA_VERSION=16
+DB_SCHEMA_VERSION=17
 
 class LatestEventFrame:
     def __init__(self,event):
@@ -4268,7 +4268,7 @@ def normalize_forward(data,server_id,allow_missing_backends=False):
     if type(enabled) is not bool:raise ValueError("وضعیت فعال بودن قانون نامعتبر است")
     return {"enabled":enabled,"id":ident,"server_id":server_id,"listen_ip":listen,"listen_port":listen_port,"backend_port":backend_port,"algorithm":algorithm,"proxy_protocol":proxy_protocol,"check_send_proxy":check_send_proxy,"shutdown_sessions":shutdown_sessions,"backends":backends}
 
-def apply_forward_set(server_id,rules,strict_rule_ids=None):
+def apply_forward_set(server_id,rules,strict_rule_ids=None,*,expected_server=None):
     payload=[]
     for rule in rules:
         if not rule.get('enabled',True):continue
@@ -4285,6 +4285,8 @@ def apply_forward_set(server_id,rules,strict_rule_ids=None):
     else:
         server=next((s for s in server_rows() if s["id"]==server_id),None)
         if not server:raise ValueError("سرور شنود در فهرست مدیریت‌شده‌ها نیست")
+        if expected_server is not None and server != expected_server:
+            raise ValueError("Registered forward endpoint changed")
         request={"op":"forward-apply","rules":payload}
         if payload_policy is not None:request['strict_rule_ids']=payload_policy
         result=server_remote(server,request)
@@ -5230,7 +5232,7 @@ def _allocate_pango_listen_port(server_id,snapshot,servers,*,udp,requested=None,
         if available:return min(available)
     raise RuntimeError('No bindable Pango listener port was found on '+server_id+'.')
 
-def create_native_pair(data):
+def create_native_pair(data, *, expected_servers=None):
     ident=data.get('id');kind=data.get('transport');a_id=data.get('server_a');b_id=data.get('server_b');action=data.get('action','create')
     if not isinstance(ident,str) or not ID.fullmatch(ident) or len(ident)>41:raise ValueError('invalid native tunnel ID')
     if not isinstance(a_id,str) or not isinstance(b_id,str) or a_id==b_id:raise ValueError('choose two different servers')
@@ -5238,6 +5240,9 @@ def create_native_pair(data):
     if kind not in allowed:raise ValueError('unsupported native tunnel transport')
     if action not in ('create','update'):raise ValueError('unsupported native tunnel pair action')
     servers={item['id']:item for item in server_rows()}
+    if expected_servers is not None and (set(expected_servers)!={a_id,b_id} or
+            any(servers.get(sid)!=server for sid,server in expected_servers.items())):
+        raise ValueError('Registered tunnel endpoints changed')
     if a_id!='local' and a_id not in servers:raise ValueError('server A is not managed')
     if b_id!='local' and b_id not in servers:raise ValueError('server B is not managed')
     config_a=data.get('config_a');config_b=data.get('config_b')

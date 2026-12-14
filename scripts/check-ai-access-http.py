@@ -101,6 +101,39 @@ class Access(unittest.TestCase):
                 self.assertEqual(send(plans + "/" + proposal["id"] + "/apply", token=token, body={})[0], 404)
                 self.assertGreaterEqual(send("/api/v1/tunnels/native-pair", token=token, raw="")[0], 400)
                 mutate.assert_not_called()
+                actions = "/api/v1/ai/actions"
+                action = {**body, "request_id": "a" * 24}
+                self.assertEqual(send(actions, body=action)[0], 401)
+                self.assertEqual(send(actions, token=token, body=action)[0], 403)
+                status, _, raw = send(prefix, session=admin, body={
+                    "label": "executor-fixture", "nodes": ["test-a", "test-b"],
+                    "can_plan": False, "hours": 1, "execute": ["tunnel.create"]})
+                self.assertEqual(status, 201)
+                execution = json.loads(raw)
+                writer = execution["token"]
+                self.assertEqual(send(actions, token=writer, body=action)[0], 403)
+                action["parameters"] = {"id": "candidate", "node_a": "test-a", "node_b": "test-b",
+                                        "transport": "ipip"}
+                self.assertEqual(send(actions, token=writer, body={**action, "parameters": {
+                    **action["parameters"], "outer_peer": "0.0.0.0"}})[0], 400)
+                mutate.assert_not_called()
+                mutate.return_value = {"ok": True, "secret": "fixture-must-not-leak"}
+                status, _, raw = send(actions, token=writer, body=action)
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(raw)["state"], "applied")
+                self.assertNotIn(b"fixture-must-not-leak", raw)
+                self.assertEqual(send(actions, token=writer, body=action)[0], 200)
+                mutate.assert_called_once()
+                self.assertEqual(mutate.call_args.args[0]["config_a"]["outer_peer"], "192.0.2.2")
+                self.assertEqual(send(actions, token=writer, body={**action, "parameters": {
+                    **action["parameters"], "transport": "gre"}})[0], 409)
+                self.assertEqual(send(actions, token=writer, body={
+                    "request_id": "b" * 24, "operation": "mesh.setup",
+                    "parameters": {"nodes": ["test-a", "test-b", "local"]}})[0], 403)
+                self.assertEqual(send(prefix + "/" + execution["id"] + "/revoke",
+                                      session=admin, body={})[0], 200)
+                self.assertEqual(send(actions, token=writer, body=action)[0], 401)
+
                 others.return_value[0]["host"] = "192.0.2.3"
                 self.assertNotIn(b"test-a", send(top, token=token)[2])
                 self.assertEqual(send(plans + "/" + proposal["id"], token=token)[0], 404)
@@ -132,6 +165,42 @@ class Access(unittest.TestCase):
                         page.locator("#tokens li").filter(has_text="browser-fixture").wait_for(state="detached")
                         self.assertEqual(send(top, token=once)[0], 401)
                         browser.close()
+
+    def test_forward_mutation_only_for_bound_mesh_nodes(self):
+        from unittest.mock import Mock
+        import sqlite3
+        from threading import RLock
+        p = Mock()
+        p.FORWARD_LOCK = RLock()
+        p.server_rows.return_value = [{"id": "test-a", "host": "192.0.2.1"}]
+        p.mesh_address_nodes = panel.mesh_address_nodes
+        p.routed_mesh_status_snapshot.return_value = {"stale": False, "status": {"nodes": [
+            {"id": "local", "mesh_ip": "10.252.0.2"}, {"id": "test-a", "mesh_ip": "10.252.0.3"}]}}
+        conn = sqlite3.connect(":memory:")
+        self.addCleanup(conn.close)
+        conn.execute("CREATE TABLE port_forwards(id TEXT PRIMARY KEY, config TEXT)")
+        p.db.return_value = conn
+        p.forward_rows.side_effect = lambda: [
+            json.loads(row[0]) for row in conn.execute("SELECT config FROM port_forwards")]
+        p.normalize_forward.side_effect = lambda data, server: {**data, "server_id": server,
+            "backends": [{**data["backends"][0]}]}
+        aliases, servers = ai_access.inventory(p)
+        create = {"operation": "haproxy.forward.set", "parameters": {
+            "id": "fixture", "node": "local", "target_node": "test-a", "listen_port": 8443, "target_port": 443}}
+        delete = {"operation": "haproxy.forward.delete", "parameters": {"id": "fixture", "node": "local"}}
+        ai_access.run_action(p, create, servers, aliases, aliases)
+        self.assertEqual(p.forward_rows()[0]["listen_ip"], "10.252.0.2")
+        with self.assertRaises(ai_access.Invalid):
+            ai_access.run_action(p, create, servers, aliases, aliases)
+        with self.assertRaises(ai_access.Invalid):
+            ai_access.run_action(p, delete, servers, aliases, ["local"])
+        self.assertEqual(p.apply_forward_set.call_count, 1)
+        ai_access.run_action(p, delete, servers, aliases, aliases)
+        self.assertEqual(p.forward_rows(), [])
+        p.routed_mesh_status_snapshot.return_value["stale"] = True
+        with self.assertRaises(ai_access.Invalid):
+            ai_access.run_action(p, create, servers, aliases, aliases)
+        self.assertEqual(p.apply_forward_set.call_count, 2)
 
     def test_operations_accept_only_scoped_intents(self):
         bases = ["local", "a"]
