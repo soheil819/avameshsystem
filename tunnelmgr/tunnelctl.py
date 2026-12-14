@@ -6685,7 +6685,7 @@ def server(host,port):
             from urllib.parse import urlsplit, parse_qs
             request=urlsplit(self.path)
             route=request.path
-            if route.startswith(('/api/v1/ai/','/api/v1/admin/ai/')) or route in ('/ai-integrations','/ai-integrations.js'):
+            if route.startswith(('/api/v1/ai/','/api/v1/admin/ai/')) or route=='/ai-integrations':
                 return ai_access.handle(self,sys.modules[__name__],route,False)
             if route.startswith(tg_mini.SERVICE_ROOT+'/'):
                 return self.telegram_service(route[len(tg_mini.SERVICE_ROOT):],query=request.query)

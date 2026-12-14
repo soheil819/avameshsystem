@@ -351,7 +351,7 @@ _PUBLIC_SLOTS = threading.BoundedSemaphore(12)
 
 
 def handle(handler, panel, route, post):
-    admin = route.startswith("/api/v1/admin/ai/") or route in ("/ai-integrations", "/ai-integrations.js")
+    admin = route.startswith("/api/v1/admin/ai/") or route == "/ai-integrations"
     slots, rate = (_ADMIN_SLOTS, _ADMIN_LIMITS) if admin else (_PUBLIC_SLOTS, _PUBLIC_LIMITS)
     if post:
         handler.close_connection = True
@@ -380,21 +380,13 @@ def _handle(handler, panel, route, post, rate, admin):
         if admin:
             require(not h.headers.get_all("Authorization") and h.ava_service_admin(h.role()), "web_admin_required", 403)
             require(not post or h.same_origin_ava(), "same_origin_required", 403)
-            if not post and route in ("/ai-integrations", "/ai-integrations.js"):
-                from pathlib import Path
-                web = Path(p.__file__).resolve().parents[1] / "web"
-                page = route == "/ai-integrations"
-                content = (web / ("ai-integrations.html" if page else "ai-integrations.js")).read_bytes()
-                h.send_response(200)
-                h.send_header("Content-Type", "text/html; charset=utf-8" if page else "text/javascript; charset=utf-8")
+            if not post and route == "/ai-integrations":
+                h.send_response(302)
+                h.send_header("Location", "/#settings")
                 h.send_header("Cache-Control", "no-store")
-                h.send_header("X-Content-Type-Options", "nosniff")
-                h.send_header("Referrer-Policy", "no-referrer")
-                h.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-                h.send_header("Content-Length", str(len(content)))
+                h.send_header("Content-Length", "0")
                 h.send_hsts()
                 h.end_headers()
-                h.wfile.write(content)
                 return
             if route == "/api/v1/admin/ai/tokens":
                 if not post:

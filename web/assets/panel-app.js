@@ -2363,6 +2363,190 @@ function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (character) => htmlEntities[character]);
 }
 
+// web/src/panel/ai-tokens.ts
+var names2 = {
+  "tunnel.create": "\u0633\u0627\u062E\u062A \u062A\u0648\u0646\u0644 IPIP \u06CC\u0627 GRE \u0628\u06CC\u0646 \u062F\u0648 \u0646\u0648\u062F \u062B\u0628\u062A\u200C\u0634\u062F\u0647",
+  "haproxy.forward.set": "\u0633\u0627\u062E\u062A \u067E\u0648\u0631\u062A\u200C\u0641\u0648\u0631\u0648\u0627\u0631\u062F HAProxy \u0631\u0648\u06CC IP \u062F\u0627\u062E\u0644\u06CC Mesh",
+  "haproxy.forward.delete": "\u062D\u0630\u0641 \u067E\u0648\u0631\u062A\u200C\u0641\u0648\u0631\u0648\u0627\u0631\u062F \u062F\u0627\u062E\u0644\u06CC Mesh \u0628\u06CC\u0646 \u0646\u0648\u062F\u0647\u0627\u06CC \u0645\u062C\u0627\u0632"
+};
+function createAiTokens(element17, canUse) {
+  if (!element17) return { onPage() {
+  }, close() {
+  } };
+  const root = element17;
+  const el3 = (key) => root.querySelector('[data-ai="' + key + '"]');
+  const form = el3("issue");
+  const issue = el3("submit");
+  const message2 = el3("message");
+  const secret = el3("token");
+  let generation = 0;
+  let request = 0;
+  const text = (tag, value) => Object.assign(document.createElement(tag), { textContent: value });
+  const stamp = (value) => new Date(value * 1e3).toLocaleString("fa");
+  function clear() {
+    secret.value = "";
+    el3("reveal").hidden = true;
+  }
+  function close() {
+    generation++;
+    request++;
+    clear();
+    form.reset();
+    issue.disabled = true;
+    message2.textContent = "";
+    for (const key of ["nodes", "operations", "tokens", "proposals"]) el3(key).replaceChildren();
+  }
+  async function api2(path4, body) {
+    const options2 = { cache: "no-store", credentials: "same-origin" };
+    if (body !== void 0) Object.assign(options2, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    const reply = await fetch("/api/v1/admin/ai/" + path4, options2);
+    if (!reply.ok) throw new Error("request_failed");
+    return await reply.json();
+  }
+  function options(key, values, name) {
+    const host = el3(key);
+    const checked = new Set([...host.querySelectorAll("input:checked")].map((node2) => node2.value));
+    host.replaceChildren();
+    for (const value of values) {
+      const input = Object.assign(document.createElement("input"), {
+        type: "checkbox",
+        name,
+        value,
+        checked: checked.has(value)
+      });
+      const label3 = document.createElement("label");
+      label3.className = "ai-token-option";
+      const caption = text("span", name === "nodes" ? value === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : value : names2[value]);
+      if (name === "nodes" && value !== "local") caption.dir = "ltr";
+      label3.append(input, caption);
+      host.append(label3);
+    }
+  }
+  const fail = () => {
+    message2.textContent = "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F. \u0648\u0631\u0648\u062F \u0627\u062F\u0645\u06CC\u0646 \u0648 \u0627\u062A\u0635\u0627\u0644 HTTPS \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646.";
+  };
+  async function load() {
+    if (!canUse()) return;
+    if (location.protocol !== "https:") {
+      message2.textContent = "\u0645\u062F\u06CC\u0631\u06CC\u062A \u062A\u0648\u06A9\u0646 \u0641\u0642\u0637 \u0628\u0627 HTTPS \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0627\u0633\u062A.";
+      return;
+    }
+    const turn = ++request;
+    try {
+      const [inventory, proposals] = await Promise.all([
+        api2("tokens"),
+        api2("proposals")
+      ]);
+      if (turn !== request || !canUse()) return;
+      options("nodes", inventory.nodes, "nodes");
+      options("operations", inventory.execute.filter((key) => Object.prototype.hasOwnProperty.call(names2, key)), "execute");
+      issue.disabled = !inventory.nodes.length;
+      el3("tokens").replaceChildren();
+      for (const row of inventory.items) {
+        const name = text("strong", row.label);
+        const info2 = text("p", row.nodes.join("\u060C ") + " \xB7 \u0627\u0639\u062A\u0628\u0627\u0631 \u062A\u0627 " + stamp(row.expires_at));
+        info2.className = "help";
+        const scope = text("p", row.execute.length ? row.execute.map((op) => names2[op] || op).join("\u060C ") : "\u0628\u062F\u0648\u0646 \u0645\u062C\u0648\u0632 \u0627\u062C\u0631\u0627\u06CC \u0645\u0633\u062A\u0642\u06CC\u0645");
+        scope.className = "help";
+        const remove = text("button", "\u0644\u063A\u0648 \u062A\u0648\u06A9\u0646");
+        remove.type = "button";
+        remove.className = "danger";
+        remove.addEventListener("click", async () => {
+          if (!canUse() || !window.confirm("\u062A\u0648\u06A9\u0646 \u0647\u0645\u06CC\u0646 \u0627\u062A\u0635\u0627\u0644 \u0644\u063A\u0648 \u0634\u0648\u062F\u061F")) return;
+          const current = generation;
+          remove.disabled = true;
+          try {
+            await api2("tokens/" + encodeURIComponent(row.id) + "/revoke", {});
+            if (generation === current && canUse()) {
+              clear();
+              await load();
+            }
+          } catch {
+            if (generation === current && canUse()) {
+              remove.disabled = false;
+              fail();
+            }
+          }
+        });
+        const item = document.createElement("li");
+        item.className = "ai-token-entry";
+        item.append(name, info2, scope, remove);
+        el3("tokens").append(item);
+      }
+      if (!inventory.items.length) el3("tokens").append(text("li", "\u0647\u0646\u0648\u0632 \u062A\u0648\u06A9\u0646 \u0641\u0639\u0627\u0644\u06CC \u0646\u06CC\u0633\u062A."));
+      el3("proposals").replaceChildren();
+      for (const item of proposals.items) {
+        const line = text("li", item.operation + " \xB7 " + item.nodes.join("\u060C ") + " \xB7 \u062A\u0627 " + stamp(item.expires_at));
+        const details = text("pre", JSON.stringify(item.parameters, null, 2));
+        details.dir = "ltr";
+        line.append(details);
+        el3("proposals").append(line);
+      }
+      if (!proposals.items.length) el3("proposals").append(text("li", "\u067E\u06CC\u0634\u0646\u0647\u0627\u062F \u0641\u0639\u0627\u0644\u06CC \u0646\u06CC\u0633\u062A."));
+    } catch {
+      if (turn === request && canUse()) fail();
+    }
+  }
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (issue.disabled || !canUse()) return;
+    clear();
+    const data = new FormData(form);
+    if (!data.getAll("nodes").length) {
+      message2.textContent = "\u062D\u062F\u0627\u0642\u0644 \u06CC\u06A9 \u0646\u0648\u062F \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646.";
+      return;
+    }
+    const current = generation;
+    issue.disabled = true;
+    try {
+      const row = await api2("tokens", {
+        label: data.get("label"),
+        nodes: data.getAll("nodes"),
+        can_plan: data.has("can_plan"),
+        execute: data.getAll("execute"),
+        hours: Number(data.get("hours"))
+      });
+      if (generation !== current || !canUse()) return;
+      secret.value = row.token;
+      el3("reveal").hidden = false;
+      secret.select();
+      message2.textContent = "\u062A\u0648\u06A9\u0646 \u0633\u0627\u062E\u062A\u0647 \u0634\u062F.";
+      await load();
+    } catch {
+      if (generation === current && canUse()) fail();
+    } finally {
+      if (generation === current && canUse()) issue.disabled = false;
+    }
+  });
+  el3("copy").addEventListener("click", async () => {
+    if (!secret.value || !canUse()) return;
+    const current = generation;
+    try {
+      await navigator.clipboard.writeText(secret.value);
+      if (generation === current && canUse()) message2.textContent = "\u062A\u0648\u06A9\u0646 \u06A9\u067E\u06CC \u0634\u062F.";
+    } catch {
+      if (generation === current && canUse()) {
+        secret.select();
+        message2.textContent = "\u062A\u0648\u06A9\u0646 \u0631\u0627 \u0627\u0632 \u06A9\u0627\u062F\u0631 \u06A9\u067E\u06CC \u06A9\u0646.";
+      }
+    }
+  });
+  el3("clear").addEventListener("click", clear);
+  el3("reload").addEventListener("click", () => {
+    clear();
+    void load();
+  });
+  window.addEventListener("pagehide", close);
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted && canUse()) void load();
+  });
+  return { onPage: () => canUse() ? void load() : close(), close };
+}
+
 // web/src/panel/github.ts
 var backhaulUpgradeNotice = "\u0646\u0633\u062E\u0647\u0654 \u0645\u0648\u062C\u0648\u062F Backhaul \u062D\u0641\u0638 \u0634\u062F. \u0628\u0631\u0627\u06CC \u0627\u0631\u062A\u0642\u0627\u06CC \u0622\u0646\u060C \u0627\u0628\u062A\u062F\u0627 \u0645\u0627\u0644\u06A9\u06CC\u062A \u0633\u0631\u0648\u06CC\u0633 \u0648 \u0641\u0627\u06CC\u0644\u200C\u0647\u0627\u06CC \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F.";
 var legacyBackhaulErrorPrefix = "RuntimeError: Backhaul upgrade skipped: existing runtime preserved.\n";
@@ -8533,8 +8717,10 @@ function saveCachedRoutedMeshStatus(status2) {
 var $ = (s) => document.querySelector(s);
 var $$ = (s) => [...document.querySelectorAll(s)];
 var state = { tunnels: [], servers: [], serverStatus: [], serverUpdateProgress: {}, sharedMeshView: null, meshLayout: {}, localGeo: null, localGeoBusy: false, localGeoCheckedAt: 0, forwards: [], proxyLines: [], proxyForwards: [], meshProxyForwards: [], routedMesh: loadCachedRoutedMeshStatus(), routedMeshBusy: false, xrayStatus: null, proxyXrayStatus: null, haproxy: null, panelUpdateStatus: null, role: "viewer", page: "overview", busy: false, mfaChallenge: null, mfaStatus: null, username: null };
+var aiTokens = createAiTokens(document.querySelector("#aiTokensCard"), () => !$("#app").hidden && state.role === "admin" && state.page === "settings");
 var page = createPageNavigator(state, {
   onPageChange: () => {
+    aiTokens.onPage();
     if (!panelVisible()) return;
     void refreshSelfRoute();
     syncResourceEvents();
@@ -8702,6 +8888,7 @@ var { showLogin, signed, finishAuthentication } = createAuthentication({
     loadPasarGuardDirectory("users");
   },
   onLogout: () => {
+    aiTokens.close();
     closeMmdView();
     clearPasarGuardDirectory();
     avaSubscriptions.close();
