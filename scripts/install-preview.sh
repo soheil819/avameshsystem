@@ -336,6 +336,7 @@ install -o root -g root -m 0644 "$ROOT"/packaging/systemd/*.service /opt/tunnelm
 install -o root -g root -m 0644 "$ROOT"/packaging/systemd/*.timer /opt/tunnelmgr/packaging/systemd/
 install -o root -g root -m 0644 "$ROOT/web/index.html" /opt/tunnelmgr/web/index.html
 install -o root -g root -m 0644 "$ROOT/web/telegram-miniapp.html" /opt/tunnelmgr/web/telegram-miniapp.html
+install -o root -g root -m 0644 "$ROOT/web/ai-integrations.html" "$ROOT/web/ai-integrations.js" /opt/tunnelmgr/web/
 install -o root -g root -m 0644 "$ROOT/web/assets/"* /opt/tunnelmgr/web/assets/
 install -o root -g root -m 0644 "$ROOT/packaging/systemd/tunnelmgr.service" /etc/systemd/system/tunnelmgr.service
 install -o root -g root -m 0644 "$ROOT/packaging/systemd/avatun-panel-tls.service" /etc/systemd/system/avatun-panel-tls.service

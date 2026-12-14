@@ -196,7 +196,7 @@ ROUTED_MESH_STATUS_LOCK_WAIT_SECONDS=240
 MESH_EVENT_COORDINATOR=None
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
 
-DB_SCHEMA_VERSION=15
+DB_SCHEMA_VERSION=16
 
 class LatestEventFrame:
     def __init__(self,event):
@@ -237,6 +237,8 @@ def db():
         raise
 
 def _migrate_db(c):
+    from ai_access import migrate as migrate_ai_access
+    migrate_ai_access(c)
     from ava_subscriptions import migrate as migrate_ava_subscriptions
     migrate_ava_subscriptions(c)
     from ava_mmd_provider import migrate as migrate_mmd_provider
@@ -6209,6 +6211,7 @@ def server(host,port):
     from ava_subscriptions import MANAGER_LOGIN, MANAGER_PORTAL, MANAGER_ROLE, MANAGER_USERS, MANAGER_WALLETS
     from ava_billing import ACTIONS as BILLING_ACTIONS, MAX_BODY as BILLING_MAX_BODY
     from ava_topups import ADMIN_ACTIONS as TOPUP_ACTIONS, SUBMIT as TOPUP_SUBMIT
+    import ai_access
     import telegram_miniapp as tg_mini
     from ava_wallet import WalletError
     manager_attempts={}
@@ -6677,6 +6680,8 @@ def server(host,port):
             from urllib.parse import urlsplit, parse_qs
             request=urlsplit(self.path)
             route=request.path
+            if route.startswith(('/api/v1/ai/','/api/v1/admin/ai/')) or route in ('/ai-integrations','/ai-integrations.js'):
+                return ai_access.handle(self,sys.modules[__name__],route,False)
             if route.startswith(tg_mini.SERVICE_ROOT+'/'):
                 return self.telegram_service(route[len(tg_mini.SERVICE_ROOT):],query=request.query)
             if route==tg_mini.SERVICE_SETTINGS:
@@ -7144,6 +7149,9 @@ def server(host,port):
                 except Exception as e:return self.send(502,{"error":str(e)})
             return self.send(404,{"error":"not found"})
         def do_POST(self):
+            ai_route=self.path.partition('?')[0]
+            if ai_route.startswith(('/api/v1/ai/','/api/v1/admin/ai/')):
+                return ai_access.handle(self,sys.modules[__name__],ai_route,True)
             if self.path.startswith((tg_mini.SERVICE_ROOT+'/',tg_mini.SERVICE_SETTINGS)):
                 from urllib.parse import urlsplit
                 route=urlsplit(self.path)
