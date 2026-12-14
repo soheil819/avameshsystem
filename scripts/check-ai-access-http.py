@@ -118,7 +118,7 @@ class Access(unittest.TestCase):
                 self.assertEqual(send(actions, token=writer, body={**action, "parameters": {
                     **action["parameters"], "outer_peer": "0.0.0.0"}})[0], 400)
                 mutate.assert_not_called()
-                mutate.return_value = {"ok": True, "secret": "fixture-must-not-leak"}
+                mutate.return_value = {"ok": True, "id": "candidate", "secret": "fixture-must-not-leak"}
                 status, _, raw = send(actions, token=writer, body=action)
                 self.assertEqual(status, 200)
                 self.assertEqual(json.loads(raw)["state"], "applied")
@@ -131,6 +131,17 @@ class Access(unittest.TestCase):
                 self.assertEqual(send(actions, token=writer, body={
                     "request_id": "b" * 24, "operation": "mesh.setup",
                     "parameters": {"nodes": ["test-a", "test-b", "local"]}})[0], 403)
+                status, _, raw = send(prefix, session=admin, body={
+                    "label": "typed-fixture", "nodes": ["test-a", "test-b"],
+                    "can_plan": False, "hours": 1, "execute": ["tunnel.create:vxlan"]})
+                self.assertEqual(status, 201)
+                typed = json.loads(raw)["token"]
+                new_action = {**action, "request_id": "c" * 24, "parameters": {
+                    **action["parameters"], "transport": "vxlan"}}
+                self.assertEqual(send(actions, token=writer, body=new_action)[0], 403)
+                self.assertEqual(send(actions, token=typed, body=action)[0], 403)
+                self.assertEqual(send(actions, token=typed, body=new_action)[0], 200)
+                self.assertEqual(mutate.call_args.args[0]["transport"], "vxlan")
                 self.assertEqual(send(prefix + "/" + execution["id"] + "/revoke",
                                       session=admin, body={})[0], 200)
                 self.assertEqual(send(actions, token=writer, body=action)[0], 401)
@@ -157,6 +168,13 @@ class Access(unittest.TestCase):
                         self.assertTrue(page.locator("#nav").is_visible())
                         self.assertNotEqual(card.evaluate("node => getComputedStyle(node).backgroundColor"), "rgba(0, 0, 0, 0)")
                         card.locator('[name=nodes][value="local"]').check()
+                        tunnel_opts = card.locator('[data-ai="tunnels"] input')
+                        self.assertEqual(tunnel_opts.count(), 18)
+                        self.assertEqual(card.locator('[data-ai="tunnels"] input:checked').count(), 0)
+                        card.locator('[data-ai="tunnel-all"]').click()
+                        self.assertEqual(card.locator('[data-ai="tunnels"] input:checked').count(), 18)
+                        card.locator('[data-ai="tunnel-all"]').click()
+                        tunnel_opts.first.check()
                         card.locator('input[name="label"]').fill("browser-fixture")
                         card.locator('[data-ai="submit"]').click()
                         card.locator('[data-ai="reveal"]').wait_for(state="visible")
@@ -209,6 +227,109 @@ class Access(unittest.TestCase):
         with self.assertRaises(ai_access.Invalid):
             ai_access.run_action(p, create, servers, aliases, aliases)
         self.assertEqual(p.apply_forward_set.call_count, 2)
+
+    def test_tunnel_menu_matches_api_and_selects_builders(self):
+        import re
+        import threading
+        from unittest.mock import Mock
+        html = (ROOT / "web/index.html").read_text()
+        menu = re.search(r'<select[^>]*name="transport"[^>]*>(.*?)</select>', html, re.S)[1]
+        menu_types = set(re.findall(r'<option[^>]*value="([^"]+)', menu))
+        self.assertEqual(menu_types, ai_access.TRANSPORTS)
+        self.assertEqual(len(menu_types), 18)
+        p = Mock()
+        p.NATIVE_PAIR_LOCK = threading.RLock()
+        p.server_rows.return_value = [{"id": "test-a", "host": "192.0.2.1"}, {"id": "test-b", "host": "192.0.2.2"}]
+        p.allocate_pair_resources.return_value = ("vp-fixture", "192.168.241.1/30", "192.168.241.2/30")
+        p.available_udp_ports.return_value = {22000}
+        aliases, servers = ai_access.inventory(p)
+        builders = {name: getattr(p, "create_" + name + "_pair") for name in
+                    ("native", "backhaul", "pango", "wireguard", "openvpn")}
+        for fn in builders.values():
+            fn.return_value = {"id": "fixture-pair", "ok": True}
+        for kind in sorted(menu_types):
+            with self.subTest(kind=kind):
+                params = {"id": "fixture-pair", "node_a": "test-a", "node_b": "test-b", "transport": kind}
+                self.assertTrue(ai_access.action_allowed([f"tunnel.create:{kind}"], "tunnel.create", params))
+                self.assertEqual(ai_access.action_allowed(["tunnel.create"], "tunnel.create", params),
+                                 kind in ("gre","ipip"))
+                fn = builders[kind] if kind in builders else builders["native"]
+                p.reset_mock()
+                ai_access.create_tunnel(p, "fixture-pair", params, servers, aliases)
+                fn.assert_called_once()
+                self.assertEqual(sum(f.call_count for f in builders.values()), 1)
+                data = fn.call_args.args[0]
+                self.assertEqual(fn.call_args.kwargs["expected_servers"], servers)
+                if fn is builders["native"]:
+                    a, b = data["config_a"], data["config_b"]
+                    self.assertEqual((a["outer_local"], a["outer_peer"]), (b["outer_peer"], b["outer_local"]))
+                    if kind.endswith("-fou"):
+                        self.assertEqual(a["fou_port"], 5555)
+                    if kind == "esp":
+                        self.assertNotEqual(a["spi"], b["spi"])
+                        self.assertEqual(a["enc_key"], b["peer_enc_key"])
+                    if kind.startswith("ipsec-"):
+                        self.assertEqual((a["role"], b["role"]), ("client","server"))
+                if kind in ("wireguard", "openvpn"):
+                    self.assertEqual(data["port"], 22000)
+                    self.assertNotIn("private_key", data)
+                if kind == "backhaul":
+                    self.assertTrue(fn.call_args.kwargs["provision_token"])
+
+    def test_native_variants_pass_installed_profile_validation(self):
+        import profiles
+        servers = [{"id": "test-a", "host": "192.0.2.1"}, {"id": "test-b", "host": "192.0.2.2"}]
+        network = {"interfaces": [], "networks": [], "ipv6_networks": [],
+                   "udp_inventory_ok": True, "fou_inventory_ok": True, "udp_ports": [], "fou_listeners": []}
+        dataset = {"items": [], "network": network, "network_profiles": [], "l2tp_profiles": []}
+        created = []
+        def remote(server, data):
+            if data["op"] == "ike-capability":
+                return {"isolated_ike_version": 1}
+            if data["op"] == "ike-verify":
+                return {"ok": True}
+            if data["op"] == "create":
+                cfg = {key: value for key, value in data["data"].items()
+                       if key not in ("id", "transport", "mode", "ike_creation_id")}
+                cfg["kind"] = data["data"]["transport"]
+                profiles.validate("network", cfg)
+                created.append(server["id"])
+                return {"ok": True}
+            raise AssertionError("Unexpected remote operation: " + data["op"])
+        with patch.object(panel, "server_rows", return_value=servers), \
+                patch.object(panel, "allocation_snapshot", return_value=dataset), \
+                patch.object(panel, "available_udp_ports", side_effect=lambda sid, ports, lookup: set(ports)), \
+                patch.object(panel, "server_remote", side_effect=remote):
+            aliases, lookup = ai_access.inventory(panel)
+            for kind in sorted(ai_access.TRANSPORTS - {"backhaul", "pango", "wireguard", "openvpn"}):
+                with self.subTest(kind=kind):
+                    created.clear()
+                    ai_access.create_tunnel(panel, "fixture", {
+                        "node_a": "test-a", "node_b": "test-b", "transport": kind}, lookup, aliases)
+                    self.assertCountEqual(created, ["test-a", "test-b"])
+
+    def test_backhaul_managed_secret_rolls_back_without_overwrite(self):
+        servers = [{"id": "test-a", "host": "192.0.2.1"}, {"id": "test-b", "host": "192.0.2.2"}]
+        configs = {"test-a": {"mode": "client", "carrier": "tun"}, "test-b": {"mode": "server", "carrier": "tun"}}
+        args = {"id": "fixture", "servers": ["test-a", "test-b"], "configs": configs}
+        calls = []
+        def remote(server, data):
+            calls.append((server["id"], data))
+            if server["id"] == "test-b" and data["op"] == "secret" and data["action"] == "create":
+                return {"ok": False}
+            return {"ok": True}
+        with patch.object(panel, "server_rows", return_value=servers), \
+                patch.object(panel, "allocation_snapshot", return_value={"items": []}), \
+                patch.object(panel, "allocate_pair_resources", return_value=("bh-fixture","192.168.241.1/30","192.168.241.2/30")), \
+                patch.object(panel, "allocate_backhaul_health_port", return_value=19080), \
+                patch.object(panel, "_allocate_pango_listen_port", return_value=22000), \
+                patch.object(panel, "server_remote", side_effect=remote):
+            with self.assertRaises(RuntimeError):
+                panel.create_backhaul_pair(args, expected_servers={s["id"]: s for s in servers},
+                                           provision_token=True)
+        self.assertEqual([(sid, data["op"], data["action"]) for sid, data in calls],
+                         [("test-a","secret","create"), ("test-b","secret","create"), ("test-a","secret","delete")])
+        self.assertTrue(calls[0][1]["value"] == calls[1][1]["value"])
 
     def test_operations_accept_only_scoped_intents(self):
         bases = ["local", "a"]

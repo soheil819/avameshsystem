@@ -2,10 +2,19 @@ type Token = { id: string; label: string; nodes: string[]; execute: string[]; ex
 type Inventory = { nodes: string[]; execute: string[]; items: Token[] };
 type Proposal = { operation: string; nodes: string[]; parameters: Record<string, unknown>; expires_at: number };
 const names: Record<string, string> = {
-  'tunnel.create': 'ساخت تونل IPIP یا GRE بین دو نود ثبت‌شده',
+  'tunnel.create': 'IPIP و GRE (مجوز قدیمی)',
   'haproxy.forward.set': 'ساخت پورت‌فوروارد HAProxy روی IP داخلی Mesh',
   'haproxy.forward.delete': 'حذف پورت‌فوروارد داخلی Mesh بین نودهای مجاز',
 };
+const tunnels: Record<string, string> = {
+  backhaul: 'Backhaul (TUN/TCP)', pango: 'Pango (TUN/TCP)', wireguard: 'WireGuard', openvpn: 'OpenVPN',
+  gre: 'GRE', ipip: 'IPIP', gretap: 'GRETAP', geneve: 'Geneve', vxlan: 'VXLAN',
+  'sit-6to4': 'SIT 6to4', 'sit-isatap': 'SIT ISATAP', 'gre-fou': 'GRE / FoU',
+  'ipip-fou': 'IPIP / FoU', 'sit-fou': 'SIT / FoU', l2tpv3: 'L2TPv3',
+  'ipsec-ikev2': 'IPsec IKEv2', 'ipsec-esp-udp': 'IPsec ESP/UDP', esp: 'ESP',
+};
+const isTunnel = (scope: string) => scope.startsWith('tunnel.create:');
+const scopeLabel = (scope: string) => isTunnel(scope) ? (tunnels[scope.slice(14)] || scope) : (names[scope] || scope);
 
 export function createAiTokens(element: HTMLElement | null, canUse: () => boolean) {
   if (!element) return { onPage() {}, close() {} };
@@ -28,7 +37,7 @@ export function createAiTokens(element: HTMLElement | null, canUse: () => boolea
     form.reset();
     issue.disabled = true;
     message.textContent = '';
-    for (const key of ['nodes', 'operations', 'tokens', 'proposals']) el(key).replaceChildren();
+    for (const key of ['nodes', 'operations', 'tunnels', 'tokens', 'proposals']) el(key).replaceChildren();
   }
   async function api<T>(path: string, body?: unknown): Promise<T> {
     const options: RequestInit = {cache: 'no-store', credentials: 'same-origin'};
@@ -49,8 +58,8 @@ export function createAiTokens(element: HTMLElement | null, canUse: () => boolea
       });
       const label = document.createElement('label');
       label.className = 'ai-token-option';
-      const caption = text('span', name === 'nodes' ? (value === 'local' ? 'سرور مرکزی' : value) : names[value]);
-      if (name === 'nodes' && value !== 'local') caption.dir = 'ltr';
+      const caption = text('span', name === 'nodes' ? (value === 'local' ? 'سرور مرکزی' : value) : scopeLabel(value));
+      if (isTunnel(value) || (name === 'nodes' && value !== 'local')) caption.dir = 'ltr';
       label.append(input, caption);
       host.append(label);
     }
@@ -66,14 +75,16 @@ export function createAiTokens(element: HTMLElement | null, canUse: () => boolea
       ]);
       if (turn !== request || !canUse()) return;
       options('nodes', inventory.nodes, 'nodes');
-      options('operations', inventory.execute.filter(key => Object.prototype.hasOwnProperty.call(names, key)), 'execute');
+      options('operations', inventory.execute.filter(key => !isTunnel(key)), 'execute');
+      options('tunnels', inventory.execute.filter(isTunnel), 'execute');
+      el('tunnel-group').hidden = !inventory.execute.some(isTunnel);
       issue.disabled = !inventory.nodes.length;
       el('tokens').replaceChildren();
       for (const row of inventory.items) {
         const name = text('strong', row.label);
         const info = text('p', row.nodes.join('، ') + ' · اعتبار تا ' + stamp(row.expires_at));
         info.className = 'help';
-        const scope = text('p', row.execute.length ? row.execute.map(op => names[op] || op).join('، ') : 'بدون مجوز اجرای مستقیم');
+        const scope = text('p', row.execute.length ? row.execute.map(scopeLabel).join('، ') : 'بدون مجوز اجرای مستقیم');
         scope.className = 'help';
         const remove = text('button', 'لغو توکن');
         remove.type = 'button'; remove.className = 'danger';
@@ -124,6 +135,11 @@ export function createAiTokens(element: HTMLElement | null, canUse: () => boolea
     const current = generation;
     try { await navigator.clipboard.writeText(secret.value); if (generation === current && canUse()) message.textContent = 'توکن کپی شد.'; }
     catch { if (generation === current && canUse()) { secret.select(); message.textContent = 'توکن را از کادر کپی کن.'; } }
+  });
+  el('tunnel-all').addEventListener('click', () => {
+    const selected = [...el('tunnels').querySelectorAll<HTMLInputElement>('input')];
+    const check = selected.some(input => !input.checked);
+    selected.forEach(input => { input.checked = check; });
   });
   el('clear').addEventListener('click', clear);
   el('reload').addEventListener('click', () => { clear(); void load(); });

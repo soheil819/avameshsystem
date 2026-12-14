@@ -22,9 +22,21 @@ OPS = {
     "xray.outbound.set": "id outbound_ref",
     "xray.outbound.delete": "id",
 }
-EXEC_OPS = ("tunnel.create", "haproxy.forward.set", "haproxy.forward.delete")
+FORWARD_GRANTS = ("haproxy.forward.set", "haproxy.forward.delete")
 _EXEC_LOCK = threading.Lock()
 TRANSPORTS = frozenset("ipip gre gretap geneve vxlan sit-6to4 sit-isatap gre-fou ipip-fou sit-fou l2tpv3 ipsec-ikev2 ipsec-esp-udp esp backhaul pango wireguard openvpn".split())
+TUNNEL_GRANTS = tuple("tunnel.create:" + transport for transport in sorted(TRANSPORTS))
+ISSUABLE = (*TUNNEL_GRANTS, *FORWARD_GRANTS)
+
+
+def action_allowed(grants, op, params):
+    if op != "tunnel.create":
+        return op in grants
+    kind = params["transport"]
+    # Preserve the exact capabilities of tokens issued by the previous build.
+    return ("tunnel.create:" + kind in grants
+            or ("tunnel.create" in grants and kind in ("ipip", "gre")))
+
 
 
 class Invalid(ValueError):
@@ -74,8 +86,8 @@ def issue(conn, owner, body, registry, now):
     required = {"label", "nodes", "can_plan", "hours"}
     require(required <= set(body) <= required | {"execute"})
     grant = body.get("execute", [])
-    require(type(grant) is list and len(grant) <= len(EXEC_OPS)
-            and all(type(op) is str and op in EXEC_OPS for op in grant)
+    require(type(grant) is list and len(grant) <= len(ISSUABLE) + 1
+            and all(type(op) is str and op in (*ISSUABLE, "tunnel.create") for op in grant)
             and len(set(grant)) == len(grant), "invalid_operation_permissions")
     label, hours = body["label"], body["hours"]
     require(type(label) is str and 0 < len(label.strip()) <= 60 and label.isprintable())
@@ -215,28 +227,67 @@ def inventory(panel):
     return aliases, servers
 
 
+def create_tunnel(p, ident, params, servers, aliases):
+    a, b = params["node_a"], params["node_b"]
+    kind = params["transport"]
+    require(kind in TRANSPORTS, "unsupported_transport")
+    require(a in servers and b in servers, "registered_endpoints_required", 409)
+    require(len(ident) <= (48 if kind in ("backhaul", "pango") else 41), "tunnel_id_too_long")
+    ha, hb = ipv4(servers[a].get("host")), ipv4(servers[b].get("host"))
+    require(ha != hb, "distinct_registered_addresses_required", 409)
+    expected = {a: servers[a], b: servers[b]}
+    require(inventory(p)[0] == aliases, "inventory_changed", 409)
+    request = {"id": ident, "action": "create", "server_a": a, "server_b": b}
+    if kind == "pango":
+        result = p.create_pango_pair({**request, "host_a": ha, "host_b": hb,
+                                    "pango_type": "tun", "pango_transport": "tcp"}, expected_servers=expected)
+    elif kind == "backhaul":
+        result = p.create_backhaul_pair({"id": ident, "servers": [a, b], "configs": {
+            a: {"mode": "client", "carrier": "tun"},
+            b: {"mode": "server", "carrier": "tun"},
+        }}, expected_servers=expected, provision_token=True)
+    elif kind in ("wireguard", "openvpn"):
+        with p.NATIVE_PAIR_LOCK:
+            snapshots = [p.allocation_snapshot(sid, expected, include_network_profiles=True) for sid in (a, b)]
+            interface, local, peer = p.allocate_pair_resources(snapshots, prefix="vp")
+            ports = set(range(22000, 22128))
+            for sid in ((a, b) if kind == "wireguard" else (b,)):
+                ports &= p.available_udp_ports(sid, sorted(ports), expected)
+                if not ports:
+                    raise RuntimeError("No UDP listener port available")
+            data = {**request, "host_a": ha, "host_b": hb, "inner_local": local, "inner_peer": peer,
+                    "interface": interface, "peer_interface": interface, "port": min(ports), "mtu": 1400}
+            fn = p.create_wireguard_pair if kind == "wireguard" else p.create_openvpn_pair
+            result = fn(data, expected_servers=expected)
+    else:
+        common = {"id": ident, "transport": kind, "mtu": 1400}
+        if kind in ("gre", "gretap", "gre-fou"):
+            common["key"] = secrets.randbelow(2**32-1) + 1
+        if kind.endswith("-fou"):
+            common["fou_port"] = 5555
+        cfg_a = {**common, "mode": "client", "outer_local": ha, "outer_peer": hb}
+        cfg_b = {**common, "mode": "server", "outer_local": hb, "outer_peer": ha}
+        if kind in ("ipsec-ikev2", "ipsec-esp-udp"):
+            cfg_a["role"], cfg_b["role"] = "client", "server"
+        if kind == "esp":
+            spi_a = 256 + secrets.randbelow(2**32-256)
+            spi_b = 256 + ((spi_a-256+1+secrets.randbelow(2**32-257)) % (2**32-256))
+            enc_a, auth_a, enc_b, auth_b = (secrets.token_hex(32) for _ in range(4))
+            cfg_a.update(spi=spi_a, peer_spi=spi_b, enc_key=enc_a, auth_key=auth_a,
+                         peer_enc_key=enc_b, peer_auth_key=auth_b)
+            cfg_b.update(spi=spi_b, peer_spi=spi_a, enc_key=enc_b, auth_key=auth_b,
+                         peer_enc_key=enc_a, peer_auth_key=auth_a)
+        result = p.create_native_pair({**request, "transport": kind, "config_a": cfg_a, "config_b": cfg_b},
+                                      expected_servers=expected, allocate_sit_fou=(kind == "sit-fou"))
+    if not isinstance(result, dict) or result.get("ok", True) is not True or result.get("id") != ident:
+        raise RuntimeError("mutation did not confirm")
+
+
 def run_action(p, action, servers, aliases, allowed):
     op, params = action["operation"], action["parameters"]
     ident = params["id"]
     if op == "tunnel.create":
-        a, b = params["node_a"], params["node_b"]
-        kind = params["transport"]
-        require(kind in ("ipip", "gre"), "transport_not_executable", 409)
-        # No client-supplied hosts or endpoint configuration. The controller has
-        # no bound public IPv4 in the registry and is not an executable endpoint.
-        require(a in servers and b in servers, "registered_endpoints_required", 409)
-        ha, hb = ipv4(servers[a].get("host")), ipv4(servers[b].get("host"))
-        require(ha != hb, "distinct_registered_addresses_required", 409)
-        common = {"id": ident, "transport": kind}
-        if kind == "gre":
-            common["key"] = secrets.randbelow(2**32-1) + 1
-        data = {**common, "action": "create", "server_a": a, "server_b": b,
-                "config_a": {**common, "mode": "client", "outer_local": ha, "outer_peer": hb},
-                "config_b": {**common, "mode": "server", "outer_local": hb, "outer_peer": ha}}
-        require(inventory(p)[0] == aliases, "inventory_changed", 409)
-        result = p.create_native_pair(data, expected_servers={a: servers[a], b: servers[b]})
-        if result.get("ok") is not True:
-            raise RuntimeError("mutation did not confirm")
+        create_tunnel(p, ident, params, servers, aliases)
     elif op.startswith("haproxy.forward."):
         node = params["node"]
         with p.FORWARD_LOCK:
@@ -290,7 +341,7 @@ def execute(p, credential, body):
         actor = authorize(c, credential, aliases, now)
         action = validate({key: body[key] for key in ("operation", "parameters")}, actor["nodes"], aliases)
         op = action["operation"]
-        require(op in actor["execute"], "execution_scope_required", 403)
+        require(action_allowed(actor["execute"], op, action["parameters"]), "execution_scope_required", 403)
         fingerprint = digest(json.dumps(action, sort_keys=True, separators=(",", ":")))
         prior = c.execute("SELECT state,request_hash FROM ai_access_actions WHERE token_id=? AND request_id=?",
                           (actor["id"], request_id)).fetchone()
@@ -392,7 +443,7 @@ def _handle(handler, panel, route, post, rate, admin):
                 if not post:
                     with p.db() as c:
                         items = [public(r) for r in c.execute("SELECT * FROM ai_access_tokens WHERE expires>? ORDER BY expires", (now,))]
-                    return h.send(200, {"items": items, "nodes": sorted(aliases), "execute": EXEC_OPS})
+                    return h.send(200, {"items": items, "nodes": sorted(aliases), "execute": ISSUABLE})
                 with p.db() as c:
                     c.execute("BEGIN IMMEDIATE")
                     answer = issue(c, h.session()["name"], body, aliases, now)

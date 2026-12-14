@@ -603,7 +603,13 @@ html[data-layout-theme="atlas"] .ava-user-list{--user-bg:#f5f4ed;--user-line:#c9
 <label class="field"><span>نام اتصال</span><input name="label" required maxlength="60" autocomplete="off"></label>
 <label class="field"><span>اعتبار به ساعت</span><input name="hours" type="number" min="1" max="168" value="24" required></label>
 <fieldset class="wide ai-token-fieldset"><legend>نودهای مجاز</legend><div class="ai-token-options" data-ai="nodes"></div></fieldset>
-<fieldset class="wide ai-token-fieldset"><legend>مجوزهای اختیاری</legend><label class="ai-token-option"><input name="can_plan" type="checkbox"><span>ثبت پیشنهاد بدون اجرا</span></label><div class="ai-token-options" data-ai="operations"></div></fieldset>
+<fieldset class="wide ai-token-fieldset" data-ai="tunnel-group" hidden>
+<legend>اجازهٔ ساخت تونل بر اساس نوع</legend>
+<p class="help">فقط بین دو نود ثبت‌شده با IPv4. اجازهٔ هر نوع را جدا انتخاب کن.</p>
+<div class="actions"><button type="button" class="ghost" data-ai="tunnel-all">انتخاب همه / برداشتن انتخاب</button></div>
+<div class="ai-token-options" data-ai="tunnels"></div>
+</fieldset>
+<fieldset class="wide ai-token-fieldset"><legend>سایر مجوزهای اختیاری</legend><label class="ai-token-option"><input name="can_plan" type="checkbox"><span>ثبت پیشنهاد بدون اجرا</span></label><div class="ai-token-options" data-ai="operations"></div></fieldset>
 <div class="wide actions"><button data-ai="submit" type="submit" disabled>ساخت توکن</button><output class="help" data-ai="message" aria-live="polite"></output></div>
 </form>
 <section class="notice ai-token-reveal" data-ai="reveal" hidden>

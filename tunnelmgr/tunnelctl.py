@@ -4985,11 +4985,14 @@ def allocate_l2tp_values(snapshots,encap='udp',port_check=None):
     port_b=free_port(used_ports[1],snapshots[1].get('network') or {},1)
     return tunnel_a,tunnel_b,session_a,session_b,port_a,port_b
 
-def create_backhaul_pair(data):
+def create_backhaul_pair(data, *, expected_servers=None, provision_token=False):
     ident=data.get('id');ids=data.get('servers');configs=data.get('configs')
     if not isinstance(ident,str) or not ID.fullmatch(ident):raise ValueError('invalid tunnel ID')
     if not isinstance(ids,list) or len(ids)!=2 or len(set(ids))!=2 or not isinstance(configs,dict) or set(configs)!=set(ids):raise ValueError('two endpoint configurations required')
     servers={s['id']:s for s in server_rows()}
+    if expected_servers is not None and (set(expected_servers)!=set(ids) or
+            any(servers.get(sid)!=server for sid,server in expected_servers.items())):
+        raise ValueError('Registered tunnel endpoints changed')
     if any(sid!='local' and sid not in servers for sid in ids):raise ValueError('unknown managed server')
     with NATIVE_PAIR_LOCK:
         snapshots=[allocation_snapshot(sid,servers,include_network_profiles=True) for sid in ids]
@@ -5011,9 +5014,31 @@ def create_backhaul_pair(data):
             result=server_remote(servers[sid],payload)
             if result.get('ok') is False:raise RuntimeError(result.get('error') or result.get('output') or 'endpoint operation failed')
             return result
-        for sid in ids:call(sid,'validate')
         attempted=[]
+        created_secrets=[]
+        def manage_secret(sid,action,secret=None):
+            data={'op':'secret','id':ident,'action':action,'kind':'token'}
+            if secret is not None:data['value']=secret
+            answer=privileged(data) if sid=='local' else server_remote(servers[sid],data)
+            if answer.get('ok') is not True:raise RuntimeError('Could not manage Backhaul token')
         try:
+            if provision_token:
+                if expected_servers is None or any(sid=='local' for sid in ids):
+                    raise ValueError('Provisioning requires two bound endpoint registrations')
+                listener=next(sid for sid in ids if cfgs[sid]['mode']=='server')
+                client=next(sid for sid in ids if sid!=listener)
+                address=str(ipaddress.IPv4Address(servers[listener]['host']))
+                listener_snapshot=snapshots[ids.index(listener)]
+                port=_allocate_pango_listen_port(listener,listener_snapshot,servers,udp=False,
+                                                  exclude=(cfgs[listener]['health_port'],))
+                cfgs[listener]['listen']=f'{address}:{port}'
+                cfgs[client]['peer']=f'{address}:{port}'
+                secret=secrets.token_urlsafe(32)
+                for sid in ids:
+                    cfgs[sid].update(secret_file=f'/etc/backhaul/secrets/{ident}.token',secret_managed=True)
+                    manage_secret(sid,'create',secret)
+                    created_secrets.append(sid)
+            for sid in ids:call(sid,'validate')
             for sid in sorted(ids,key=lambda sid:cfgs[sid]['mode']=='client'):
                 attempted.append(sid);call(sid,'create')
         except Exception as error:
@@ -5023,6 +5048,12 @@ def create_backhaul_pair(data):
                     current=(find(ident) if sid=='local' else next((item for item in server_remote(servers[sid],{'op':'list'}).get('items',[]) if item.get('id')==ident),None))
                     if current:call(sid,'delete')
                 except Exception as cleanup:failures.append(sid+': '+str(cleanup))
+            if provision_token:
+                for sid in reversed(created_secrets):
+                    # An uncertain rollback must not remove a token an endpoint may be using.
+                    if any(failure.startswith(sid+':') for failure in failures):continue
+                    try:manage_secret(sid,'delete')
+                    except Exception:failures.append(sid+': Backhaul secret cleanup uncertain')
             if failures:raise RuntimeError(str(error)+'; cleanup failed: '+'; '.join(failures)) from error
             raise
         return {'id':ident,'configs':cfgs}
@@ -5034,7 +5065,7 @@ def _pango_endpoint_call(server_id,servers,ident,action,config=None,replace=Fals
     if config is not None:payload['config']=config
     return server_remote(servers[server_id],payload)
 
-def create_pango_pair(data):
+def create_pango_pair(data, *, expected_servers=None):
     ident=data.get('id');a_id=data.get('server_a');b_id=data.get('server_b')
     action=data.get('action','create');kind=data.get('pango_type');transport=data.get('pango_transport')
     if not isinstance(ident,str) or not ID.fullmatch(ident):raise ValueError('invalid Pango tunnel ID')
@@ -5043,6 +5074,9 @@ def create_pango_pair(data):
     if kind not in ('tun','no-tun') or transport not in pango_engine.TRANSPORTS:raise ValueError('unsupported Pango tunnel type/transport')
     if (kind=='tun')!=(transport in pango_engine.TUN_TYPES):raise ValueError('Pango tunnel type and transport do not match')
     servers={row['id']:row for row in server_rows()}
+    if expected_servers is not None and (set(expected_servers)!=set((a_id,b_id)) or
+            any(servers.get(sid)!=server for sid,server in expected_servers.items())):
+        raise ValueError('Registered tunnel endpoints changed')
     if any(sid!='local' and sid not in servers for sid in (a_id,b_id)):raise ValueError('both Pango endpoints must be managed')
     direction=data.get('direction','direct')
     if direction not in ('direct','reverse','dualway'):raise ValueError('invalid Pango tunnel direction')
@@ -5232,7 +5266,7 @@ def _allocate_pango_listen_port(server_id,snapshot,servers,*,udp,requested=None,
         if available:return min(available)
     raise RuntimeError('No bindable Pango listener port was found on '+server_id+'.')
 
-def create_native_pair(data, *, expected_servers=None):
+def create_native_pair(data, *, expected_servers=None, allocate_sit_fou=False):
     ident=data.get('id');kind=data.get('transport');a_id=data.get('server_a');b_id=data.get('server_b');action=data.get('action','create')
     if not isinstance(ident,str) or not ID.fullmatch(ident) or len(ident)>41:raise ValueError('invalid native tunnel ID')
     if not isinstance(a_id,str) or not isinstance(b_id,str) or a_id==b_id:raise ValueError('choose two different servers')
@@ -5277,7 +5311,7 @@ def create_native_pair(data, *, expected_servers=None):
             if kind in address_kinds:
                 config_a['inner_local']=local;config_a['inner_peer']=peer
                 config_b['inner_local']=peer;config_b['inner_peer']=local
-            if kind=='sit-isatap':
+            if kind=='sit-isatap' or (kind=='sit-fou' and allocate_sit_fou):
                 local,peer=allocate_isatap_values([snapshots[a_id],snapshots[b_id]])
                 config_a['inner_local']=local;config_a['inner_peer']=peer
                 config_b['inner_local']=peer;config_b['inner_peer']=local
@@ -5414,13 +5448,16 @@ def create_native_pair(data, *, expected_servers=None):
     if kind=='l2tpv3' and config_a.get('encap')=='udp':result['udp_ports']=[config_a['udp_sport'],config_a['udp_dport']]
     return result
 
-def create_wireguard_pair(data):
+def create_wireguard_pair(data, *, expected_servers=None):
     """Create both WireGuard peers; private keys stay inside the server-to-server workflow."""
     ident=data.get("id")
     if not isinstance(ident,str) or not ID.fullmatch(ident) or len(ident)>41:raise ValueError("invalid tunnel id")
     a_id=data.get("server_a");b_id=data.get("server_b")
     if not isinstance(a_id,str) or not isinstance(b_id,str) or a_id==b_id:raise ValueError("choose two different servers")
     servers={s["id"]:s for s in server_rows()}
+    if expected_servers is not None and (set(expected_servers)!=set((a_id,b_id)) or
+            any(servers.get(sid)!=server for sid,server in expected_servers.items())):
+        raise ValueError('Registered tunnel endpoints changed')
     if a_id!="local" and a_id not in servers:raise ValueError("server A is not managed")
     if b_id!="local" and b_id not in servers:raise ValueError("server B is not managed")
     hosts={"local":data.get("host_a") if a_id=="local" else data.get("host_b"),a_id:data.get("host_a"),b_id:data.get("host_b")}
@@ -5490,12 +5527,15 @@ def create_wireguard_pair(data):
         raise
     return {"ok":True,"id":ident,"transport":"wireguard","servers":[a_id,b_id],"inner_local":str(local),"inner_peer":str(peer),"udp_port":port,"note":"Allow the selected UDP port in both host and provider firewalls."}
 
-def create_openvpn_pair(data):
+def create_openvpn_pair(data, *, expected_servers=None):
     """Create a TLS-authenticated OpenVPN P2P pair with controller-generated CA material."""
     ident=data.get("id");a_id=data.get("server_a");b_id=data.get("server_b")
     if not isinstance(ident,str) or not ID.fullmatch(ident) or len(ident)>41:raise ValueError("invalid tunnel id")
     if not isinstance(a_id,str) or not isinstance(b_id,str) or a_id==b_id:raise ValueError("choose two different servers")
     servers={s["id"]:s for s in server_rows()}
+    if expected_servers is not None and (set(expected_servers)!=set((a_id,b_id)) or
+            any(servers.get(sid)!=server for sid,server in expected_servers.items())):
+        raise ValueError('Registered tunnel endpoints changed')
     if a_id!="local" and a_id not in servers:raise ValueError("server A is not managed")
     if b_id!="local" and b_id not in servers:raise ValueError("server B is not managed")
     host_a=data.get("host_a","").strip("[]");host_b=data.get("host_b","").strip("[]")

@@ -2365,10 +2365,32 @@ function escapeHtml(value) {
 
 // web/src/panel/ai-tokens.ts
 var names2 = {
-  "tunnel.create": "\u0633\u0627\u062E\u062A \u062A\u0648\u0646\u0644 IPIP \u06CC\u0627 GRE \u0628\u06CC\u0646 \u062F\u0648 \u0646\u0648\u062F \u062B\u0628\u062A\u200C\u0634\u062F\u0647",
+  "tunnel.create": "IPIP \u0648 GRE (\u0645\u062C\u0648\u0632 \u0642\u062F\u06CC\u0645\u06CC)",
   "haproxy.forward.set": "\u0633\u0627\u062E\u062A \u067E\u0648\u0631\u062A\u200C\u0641\u0648\u0631\u0648\u0627\u0631\u062F HAProxy \u0631\u0648\u06CC IP \u062F\u0627\u062E\u0644\u06CC Mesh",
   "haproxy.forward.delete": "\u062D\u0630\u0641 \u067E\u0648\u0631\u062A\u200C\u0641\u0648\u0631\u0648\u0627\u0631\u062F \u062F\u0627\u062E\u0644\u06CC Mesh \u0628\u06CC\u0646 \u0646\u0648\u062F\u0647\u0627\u06CC \u0645\u062C\u0627\u0632"
 };
+var tunnels = {
+  backhaul: "Backhaul (TUN/TCP)",
+  pango: "Pango (TUN/TCP)",
+  wireguard: "WireGuard",
+  openvpn: "OpenVPN",
+  gre: "GRE",
+  ipip: "IPIP",
+  gretap: "GRETAP",
+  geneve: "Geneve",
+  vxlan: "VXLAN",
+  "sit-6to4": "SIT 6to4",
+  "sit-isatap": "SIT ISATAP",
+  "gre-fou": "GRE / FoU",
+  "ipip-fou": "IPIP / FoU",
+  "sit-fou": "SIT / FoU",
+  l2tpv3: "L2TPv3",
+  "ipsec-ikev2": "IPsec IKEv2",
+  "ipsec-esp-udp": "IPsec ESP/UDP",
+  esp: "ESP"
+};
+var isTunnel = (scope) => scope.startsWith("tunnel.create:");
+var scopeLabel = (scope) => isTunnel(scope) ? tunnels[scope.slice(14)] || scope : names2[scope] || scope;
 function createAiTokens(element17, canUse) {
   if (!element17) return { onPage() {
   }, close() {
@@ -2394,7 +2416,7 @@ function createAiTokens(element17, canUse) {
     form.reset();
     issue.disabled = true;
     message2.textContent = "";
-    for (const key of ["nodes", "operations", "tokens", "proposals"]) el3(key).replaceChildren();
+    for (const key of ["nodes", "operations", "tunnels", "tokens", "proposals"]) el3(key).replaceChildren();
   }
   async function api2(path4, body) {
     const options2 = { cache: "no-store", credentials: "same-origin" };
@@ -2420,8 +2442,8 @@ function createAiTokens(element17, canUse) {
       });
       const label3 = document.createElement("label");
       label3.className = "ai-token-option";
-      const caption = text("span", name === "nodes" ? value === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : value : names2[value]);
-      if (name === "nodes" && value !== "local") caption.dir = "ltr";
+      const caption = text("span", name === "nodes" ? value === "local" ? "\u0633\u0631\u0648\u0631 \u0645\u0631\u06A9\u0632\u06CC" : value : scopeLabel(value));
+      if (isTunnel(value) || name === "nodes" && value !== "local") caption.dir = "ltr";
       label3.append(input, caption);
       host.append(label3);
     }
@@ -2443,14 +2465,16 @@ function createAiTokens(element17, canUse) {
       ]);
       if (turn !== request || !canUse()) return;
       options("nodes", inventory.nodes, "nodes");
-      options("operations", inventory.execute.filter((key) => Object.prototype.hasOwnProperty.call(names2, key)), "execute");
+      options("operations", inventory.execute.filter((key) => !isTunnel(key)), "execute");
+      options("tunnels", inventory.execute.filter(isTunnel), "execute");
+      el3("tunnel-group").hidden = !inventory.execute.some(isTunnel);
       issue.disabled = !inventory.nodes.length;
       el3("tokens").replaceChildren();
       for (const row of inventory.items) {
         const name = text("strong", row.label);
         const info2 = text("p", row.nodes.join("\u060C ") + " \xB7 \u0627\u0639\u062A\u0628\u0627\u0631 \u062A\u0627 " + stamp(row.expires_at));
         info2.className = "help";
-        const scope = text("p", row.execute.length ? row.execute.map((op) => names2[op] || op).join("\u060C ") : "\u0628\u062F\u0648\u0646 \u0645\u062C\u0648\u0632 \u0627\u062C\u0631\u0627\u06CC \u0645\u0633\u062A\u0642\u06CC\u0645");
+        const scope = text("p", row.execute.length ? row.execute.map(scopeLabel).join("\u060C ") : "\u0628\u062F\u0648\u0646 \u0645\u062C\u0648\u0632 \u0627\u062C\u0631\u0627\u06CC \u0645\u0633\u062A\u0642\u06CC\u0645");
         scope.className = "help";
         const remove = text("button", "\u0644\u063A\u0648 \u062A\u0648\u06A9\u0646");
         remove.type = "button";
@@ -2534,6 +2558,13 @@ function createAiTokens(element17, canUse) {
         message2.textContent = "\u062A\u0648\u06A9\u0646 \u0631\u0627 \u0627\u0632 \u06A9\u0627\u062F\u0631 \u06A9\u067E\u06CC \u06A9\u0646.";
       }
     }
+  });
+  el3("tunnel-all").addEventListener("click", () => {
+    const selected = [...el3("tunnels").querySelectorAll("input")];
+    const check = selected.some((input) => !input.checked);
+    selected.forEach((input) => {
+      input.checked = check;
+    });
   });
   el3("clear").addEventListener("click", clear);
   el3("reload").addEventListener("click", () => {
@@ -6761,8 +6792,8 @@ function createServerUpdates({ state: state2, api: api2, panelVersion: panelVers
 function messageFrom10(error) {
   return error instanceof Error ? error.message : String(error);
 }
-function uniqueEndpoints(tunnels, id) {
-  return [...new Map(tunnels.filter((tunnel) => tunnel.id === id).map((tunnel) => [String(tunnel.server_id || "local"), tunnel])).values()];
+function uniqueEndpoints(tunnels2, id) {
+  return [...new Map(tunnels2.filter((tunnel) => tunnel.id === id).map((tunnel) => [String(tunnel.server_id || "local"), tunnel])).values()];
 }
 function createTunnelActions(api2, state2, openTunnelEdit2, refreshAll2) {
   async function operate(event) {
@@ -7849,7 +7880,7 @@ function hasCounter(value) {
 function renderTrafficDashboard(state2) {
   const root = document.querySelector("#trafficDashboard");
   if (!root) return;
-  const tunnels = state2.tunnels.filter((item) => item.traffic).map((item) => ({
+  const tunnels2 = state2.tunnels.filter((item) => item.traffic).map((item) => ({
     id: item.id,
     kind: "\u062A\u0648\u0646\u0644",
     server: item.server_id || item.traffic?.server_id || "local",
@@ -7861,7 +7892,7 @@ function renderTrafficDashboard(state2) {
     server: item.server_id || "local",
     traffic: item.traffic
   }));
-  const allItems = [...tunnels, ...forwards];
+  const allItems = [...tunnels2, ...forwards];
   const serverIds = [.../* @__PURE__ */ new Set(["local", ...state2.servers.map((server) => server.id), ...allItems.map((item) => item.server)])];
   if (selectedServers && [...selectedServers].some((id) => !serverIds.includes(id))) selectedServers = new Set([...selectedServers].filter((id) => serverIds.includes(id)));
   const selected = selectedServers || new Set(serverIds);
@@ -7894,7 +7925,7 @@ function renderTrafficDashboard(state2) {
     const rx = amount(item.traffic.received_bytes), tx = amount(item.traffic.sent_bytes), sum = rx + tx;
     return `<article class="traffic-item"><div class="traffic-item-head"><div><strong>${escapeHtml(item.id)}</strong><small>${escapeHtml(item.kind)}</small></div><b>${trafficValue(formatBytes(sum))}</b></div><div class="traffic-bar" role="img" aria-label="\u062F\u0631\u06CC\u0627\u0641\u062A ${formatBytes(rx)}\u060C \u0627\u0631\u0633\u0627\u0644 ${formatBytes(tx)}"><i class="traffic-bar-received" style="width:${ratio(rx, sum)}%"></i><i class="traffic-bar-sent" style="width:${ratio(tx, sum)}%"></i></div><div class="traffic-item-foot">${trafficDirection("rx", formatBytes(rx))}${trafficDirection("tx", formatBytes(tx))}</div></article>`;
   }
-  root.innerHTML = `<div class="traffic-dashboard-head"><div><span class="section-kicker">\u0645\u0635\u0631\u0641 \u062A\u062C\u0645\u0639\u06CC</span><h2 id="trafficDashboardTitle">\u062A\u0631\u0627\u0641\u06CC\u06A9 \u0634\u0628\u06A9\u0647</h2><p>\u0634\u0645\u0627\u0631\u0646\u062F\u0647\u200C\u0647\u0627\u06CC \u0641\u0639\u0644\u06CC API\u061B \u062A\u0627\u0631\u06CC\u062E\u0686\u0647\u0654 \u0632\u0645\u0627\u0646\u06CC \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A.</p></div><div class="traffic-bar-legend" aria-hidden="true"><span><i class="traffic-bar-received"></i>\u062F\u0631\u06CC\u0627\u0641\u062A</span><span><i class="traffic-bar-sent"></i>\u0627\u0631\u0633\u0627\u0644</span></div></div><div class="traffic-controls"><label>\u062C\u0633\u062A\u200C\u0648\u062C\u0648 <input id="trafficSearch" type="search" value="${escapeHtml(searchText)}" placeholder="\u0634\u0646\u0627\u0633\u0647\u0654 \u0633\u0631\u0648\u0631\u060C \u062A\u0648\u0646\u0644 \u06CC\u0627 \u0641\u0648\u0631\u0648\u0627\u0631\u062F"></label><label>\u0645\u0631\u062A\u0628\u200C\u0633\u0627\u0632\u06CC <select id="trafficSort"><option value="total" ${sortMode === "total" ? "selected" : ""}>\u0628\u06CC\u0634\u062A\u0631\u06CC\u0646 \u0645\u0635\u0631\u0641</option><option value="name" ${sortMode === "name" ? "selected" : ""}>\u0646\u0627\u0645 \u0645\u0648\u0631\u062F</option></select></label><div class="traffic-server-picker"><strong>\u0633\u0631\u0648\u0631\u0647\u0627</strong><button type="button" class="ghost" data-traffic-all>\u0647\u0645\u0647</button><button type="button" class="ghost" data-traffic-none>\u067E\u0627\u06A9\u200C\u06A9\u0631\u062F\u0646</button><div>${serverIds.map((id) => `<label><input type="checkbox" data-traffic-server="${escapeHtml(id)}" ${selected.has(id) ? "checked" : ""}><span>${escapeHtml(id === "local" ? "\u0633\u0631\u0648\u0631 \u067E\u0646\u0644" : state2.servers.find((server) => server.id === id)?.name || id)}</span></label>`).join("")}</div></div></div><div class="traffic-summary">${summary("\u0645\u062C\u0645\u0648\u0639 \u0634\u0645\u0627\u0631\u0646\u062F\u0647\u200C\u0647\u0627\u06CC \u0642\u0627\u0628\u0644\u200C\u0645\u0634\u0627\u0647\u062F\u0647 \xB7 \u0627\u062D\u062A\u0645\u0627\u0644 \u0647\u0645\u200C\u067E\u0648\u0634\u0627\u0646\u06CC", totalReceived + totalSent, totalReceived, totalSent)}<article class="traffic-summary-card"><span>\u0646\u0631\u062E \u0632\u0646\u062F\u0647\u0654 \u0633\u0631\u0648\u0631\u0647\u0627\u06CC \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647</span><b>${trafficValue(formatRate(serverDownload + serverUpload))}</b><div class="traffic-summary-split">${trafficDirection("rx", formatRate(serverDownload))}${trafficDirection("tx", formatRate(serverUpload))}</div></article>${summary("\u062A\u0648\u0646\u0644\u200C\u0647\u0627", tunnels.filter((item) => selected.has(item.server)).reduce((n, item) => n + counter(item.traffic), 0), tunnels.filter((item) => selected.has(item.server)).reduce((n, item) => n + amount(item.traffic.received_bytes), 0), tunnels.filter((item) => selected.has(item.server)).reduce((n, item) => n + amount(item.traffic.sent_bytes), 0))}${summary("Port Forward\u0647\u0627", selectedForwards.reduce((n, item) => n + counter(item.traffic), 0), selectedForwards.reduce((n, item) => n + amount(item.traffic.received_bytes), 0), selectedForwards.reduce((n, item) => n + amount(item.traffic.sent_bytes), 0), selectedForwards.some(({ traffic }) => hasCounter(traffic.received_bytes) || hasCounter(traffic.sent_bytes)))}</div><div class="traffic-detail-head"><strong>\u062A\u0641\u06A9\u06CC\u06A9 \u0628\u0647\u200C\u0627\u0632\u0627\u06CC \u0633\u0631\u0648\u0631\u060C \u062A\u0648\u0646\u0644 \u0648 Port Forward</strong><small>\u0622\u062E\u0631\u06CC\u0646 \u0646\u0645\u0648\u0646\u0647\u0654 \u0645\u0648\u062C\u0648\u062F: ${escapeHtml(sampled)}</small></div><div class="traffic-server-list">${grouped || '<div class="traffic-empty">\u0633\u0631\u0648\u0631\u06CC \u0627\u0646\u062A\u062E\u0627\u0628 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</div>'}</div><p class="traffic-note">API \u062A\u0627\u0631\u06CC\u062E\u0686\u0647\u0654 \u0632\u0645\u0627\u0646\u06CC \u06CC\u0627 \u0634\u0645\u0627\u0631\u0646\u062F\u0647\u0654 \u062A\u062C\u0645\u0639\u06CC \u0645\u0633\u062A\u0642\u0644 \u0628\u0631\u0627\u06CC \u062E\u0648\u062F \u0633\u0631\u0648\u0631 \u0627\u0631\u0627\u0626\u0647 \u0646\u0645\u06CC\u200C\u06A9\u0646\u062F\u061B \u0646\u0631\u062E \u0633\u0631\u0648\u0631 \u0627\u0632 \u0646\u0645\u0648\u0646\u0647\u0654 \u0632\u0646\u062F\u0647\u0654 \u06A9\u0627\u0631\u062A \u0634\u0628\u06A9\u0647 \u0627\u0633\u062A. \u062C\u0645\u0639 \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \u0648 Port Forward\u0647\u0627 \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u06CC\u06A9 \u062C\u0631\u06CC\u0627\u0646 \u0631\u0627 \u0686\u0646\u062F \u0628\u0627\u0631 \u0628\u0634\u0645\u0627\u0631\u062F. \u0628\u0631\u0627\u06CC \u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627 \u0641\u0642\u0637 \u0634\u0645\u0627\u0631\u0646\u062F\u0647\u200C\u0647\u0627\u06CC \u0645\u0648\u062C\u0648\u062F \u062F\u0631 \u0645\u0648\u062C\u0648\u062F\u06CC API \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.</p>`;
+  root.innerHTML = `<div class="traffic-dashboard-head"><div><span class="section-kicker">\u0645\u0635\u0631\u0641 \u062A\u062C\u0645\u0639\u06CC</span><h2 id="trafficDashboardTitle">\u062A\u0631\u0627\u0641\u06CC\u06A9 \u0634\u0628\u06A9\u0647</h2><p>\u0634\u0645\u0627\u0631\u0646\u062F\u0647\u200C\u0647\u0627\u06CC \u0641\u0639\u0644\u06CC API\u061B \u062A\u0627\u0631\u06CC\u062E\u0686\u0647\u0654 \u0632\u0645\u0627\u0646\u06CC \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A.</p></div><div class="traffic-bar-legend" aria-hidden="true"><span><i class="traffic-bar-received"></i>\u062F\u0631\u06CC\u0627\u0641\u062A</span><span><i class="traffic-bar-sent"></i>\u0627\u0631\u0633\u0627\u0644</span></div></div><div class="traffic-controls"><label>\u062C\u0633\u062A\u200C\u0648\u062C\u0648 <input id="trafficSearch" type="search" value="${escapeHtml(searchText)}" placeholder="\u0634\u0646\u0627\u0633\u0647\u0654 \u0633\u0631\u0648\u0631\u060C \u062A\u0648\u0646\u0644 \u06CC\u0627 \u0641\u0648\u0631\u0648\u0627\u0631\u062F"></label><label>\u0645\u0631\u062A\u0628\u200C\u0633\u0627\u0632\u06CC <select id="trafficSort"><option value="total" ${sortMode === "total" ? "selected" : ""}>\u0628\u06CC\u0634\u062A\u0631\u06CC\u0646 \u0645\u0635\u0631\u0641</option><option value="name" ${sortMode === "name" ? "selected" : ""}>\u0646\u0627\u0645 \u0645\u0648\u0631\u062F</option></select></label><div class="traffic-server-picker"><strong>\u0633\u0631\u0648\u0631\u0647\u0627</strong><button type="button" class="ghost" data-traffic-all>\u0647\u0645\u0647</button><button type="button" class="ghost" data-traffic-none>\u067E\u0627\u06A9\u200C\u06A9\u0631\u062F\u0646</button><div>${serverIds.map((id) => `<label><input type="checkbox" data-traffic-server="${escapeHtml(id)}" ${selected.has(id) ? "checked" : ""}><span>${escapeHtml(id === "local" ? "\u0633\u0631\u0648\u0631 \u067E\u0646\u0644" : state2.servers.find((server) => server.id === id)?.name || id)}</span></label>`).join("")}</div></div></div><div class="traffic-summary">${summary("\u0645\u062C\u0645\u0648\u0639 \u0634\u0645\u0627\u0631\u0646\u062F\u0647\u200C\u0647\u0627\u06CC \u0642\u0627\u0628\u0644\u200C\u0645\u0634\u0627\u0647\u062F\u0647 \xB7 \u0627\u062D\u062A\u0645\u0627\u0644 \u0647\u0645\u200C\u067E\u0648\u0634\u0627\u0646\u06CC", totalReceived + totalSent, totalReceived, totalSent)}<article class="traffic-summary-card"><span>\u0646\u0631\u062E \u0632\u0646\u062F\u0647\u0654 \u0633\u0631\u0648\u0631\u0647\u0627\u06CC \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647</span><b>${trafficValue(formatRate(serverDownload + serverUpload))}</b><div class="traffic-summary-split">${trafficDirection("rx", formatRate(serverDownload))}${trafficDirection("tx", formatRate(serverUpload))}</div></article>${summary("\u062A\u0648\u0646\u0644\u200C\u0647\u0627", tunnels2.filter((item) => selected.has(item.server)).reduce((n, item) => n + counter(item.traffic), 0), tunnels2.filter((item) => selected.has(item.server)).reduce((n, item) => n + amount(item.traffic.received_bytes), 0), tunnels2.filter((item) => selected.has(item.server)).reduce((n, item) => n + amount(item.traffic.sent_bytes), 0))}${summary("Port Forward\u0647\u0627", selectedForwards.reduce((n, item) => n + counter(item.traffic), 0), selectedForwards.reduce((n, item) => n + amount(item.traffic.received_bytes), 0), selectedForwards.reduce((n, item) => n + amount(item.traffic.sent_bytes), 0), selectedForwards.some(({ traffic }) => hasCounter(traffic.received_bytes) || hasCounter(traffic.sent_bytes)))}</div><div class="traffic-detail-head"><strong>\u062A\u0641\u06A9\u06CC\u06A9 \u0628\u0647\u200C\u0627\u0632\u0627\u06CC \u0633\u0631\u0648\u0631\u060C \u062A\u0648\u0646\u0644 \u0648 Port Forward</strong><small>\u0622\u062E\u0631\u06CC\u0646 \u0646\u0645\u0648\u0646\u0647\u0654 \u0645\u0648\u062C\u0648\u062F: ${escapeHtml(sampled)}</small></div><div class="traffic-server-list">${grouped || '<div class="traffic-empty">\u0633\u0631\u0648\u0631\u06CC \u0627\u0646\u062A\u062E\u0627\u0628 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.</div>'}</div><p class="traffic-note">API \u062A\u0627\u0631\u06CC\u062E\u0686\u0647\u0654 \u0632\u0645\u0627\u0646\u06CC \u06CC\u0627 \u0634\u0645\u0627\u0631\u0646\u062F\u0647\u0654 \u062A\u062C\u0645\u0639\u06CC \u0645\u0633\u062A\u0642\u0644 \u0628\u0631\u0627\u06CC \u062E\u0648\u062F \u0633\u0631\u0648\u0631 \u0627\u0631\u0627\u0626\u0647 \u0646\u0645\u06CC\u200C\u06A9\u0646\u062F\u061B \u0646\u0631\u062E \u0633\u0631\u0648\u0631 \u0627\u0632 \u0646\u0645\u0648\u0646\u0647\u0654 \u0632\u0646\u062F\u0647\u0654 \u06A9\u0627\u0631\u062A \u0634\u0628\u06A9\u0647 \u0627\u0633\u062A. \u062C\u0645\u0639 \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \u0648 Port Forward\u0647\u0627 \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u06CC\u06A9 \u062C\u0631\u06CC\u0627\u0646 \u0631\u0627 \u0686\u0646\u062F \u0628\u0627\u0631 \u0628\u0634\u0645\u0627\u0631\u062F. \u0628\u0631\u0627\u06CC \u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627 \u0641\u0642\u0637 \u0634\u0645\u0627\u0631\u0646\u062F\u0647\u200C\u0647\u0627\u06CC \u0645\u0648\u062C\u0648\u062F \u062F\u0631 \u0645\u0648\u062C\u0648\u062F\u06CC API \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.</p>`;
   if (!eventsBound) {
     root.addEventListener("change", (event) => {
       const target = event.target;
@@ -8558,8 +8589,8 @@ function endpointUrl(server, transport, id, operation = "create") {
 function activeTunnelOn(item) {
   return item?.live?.active === true || item?.health?.state === "up";
 }
-function nextHealthPort(tunnels, server, base) {
-  const used = new Set(tunnels.filter((tunnel) => String(tunnel.server_id || "local") === server).map((tunnel) => Number(tunnel.metadata?.health_port)).filter(Boolean));
+function nextHealthPort(tunnels2, server, base) {
+  const used = new Set(tunnels2.filter((tunnel) => String(tunnel.server_id || "local") === server).map((tunnel) => Number(tunnel.metadata?.health_port)).filter(Boolean));
   while (used.has(base) && base < 65535) base += 1;
   return base;
 }
@@ -8611,12 +8642,12 @@ function tunnelTrafficCell(traffic) {
   const hasCounter2 = traffic && [traffic.received_bytes, traffic.sent_bytes, traffic.total_bytes].some((value) => typeof value === "number" && Number.isFinite(value) && value >= 0);
   return hasCounter2 ? transferTrafficCell(traffic) : '<small title="\u0647\u0646\u0648\u0632 \u0634\u0645\u0627\u0631\u0646\u062F\u0647\u200C\u0627\u06CC \u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u062A\u0648\u0646\u0644 \u06AF\u0632\u0627\u0631\u0634 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A">\u0628\u062F\u0648\u0646 \u0646\u0645\u0648\u0646\u0647\u0654 \u0622\u0645\u0627\u0631</small>';
 }
-function tunnelInactiveReason(tunnels) {
-  const local = tunnels.find((tunnel) => String(tunnel.server_id || "local") === "local") || tunnels[0];
+function tunnelInactiveReason(tunnels2) {
+  const local = tunnels2.find((tunnel) => String(tunnel.server_id || "local") === "local") || tunnels2[0];
   const metadata = local?.metadata || {};
   if (metadata.transport !== "sit-isatap") return "";
   const pair = [metadata.outer_local, metadata.outer_peer].filter(Boolean).sort().join("|");
-  const sixToFour = tunnels.find((tunnel) => tunnel.metadata?.transport === "sit-6to4" && tunnel.live?.active && [tunnel.metadata.outer_local, tunnel.metadata.outer_peer].filter(Boolean).sort().join("|") === pair);
+  const sixToFour = tunnels2.find((tunnel) => tunnel.metadata?.transport === "sit-6to4" && tunnel.live?.active && [tunnel.metadata.outer_local, tunnel.metadata.outer_peer].filter(Boolean).sort().join("|") === pair);
   return sixToFour ? `\u062A\u062F\u0627\u062E\u0644 SIT \u0628\u0627 \u062A\u0648\u0646\u0644 \u0641\u0639\u0627\u0644 ${sixToFour.id}` : "";
 }
 function statusPill(health, active, reason = "") {
@@ -8672,8 +8703,8 @@ function tunnelEndpointIp(tunnel) {
   const address = tunnel?.metadata?.tun_local || tunnel?.health?.interface_local_ip || tunnel?.health?.tun_local_ip || fromSpeed || interfaceAddresses?.find((item) => item.local)?.local || tunAddresses?.find((item) => item.local)?.local || "";
   return String(address).split("/")[0];
 }
-function pendingTunnelDesiredLabel(tunnels) {
-  const update = tunnels.find((tunnel) => tunnel.desired_update?.pending)?.desired_update;
+function pendingTunnelDesiredLabel(tunnels2) {
+  const update = tunnels2.find((tunnel) => tunnel.desired_update?.pending)?.desired_update;
   if (!update?.desired_by_server) return "";
   const fields = ["inner_local", "inner_peer", "tun_local", "tun_remote", "local_ip", "peer_ip", "outer_local", "outer_peer"];
   const ids = update.servers?.length ? update.servers : Object.keys(update.desired_by_server);
@@ -8683,14 +8714,14 @@ function pendingTunnelDesiredLabel(tunnels) {
     return addresses.length ? `${id}: ${addresses.join(" / ")}` : "";
   }).filter(Boolean).join(" \u21C4 ");
 }
-function tunnelSpeedTestText(tunnels) {
-  const test = tunnels.map(speedTestOf).find((item) => Boolean(item));
+function tunnelSpeedTestText(tunnels2) {
+  const test = tunnels2.map(speedTestOf).find((item) => Boolean(item));
   if (!test || test.state === "unsupported") return "\u2014";
   if (test.state !== "complete") return test.state === "error" ? "\u0646\u0627\u0645\u0648\u062C\u0648\u062F" : "\u2014";
   return `A\u2192B ${Number(test.a_to_b_mbps).toFixed(2)} \xB7 B\u2192A ${Number(test.b_to_a_mbps).toFixed(2)} Mbps`;
 }
-function speedTestEligible(tunnels) {
-  return tunnels.every((tunnel) => {
+function speedTestEligible(tunnels2) {
+  return tunnels2.every((tunnel) => {
     const metadata = tunnel.metadata || {};
     if (metadata.manager === "Pango") return metadata.pango_type === "tun" && metadata.pango_transport !== "ipx";
     if (metadata.manager === "Backhaul") return metadata.carrier === "tun";
@@ -8902,8 +8933,8 @@ var { showLogin, signed, finishAuthentication } = createAuthentication({
   }
 });
 tunnelLiveStatus = createTunnelLiveStatus((snapshot) => {
-  const tunnels = liveSnapshotCanApply(snapshot, restMonitor.tunnels), servers = liveSnapshotCanApply(snapshot, restMonitor.servers);
-  if (tunnels || servers) applyTunnelLiveSnapshot(snapshot, { tunnels, servers });
+  const tunnels2 = liveSnapshotCanApply(snapshot, restMonitor.tunnels), servers = liveSnapshotCanApply(snapshot, restMonitor.servers);
+  if (tunnels2 || servers) applyTunnelLiveSnapshot(snapshot, { tunnels: tunnels2, servers });
 }, showLogin, (connected) => {
   tunnelEventsConnected = connected;
   if (!connected) latestTunnelLiveSnapshot = null;
