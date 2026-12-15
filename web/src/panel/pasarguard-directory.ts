@@ -50,25 +50,6 @@ export function createPasarGuardDirectory(
     const filterEmpty = kind === 'users' ? section.querySelector<HTMLElement>('#pasarGuardUsersFilterEmpty') : null;
     let sort: SortKey = 'username';
     let direction: SortDirection = 'asc';
-    const applyClientFilter = () => {
-      if (kind !== 'users' || (!searchInput && !statusFilter)) return;
-      const query = (searchInput?.value || '').trim().toLocaleLowerCase();
-      const wantedStatus = statusFilter?.value || 'all';
-      const rows = Array.from(list.children) as HTMLElement[];
-      let visible = 0;
-      for (const row of rows) {
-        const hay = row.dataset.search || '';
-        const rowStatus = row.dataset.status || 'unknown';
-        const match = (!query || hay.includes(query)) && (wantedStatus === 'all' || rowStatus === wantedStatus);
-        row.hidden = !match;
-        if (match) visible += 1;
-      }
-      if (filterEmpty) {
-        filterEmpty.hidden = list.hidden || rows.length === 0 || visible > 0;
-      }
-    };
-    searchInput?.addEventListener('input', applyClientFilter);
-    statusFilter?.addEventListener('change', applyClientFilter);
     const renderSort = () => {
       const t = document.documentElement.lang.startsWith('en') ? sortCopy.en : sortCopy.fa;
       sortGroup?.setAttribute('aria-label', t.group);
@@ -89,9 +70,12 @@ export function createPasarGuardDirectory(
     let awaitingFirstSync = false;
     let pending: AbortController | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let searchTimer: ReturnType<typeof setTimeout> | null = null;
     const stop = () => {
       if (timer !== null) clearTimeout(timer);
       timer = null;
+      if (searchTimer !== null) clearTimeout(searchTimer);
+      searchTimer = null;
       pending?.abort();
       pending = null;
       retry.disabled = false;
@@ -112,6 +96,8 @@ export function createPasarGuardDirectory(
       offset = 0;
       trail = [];
       message.textContent = '';
+      if (searchInput) searchInput.value = '';
+      if (statusFilter) statusFilter.value = 'all';
     };
     clearers.push(clear);
     const load = async (target: number, history: number[], automatic = false) => {
@@ -125,8 +111,14 @@ export function createPasarGuardDirectory(
       try {
         const query = new URLSearchParams({ offset: String(target) });
         if (kind === 'users') { query.set('sort', sort); query.set('direction', direction); }
-        const response = await api<Directory>('/api/v1/settings/ava-service/directory/' + kind + '?' + query,
-          { signal: request.signal });
+        const search = searchInput?.value.trim() || '';
+        const status = statusFilter?.value || 'all';
+        const filtered = kind === 'users' && (!!search || status !== 'all');
+        const base = '/api/v1/settings/ava-service/directory/' + kind;
+        const response = await api<Directory>(filtered ? base + '/search' : base + '?' + query, filtered ? {
+          method: 'POST', headers: {'Content-Type': 'application/json'}, cache: 'no-store',
+          signal: request.signal, body: JSON.stringify({offset: target,sort,direction,search,status}),
+        } : {signal: request.signal});
         if (pending !== request || !canView(kind)) return;
         offset = target;
         trail = history;
@@ -161,8 +153,6 @@ export function createPasarGuardDirectory(
         for (const item of response.items) {
           if (kind === 'users') {
             const userRow = createDirectoryUserRow(item, openLink);
-            userRow.dataset.search = `${item.username || ''} ${item.id ?? ''} ${item.operator || ''}`.toLocaleLowerCase();
-            userRow.dataset.status = item.status || 'unknown';
             rows.append(userRow);
             continue;
           }
@@ -193,10 +183,10 @@ export function createPasarGuardDirectory(
         if (html !== list.innerHTML) list.replaceChildren(rows);
         list.inert = false;
         list.hidden = response.items.length === 0;
-        applyClientFilter();
+        if (filterEmpty) filterEmpty.hidden = !filtered || response.items.length > 0;
         message.textContent = response.items.length
           ? `${target + 1} تا ${target + response.items.length} از ${response.total}`
-          : 'حسابی برای نمایش در این صفحه نیست.';
+          : filtered ? '۰ نتیجه' : 'حسابی برای نمایش نیست.';
         if (kind === 'users' && response.stale) {
           message.textContent += ' · همگام‌سازی ناموفق بود؛ آخرین فهرست ذخیره‌شده نمایش داده می‌شود.';
           list.inert = true;
@@ -229,6 +219,17 @@ export function createPasarGuardDirectory(
         }
       }
     };
+    const filterChanged = (delay: number) => {
+      if (!canView(kind)) return;
+      stop();
+      offset = 0;
+      trail = [];
+      resetRows();
+      message.textContent = 'در حال جست‌وجو در فهرست کاربران…';
+      searchTimer = setTimeout(() => { searchTimer = null; void load(0, []); }, delay);
+    };
+    searchInput?.addEventListener('input', () => filterChanged(275));
+    statusFilter?.addEventListener('change', () => filterChanged(0));
     for (const button of sortButtons) {
       button.addEventListener('click', () => {
         if (!canView(kind)) return;

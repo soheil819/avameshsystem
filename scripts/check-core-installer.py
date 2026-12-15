@@ -80,15 +80,27 @@ from pathlib import Path
 import sys
 staged=Path(sys.argv[1]).resolve()
 sys.path.insert(0,str(staged))
-for name in ("network","profiles","tunnelctl","mesh_wg_cold_boot","mesh_wg_reconcile"):
+for name in ("network","profiles","tunnelctl","mesh_wg_cold_boot","mesh_wg_reconcile",
+             "ai_access","panel_assistant","panel_assistant_outbound","panel_assistant_tunnels"):
     module=importlib.import_module(name)
     assert Path(module.__file__).resolve().parent==staged,name
+import tunnelctl as panel
+panel.BASE=staged/"state"
+panel.DB=panel.BASE/"state.sqlite3"
+with panel.db() as conn:
+    assert conn.execute("SELECT 1 FROM sqlite_master WHERE name='panel_assistant_history'").fetchone()
 """
             result=subprocess.run([sys.executable,"-I","-B","-c",python,str(staged)],
                                   cwd=staged,capture_output=True,text=True,timeout=20)
             self.assertEqual(result.returncode,0,result.stderr)
         expected={p.name for p in (ROOT/"tunnelmgr").glob("mesh_wg_*.py")}
         self.assertFalse(expected-sources,expected-sources)
+
+    def test_literal_web_install_sources_exist(self):
+        for line in src.splitlines():
+            if line.startswith("install "):
+                for rel in re.findall(r'"\$ROOT/(web/[^"*$]+)"(?![*.])',line):
+                    self.assertTrue((ROOT/rel).is_file(),rel)
 
     def test_live_package_check(self):
         if not LIVE:

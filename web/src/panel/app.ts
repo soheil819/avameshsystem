@@ -4,6 +4,8 @@ import { createSelfRouteControls } from './self-route';
 import { createAuthentication } from './auth';
 import { createAdminWalletEditor, createAvaManager, createAvaWalletAdmin } from './ava-manager';
 import { escapeHtml as esc } from '../shared/html';
+import { createAiTokens } from './ai-tokens';
+import { createPanelAssistant } from './assistant';
 import { createPageNavigator, labels } from './navigation';
 import { requestJson } from '../shared/api';
 import { createGithubFeatures } from './github';
@@ -40,7 +42,6 @@ type RuntimeStatus = RuntimeRecord & { reachable?: boolean; app_version?: string
 type RuntimeLine = RuntimeRecord & { protocol: string; address: string; port: number; private_ready?: boolean; runtime_only?: boolean; installed?: boolean | null; listening?: boolean | null };
 type RuntimeProxySnapshot = { items: RuntimeLine[]; forwards?: RuntimeRecord[]; service?: RuntimeProxyService | null; read_only?: boolean; failed?: boolean };
 type RuntimeProxyService = { active?: boolean; state?: string; inventory_available?: boolean };
-type RuntimeForwardSnapshot = { items: ForwardRule[]; service?: ForwardService | null; server_id?: string; read_only?: boolean; failed?: boolean };
 type RuntimePosition = { x: number; y: number };
 type MeshNode = { id: string; name: string; host: string; registered: boolean; location: string; kind?: string };
 type RoutedMeshLink = { id: string; a: string; b: string; active?: boolean; locals?: Record<string, string>; label?: string };
@@ -82,9 +83,15 @@ const routedMeshCacheKey='avatun.routed-mesh-status.v2';
 function loadCachedRoutedMeshStatus():RoutedMeshStatus|null{try{const value=JSON.parse(localStorage.getItem(routedMeshCacheKey)||'null');return value&&Array.isArray(value.nodes)?value:null}catch{return null}}
 function saveCachedRoutedMeshStatus(status:RoutedMeshStatus):void{try{localStorage.setItem(routedMeshCacheKey,JSON.stringify(status))}catch{}}
 const $=<T extends Element = any>(s:string):T=>document.querySelector(s) as T,$$=<T extends Element = any>(s:string):T[]=>[...document.querySelectorAll<T>(s)],state:RuntimeState={tunnels:[],servers:[],serverStatus:[],serverUpdateProgress:{},sharedMeshView:null,meshLayout:{},localGeo:null,localGeoBusy:false,localGeoCheckedAt:0,forwards:[],proxyLines:[],proxyForwards:[],meshProxyForwards:[],routedMesh:loadCachedRoutedMeshStatus(),routedMeshBusy:false,xrayStatus:null,proxyXrayStatus:null,haproxy:null,panelUpdateStatus:null,role:'viewer',page:'overview',busy:false,mfaChallenge:null,mfaStatus:null,username:null};
+const aiTokens = createAiTokens(document.querySelector<HTMLElement>('#aiTokensCard'), () => !$('#app').hidden && state.role === 'admin' && state.page === 'settings');
+const assistant = createPanelAssistant(() => !$('#app').hidden && state.role === 'admin' && (state.page === 'settings' || state.page === 'assistant') ? state.page : null);
 const page = createPageNavigator(state, {
  onPageChange:()=>{
+  aiTokens.onPage();
+  assistant.onPage();
+  if(!panelVisible()||state.page!=='forwards')stopForwardLoad();
   if (!panelVisible()) return;
+  if(state.page==='forwards')void loadForwards();
   void refreshSelfRoute();
   syncResourceEvents();
   renderPageVisuals();
@@ -150,6 +157,7 @@ function renderPageVisuals():void{
  else if(state.page==='tunnels'){renderTunnelCards();renderTunnelRows()}
  else if(state.page==='mesh')renderMeshGraph();
  else if(state.page==='servers')renderServers();
+ else if(state.page==='forwards')renderForwards();
  else if(state.page==='accounts'&&state.role==='admin')void loadAccounts();
 }
 function stopLiveEvents():void{tunnelDetailGeneration++;stopResourceEvents();tunnelLiveStatus?.stop();tunnelEventsConnected=false;latestTunnelLiveSnapshot=null;restMonitor={tunnels:{},servers:{}}}
@@ -180,7 +188,7 @@ const { showLogin, signed, finishAuthentication } = createAuthentication({
  renderGithubUpdate,
  panelVersion,
  onSigned:()=>{startLiveEvents();loadPasarGuardDirectory('users')},
- onLogout:()=>{closeMmdView();clearPasarGuardDirectory();avaSubscriptions.close();avaBillingPage.close();mmdOwnerSection.hidden=true;mmdOwnerBilling.close();avaWalletAdmin.close();adminWalletEditor.close();avaManager.close();stopLiveEvents()},
+ onLogout:()=>{stopForwardLoad(true);assistant.clear();aiTokens.close();closeMmdView();clearPasarGuardDirectory();avaSubscriptions.close();avaBillingPage.close();mmdOwnerSection.hidden=true;mmdOwnerBilling.close();avaWalletAdmin.close();adminWalletEditor.close();avaManager.close();stopLiveEvents()},
 });
 tunnelLiveStatus=createTunnelLiveStatus(snapshot=>{
  const tunnels=liveSnapshotCanApply(snapshot,restMonitor.tunnels),servers=liveSnapshotCanApply(snapshot,restMonitor.servers);
@@ -257,7 +265,7 @@ async function refreshRoutedMeshStatus(verifiedStatus?:RoutedMeshStatus,live=tru
 }
 const meshMaintenance=createMeshMaintenance({api,getRole:()=>state.role,refreshStatus:(status?:RoutedMeshStatus)=>refreshRoutedMeshStatus(status),t:(key,values)=>window.avatunLanguage?.t(key,values)||key});
 $('#meshRoutedStatus').onclick=()=>{void refreshRoutedMeshStatus()};
-const { renderForwards } = createForwardFeature({state,api,refreshAll:()=>refreshAll(),renderProxyLines:()=>renderProxyLines(),tunnelType});
+const { renderForwards, loadForwards, stopForwardLoad } = createForwardFeature({state,api,isOpen:()=>panelVisible()&&state.page==='forwards'&&state.role==='admin',refreshAll:()=>refreshAll(),renderProxyLines:()=>renderProxyLines(),tunnelType});
 function renderOverviewServerSummary():void{
  const {total,online}=overviewServerCounts(topologyServers(),state.serverStatus);
  $('#serverCount').textContent=String(total);
@@ -317,7 +325,7 @@ function loadLocalTunnelDetails(inventory:TunnelRecord[],generation:number):void
   if(state.page==='overview')renderOverviewTunnelSummary();
  });
 }
-async function refreshAll(){meshMaintenance.syncRole();if(state.busy)return;state.busy=true;const generation=++tunnelDetailGeneration;$('#connection').textContent='در حال همگام‌سازی…';try{const mapOnly=state.page==='mesh';const proxyHost=$('#proxyForwardServer')?.value||'local';const forwardHost=$('#forwardServer')?.value||'local';const [t,s,ss,ff,df,pl,pf,mf,mv,ml]=await Promise.all([api<MonitorCursor & {items:TunnelRecord[]}>('/api/v1/tunnels/snapshot'),api<{items:RuntimeServer[]}>('/api/v1/servers'),api<MonitorCursor & {items:RuntimeStatus[]}>('/api/v1/servers/status').catch(():MonitorCursor & {items:RuntimeStatus[]}=>({items:[]})),!mapOnly&&state.role==='admin'?api<RuntimeForwardSnapshot>('/api/v1/forwards?view=host-status&server_id='+encodeURIComponent(forwardHost)).catch(():RuntimeForwardSnapshot=>({items:[],service:null,failed:true})):Promise.resolve(null),!mapOnly&&state.role==='admin'?api<{items:ForwardRule[]}>('/api/v1/forwards').catch(()=>({items:[]})):Promise.resolve({items:[]}),state.role==='admin'?api<RuntimeProxySnapshot>(mapOnly?'/api/v1/proxy-lines?view=map':'/api/v1/proxy-lines?view=host-status').catch(():RuntimeProxySnapshot=>({items:[],service:null,failed:true})):Promise.resolve(null),!mapOnly&&state.role==='admin'&&proxyHost!=='local'?api<{items:RuntimeRecord[];service?:RuntimeProxyService}>('/api/v1/proxy-forwards?server_id='+encodeURIComponent(proxyHost)).catch(()=>({items:[],service:{state:'unreachable'}})):Promise.resolve(null),state.role==='admin'?api<{items:RuntimeRecord[]}>('/api/v1/proxy-forwards?server_id=all').catch(()=>({items:[]})):Promise.resolve({items:[]}),api<SharedMeshView>('/api/v1/mesh/shared-view').catch(():SharedMeshView=>({available:false})),api<{positions?:Record<string,RuntimePosition>}>('/api/v1/mesh/layout').catch(()=>null)]);const previousStatus=new Map(state.serverStatus.map(value=>[value.id,value]));
+async function refreshAll(){meshMaintenance.syncRole();if(state.page==='forwards')void loadForwards();if(state.busy)return;state.busy=true;const generation=++tunnelDetailGeneration;$('#connection').textContent='در حال همگام‌سازی…';try{const mapOnly=state.page==='mesh';const proxyHost=$('#proxyForwardServer')?.value||'local';const [t,s,ss,df,pl,pf,mf,mv,ml]=await Promise.all([api<MonitorCursor & {items:TunnelRecord[]}>('/api/v1/tunnels/snapshot'),api<{items:RuntimeServer[]}>('/api/v1/servers'),api<MonitorCursor & {items:RuntimeStatus[]}>('/api/v1/servers/status').catch(():MonitorCursor & {items:RuntimeStatus[]}=>({items:[]})),!mapOnly&&state.role==='admin'?api<{items:ForwardRule[]}>('/api/v1/forwards').catch(()=>({items:[]})):Promise.resolve({items:[]}),state.role==='admin'?api<RuntimeProxySnapshot>(mapOnly?'/api/v1/proxy-lines?view=map':'/api/v1/proxy-lines?view=host-status').catch(():RuntimeProxySnapshot=>({items:[],service:null,failed:true})):Promise.resolve(null),!mapOnly&&state.role==='admin'&&proxyHost!=='local'?api<{items:RuntimeRecord[];service?:RuntimeProxyService}>('/api/v1/proxy-forwards?server_id='+encodeURIComponent(proxyHost)).catch(()=>({items:[],service:{state:'unreachable'}})):Promise.resolve(null),state.role==='admin'?api<{items:RuntimeRecord[]}>('/api/v1/proxy-forwards?server_id=all').catch(()=>({items:[]})):Promise.resolve({items:[]}),api<SharedMeshView>('/api/v1/mesh/shared-view').catch(():SharedMeshView=>({available:false})),api<{positions?:Record<string,RuntimePosition>}>('/api/v1/mesh/layout').catch(()=>null)]);const previousStatus=new Map(state.serverStatus.map(value=>[value.id,value]));
 const settingsByServer=new Map(s.items.map(value=>[value.id,value]));
 state.serverStatus=ss.items.map(value=>{
   const previous=previousStatus.get(value.id),settings=settingsByServer.get(value.id);
@@ -325,7 +333,7 @@ state.serverStatus=ss.items.map(value=>{
     telegram_resources_enabled:value.telegram_resources_enabled??settings?.telegram_resources_enabled??previous?.telegram_resources_enabled,
     telegram_resource_metrics:value.telegram_resource_metrics??settings?.telegram_resource_metrics??previous?.telegram_resource_metrics};
 });
-state.tunnels=t.items;state.servers=s.items;state.dashboardForwards=df.items||[];if(ff){state.forwards=ff.items||[];state.haproxy=ff.service||null;state.forwardStatusServer=ff.server_id||forwardHost;state.forwardReadOnly=Boolean(ff.read_only);state.forwardStatusError=Boolean(ff.failed)}if(pl){state.proxyLines=pl.items||[];if(!mapOnly){state.xrayStatus=pl.service||null;state.proxyReadOnly=Boolean(pl.read_only);state.proxyStatusError=Boolean(pl.failed)||pl.service?.inventory_available!==true;state.proxyStatusHost=proxyHost;state.proxyForwards=proxyHost==='local'?pl.forwards||[]:pf?.items||[];state.proxyXrayStatus=proxyHost==='local'?state.xrayStatus:pf?.service||null;}}state.meshProxyForwards=mf.items||[];state.sharedMeshView=mv?.available&&mv?.snapshot?.source==='central'?mv.snapshot:null;if(state.sharedMeshView){const snap=state.sharedMeshView;state.tunnels=snap.tunnels||[];state.routedMesh={nodes:snap.mesh_nodes||[],links:snap.mesh_links||[]};if(mapOnly){state.proxyLines=[];state.meshProxyForwards=[]}meshPositions={...(snap.positions||{})}}else if(ml){const positions=ml.positions||{};if(Object.keys(positions).length)meshPositions={...positions}}render();
+state.tunnels=t.items;state.servers=s.items;state.dashboardForwards=df.items||[];if(pl){state.proxyLines=pl.items||[];if(!mapOnly){state.xrayStatus=pl.service||null;state.proxyReadOnly=Boolean(pl.read_only);state.proxyStatusError=Boolean(pl.failed)||pl.service?.inventory_available!==true;state.proxyStatusHost=proxyHost;state.proxyForwards=proxyHost==='local'?pl.forwards||[]:pf?.items||[];state.proxyXrayStatus=proxyHost==='local'?state.xrayStatus:pf?.service||null;}}state.meshProxyForwards=mf.items||[];state.sharedMeshView=mv?.available&&mv?.snapshot?.source==='central'?mv.snapshot:null;if(state.sharedMeshView){const snap=state.sharedMeshView;state.tunnels=snap.tunnels||[];state.routedMesh={nodes:snap.mesh_nodes||[],links:snap.mesh_links||[]};if(mapOnly){state.proxyLines=[];state.meshProxyForwards=[]}meshPositions={...(snap.positions||{})}}else if(ml){const positions=ml.positions||{};if(Object.keys(positions).length)meshPositions={...positions}}render();
 restMonitor={
  tunnels:{monitor_epoch:t.monitor_epoch,revision:t.revision},
  servers:{monitor_epoch:ss.monitor_epoch,revision:ss.revision},
@@ -920,7 +928,7 @@ else api('/api/v1/auth/session').then(async d=>{
 }).catch(()=>{});
 let lastAutoRefresh=performance.now();
 document.addEventListener('visibilitychange',()=>{
- if(!panelVisible()){stopLiveEvents();return}
+ if(!panelVisible()){stopForwardLoad();stopLiveEvents();return}
  startLiveEvents();
  lastAutoRefresh=performance.now();
  void refreshAll();

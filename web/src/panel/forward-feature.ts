@@ -1,11 +1,12 @@
 import { transferTrafficCell, type TrafficSnapshot } from '../shared/format';
 import { escapeHtml } from '../shared/html';
-import { createForwardModel, type ForwardBackend, type ForwardRule, type MeshNode, type PanelForwardState, type TunnelRecord } from './forward-model';
+import { createForwardModel, type ForwardBackend, type ForwardRule, type ForwardService, type MeshNode, type PanelForwardState, type TunnelRecord } from './forward-model';
 
 type ApiClient = (path: string, options?: RequestInit) => Promise<any>;
 type Dependencies = {
   state: PanelForwardState;
   api: ApiClient;
+  isOpen: () => boolean;
   refreshAll: () => Promise<void>;
   renderProxyLines: () => void;
   tunnelType: (tunnel: TunnelRecord) => string;
@@ -25,13 +26,63 @@ function checkedValues(name: string): HTMLInputElement[] {
   return [...document.querySelectorAll<HTMLInputElement>(`input[name="${name}"]:checked`)];
 }
 
-export function createForwardFeature({ state, api, refreshAll, renderProxyLines, tunnelType }: Dependencies) {
+export function createForwardFeature({ state, api, isOpen, refreshAll, renderProxyLines, tunnelType }: Dependencies) {
   const model = createForwardModel(state);
   let editingForward: EditingForward = null;
 
+  type HostSnapshot = {items: ForwardRule[]; service?: ForwardService | null; server_id: string; read_only?: boolean};
+  let activeLoad: {serverId:string; controller:AbortController} | undefined;
+  const selectedHost=()=>element<HTMLSelectElement>('#forwardServer')?.value || 'local';
+
+  function stopForwardLoad(clear=false): void {
+    activeLoad?.controller.abort();
+    activeLoad=undefined;
+    if(clear){
+      state.forwards=[];state.haproxy=null;state.forwardStatusServer=undefined;
+      state.forwardReadOnly=false;state.forwardStatusError=false;
+    }
+  }
+
+  async function loadForwards(force=false): Promise<void> {
+    if(!isOpen())return;
+    const serverId=selectedHost();
+    if(!force&&activeLoad?.serverId===serverId)return;
+    const switching=Boolean(activeLoad&&activeLoad.serverId!==serverId);
+    stopForwardLoad();
+    const load={serverId,controller:new AbortController()};
+    activeLoad=load;
+    if(force||switching)state.forwardStatusServer=undefined;
+    const current=()=>activeLoad===load&&isOpen()&&selectedHost()===serverId;
+    const deadline=window.setTimeout(()=>load.controller.abort(),12000);
+    try {
+      renderForwards();
+      const snapshot=await api('/api/v1/forwards?view=host-status&server_id='+encodeURIComponent(serverId),
+        {signal:load.controller.signal}) as HostSnapshot;
+      if(!current())return;
+      if(snapshot.server_id!==serverId||!Array.isArray(snapshot.items))throw new Error('Invalid forward snapshot');
+      state.forwards=snapshot.items;
+      state.haproxy=snapshot.service??null;
+      state.forwardReadOnly=Boolean(snapshot.read_only);
+      state.forwardStatusError=false;
+    } catch {
+      if(!current())return;
+      state.forwards=[];
+      state.haproxy=null;
+      state.forwardReadOnly=false;
+      state.forwardStatusError=true;
+    } finally {
+      clearTimeout(deadline);
+      if(current()){
+        state.forwardStatusServer=serverId;
+        activeLoad=undefined;
+        renderForwards();
+      }else if(activeLoad===load)activeLoad=undefined;
+    }
+  }
+
   function renderForwards(): void {
-    const serverId = element<HTMLSelectElement>('#forwardServer')?.value || 'local';
-    const selected = !state.forwardStatusServer || state.forwardStatusServer === serverId;
+    const serverId = selectedHost();
+    const selected = state.forwardStatusServer === serverId;
     const status = selected ? state.haproxy : null;
     const readOnly = selected && Boolean(state.forwardReadOnly);
     const unavailable = selected && (state.forwardStatusError || status?.inventory_available === false);
@@ -245,7 +296,7 @@ export function createForwardFeature({ state, api, refreshAll, renderProxyLines,
     try {
       const saved = await api('/api/v1/forwards', { method: 'POST', body: JSON.stringify(data) }) as { ha_apply?: { skipped_ipx_backends?: Array<{ rule_id: string; tunnel_id: string }> } };
       resetForwardForm();
-      await refreshAll();
+      await Promise.all([loadForwards(true),refreshAll()]);
       const skipped = saved.ha_apply?.skipped_ipx_backends || [];
       if (skipped.length) {
         const routes = skipped.map((item) => `${item.rule_id}/${item.tunnel_id}`).join('، ');
@@ -261,8 +312,8 @@ export function createForwardFeature({ state, api, refreshAll, renderProxyLines,
     const field = element<HTMLInputElement>('#forwardForm [name=id]');
     if (field && !field.readOnly) field.focus();
   });
-  element<HTMLButtonElement>('#forwardRefresh')?.addEventListener('click', () => { void refreshAll(); });
-  element<HTMLSelectElement>('#forwardServer')?.addEventListener('change', () => { renderForwards(); void refreshAll(); });
+  element<HTMLButtonElement>('#forwardRefresh')?.addEventListener('click', () => { void loadForwards(true); });
+  element<HTMLSelectElement>('#forwardServer')?.addEventListener('change', () => { void loadForwards(true); });
   element<HTMLElement>('#forwardRows')?.addEventListener('click', async (event) => {
     const target = event.target instanceof Element ? event.target : null;
     const edit = target?.closest<HTMLElement>('[data-forward-edit]');
@@ -271,9 +322,9 @@ export function createForwardFeature({ state, api, refreshAll, renderProxyLines,
     if (!del || !window.confirm(`قانون ${del.dataset.forwardDelete} حذف شود؟`)) return;
     try {
       await api('/api/v1/forwards', { method: 'POST', body: JSON.stringify({ action: 'delete', id: del.dataset.forwardDelete, server_id: del.dataset.forwardServer || 'local' }) });
-      await refreshAll();
+      await Promise.all([loadForwards(true),refreshAll()]);
     } catch (error) { window.alert(messageFrom(error)); }
   });
 
-  return { renderForwards, resetForwardForm };
+  return { renderForwards, resetForwardForm, loadForwards, stopForwardLoad };
 }

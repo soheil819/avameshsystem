@@ -10,6 +10,7 @@ import re
 import secrets
 import sqlite3
 import time
+from unicodedata import normalize, category
 from threading import BoundedSemaphore, Event, RLock
 from urllib.parse import urlencode, urlsplit
 
@@ -36,6 +37,12 @@ SYNC_MAX_BACKOFF = 300
 DIRECTORY_PAGE_SIZE = 25
 DIRECTORY_SORTS = {"username": "username", "expire": "expire", "usage": "used_traffic"}
 DIRECTORY_STATUSES = ("active", "on_hold", "limited", "expired", "disabled")
+
+_DIRECTORY_CHARS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩يك", "01234567890123456789یک")
+
+
+def _directory_search_text(value):
+    return normalize("NFC", value or "").translate(_DIRECTORY_CHARS).casefold()
 
 
 class Failure(Exception):
@@ -216,7 +223,7 @@ class AvaSubscriptions:
             if value is not None:item[key]=value.isoformat()
         return item
 
-    def _cached_users(self,connection,offset,sort,direction):
+    def _cached_users(self,connection,offset,sort,direction,search,status):
         empty={"items":[],"next_offset":None}
         if not all(connection[:2]):
             return {"state":"unconfigured",**empty}
@@ -235,10 +242,21 @@ class AvaSubscriptions:
                 column={"username":"username","expire":"expiration","usage":"used","status":"state_rank"}[sort]
                 order="DESC" if direction=="desc" else "ASC"
                 tie=",username ASC,user_id ASC" if sort=="status" else ",user_id "+order
-                rows=c.execute(f"""SELECT metadata FROM ava_directory_users WHERE scope=?
+                where = ["scope=?"]
+                args = [scope]
+                if status != "all":
+                    where.append("state_rank=?")
+                    args.append(DIRECTORY_STATUSES.index(status))
+                if search:
+                    c.create_function("ava_search_text", 1, _directory_search_text, deterministic=True)
+                    where.append("""(instr(ava_search_text(username),?)>0 OR instr(CAST(user_id AS TEXT),?)>0
+                        OR instr(ava_search_text(json_extract(metadata,'$.operator')),?)>0)""")
+                    args.extend([search] * 3)
+                conditions = " AND ".join(where)
+                rows=c.execute(f"""SELECT metadata FROM ava_directory_users WHERE {conditions}
                     ORDER BY {column} IS NULL,{column} {order}{tie} LIMIT ? OFFSET ?""",
-                    (scope,DIRECTORY_PAGE_SIZE,offset)).fetchall()
-                total=c.execute("SELECT COUNT(*) FROM ava_directory_users WHERE scope=?",(scope,)).fetchone()[0]
+                    (*args,DIRECTORY_PAGE_SIZE,offset)).fetchall()
+                total=c.execute(f"SELECT COUNT(*) FROM ava_directory_users WHERE {conditions}",args).fetchone()[0]
         items=[json.loads(row["metadata"]) for row in rows]
         synced=_utc(metadata["updated_at"])
         stale=metadata["problem"] is not None or not synced or (datetime.now(timezone.utc)-synced).total_seconds()>3*SYNC_INTERVAL
@@ -246,14 +264,17 @@ class AvaSubscriptions:
                 "stale":stale,
                 "next_offset":offset+len(items) if items and offset+len(items)<total else None}
 
-    def directory(self, kind, offset, sort="username", direction="asc"):
+    def directory(self, kind, offset, sort="username", direction="asc", *, search="", status="all"):
         if (kind not in ("users","admins") or type(offset) is not int or not 0<=offset<=999999
                 or not isinstance(sort,str) or sort not in (*DIRECTORY_SORTS,"status")
-                or direction not in ("asc","desc") or kind=="admins" and (sort,direction)!=("username","asc")):
+                or direction not in ("asc","desc") or not isinstance(status,str)
+                or status not in ("all",*DIRECTORY_STATUSES) or not isinstance(search,str) or len(search)>255
+                or any(category(char) in ("Cc","Cs") for char in search)
+                or kind=="admins" and (sort,direction,search,status)!=("username","asc","","all")):
             raise Failure(400,"Invalid directory query")
         connection=self.credential.sync_connection()
         if kind=="users":
-            return self._cached_users(connection,offset,sort,direction)
+            return self._cached_users(connection,offset,sort,direction,_directory_search_text(search.strip()),status)
         if not all(connection[:2]):
             return {"state":"unconfigured","items":[],"next_offset":None}
         if not self.slots.acquire(blocking=False):

@@ -3,7 +3,7 @@ import {avaSubscriptionUrl,paintAvaSubscriptionQr} from './ava-subscription-qr';
 
 type Api = <T>(path:string, options?:RequestInit)=>Promise<T>;
 type Account = {id:number;name:string;enabled:boolean;revoked:boolean;used_bytes:number|null;quota_bytes:number|null;expiry_ms:number|null};
-type Directory = {configured:boolean;admin_base:string|null;subscription_base:string|null;checked_at:string|null;sync_problem:'reauth'|'unavailable'|null;users:Account[];next_offset:number|null};
+type Directory = {configured:boolean;admin_base:string|null;subscription_base:string|null;checked_at:string|null;sync_problem:'reauth'|'unavailable'|null;users:Account[];next_offset:number|null;total?:number};
 type LinkAction='reveal'|'revoke'|'rotate';
 const endpoint='/api/v1/settings/ava-service/mmd-provider';
 const avapath=/^\/ava\/mmd\/sub\/[A-Za-z0-9_-]{43}$/;
@@ -44,6 +44,8 @@ export function createMmdProvider(api:Api,canViewUsers:()=>boolean,openUsersPage
  const linkStatus=element('avaMmdLinkStatus'),canvas=element<HTMLCanvasElement>('avaMmdQrCanvas');
  let selected:'mmd'|'pasar'='pasar',settingsBusy=false,usersBusy=false,configured=false,page=0,nextPage:number|null=null;
  let liveTimer:number|undefined,settingsTimer:number|undefined,settingsVersion=0,usersVersion=0,directoryReady=false,linkVersion=0;
+ let searchTimer:number|undefined,directoryRequest:AbortController|undefined;
+ const searchQuery=()=>searchInput?.value.trim()||'';
  const viewing=()=>canViewUsers()&&location.hash==='#service-users'&&selected==='mmd';
  const get=(offset=0)=>api<Directory>(endpoint+(offset?'?offset='+offset:''));
  const change=<T>(body:Record<string,string|number>)=>api<T>(endpoint,{method:'POST',body:JSON.stringify(body)});
@@ -59,8 +61,10 @@ export function createMmdProvider(api:Api,canViewUsers:()=>boolean,openUsersPage
  }
  function directoryControls(){
   reload.disabled=usersBusy;
-  prev.disabled=usersBusy||page===0;next.disabled=usersBusy||nextPage===null;
-  rows.querySelectorAll<HTMLButtonElement>('button').forEach(el=>el.disabled=usersBusy);
+  if(searchInput)searchInput.disabled=usersBusy;
+  const blocked=usersBusy||!directoryReady;
+  prev.disabled=blocked||page===0;next.disabled=blocked||nextPage===null;
+  rows.querySelectorAll<HTMLButtonElement>('button').forEach(el=>el.disabled=blocked);
  }
  function clearSecrets(){session.value=password.value=code.value='';}
  function clearQr(){linkVersion++;output.value='';canvas.width=canvas.height=1;}
@@ -104,30 +108,32 @@ export function createMmdProvider(api:Api,canViewUsers:()=>boolean,openUsersPage
  function cell(row:HTMLTableRowElement,content:string){
   const td=row.insertCell();td.textContent=content;return td;
  }
- function applyMmdFilter(){
-  if(!searchInput)return;
-  const q=searchInput.value.trim().toLocaleLowerCase();
-  const trs=Array.from(rows.children) as HTMLTableRowElement[];
-  let visible=0;
-  for(const tr of trs){
-   const match=!q||(tr.dataset.search||'').includes(q);
-   tr.hidden=!match;
-   if(match)visible++;
-  }
-  if(filterEmpty)filterEmpty.hidden=table.hidden||trs.length===0||visible>0;
+ function clearSearchTimer(){
+  if(searchTimer!==undefined)window.clearTimeout(searchTimer);
+  searchTimer=undefined;
  }
- searchInput?.addEventListener('input',applyMmdFilter);
- function renderUsers(data:Directory){
+ searchInput?.addEventListener('input',()=>{
+  if(!viewing()||usersBusy)return;
+  clearSearchTimer();directoryRequest?.abort();usersVersion++;
+  page=0;nextPage=null;directoryReady=false;
+  table.hidden=pages.hidden=true;rows.replaceChildren();
+  if(filterEmpty)filterEmpty.hidden=true;
+  status.textContent='در حال جست‌وجوی کاربران MMD…';directoryControls();
+  searchTimer=window.setTimeout(()=>{searchTimer=undefined;void refreshUsers();},275);
+ });
+ function renderUsers(data:Directory,query:string){
   rows.replaceChildren();
   table.hidden=!data.users.length;nextPage=data.next_offset;
   pages.hidden=page===0&&nextPage===null;
-  if(filterEmpty)filterEmpty.hidden=true;
-  status.textContent=!data.configured?'ابتدا اتصال MMD را در تنظیمات ثبت کن.'
-      : (data.users.length?'فهرست MMD · ':'کاربری برای نمایش نیست. ')+syncStatus(data);
+  if(filterEmpty)filterEmpty.hidden=!data.configured||!query||data.users.length>0;
+  const count=query&&typeof data.total==='number'
+    ? (data.users.length?(page+1).toLocaleString('fa-IR')+' تا '+(page+data.users.length).toLocaleString('fa-IR')+' از ':'')
+       +data.total.toLocaleString('fa-IR')+' نتیجه · '
+    : data.users.length?'فهرست MMD · ':'کاربری برای نمایش نیست. ';
+  status.textContent=!data.configured?'ابتدا اتصال MMD را در تنظیمات ثبت کن.':count+syncStatus(data);
   for(const entry of data.users){
    const row=document.createElement('tr');
    const stateText=entry.revoked?'لینک لغو شده':entry.enabled?'فعال':'غیرفعال';
-   row.dataset.search=`${entry.name} ${stateText}`.toLocaleLowerCase();
    const name=cell(row,'');
    const identity=document.createElement('bdi');identity.dir='ltr';identity.textContent=entry.name;name.append(identity);
    const badge=document.createElement('span');
@@ -151,24 +157,33 @@ export function createMmdProvider(api:Api,canViewUsers:()=>boolean,openUsersPage
    }
    cell(row,'').append(container);rows.append(row);
   }
-  directoryReady=true;directoryControls();applyMmdFilter();
+  directoryReady=true;directoryControls();
  }
  async function refreshUsers(offset=0,passive=false){
   if(!viewing())return;
-  if(passive&&(usersBusy||dialog.open||directory.contains(document.activeElement)))return;
-  const turn=++usersVersion;
+  if(passive&&(usersBusy||dialog.open||searchTimer!==undefined||directoryRequest||directory.contains(document.activeElement)))return;
+  clearSearchTimer();directoryRequest?.abort();
+  const request=new AbortController();directoryRequest=request;
+  const turn=++usersVersion,query=searchQuery();
+  const fetchPage=(n:number)=>query
+   ? api<Directory>(endpoint+'/users/search',{method:'POST',signal:request.signal,body:JSON.stringify({offset:n,search:query})})
+   : api<Directory>(endpoint+(n?'?offset='+n:''),{signal:request.signal});
+  const current=()=>turn===usersVersion&&viewing()&&(!passive||!usersBusy);
   try{
-   let data=await get(offset);
-   if(turn!==usersVersion||!viewing()||passive&&usersBusy)return;
+   let data=await fetchPage(offset);
+   if(!current())return;
    if(offset&&!data.users.length){
-    data=await get();offset=0;
-    if(turn!==usersVersion||!viewing()||passive&&usersBusy)return;
+    data=await fetchPage(0);offset=0;
+    if(!current())return;
    }
-   page=offset;renderUsers(data);
-  }catch(e){if(turn===usersVersion&&viewing()&&!passive)status.textContent=err(e);}
+   page=offset;renderUsers(data,query);
+  }catch(e){if(current()&&!passive)status.textContent=err(e);}
+  finally{if(directoryRequest===request)directoryRequest=undefined;}
  }
  function closeDirectory(){
   if(liveTimer!==undefined){clearInterval(liveTimer);liveTimer=undefined;}
+  clearSearchTimer();directoryRequest?.abort();directoryRequest=undefined;
+  if(searchInput)searchInput.value='';
   usersVersion++;directoryReady=false;hideLink();rows.replaceChildren();page=0;nextPage=null;
   directory.hidden=true;
  }
@@ -191,7 +206,7 @@ export function createMmdProvider(api:Api,canViewUsers:()=>boolean,openUsersPage
   closeDirectory();
  }
  async function userAction(entry:Account,kind:LinkAction){
-  if(!viewing()||usersBusy)return;
+  if(!viewing()||usersBusy||!directoryReady)return;
   if(kind==='rotate'&&!confirm('لینک قبلی این کاربر از اعتبار بیفتد و لینک تازه صادر شود؟'))return;
   if(kind==='revoke'&&!confirm('لینک Ava این کاربر لغو شود؟'))return;
   const turn=++usersVersion;usersBusy=true;directoryControls();hideLink();
@@ -223,8 +238,8 @@ export function createMmdProvider(api:Api,canViewUsers:()=>boolean,openUsersPage
  sync.onclick=()=>void run({action:'sync'});
  clear.onclick=()=>{if(confirm('اتصال MMD پاک شود؟ لینک‌های Ava برای MMD هم از دسترس خارج می‌شوند.'))void run({action:'clear'});};
  reload.onclick=()=>{if(!usersBusy)void refreshUsers(page);};
- prev.onclick=()=>{if(!usersBusy&&page)void refreshUsers(Math.max(0,page-75));};
- next.onclick=()=>{if(!usersBusy&&nextPage!==null)void refreshUsers(nextPage);};
+ prev.onclick=()=>{if(!usersBusy&&directoryReady&&page)void refreshUsers(Math.max(0,page-75));};
+ next.onclick=()=>{if(!usersBusy&&directoryReady&&nextPage!==null)void refreshUsers(nextPage);};
  mmdTab.onclick=()=>{selected='mmd';onPage();};
  pasarTab.onclick=()=>{selected='pasar';onPage();};
  goUsers.onclick=()=>{selected='mmd';openUsersPage();};

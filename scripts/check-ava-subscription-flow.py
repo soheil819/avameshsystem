@@ -129,9 +129,9 @@ def main():
         stack.enter_context(patch.object(subs.AvaSubscriptions,'sync_loop',test_worker))
         logs=io.StringIO()
         with contextlib.redirect_stderr(logs),fixture['running_panel'](https='0',ava_sync=True) as port:
-            def request(path,payload=None,*,session=None,token=None,tls=True):
+            def request(path,payload=None,*,session=None,token=None,tls=True,request_origin=origin):
                 c=http.client.HTTPSConnection('127.0.0.1',port,context=ctx,timeout=4) if tls else http.client.HTTPConnection('127.0.0.1',port,timeout=4)
-                headers={'Host':'panel.test:8765','Origin':origin,'Connection':'close','Content-Type':'application/json'}
+                headers={'Host':'panel.test:8765','Origin':request_origin,'Connection':'close','Content-Type':'application/json'}
                 if session:headers['Cookie']='tunnelmgr_session='+session
                 if token:headers['Authorization']='Bearer '+token
                 try:
@@ -302,6 +302,8 @@ def main():
             # Global ordering must happen before the page boundary, in either direction.
             sort_base=list(users.values())
             assert len(sort_base)>25
+            target=sort_base[-1]
+            target['username']='zz-search-fixture_42'
             for index, entry in enumerate(sort_base):
                 # Distinct primary keys make reversal and page-boundary comparisons exact.
                 entry.update(used_traffic=(index*13)%len(sort_base),
@@ -328,6 +330,28 @@ def main():
                     assert code==200 and second_page['next_offset'] is None
                     assert [row['id'] for row in first_page['items']+second_page['items']]==expected
                     assert request(url+'&offset=28',session=user)[1]['items']==[]
+            search_url = directory('users')+'/search'
+            defaults = {'offset':0,'sort':'username','direction':'asc','search':'','status':'all'}
+            assert target['id'] not in [row['id'] for row in request(directory('users'),session=user)[1]['items']]
+            term='ZZ-SEARCH-FIXTURE_۴۲'
+            code, result=request(search_url,{**defaults,'search':term},session=user)
+            assert code==200 and result['total']==1 and [r['id'] for r in result['items']]==[target['id']]
+            assert result['next_offset'] is None
+            expected=sorted(row['id'] for row in sort_base if row['status']=='active')
+            filtered=request(search_url,{**defaults,'status':'active'},session=user)[1]
+            assert filtered['total']==len(expected)
+            assert sorted(row['id'] for row in filtered['items'])==expected
+            for needle in ('%','not-found-fixture'):
+                assert request(search_url,{**defaults,'search':needle},session=user)[1]['total']==0
+            literal=request(search_url,{**defaults,'search':'fixture_'},session=user)[1]
+            assert [r['id'] for r in literal['items']]==[target['id']]
+            assert request(search_url,{**defaults,'offset':25},session=user)[1]['total']==len(sort_base)
+            for updates in ({'search':'x'*256},{'search':['fixture']},{'status':'bad'},{'offset':True},{'unknown':0}):
+                assert request(search_url,{**defaults,**updates},session=user)[0]==400
+            assert request(search_url,defaults,session=viewer)[0]==403
+            assert request(search_url,defaults,session=user,request_origin='https://other.invalid')[0]==403
+            assert request(search_url,defaults,session=user,tls=False)[0]==403
+            assert term not in logs.getvalue()
             assert len(directory_reads)==attempts
             reopened_credential=ava_service.PasarGuardCredential(base)
             reopened=subs.AvaSubscriptions(panel.db,reopened_credential,base)

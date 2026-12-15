@@ -9,6 +9,7 @@ export const labels: Record<string, string> = {
   accounts: 'مدیران سرویس',
   'service-users': 'کاربران',
   'service-billing': 'تمدیدها و رسیدها',
+  assistant: 'دستیار آوامش',
   settings: 'تنظیمات',
   security: 'امنیت حساب',
 };
@@ -24,6 +25,7 @@ const subtitles: Record<string, string> = {
   'service-billing': 'بررسی فاکتورها و رسیدهای مشتریان مستقیم',
   forwards: 'فوروارد و توزیع TCP روی مسیرهای تونلی',
   'proxy-lines': 'مدیریت خطوط پروکسی و فورواردهای آن‌ها',
+  assistant: 'گفتگو و بررسی تغییرات پیشنهادی',
   settings: 'دامنه، گواهی TLS، ربات، به‌روزرسانی و امنیت حساب',
 };
 
@@ -56,7 +58,7 @@ export function createPageNavigator(state: NavigationState, actions: NavigationA
     if (!labels[name]) name = 'overview';
     if (['mfa_setup', 'mfa_verify'].includes(state.role) && name !== 'settings') name = 'settings';
 
-    const adminOnly = ['accounts', 'service-users', 'service-billing'];
+    const adminOnly = ['accounts', 'service-users', 'service-billing', 'assistant'];
     if (adminOnly.includes(name) && state.role !== 'admin') name = 'overview';
     state.page = name;
     document.querySelectorAll<HTMLButtonElement>('[data-page]').forEach((button) => {

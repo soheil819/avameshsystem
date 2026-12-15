@@ -13,6 +13,7 @@ import ssl
 import sqlite3
 from threading import BoundedSemaphore, Lock
 import time
+from unicodedata import normalize
 from urllib.parse import quote, urlencode, urlsplit
 
 from ava_mmd import ARTIFACT, MAX_BODY, MmdError, _Links, _origin
@@ -27,6 +28,11 @@ MAX_API=8*1024*1024
 PAGE=75
 SYNC_INTERVAL=60
 SYNC_MAX_BACKOFF=300
+_SEARCH_CHARS=str.maketrans('۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩يك','01234567890123456789یک')
+
+
+def _search_text(value):
+    return normalize('NFC',value).translate(_SEARCH_CHARS).casefold()
 
 
 def migrate(c):
@@ -194,6 +200,7 @@ class MmdProvider:
         self.lock=Lock()
         self.network=Lock()
         self.downloads=BoundedSemaphore(6)
+        self.search_slots=BoundedSemaphore(3)
         self.last_downloads={}
         self.sync_problem=None
         self.reauth_blocked_scope=None
@@ -291,23 +298,41 @@ class MmdProvider:
             self._save(config)  # Storage failure rolls back the user snapshot.
         return len(users)
 
-    def status(self,offset=0):
+    def search(self,payload):
+        if (set(payload)!={'offset','search'} or type(payload['offset']) is not int
+                or not 0<=payload['offset']<=20000 or not isinstance(payload['search'],str)
+                or len(payload['search'])>255
+                or (payload['search'] and not payload['search'].isprintable())):
+            raise MmdError(400,'عبارت یا صفحهٔ جست‌وجوی MMD معتبر نیست.')
+        return self.status(payload['offset'],search=_search_text(payload['search'].strip()))
+
+    def status(self,offset=0,*,search=None):
         with self.lock:
             cfg=self._config(required=False)
+            extra={'total':0} if search is not None else {}
             if cfg is None:
                 return {'configured':False,'admin_base':None,'subscription_base':None,
-                        'checked_at':None,'sync_problem':None,'users':[],'next_offset':None}
+                        'checked_at':None,'sync_problem':None,'users':[],'next_offset':None,**extra}
             with self.db() as c:
-                rows=c.execute("""SELECT id,name,enabled,revoked,used_bytes,quota_bytes,expiry_ms FROM ava_mmd_accounts
-                  WHERE scope=? AND seen=1 ORDER BY name,id LIMIT ? OFFSET ?""",
-                  (cfg['scope'],PAGE+1,offset)).fetchall()
+                where='WHERE scope=? AND seen=1'
+                params=(cfg['scope'],)
+                if search:
+                    c.create_function('mmd_search_text',1,_search_text,deterministic=True)
+                    where+=""" AND instr(mmd_search_text(name || ' ' || CASE
+                        WHEN revoked THEN 'لینک لغو شده' WHEN enabled THEN 'فعال' ELSE 'غیرفعال' END),?)>0"""
+                    params+=(search,)
+                rows=c.execute(f"""SELECT id,name,enabled,revoked,used_bytes,quota_bytes,expiry_ms
+                  FROM ava_mmd_accounts {where} ORDER BY name,id LIMIT ? OFFSET ?""",
+                  (*params,PAGE+1,offset)).fetchall()
+                if search is not None:
+                    extra['total']=c.execute(f'SELECT count(*) FROM ava_mmd_accounts {where}',params).fetchone()[0]
             return {'configured':True,'admin_base':cfg['admin_origin']+cfg['admin_path'],
                     'subscription_base':cfg['sub_origin']+cfg['sub_path'],'checked_at':cfg.get('checked_at'),
                     'sync_problem':self.sync_problem,
                     'users':[{'id':r['id'],'name':r['name'],'enabled':bool(r['enabled']),
                               'revoked':bool(r['revoked']),'used_bytes':r['used_bytes'],
                               'quota_bytes':r['quota_bytes'],'expiry_ms':r['expiry_ms']} for r in rows[:PAGE]],
-                    'next_offset':offset+PAGE if len(rows)>PAGE else None}
+                    'next_offset':offset+PAGE if len(rows)>PAGE else None,**extra}
 
     def update(self,payload):
         action=payload.get('action')

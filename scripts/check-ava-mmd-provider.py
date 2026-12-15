@@ -158,13 +158,13 @@ def main():
         with panel.db() as c:
             c.execute("INSERT INTO accounts(name,role,digest) VALUES('admin','admin','fixture')")
             c.execute("INSERT INTO accounts(name,role,digest) VALUES('viewer','viewer','fixture-viewer')")
-        # Rehearse the additive v13 → v14 migration without losing existing accounts.
+        # Rehearse upgrading the pre-billing schema without losing existing accounts.
         with panel.db() as c:
             c.execute('DROP TABLE ava_mmd_invoices')
             c.execute('DROP TABLE ava_mmd_billing_settings')
             c.execute('PRAGMA user_version=13')
         with panel.db() as c:
-            assert c.execute('PRAGMA user_version').fetchone()[0]==15
+            assert c.execute('PRAGMA user_version').fetchone()[0]==panel.DB_SCHEMA_VERSION
             assert c.execute('SELECT count(*) FROM accounts').fetchone()[0]==2
             assert c.execute('SELECT count(*) FROM ava_mmd_invoices').fetchone()[0]==0
         admin=panel._new_session('admin','admin')
@@ -230,6 +230,41 @@ def main():
             assert sum(url==PRIVATE_ADMIN_PATH+'/login' for _,url,_ in calls)==1
             assert call(route,configure)==(200,{'ok':True,'count':2})
             assert 'login' not in provider.MmdProvider(panel.db,root)._config()
+            # Search the entire current snapshot, not just the first 75 rows.
+            scope=provider.MmdProvider(panel.db,root)._config()['scope']
+            with panel.db() as c:
+                c.executemany("""INSERT INTO ava_mmd_accounts
+                  (scope,upstream_id,name,enabled,seen,source_hash,source_cipher)
+                  VALUES(?,?,?,?,?,'synthetic-hash',x'00')""",
+                  [(scope,1000+i,f'fixture-row-{i:03d}',1,1) for i in range(80)]+[
+                   (scope,2000,'zz-MiXeD_۱۲3',0,1),
+                   (scope,2001,'zz-MiXeDx123',1,1),
+                   (scope,2002,'zz-MiXeD_123-missing',1,0),
+                   ('other-scope',2003,'zz-MiXeD_123-hidden',1,1)])
+            search_route=route+'/users/search'
+            q={'offset':0,'search':'mixed_١٢۳'}
+            before=len(calls)
+            unfiltered=call(route)[1]
+            assert len(unfiltered['users'])==75 and all(not u['name'].startswith('zz-') for u in unfiltered['users'])
+            for access in ({'auth':None},{'auth':viewer},{'origin':'https://other.test'}):
+                assert call(search_route,q,**access)[0]==403
+            for bad in ({'offset':True},{'offset':-1},{'search':['mixed']},{'search':'a'*256}):
+                assert call(search_route,{**q,**bad})[0]==400
+            code,result=call(search_route,q)
+            assert code==200 and result['total']==1 and result['next_offset'] is None
+            found,=result['users']
+            assert found['name']=='zz-MiXeD_۱۲3' and not found['enabled']
+            assert set(found)=={'id','name','enabled','revoked','used_bytes','quota_bytes','expiry_ms'}
+            assert call(search_route,{**q,'search':'%'})[1]['total']==0
+            assert call(search_route,{**q,'search':'غیرفعال'})[1]['users']==[found]
+            first=call(search_route,{**q,'search':'fixture-row-'})[1]
+            second=call(search_route,{'offset':first['next_offset'],'search':'fixture-row-'})[1]
+            assert first['total']==second['total']==80 and len(first['users'])==75 and len(second['users'])==5
+            assert first['users'][-1]['name']=='fixture-row-074' and second['users'][0]['name']=='fixture-row-075'
+            assert second['next_offset'] is None and len(calls)==before
+            assert q['search'] not in logs.getvalue()
+            with panel.db() as c:
+                c.execute('DELETE FROM ava_mmd_accounts WHERE upstream_id>=1000')
             root_rep=representative.ROOT
             login_rep={'username':'fixture-rep','password':REP_PASS,'code':PANEL_OTP}
             assert call(root_rep+'/session',auth=None)[0]==401

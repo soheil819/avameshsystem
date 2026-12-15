@@ -280,6 +280,9 @@ install -d -o root -g root -m 0755 /opt/tunnelmgr/packaging/systemd /opt/tunnelm
 install -o root -g root -m 0644 "$ROOT/packaging/avaTUN-release-allowed-signers" /opt/tunnelmgr/packaging/avaTUN-release-allowed-signers
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/tunnelctl.py" /opt/tunnelmgr/tunnelmgr/tunnelctl.py
 install -o root -g root -m 0644 \
+    "$ROOT/tunnelmgr/ai_access.py" "$ROOT/tunnelmgr/panel_assistant.py" \
+    "$ROOT/tunnelmgr/panel_assistant_outbound.py" "$ROOT/tunnelmgr/panel_assistant_tunnels.py" /opt/tunnelmgr/tunnelmgr/
+install -o root -g root -m 0644 \
     "$ROOT/tunnelmgr/ava_service.py" "$ROOT/tunnelmgr/ava_subscriptions.py" \
     "$ROOT/tunnelmgr/ava_wallet.py" "$ROOT/tunnelmgr/ava_adjustments.py" \
     "$ROOT/tunnelmgr/ava_billing.py" "$ROOT/tunnelmgr/ava_topups.py" "$ROOT/tunnelmgr/ava_external.py" \
