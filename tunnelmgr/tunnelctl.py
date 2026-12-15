@@ -196,7 +196,7 @@ ROUTED_MESH_STATUS_LOCK_WAIT_SECONDS=240
 MESH_EVENT_COORDINATOR=None
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
 
-DB_SCHEMA_VERSION=15
+DB_SCHEMA_VERSION=19
 
 class LatestEventFrame:
     def __init__(self,event):
@@ -237,6 +237,8 @@ def db():
         raise
 
 def _migrate_db(c):
+    from ai_access import migrate as migrate_ai_access
+    migrate_ai_access(c)
     from ava_subscriptions import migrate as migrate_ava_subscriptions
     migrate_ava_subscriptions(c)
     from ava_mmd_provider import migrate as migrate_mmd_provider
@@ -4128,42 +4130,70 @@ def delete_proxy_forward(ident,server_id):
             raise
         return {'ok':True,'service':service}
 
+def _install_proxy_line(line,*,ai_owner=None,ai_ref=None):
+    """Install a validated line while the caller owns PROXY_LOCK."""
+    ident=line['id']
+    with db() as c:
+        if c.execute('SELECT 1 FROM proxy_lines WHERE id=?',(ident,)).fetchone():raise ValueError('proxy line ID already exists')
+    line={**line,'socks_port':_proxy_socks_port(ident),'created_at':int(time.time())}
+    metadata={key:line[key] for key in ('id','tag','protocol','address','port','label','socks_port','created_at')}
+    if ai_owner is not None:metadata['ai_owner']=ai_owner
+    if ai_ref is not None:metadata['ai_ref']=ai_ref
+    # A failed earlier operation may have left an untracked secret. Do not replace it.
+    if proxy_line_path(ident).exists():raise ValueError('proxy line file already exists')
+    _write_proxy_line(line)
+    try:
+        with db() as c:c.execute('INSERT INTO proxy_lines(id,metadata) VALUES(?,?)',(ident,json.dumps(metadata,ensure_ascii=False)))
+        result=apply_proxy_host('local',new_line=ident)
+        if not result.get('ok'):raise RuntimeError(result.get('error','Xray did not accept the proxy line'))
+    except Exception:
+        with db() as c:c.execute('DELETE FROM proxy_lines WHERE id=?',(ident,))
+        proxy_line_path(ident).unlink(missing_ok=True)
+        try:apply_proxy_host('local')
+        except Exception:pass
+        raise
+    return {'ok':True,'item':metadata,'service':result}
+
 def create_proxy_line(ident,link):
     from xray_profiles import parse_link
     with PROXY_LOCK:
-        with db() as c:
-            if c.execute('SELECT 1 FROM proxy_lines WHERE id=?',(ident,)).fetchone():raise ValueError('proxy line ID already exists')
-        line=parse_link(ident,link);line['socks_port']=_proxy_socks_port(ident);line['created_at']=int(time.time())
-        metadata={key:line[key] for key in ('id','tag','protocol','address','port','label','socks_port','created_at')}
-        _write_proxy_line(line)
-        try:
-            with db() as c:c.execute('INSERT INTO proxy_lines(id,metadata) VALUES(?,?)',(ident,json.dumps(metadata,ensure_ascii=False)))
-            result=apply_proxy_host('local',new_line=ident)
-            if not result.get('ok'):raise RuntimeError(result.get('error','Xray did not accept the proxy line'))
-        except Exception:
-            with db() as c:c.execute('DELETE FROM proxy_lines WHERE id=?',(ident,))
-            proxy_line_path(ident).unlink(missing_ok=True)
-            try:apply_proxy_host('local')
-            except Exception:pass
-            raise
-        return {'ok':True,'item':metadata,'service':result}
+        return _install_proxy_line(parse_link(ident,link))
+
+def create_ai_proxy_line(ident,source,owner):
+    # Copy a previously approved profile internally; never accept connection
+    # material from the AI. Generate an independent tag and local listener.
+    with PROXY_LOCK:
+        tag='line_'+ident
+        return _install_proxy_line({**source,'id':ident,'tag':tag,'label':ident,
+                                   'outbound':{**source['outbound'],'tag':tag}},ai_owner=owner,ai_ref=source['id'])
+
+def import_ai_proxy_line(line,owner):
+    with PROXY_LOCK:
+        return _install_proxy_line(line,ai_owner=owner)
 
 def delete_proxy_line(ident):
     with PROXY_LOCK:
         line=proxy_line(ident)
         users=[row['id'] for row in server_rows() if row.get('proxy_line_id')==ident]
         forwards=[row['id'] for row in proxy_forward_rows() if row.get('line_id')==ident]
-        if users or forwards:
+        with db() as c:
+            derived=[r['id'] for r in c.execute("SELECT id,metadata FROM proxy_lines ORDER BY id")
+                     if json.loads(r['metadata']).get('ai_ref')==ident]
+        if users or forwards or derived:
             detail=[]
+            if derived:detail.append('خطوط ساخته‌شده از این منبع: '+', '.join(derived))
             if users:detail.append('SSH سرورها: '+', '.join(users))
             if forwards:detail.append('فورواردها: '+', '.join(forwards))
             raise ValueError('ابتدا مسیرهای استفاده‌کننده از خط را جدا کن؛ '+'؛ '.join(detail))
-        with db() as c:c.execute('DELETE FROM proxy_lines WHERE id=?',(ident,))
-        proxy_line_path(ident).unlink(missing_ok=True)
-        try:result=apply_proxy_host('local',retiring_line=ident)
+        with db() as c:
+            old_metadata=c.execute('SELECT metadata FROM proxy_lines WHERE id=?',(ident,)).fetchone()['metadata']
+            c.execute('DELETE FROM proxy_lines WHERE id=?',(ident,))
+        try:
+            proxy_line_path(ident).unlink(missing_ok=True)
+            result=apply_proxy_host('local',retiring_line=ident)
         except Exception:
             _write_proxy_line(line)
-            with db() as c:c.execute('INSERT INTO proxy_lines(id,metadata) VALUES(?,?)',(ident,json.dumps({key:line[key] for key in ('id','tag','protocol','address','port','label','socks_port','created_at')},ensure_ascii=False)))
+            with db() as c:c.execute('INSERT INTO proxy_lines(id,metadata) VALUES(?,?)',(ident,old_metadata))
             raise
         return {'ok':True,'service':result}
 
@@ -4266,7 +4296,7 @@ def normalize_forward(data,server_id,allow_missing_backends=False):
     if type(enabled) is not bool:raise ValueError("وضعیت فعال بودن قانون نامعتبر است")
     return {"enabled":enabled,"id":ident,"server_id":server_id,"listen_ip":listen,"listen_port":listen_port,"backend_port":backend_port,"algorithm":algorithm,"proxy_protocol":proxy_protocol,"check_send_proxy":check_send_proxy,"shutdown_sessions":shutdown_sessions,"backends":backends}
 
-def apply_forward_set(server_id,rules,strict_rule_ids=None):
+def apply_forward_set(server_id,rules,strict_rule_ids=None,*,expected_server=None):
     payload=[]
     for rule in rules:
         if not rule.get('enabled',True):continue
@@ -4283,6 +4313,8 @@ def apply_forward_set(server_id,rules,strict_rule_ids=None):
     else:
         server=next((s for s in server_rows() if s["id"]==server_id),None)
         if not server:raise ValueError("سرور شنود در فهرست مدیریت‌شده‌ها نیست")
+        if expected_server is not None and server != expected_server:
+            raise ValueError("Registered forward endpoint changed")
         request={"op":"forward-apply","rules":payload}
         if payload_policy is not None:request['strict_rule_ids']=payload_policy
         result=server_remote(server,request)
@@ -4981,11 +5013,14 @@ def allocate_l2tp_values(snapshots,encap='udp',port_check=None):
     port_b=free_port(used_ports[1],snapshots[1].get('network') or {},1)
     return tunnel_a,tunnel_b,session_a,session_b,port_a,port_b
 
-def create_backhaul_pair(data):
+def create_backhaul_pair(data, *, expected_servers=None, provision_token=False):
     ident=data.get('id');ids=data.get('servers');configs=data.get('configs')
     if not isinstance(ident,str) or not ID.fullmatch(ident):raise ValueError('invalid tunnel ID')
     if not isinstance(ids,list) or len(ids)!=2 or len(set(ids))!=2 or not isinstance(configs,dict) or set(configs)!=set(ids):raise ValueError('two endpoint configurations required')
     servers={s['id']:s for s in server_rows()}
+    if expected_servers is not None and (set(expected_servers)!=set(ids) or
+            any(servers.get(sid)!=server for sid,server in expected_servers.items())):
+        raise ValueError('Registered tunnel endpoints changed')
     if any(sid!='local' and sid not in servers for sid in ids):raise ValueError('unknown managed server')
     with NATIVE_PAIR_LOCK:
         snapshots=[allocation_snapshot(sid,servers,include_network_profiles=True) for sid in ids]
@@ -5007,9 +5042,31 @@ def create_backhaul_pair(data):
             result=server_remote(servers[sid],payload)
             if result.get('ok') is False:raise RuntimeError(result.get('error') or result.get('output') or 'endpoint operation failed')
             return result
-        for sid in ids:call(sid,'validate')
         attempted=[]
+        created_secrets=[]
+        def manage_secret(sid,action,secret=None):
+            data={'op':'secret','id':ident,'action':action,'kind':'token'}
+            if secret is not None:data['value']=secret
+            answer=privileged(data) if sid=='local' else server_remote(servers[sid],data)
+            if answer.get('ok') is not True:raise RuntimeError('Could not manage Backhaul token')
         try:
+            if provision_token:
+                if expected_servers is None or any(sid=='local' for sid in ids):
+                    raise ValueError('Provisioning requires two bound endpoint registrations')
+                listener=next(sid for sid in ids if cfgs[sid]['mode']=='server')
+                client=next(sid for sid in ids if sid!=listener)
+                address=str(ipaddress.IPv4Address(servers[listener]['host']))
+                listener_snapshot=snapshots[ids.index(listener)]
+                port=_allocate_pango_listen_port(listener,listener_snapshot,servers,udp=False,
+                                                  exclude=(cfgs[listener]['health_port'],))
+                cfgs[listener]['listen']=f'{address}:{port}'
+                cfgs[client]['peer']=f'{address}:{port}'
+                secret=secrets.token_urlsafe(32)
+                for sid in ids:
+                    cfgs[sid].update(secret_file=f'/etc/backhaul/secrets/{ident}.token',secret_managed=True)
+                    manage_secret(sid,'create',secret)
+                    created_secrets.append(sid)
+            for sid in ids:call(sid,'validate')
             for sid in sorted(ids,key=lambda sid:cfgs[sid]['mode']=='client'):
                 attempted.append(sid);call(sid,'create')
         except Exception as error:
@@ -5019,6 +5076,12 @@ def create_backhaul_pair(data):
                     current=(find(ident) if sid=='local' else next((item for item in server_remote(servers[sid],{'op':'list'}).get('items',[]) if item.get('id')==ident),None))
                     if current:call(sid,'delete')
                 except Exception as cleanup:failures.append(sid+': '+str(cleanup))
+            if provision_token:
+                for sid in reversed(created_secrets):
+                    # An uncertain rollback must not remove a token an endpoint may be using.
+                    if any(failure.startswith(sid+':') for failure in failures):continue
+                    try:manage_secret(sid,'delete')
+                    except Exception:failures.append(sid+': Backhaul secret cleanup uncertain')
             if failures:raise RuntimeError(str(error)+'; cleanup failed: '+'; '.join(failures)) from error
             raise
         return {'id':ident,'configs':cfgs}
@@ -5030,7 +5093,7 @@ def _pango_endpoint_call(server_id,servers,ident,action,config=None,replace=Fals
     if config is not None:payload['config']=config
     return server_remote(servers[server_id],payload)
 
-def create_pango_pair(data):
+def create_pango_pair(data, *, expected_servers=None):
     ident=data.get('id');a_id=data.get('server_a');b_id=data.get('server_b')
     action=data.get('action','create');kind=data.get('pango_type');transport=data.get('pango_transport')
     if not isinstance(ident,str) or not ID.fullmatch(ident):raise ValueError('invalid Pango tunnel ID')
@@ -5039,6 +5102,9 @@ def create_pango_pair(data):
     if kind not in ('tun','no-tun') or transport not in pango_engine.TRANSPORTS:raise ValueError('unsupported Pango tunnel type/transport')
     if (kind=='tun')!=(transport in pango_engine.TUN_TYPES):raise ValueError('Pango tunnel type and transport do not match')
     servers={row['id']:row for row in server_rows()}
+    if expected_servers is not None and (set(expected_servers)!=set((a_id,b_id)) or
+            any(servers.get(sid)!=server for sid,server in expected_servers.items())):
+        raise ValueError('Registered tunnel endpoints changed')
     if any(sid!='local' and sid not in servers for sid in (a_id,b_id)):raise ValueError('both Pango endpoints must be managed')
     direction=data.get('direction','direct')
     if direction not in ('direct','reverse','dualway'):raise ValueError('invalid Pango tunnel direction')
@@ -5228,7 +5294,7 @@ def _allocate_pango_listen_port(server_id,snapshot,servers,*,udp,requested=None,
         if available:return min(available)
     raise RuntimeError('No bindable Pango listener port was found on '+server_id+'.')
 
-def create_native_pair(data):
+def create_native_pair(data, *, expected_servers=None, allocate_sit_fou=False):
     ident=data.get('id');kind=data.get('transport');a_id=data.get('server_a');b_id=data.get('server_b');action=data.get('action','create')
     if not isinstance(ident,str) or not ID.fullmatch(ident) or len(ident)>41:raise ValueError('invalid native tunnel ID')
     if not isinstance(a_id,str) or not isinstance(b_id,str) or a_id==b_id:raise ValueError('choose two different servers')
@@ -5236,6 +5302,9 @@ def create_native_pair(data):
     if kind not in allowed:raise ValueError('unsupported native tunnel transport')
     if action not in ('create','update'):raise ValueError('unsupported native tunnel pair action')
     servers={item['id']:item for item in server_rows()}
+    if expected_servers is not None and (set(expected_servers)!={a_id,b_id} or
+            any(servers.get(sid)!=server for sid,server in expected_servers.items())):
+        raise ValueError('Registered tunnel endpoints changed')
     if a_id!='local' and a_id not in servers:raise ValueError('server A is not managed')
     if b_id!='local' and b_id not in servers:raise ValueError('server B is not managed')
     config_a=data.get('config_a');config_b=data.get('config_b')
@@ -5270,7 +5339,7 @@ def create_native_pair(data):
             if kind in address_kinds:
                 config_a['inner_local']=local;config_a['inner_peer']=peer
                 config_b['inner_local']=peer;config_b['inner_peer']=local
-            if kind=='sit-isatap':
+            if kind=='sit-isatap' or (kind=='sit-fou' and allocate_sit_fou):
                 local,peer=allocate_isatap_values([snapshots[a_id],snapshots[b_id]])
                 config_a['inner_local']=local;config_a['inner_peer']=peer
                 config_b['inner_local']=peer;config_b['inner_peer']=local
@@ -5407,13 +5476,16 @@ def create_native_pair(data):
     if kind=='l2tpv3' and config_a.get('encap')=='udp':result['udp_ports']=[config_a['udp_sport'],config_a['udp_dport']]
     return result
 
-def create_wireguard_pair(data):
+def create_wireguard_pair(data, *, expected_servers=None):
     """Create both WireGuard peers; private keys stay inside the server-to-server workflow."""
     ident=data.get("id")
     if not isinstance(ident,str) or not ID.fullmatch(ident) or len(ident)>41:raise ValueError("invalid tunnel id")
     a_id=data.get("server_a");b_id=data.get("server_b")
     if not isinstance(a_id,str) or not isinstance(b_id,str) or a_id==b_id:raise ValueError("choose two different servers")
     servers={s["id"]:s for s in server_rows()}
+    if expected_servers is not None and (set(expected_servers)!=set((a_id,b_id)) or
+            any(servers.get(sid)!=server for sid,server in expected_servers.items())):
+        raise ValueError('Registered tunnel endpoints changed')
     if a_id!="local" and a_id not in servers:raise ValueError("server A is not managed")
     if b_id!="local" and b_id not in servers:raise ValueError("server B is not managed")
     hosts={"local":data.get("host_a") if a_id=="local" else data.get("host_b"),a_id:data.get("host_a"),b_id:data.get("host_b")}
@@ -5483,12 +5555,15 @@ def create_wireguard_pair(data):
         raise
     return {"ok":True,"id":ident,"transport":"wireguard","servers":[a_id,b_id],"inner_local":str(local),"inner_peer":str(peer),"udp_port":port,"note":"Allow the selected UDP port in both host and provider firewalls."}
 
-def create_openvpn_pair(data):
+def create_openvpn_pair(data, *, expected_servers=None):
     """Create a TLS-authenticated OpenVPN P2P pair with controller-generated CA material."""
     ident=data.get("id");a_id=data.get("server_a");b_id=data.get("server_b")
     if not isinstance(ident,str) or not ID.fullmatch(ident) or len(ident)>41:raise ValueError("invalid tunnel id")
     if not isinstance(a_id,str) or not isinstance(b_id,str) or a_id==b_id:raise ValueError("choose two different servers")
     servers={s["id"]:s for s in server_rows()}
+    if expected_servers is not None and (set(expected_servers)!=set((a_id,b_id)) or
+            any(servers.get(sid)!=server for sid,server in expected_servers.items())):
+        raise ValueError('Registered tunnel endpoints changed')
     if a_id!="local" and a_id not in servers:raise ValueError("server A is not managed")
     if b_id!="local" and b_id not in servers:raise ValueError("server B is not managed")
     host_a=data.get("host_a","").strip("[]");host_b=data.get("host_b","").strip("[]")
@@ -6209,6 +6284,7 @@ def server(host,port):
     from ava_subscriptions import MANAGER_LOGIN, MANAGER_PORTAL, MANAGER_ROLE, MANAGER_USERS, MANAGER_WALLETS
     from ava_billing import ACTIONS as BILLING_ACTIONS, MAX_BODY as BILLING_MAX_BODY
     from ava_topups import ADMIN_ACTIONS as TOPUP_ACTIONS, SUBMIT as TOPUP_SUBMIT
+    import ai_access
     import telegram_miniapp as tg_mini
     from ava_wallet import WalletError
     manager_attempts={}
@@ -6677,6 +6753,8 @@ def server(host,port):
             from urllib.parse import urlsplit, parse_qs
             request=urlsplit(self.path)
             route=request.path
+            if route.startswith(('/api/v1/ai/','/api/v1/admin/ai/')) or route=='/ai-integrations':
+                return ai_access.handle(self,sys.modules[__name__],route,False)
             if route.startswith(tg_mini.SERVICE_ROOT+'/'):
                 return self.telegram_service(route[len(tg_mini.SERVICE_ROOT):],query=request.query)
             if route==tg_mini.SERVICE_SETTINGS:
@@ -7144,6 +7222,9 @@ def server(host,port):
                 except Exception as e:return self.send(502,{"error":str(e)})
             return self.send(404,{"error":"not found"})
         def do_POST(self):
+            ai_route=self.path.partition('?')[0]
+            if ai_route.startswith(('/api/v1/ai/','/api/v1/admin/ai/')):
+                return ai_access.handle(self,sys.modules[__name__],ai_route,True)
             if self.path.startswith((tg_mini.SERVICE_ROOT+'/',tg_mini.SERVICE_SETTINGS)):
                 from urllib.parse import urlsplit
                 route=urlsplit(self.path)
