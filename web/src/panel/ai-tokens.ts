@@ -1,4 +1,4 @@
-type Token = { id: string; label: string; nodes: string[]; execute: string[]; outbound_refs?: string[]; expires_at: number };
+type Token = { id: string; label: string; nodes: string[]; execute: string[]; outbound_refs?: string[]; outbound_targets?: string[]; expires_at: number };
 type Inventory = { nodes: string[]; execute: string[]; outbound_refs?: string[]; items: Token[] };
 type Proposal = { operation: string; nodes: string[]; parameters: Record<string, unknown>; expires_at: number };
 const names: Record<string, string> = {
@@ -7,6 +7,7 @@ const names: Record<string, string> = {
   'haproxy.forward.delete': 'حذف پورت‌فوروارد داخلی Mesh بین نودهای مجاز',
   'xray.outbound.set': 'ساخت Outbound در Core از منابع انتخاب‌شده',
   'xray.outbound.delete': 'حذف Outboundهای ساخته‌شده با AI برای همین ادمین',
+  'xray.outbound.import': 'ثبت لینک جدید Outbound روی Core',
 };
 const tunnels: Record<string, string> = {
   backhaul: 'Backhaul (TUN/TCP)', pango: 'Pango (TUN/TCP)', wireguard: 'WireGuard', openvpn: 'OpenVPN',
@@ -70,6 +71,9 @@ export function createAiTokens(element: HTMLElement | null, canUse: () => boolea
     const setGranted = !!form.querySelector<HTMLInputElement>('input[value="xray.outbound.set"]:checked');
     el('outbound-group').hidden = !setGranted;
     el('outbound-refs').querySelectorAll<HTMLInputElement>('input').forEach(input => { input.disabled = !setGranted; });
+    const importGranted = !!form.querySelector<HTMLInputElement>('input[value="xray.outbound.import"]:checked');
+    el('outbound-import-group').hidden = !importGranted;
+    el<HTMLTextAreaElement>('outbound-targets').disabled = !importGranted;
   }
   form.addEventListener('change', syncOutboundSources);
   const fail = () => { message.textContent = 'درخواست انجام نشد. ورود ادمین و اتصال HTTPS را بررسی کن.'; };
@@ -115,6 +119,10 @@ export function createAiTokens(element: HTMLElement | null, canUse: () => boolea
           const refs = text('p', 'منابع Outbound: ' + row.outbound_refs.join('، '));
           refs.className = 'help'; item.append(refs);
         }
+        if (row.outbound_targets?.length) {
+          const targets = text('p', 'مقصدهای مجاز برای لینک جدید: ' + row.outbound_targets.join('، '));
+          targets.className = 'help'; item.append(targets);
+        }
         item.append(remove);
         el('tokens').append(item);
       }
@@ -141,12 +149,17 @@ export function createAiTokens(element: HTMLElement | null, canUse: () => boolea
     if (execute.includes('xray.outbound.set') && !refs.length) {
       message.textContent = 'حداقل یک منبع Outbound انتخاب کن.'; return;
     }
+    const targets = String(data.get('outbound_targets') || '').split(/[\n,،]/).map(value => value.trim()).filter(Boolean);
+    if (execute.includes('xray.outbound.import') && (!targets.length || targets.length > 16)) {
+      message.textContent = 'برای ورود لینک جدید بین ۱ تا ۱۶ مقصد به همراه پورت وارد کن.'; return;
+    }
     const current = generation;
     issue.disabled = true;
     try {
       const row = await api<{token: string}>('tokens', {label: data.get('label'), nodes,
         can_plan: data.has('can_plan'), execute, hours: Number(data.get('hours')),
         ...(execute.includes('xray.outbound.set') ? {outbound_refs: refs} : {}),
+        ...(execute.includes('xray.outbound.import') ? {outbound_targets: targets} : {}),
       });
       if (generation !== current || !canUse()) return;
       secret.value = row.token; el('reveal').hidden = false; secret.select();

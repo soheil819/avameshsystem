@@ -5,9 +5,11 @@ import ipaddress
 import json
 import re
 import secrets
+import socket
 import sqlite3
 import threading
 import time
+from urllib.parse import urlsplit
 
 ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,47}")
 HEX = re.compile(r"[a-f0-9]{24}")
@@ -21,12 +23,14 @@ OPS = {
     "mesh.reconcile": "nodes",
     "xray.outbound.set": "id outbound_ref",
     "xray.outbound.delete": "id",
+    "xray.outbound.import": "id link",
 }
 FORWARD_GRANTS = ("haproxy.forward.set", "haproxy.forward.delete")
 _EXEC_LOCK = threading.Lock()
 TRANSPORTS = frozenset("ipip gre gretap geneve vxlan sit-6to4 sit-isatap gre-fou ipip-fou sit-fou l2tpv3 ipsec-ikev2 ipsec-esp-udp esp backhaul pango wireguard openvpn".split())
 TUNNEL_GRANTS = tuple("tunnel.create:" + transport for transport in sorted(TRANSPORTS))
-OUTBOUND_GRANTS = ("xray.outbound.set", "xray.outbound.delete")
+OUTBOUND_IMPORT = "xray.outbound.import"
+OUTBOUND_GRANTS = ("xray.outbound.set", "xray.outbound.delete", OUTBOUND_IMPORT)
 ISSUABLE = (*TUNNEL_GRANTS, *FORWARD_GRANTS, *OUTBOUND_GRANTS)
 
 
@@ -57,6 +61,8 @@ def migrate(conn):
         conn.execute("ALTER TABLE ai_access_tokens ADD COLUMN execute TEXT NOT NULL DEFAULT '[]'")
     if "outbound_refs" not in {row[1] for row in conn.execute("PRAGMA table_info(ai_access_tokens)")}:
         conn.execute("ALTER TABLE ai_access_tokens ADD COLUMN outbound_refs TEXT NOT NULL DEFAULT '{}'")
+    if "outbound_targets" not in {row[1] for row in conn.execute("PRAGMA table_info(ai_access_tokens)")}:
+        conn.execute("ALTER TABLE ai_access_tokens ADD COLUMN outbound_targets TEXT NOT NULL DEFAULT '[]'")
     conn.execute("""CREATE TABLE IF NOT EXISTS ai_access_actions (
         token_id TEXT NOT NULL, request_id TEXT NOT NULL, request_hash TEXT NOT NULL,
         operation TEXT NOT NULL, state TEXT NOT NULL, started INTEGER NOT NULL,
@@ -83,7 +89,94 @@ def digest(value):
 def public(row):
     return {"id": row["id"], "label": row["label"], "nodes": sorted(json.loads(row["binding"])),
             "can_plan": bool(row["plan"]), "execute": json.loads(row["execute"]),
-            "outbound_refs": sorted(json.loads(row["outbound_refs"])), "expires_at": row["expires"]}
+            "outbound_refs": sorted(json.loads(row["outbound_refs"])),
+            "outbound_targets": json.loads(row["outbound_targets"]), "expires_at": row["expires"]}
+
+
+def public_outbound_ip(value):
+    addr = ipaddress.ip_address(value)
+    if not (addr.is_global and not addr.is_multicast and not addr.is_reserved):
+        return False
+    if addr.version == 6:
+        return (addr in ipaddress.IPv6Network("2000::/3") and addr.scope_id is None
+                and not (addr.ipv4_mapped or addr.sixtofour or addr.teredo))
+    return True
+
+
+def target_key(host, port):
+    return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+
+
+def approved_targets(values):
+    from xray_profiles import _safe_host
+    require(type(values) is list and len(values) <= 16, "invalid_outbound_targets")
+    targets = []
+    for value in values:
+        require(type(value) is str and 1 <= len(value) <= 260 and value.isascii()
+                and not any(c.isspace() or c in '/?#@%\\' for c in value), "invalid_outbound_targets")
+        try:
+            parts = urlsplit("//" + value)
+            normalized = _safe_host(parts.hostname)
+            port = parts.port
+            require(port and parts.netloc == value and not parts.path, "invalid_outbound_targets")
+            try:
+                addr = ipaddress.ip_address(normalized)
+            except ValueError:
+                addr = None
+            require(addr is None or public_outbound_ip(addr), "public_outbound_target_required")
+        except Invalid:
+            raise
+        except (ValueError, TypeError):
+            raise Invalid(400, "invalid_outbound_targets") from None
+        targets.append(target_key(normalized, port))
+    require(len(targets) == len(set(targets)), "duplicate_outbound_targets")
+    return sorted(targets)
+
+
+def pinned_outbound_ip(host, port):
+    # Only approved hostnames reach resolution. Pin the destination in Xray's
+    # dial address so it cannot later resolve to a private/rebound address.
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        try:
+            answers = socket.getaddrinfo(host + ".", port, type=socket.SOCK_STREAM)
+            addresses = [ipaddress.ip_address(item[4][0]) for item in answers]
+        except (OSError, ValueError, IndexError):
+            raise Invalid(409, "outbound_dns_unavailable") from None
+        require(addresses and all(public_outbound_ip(a) for a in addresses),
+                "public_outbound_target_required", 409)
+        address = addresses[0]
+    require(public_outbound_ip(address), "public_outbound_target_required", 409)
+    return str(address)
+
+
+def prepare_import(ident, link, targets):
+    from xray_profiles import parse_link
+    try:
+        line = parse_link(ident, link)
+    except (ValueError, TypeError, UnicodeError, RecursionError):
+        raise Invalid(400, "invalid_outbound_link") from None
+    host, port = line["address"], line["port"]
+    require(target_key(host, port) in targets, "outbound_target_out_of_scope", 403)
+    stream = line["outbound"]["streamSettings"]
+    tls = stream.get("tlsSettings")
+    require(not (tls and tls.get("allowInsecure")), "outbound_tls_verification_required")
+    dial_address = pinned_outbound_ip(host, port)
+    if dial_address != host:
+        # Continue verifying/routing the original virtual host, not the pinned IP.
+        if tls is not None:
+            tls.setdefault("serverName", host)
+        if "wsSettings" in stream:
+            stream["wsSettings"].setdefault("headers", {}).setdefault("Host", host)
+        for option in ("httpupgradeSettings", "xhttpSettings"):
+            if option in stream:
+                stream[option].setdefault("host", host)
+        if "grpcSettings" in stream:
+            stream["grpcSettings"].setdefault("authority", host)
+    line["outbound"]["settings"]["address"] = dial_address
+    line["label"] = ident  # User-controlled fragments may contain secrets.
+    return line
 
 
 def outbound_catalog(conn):
@@ -117,7 +210,7 @@ def outbound_pin(source):
 
 def issue(conn, owner, body, registry, now, panel=None):
     required = {"label", "nodes", "can_plan", "hours"}
-    require(required <= set(body) <= required | {"execute", "outbound_refs"})
+    require(required <= set(body) <= required | {"execute", "outbound_refs", "outbound_targets"})
     grant = body.get("execute", [])
     require(type(grant) is list and len(grant) <= len(ISSUABLE) + 1
             and all(type(op) is str and op in (*ISSUABLE, "tunnel.create") for op in grant)
@@ -133,6 +226,8 @@ def issue(conn, owner, body, registry, now, panel=None):
             and len(refs) == len(set(refs)), "invalid_outbound_refs")
     require(not set(grant) & set(OUTBOUND_GRANTS) or "local" in scope, "outbound_requires_core")
     require(bool(refs) == ("xray.outbound.set" in grant), "outbound_source_selection_required")
+    targets = approved_targets(body.get("outbound_targets", []))
+    require(bool(targets) == (OUTBOUND_IMPORT in grant), "outbound_target_selection_required")
     pins = {ref: outbound_pin(outbound_profile(panel, ref)) for ref in refs}
     conn.execute("DELETE FROM ai_access_proposals WHERE expires<=?", (now,))
     conn.execute("DELETE FROM ai_access_tokens WHERE expires<=?", (now,))
@@ -140,9 +235,9 @@ def issue(conn, owner, body, registry, now, panel=None):
     ident = secrets.token_hex(12)
     secret = f"ava_ai_{ident}.{secrets.token_urlsafe(32)}"
     expires = now + hours * 3600
-    conn.execute("INSERT INTO ai_access_tokens(id,digest,owner,label,binding,plan,expires,execute,outbound_refs) VALUES (?,?,?,?,?,?,?,?,?)", (
+    conn.execute("INSERT INTO ai_access_tokens(id,digest,owner,label,binding,plan,expires,execute,outbound_refs,outbound_targets) VALUES (?,?,?,?,?,?,?,?,?,?)", (
         ident, digest(secret), owner, label.strip(), json.dumps({n: registry[n] for n in scope}), body["can_plan"], expires,
-        json.dumps(grant), json.dumps(pins)))
+        json.dumps(grant), json.dumps(pins), json.dumps(targets)))
     return {"id": ident, "token": secret, "expires_at": expires}
 
 
@@ -167,13 +262,16 @@ def revoke(conn, ident):
     conn.execute("DELETE FROM ai_access_proposals WHERE token_id=?", (ident,))
 
 
-def validate(body, allowed, registry):
+def validate(body, allowed, registry, *, allow_import=False):
     require(set(body) == {"operation", "parameters"})
     op, params = body["operation"], body["parameters"]
     require(type(op) is str and op in OPS and type(params) is dict and set(params) == set(OPS[op].split()))
+    require(op != OUTBOUND_IMPORT or allow_import, "outbound_link_not_allowed_in_plan", 400)
     targets = set()
     for key, value in params.items():
-        if key == "nodes":
+        if key == "link" and op == OUTBOUND_IMPORT:
+            require(type(value) is str and 1 <= len(value) <= 16384 and value.isprintable(), "invalid_outbound_link")
+        elif key == "nodes":
             targets.update(nodes(value))
         elif key.endswith("_port"):
             require(type(value) is int and 1 <= value <= 65535)
@@ -229,12 +327,12 @@ def rate_limits():
     return check
 
 
-def bounded_json(headers, stream):
+def bounded_json(headers, stream, *, limit=4096):
     lengths = headers.get_all("Content-Length", [])
     require(not headers.get_all("Transfer-Encoding") and len(lengths) == 1
-            and re.fullmatch(r"[0-9]{1,4}", lengths[0]), "invalid_framing")
+            and re.fullmatch(r"[0-9]{1,5}", lengths[0]), "invalid_framing")
     size = int(lengths[0])
-    require(1 <= size <= 4096 and headers.get_content_type() == "application/json", "bounded_json_required")
+    require(1 <= size <= limit and headers.get_content_type() == "application/json", "bounded_json_required")
     raw = stream.read(size)
     require(len(raw) == size, "incomplete_body")
     def unique(pairs):
@@ -328,10 +426,16 @@ def create_tunnel(p, ident, params, servers, aliases):
 
 def run_outbound(p, op, params, actor):
     ident = params["id"]
+    # Resolve only after checking the token scope; do not hold the shared
+    # Xray lock across DNS, or delay an administrator's local operations.
+    line = prepare_import(ident, params["link"], actor["outbound_targets"]) if op == OUTBOUND_IMPORT else None
     with p.PROXY_LOCK:
         with p.db() as c:
             existing = c.execute("SELECT metadata FROM proxy_lines WHERE id=?", (ident,)).fetchone()
-        if op == "xray.outbound.set":
+        if op == OUTBOUND_IMPORT:
+            require(not existing, "outbound_already_exists", 409)
+            result = p.import_ai_proxy_line(line, actor["owner"])
+        elif op == "xray.outbound.set":
             ref = params["outbound_ref"]
             pin = actor["source_pins"].get(ref)
             require(pin is not None, "outbound_source_out_of_scope", 403)
@@ -408,10 +512,15 @@ def execute(p, credential, body):
     with p.db() as c:
         c.execute("BEGIN IMMEDIATE")
         actor = authorize(c, credential, aliases, now)
-        action = validate({key: body[key] for key in ("operation", "parameters")}, actor["nodes"], aliases)
+        action = validate({key: body[key] for key in ("operation", "parameters")}, actor["nodes"], aliases,
+                          allow_import=True)
         op = action["operation"]
         require(action_allowed(actor["execute"], op, action["parameters"]), "execution_scope_required", 403)
-        fingerprint = digest(json.dumps(action, sort_keys=True, separators=(",", ":")))
+        serialized = json.dumps(action, sort_keys=True, separators=(",", ":"))
+        # The import link may contain credentials. Key the fingerprint with
+        # this request's bearer, which is never stored as plaintext.
+        fingerprint = (hmac.new(credential.encode("ascii"), serialized.encode("ascii"), hashlib.sha256).hexdigest()
+                       if op == OUTBOUND_IMPORT else digest(serialized))
         prior = c.execute("SELECT state,request_hash FROM ai_access_actions WHERE token_id=? AND request_id=?",
                           (actor["id"], request_id)).fetchone()
         if prior:
@@ -494,7 +603,7 @@ def _handle(handler, panel, route, post, rate, admin):
         # Otherwise a rejected POST can reset TLS while the body is unread.
         if post:
             h.connection.settimeout(5)
-            body = bounded_json(h.headers, h.rfile)
+            body = bounded_json(h.headers, h.rfile, limit=20000 if route == "/api/v1/ai/actions" else 4096)
         aliases, _ = inventory(p)
         now = int(time.time())
         if admin:
@@ -566,6 +675,8 @@ def _handle(handler, panel, route, post, rate, admin):
                     "source_refs": sorted(actor["source_pins"]),
                     "managed_ids": managed,
                 }
+                if OUTBOUND_IMPORT in actor["execute"]:
+                    view["outbound_permissions"]["can_import"] = True
             return h.send(200, view)
         if post and route == "/api/v1/ai/actions":
             require(bool(actor["execute"]), "execution_scope_required", 403)

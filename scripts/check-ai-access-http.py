@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise scoped access through the actual API on an isolated local panel."""
+import base64
 import contextlib
 import http.client
 import json
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -143,6 +145,119 @@ class Access(unittest.TestCase):
                 self.assertEqual(send(prefix+"/"+issued["id"]+"/revoke",session=admin,body={})[0],200)
                 self.assertEqual(do("set",16,writer,id="other",outbound_ref="approved")[0],401)
                 runtime.assert_not_called()
+
+    def test_import_parses_three_supported_link_formats(self):
+        vmess = base64.b64encode(json.dumps({"add":"8.8.4.4","port":"443",
+            "id":"01234567-89ab-4cde-8123-456789abcdef","tls":"tls"}).encode()).decode()
+        profiles = (
+            ("vmess", "vmess://"+vmess),
+            ("vless", "vless://01234567-89ab-4cde-8123-456789abcdef@8.8.4.4:443?security=tls"),
+            ("trojan", "trojan://test-credential@8.8.4.4:443?security=tls"),
+        )
+        for protocol, link in profiles:
+            with self.subTest(protocol=protocol):
+                profile = ai_access.prepare_import("fixture",link,["8.8.4.4:443"])
+                self.assertEqual(profile["outbound"]["protocol"],protocol)
+                self.assertEqual(profile["outbound"]["settings"]["address"],"8.8.4.4")
+                self.assertEqual(profile["label"],"fixture")
+
+    def test_bearer_imports_new_link_only_to_admin_approved_public_destination(self):
+        with tempfile.TemporaryDirectory() as d, contextlib.ExitStack() as stack:
+            root = Path(d)
+            for name, value in (("BASE", root), ("DB", root/"db"), ("PANEL_TLS_DIR", root), ("SESSIONS", {})):
+                stack.enter_context(patch.object(panel, name, value))
+            stack.enter_context(patch.object(panel, "server_rows", return_value=[{"id":"test-a","host":"192.0.2.1"}]))
+            stack.enter_context(patch.object(ai_access, "_ADMIN_LIMITS", ai_access.rate_limits()))
+            stack.enter_context(patch.object(ai_access, "_PUBLIC_LIMITS", ai_access.rate_limits()))
+            runtime = stack.enter_context(patch.object(panel, "privileged", return_value={"ok":True}))
+            dns = {"fresh-provider.example.":["8.8.4.4"],"mixed-provider.example.":["8.8.4.4","192.168.0.2"]}
+            lookups = []
+
+            def resolve(host, port, *, type):
+                lookups.append((host,port))
+                return [(0,type,0,"",(address,port)) for address in dns[host]]
+
+            stack.enter_context(patch.object(ai_access, "socket", SimpleNamespace(getaddrinfo=resolve,SOCK_STREAM=1)))
+            subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1",
+                            "-subj","/CN=panel.test","-keyout",str(root/"privkey.pem"),
+                            "-out",str(root/"fullchain.pem")], check=True, capture_output=True)
+            with panel.db() as c:
+                c.execute("INSERT INTO accounts(name,role,digest) VALUES('admin','admin','fixture')")
+            admin = panel._new_session("admin","admin")
+            tls = ssl.create_default_context(cafile=str(root/"fullchain.pem"))
+            tls.check_hostname = False
+            tls.verify_flags &= ~getattr(ssl,"VERIFY_X509_STRICT",0)
+            prefix = "/api/v1/admin/ai/tokens"
+            actions = "/api/v1/ai/actions"
+            scheme_link = "trojan://fresh-synthetic-credential@fresh-provider.example:443?security=tls&type=ws#fresh-synthetic-credential"
+            raw_secret = "fresh-synthetic-credential"
+
+            def send(route, *, session=None, token=None, body=None):
+                headers = {"Host":"panel.test:8765","Origin":ORIGIN,"Content-Type":"application/json"}
+                if session: headers["Cookie"] = "tunnelmgr_session=" + session
+                if token: headers["Authorization"] = "Bearer " + token
+                client = http.client.HTTPSConnection("127.0.0.1",port,context=tls,timeout=5)
+                try:
+                    client.request("POST" if body is not None else "GET",route,
+                                   json.dumps(body) if body is not None else None,headers)
+                    reply = client.getresponse()
+                    raw = reply.read()
+                    self.assertNotIn(raw_secret.encode(),raw)
+                    return reply.status,json.loads(raw)
+                finally: client.close()
+
+            def action(n, link=scheme_link, ident="imported"):
+                return {"operation":"xray.outbound.import","request_id":f"{n:024x}",
+                        "parameters":{"id":ident,"link":link}}
+
+            with running_panel(https="0",force_totp="0",remote=False) as port:
+                issue = {"label":"import fixture","nodes":["local"],"can_plan":True,"hours":1,
+                         "execute":["xray.outbound.import","xray.outbound.delete"]}
+                for target in ("192.168.0.3:443","127.0.0.1:443","[::1]:443","[64:ff9b::a00:1]:443",
+                               "https://fresh-provider.example:443","user@fresh-provider.example:443",
+                               "fresh-provider.example","fresh-provider.example:0"):
+                    self.assertEqual(send(prefix,session=admin,body={**issue,"outbound_targets":[target]})[0],400)
+                self.assertEqual(send(prefix,session=admin,body=issue)[0],400)
+                targets = ["FRESH-provider.example:443","mixed-provider.example:443"]
+                status, issued = send(prefix,session=admin,body={**issue,"outbound_targets":targets})
+                self.assertEqual(status,201)
+                writer = issued["token"]
+                other = send(prefix,session=admin,body={**issue,"execute":[]})[1]["token"]
+                self.assertEqual(send(actions,body=action(1))[0],401)
+                self.assertEqual(send(actions,token=other,body=action(1))[0],403)
+                self.assertEqual(send(actions,token=writer,session=admin,body=action(1))[0],401)
+                proposal = {k: action(1)[k] for k in ("operation","parameters")}
+                self.assertEqual(send("/api/v1/ai/plans",token=writer,body=proposal)[0],400)
+                for n, link in enumerate((scheme_link.replace("fresh-provider","other-provider"),
+                                          scheme_link.replace(":443",":444")),2):
+                    self.assertEqual(send(actions,token=writer,body=action(n,link))[0],403)
+                self.assertFalse(lookups)
+                self.assertEqual(send(actions,token=writer,body=action(4,scheme_link.replace("fresh-provider","mixed-provider")))[0],409)
+                insecure = scheme_link.replace("security=tls","security=tls&allowInsecure=1")
+                self.assertEqual(send(actions,token=writer,body=action(5,insecure))[0],400)
+                runtime.assert_not_called()
+                self.assertEqual(send(actions,token=writer,body=action(6))[1]["state"],"applied")
+                self.assertEqual(send(actions,token=writer,body=action(6))[1]["state"],"applied")
+                runtime.assert_called_once()
+                self.assertEqual(send(actions,token=writer,body=action(6,scheme_link.replace("trojan:","vless:")))[0],409)
+                config = runtime.call_args.args[0]["config"]
+                self.assertEqual(config["inbounds"][0]["listen"],"127.0.0.1")
+                line = panel.proxy_line("imported")
+                self.assertEqual(line["address"],"fresh-provider.example")
+                self.assertEqual(line["outbound"]["settings"]["address"],"8.8.4.4")
+                stream = line["outbound"]["streamSettings"]
+                self.assertEqual(stream["tlsSettings"]["serverName"],"fresh-provider.example")
+                self.assertEqual(stream["wsSettings"]["headers"]["Host"],"fresh-provider.example")
+                self.assertNotIn(raw_secret,str(panel.proxy_line_summaries()))
+                self.assertEqual(lookups,[("mixed-provider.example.",443),("fresh-provider.example.",443)])
+                with panel.db() as c:
+                    self.assertEqual(c.execute("SELECT COUNT(*) FROM ai_access_proposals").fetchone()[0],0)
+                    for table in ("ai_access_actions","proxy_lines","ai_access_tokens"):
+                        self.assertNotIn(raw_secret,json.dumps([dict(row) for row in c.execute("SELECT * FROM "+table)]))
+                self.assertEqual(send("/api/v1/ai/topology",token=writer)[1]["outbound_permissions"]["can_import"],True)
+                delete = {"operation":"xray.outbound.delete","request_id":"a"*24,"parameters":{"id":"imported"}}
+                self.assertEqual(send(actions,token=writer,body=delete)[1]["state"],"applied")
+                self.assertFalse(panel.proxy_line_path("imported").exists())
 
     def test_scoped_tokens_and_proposals_on_tls(self):
         with tempfile.TemporaryDirectory() as d, contextlib.ExitStack() as stack:

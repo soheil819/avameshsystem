@@ -2369,7 +2369,8 @@ var names2 = {
   "haproxy.forward.set": "\u0633\u0627\u062E\u062A \u067E\u0648\u0631\u062A\u200C\u0641\u0648\u0631\u0648\u0627\u0631\u062F HAProxy \u0631\u0648\u06CC IP \u062F\u0627\u062E\u0644\u06CC Mesh",
   "haproxy.forward.delete": "\u062D\u0630\u0641 \u067E\u0648\u0631\u062A\u200C\u0641\u0648\u0631\u0648\u0627\u0631\u062F \u062F\u0627\u062E\u0644\u06CC Mesh \u0628\u06CC\u0646 \u0646\u0648\u062F\u0647\u0627\u06CC \u0645\u062C\u0627\u0632",
   "xray.outbound.set": "\u0633\u0627\u062E\u062A Outbound \u062F\u0631 Core \u0627\u0632 \u0645\u0646\u0627\u0628\u0639 \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647",
-  "xray.outbound.delete": "\u062D\u0630\u0641 Outbound\u0647\u0627\u06CC \u0633\u0627\u062E\u062A\u0647\u200C\u0634\u062F\u0647 \u0628\u0627 AI \u0628\u0631\u0627\u06CC \u0647\u0645\u06CC\u0646 \u0627\u062F\u0645\u06CC\u0646"
+  "xray.outbound.delete": "\u062D\u0630\u0641 Outbound\u0647\u0627\u06CC \u0633\u0627\u062E\u062A\u0647\u200C\u0634\u062F\u0647 \u0628\u0627 AI \u0628\u0631\u0627\u06CC \u0647\u0645\u06CC\u0646 \u0627\u062F\u0645\u06CC\u0646",
+  "xray.outbound.import": "\u062B\u0628\u062A \u0644\u06CC\u0646\u06A9 \u062C\u062F\u06CC\u062F Outbound \u0631\u0648\u06CC Core"
 };
 var tunnels = {
   backhaul: "Backhaul (TUN/TCP)",
@@ -2456,6 +2457,9 @@ function createAiTokens(element17, canUse) {
     el3("outbound-refs").querySelectorAll("input").forEach((input) => {
       input.disabled = !setGranted;
     });
+    const importGranted = !!form.querySelector('input[value="xray.outbound.import"]:checked');
+    el3("outbound-import-group").hidden = !importGranted;
+    el3("outbound-targets").disabled = !importGranted;
   }
   form.addEventListener("change", syncOutboundSources);
   const fail = () => {
@@ -2517,6 +2521,11 @@ function createAiTokens(element17, canUse) {
           refs.className = "help";
           item.append(refs);
         }
+        if (row.outbound_targets?.length) {
+          const targets = text("p", "\u0645\u0642\u0635\u062F\u0647\u0627\u06CC \u0645\u062C\u0627\u0632 \u0628\u0631\u0627\u06CC \u0644\u06CC\u0646\u06A9 \u062C\u062F\u06CC\u062F: " + row.outbound_targets.join("\u060C "));
+          targets.className = "help";
+          item.append(targets);
+        }
         item.append(remove);
         el3("tokens").append(item);
       }
@@ -2552,6 +2561,11 @@ function createAiTokens(element17, canUse) {
       message2.textContent = "\u062D\u062F\u0627\u0642\u0644 \u06CC\u06A9 \u0645\u0646\u0628\u0639 Outbound \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646.";
       return;
     }
+    const targets = String(data.get("outbound_targets") || "").split(/[\n,،]/).map((value) => value.trim()).filter(Boolean);
+    if (execute.includes("xray.outbound.import") && (!targets.length || targets.length > 16)) {
+      message2.textContent = "\u0628\u0631\u0627\u06CC \u0648\u0631\u0648\u062F \u0644\u06CC\u0646\u06A9 \u062C\u062F\u06CC\u062F \u0628\u06CC\u0646 \u06F1 \u062A\u0627 \u06F1\u06F6 \u0645\u0642\u0635\u062F \u0628\u0647 \u0647\u0645\u0631\u0627\u0647 \u067E\u0648\u0631\u062A \u0648\u0627\u0631\u062F \u06A9\u0646.";
+      return;
+    }
     const current = generation;
     issue.disabled = true;
     try {
@@ -2561,7 +2575,8 @@ function createAiTokens(element17, canUse) {
         can_plan: data.has("can_plan"),
         execute,
         hours: Number(data.get("hours")),
-        ...execute.includes("xray.outbound.set") ? { outbound_refs: refs } : {}
+        ...execute.includes("xray.outbound.set") ? { outbound_refs: refs } : {},
+        ...execute.includes("xray.outbound.import") ? { outbound_targets: targets } : {}
       });
       if (generation !== current || !canUse()) return;
       secret.value = row.token;

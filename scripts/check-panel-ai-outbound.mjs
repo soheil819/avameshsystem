@@ -32,7 +32,7 @@ test('Outbound grants and source selection are explicit in panel settings', {ski
   globalThis.fetch=async(url,opts)=>{
    if(opts.method==='POST'){submitted=JSON.parse(opts.body);return {ok:true,json:async()=>({token:'synthetic'})};}
    return {ok:true,json:async()=>url.endsWith('/tokens')
-    ? {items:[],nodes:['local','test-a'],execute:['xray.outbound.set','xray.outbound.delete'],outbound_refs:['approved','other']}
+    ? {items:[],nodes:['local','test-a'],execute:['xray.outbound.set','xray.outbound.delete','xray.outbound.import'],outbound_refs:['approved','other']}
     : {items:[]}};
   };
   try{
@@ -53,6 +53,13 @@ test('Outbound grants and source selection are explicit in panel settings', {ski
    submit();await wait();
    assert(el('outbound-group').hidden&&!('outbound_refs' in submitted)&&submitted.execute.join()==='xray.outbound.delete',
     'delete is not independently scoped');
+   submitted=undefined;input('xray.outbound.delete').click();input('xray.outbound.import').click();
+   assert(!el('outbound-import-group').hidden&&el('outbound-group').hidden,'import destinations not isolated');
+   submit();await wait();assert(!submitted,'import accepted without destinations');
+   el('outbound-targets').value='fresh.example:443, another.example:8443';
+   submit();await wait();
+   assert(submitted?.execute.join()==='xray.outbound.import'&&submitted.outbound_targets.join()==='fresh.example:443,another.example:8443'
+     &&!('outbound_refs' in submitted),'wrong import grant or destinations');
    done.textContent='PASS';
   }catch(e){done.textContent=e.message;}
   `;

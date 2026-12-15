@@ -196,7 +196,7 @@ ROUTED_MESH_STATUS_LOCK_WAIT_SECONDS=240
 MESH_EVENT_COORDINATOR=None
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
 
-DB_SCHEMA_VERSION=18
+DB_SCHEMA_VERSION=19
 
 class LatestEventFrame:
     def __init__(self,event):
@@ -4137,7 +4137,8 @@ def _install_proxy_line(line,*,ai_owner=None,ai_ref=None):
         if c.execute('SELECT 1 FROM proxy_lines WHERE id=?',(ident,)).fetchone():raise ValueError('proxy line ID already exists')
     line={**line,'socks_port':_proxy_socks_port(ident),'created_at':int(time.time())}
     metadata={key:line[key] for key in ('id','tag','protocol','address','port','label','socks_port','created_at')}
-    if ai_owner is not None:metadata.update(ai_owner=ai_owner,ai_ref=ai_ref)
+    if ai_owner is not None:metadata['ai_owner']=ai_owner
+    if ai_ref is not None:metadata['ai_ref']=ai_ref
     # A failed earlier operation may have left an untracked secret. Do not replace it.
     if proxy_line_path(ident).exists():raise ValueError('proxy line file already exists')
     _write_proxy_line(line)
@@ -4165,6 +4166,10 @@ def create_ai_proxy_line(ident,source,owner):
         tag='line_'+ident
         return _install_proxy_line({**source,'id':ident,'tag':tag,'label':ident,
                                    'outbound':{**source['outbound'],'tag':tag}},ai_owner=owner,ai_ref=source['id'])
+
+def import_ai_proxy_line(line,owner):
+    with PROXY_LOCK:
+        return _install_proxy_line(line,ai_owner=owner)
 
 def delete_proxy_line(ident):
     with PROXY_LOCK:
