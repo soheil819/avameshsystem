@@ -24,6 +24,126 @@ ORIGIN = "https://panel.test:8765"
 
 
 class Access(unittest.TestCase):
+    def test_outbound_actions_use_approved_refs_and_preserve_private_config(self):
+        with tempfile.TemporaryDirectory() as d, contextlib.ExitStack() as stack:
+            root = Path(d)
+            for name, value in (("BASE", root), ("DB", root/"db"), ("PANEL_TLS_DIR", root), ("SESSIONS", {})):
+                stack.enter_context(patch.object(panel, name, value))
+            servers = [{"id":"test-a","host":"192.0.2.1"}]
+            stack.enter_context(patch.object(panel, "server_rows", return_value=servers))
+            stack.enter_context(patch.object(ai_access, "_ADMIN_LIMITS", ai_access.rate_limits()))
+            stack.enter_context(patch.object(ai_access, "_PUBLIC_LIMITS", ai_access.rate_limits()))
+            runtime = stack.enter_context(patch.object(panel, "privileged", return_value={"ok":True}))
+            subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1",
+                            "-subj","/CN=panel.test","-keyout",str(root/"privkey.pem"),
+                            "-out",str(root/"fullchain.pem")], check=True, capture_output=True)
+            with panel.db() as c:
+                for name, role in (("admin","admin"),("admin-other","admin"),("viewer","viewer")):
+                    c.execute("INSERT INTO accounts(name,role,digest) VALUES(?,?,?)",(name,role,"fixture-"+name))
+            admin = panel._new_session("admin","admin")
+            other = panel._new_session("admin-other","admin")
+            viewer = panel._new_session("viewer","viewer")
+            private_password = "synthetic-outbound-password"
+            private_host = "synthetic-upstream.example"
+            link = f"trojan://{private_password}@{private_host}:443?security=tls#fixture"
+            panel.create_proxy_line("approved",link)
+            panel.create_proxy_line("not-approved",link)
+            runtime.reset_mock()
+            tls = ssl.create_default_context(cafile=str(root/"fullchain.pem"))
+            tls.check_hostname = False
+            tls.verify_flags &= ~getattr(ssl,"VERIFY_X509_STRICT",0)
+            prefix = "/api/v1/admin/ai/tokens"
+            actions = "/api/v1/ai/actions"
+
+            def send(route, *, session=None, token=None, body=None, origin=ORIGIN):
+                headers = {"Host":"panel.test:8765","Origin":origin,"Content-Type":"application/json"}
+                if session: headers["Cookie"] = "tunnelmgr_session=" + session
+                if token: headers["Authorization"] = "Bearer " + token
+                client = http.client.HTTPSConnection("127.0.0.1",port,context=tls,timeout=5)
+                try:
+                    client.request("POST" if body is not None else "GET",route,
+                                   json.dumps(body) if body is not None else None,headers)
+                    reply = client.getresponse()
+                    raw = reply.read()
+                    self.assertNotIn(private_password.encode(),raw)
+                    self.assertNotIn(private_host.encode(),raw)
+                    return reply.status,json.loads(raw)
+                finally: client.close()
+
+            def do(op, n, token, **params):
+                return send(actions,token=token,body={"operation":"xray.outbound."+op,
+                            "request_id":f"{n:024x}","parameters":params})
+
+            def mint(session, *, execute, refs=(), scope=("local",)):
+                return send(prefix,session=session,body={"label":"outbound fixture","nodes":scope,
+                            "can_plan":True,"hours":1,"execute":execute,"outbound_refs":refs})
+
+            with running_panel(https="0",force_totp="0",remote=False) as port:
+                status, catalog = send(prefix,session=admin)
+                self.assertEqual(status,200)
+                self.assertEqual(catalog["outbound_refs"],["approved","not-approved"])
+                self.assertEqual(mint(viewer,execute=["xray.outbound.set"],refs=["approved"])[0],403)
+                self.assertEqual(mint(admin,execute=["xray.outbound.set"])[0],400)
+                self.assertEqual(mint(admin,execute=["xray.outbound.set"],refs=["approved"],scope=["test-a"])[0],400)
+                self.assertEqual(mint(admin,execute=["xray.outbound.set"],refs=["missing"])[0],409)
+                status, issued = mint(admin,execute=["xray.outbound.set"],refs=["approved"])
+                self.assertEqual(status,201)
+                writer = issued["token"]
+                _, issued_delete = mint(admin,execute=["xray.outbound.delete"])
+                _, outsider = mint(other,execute=["xray.outbound.delete"])
+                delete = issued_delete["token"]
+                self.assertEqual(do("set",1,None,id="made",outbound_ref="approved")[0],401)
+                self.assertEqual(do("set",2,delete,id="made",outbound_ref="approved")[0],403)
+                self.assertEqual(do("set",3,writer,id="made",outbound_ref="not-approved")[0],403)
+                self.assertEqual(do("set",4,writer,id="made",outbound_ref="approved",link=link)[0],400)
+                self.assertEqual(do("set",5,writer,id="approved",outbound_ref="approved")[0],409)
+                runtime.assert_not_called()
+                status, created = do("set",6,writer,id="made",outbound_ref="approved")
+                self.assertEqual((status,created["state"]),(200,"applied"))
+                self.assertEqual(do("set",6,writer,id="made",outbound_ref="approved"),(status,created))
+                self.assertEqual(runtime.call_count,1)
+                config = runtime.call_args.args[0]["config"]
+                self.assertTrue(all(i["listen"]=="127.0.0.1" for i in config["inbounds"]))
+                original = panel.proxy_line("approved")
+                made = panel.proxy_line("made")
+                self.assertEqual(made["outbound"],{**original["outbound"],"tag":"line_made"})
+                self.assertNotEqual(made["socks_port"],original["socks_port"])
+                self.assertEqual(panel.proxy_line_path("made").stat().st_mode & 0o777,0o600)
+                self.assertEqual(do("delete",7,writer,id="made")[0],403)
+                self.assertEqual(do("delete",8,outsider["token"],id="made")[0],404)
+                self.assertEqual(do("delete",9,delete,id="approved")[0],404)
+                self.assertEqual(send("/api/v1/ai/topology",token=delete)[1]["outbound_permissions"],
+                                 {"source_refs":[],"managed_ids":["made"]})
+                self.assertNotIn("made",send(prefix,session=admin)[1]["outbound_refs"])
+                with self.assertRaises(ValueError):
+                    panel.delete_proxy_line("approved")
+                with panel.db() as c:
+                    c.execute("INSERT INTO proxy_forwards(id,config) VALUES(?,?)",
+                              ("dependency",json.dumps({"id":"dependency","line_id":"made"})))
+                self.assertEqual(do("delete",10,delete,id="made")[0],409)
+                with panel.db() as c:
+                    c.execute("DELETE FROM proxy_forwards WHERE id='dependency'")
+                servers[0]["proxy_line_id"] = "made"
+                self.assertEqual(do("delete",11,delete,id="made")[0],409)
+                del servers[0]["proxy_line_id"]
+                runtime.return_value = {"ok":False,"error":private_password}
+                self.assertEqual(do("delete",12,delete,id="made")[1]["state"],"needs_verification")
+                self.assertEqual(panel.proxy_line("made"),made)
+                self.assertEqual(do("set",13,writer,id="failed",outbound_ref="approved")[1]["state"],"needs_verification")
+                self.assertFalse(panel.proxy_line_path("failed").exists())
+                with panel.db() as c:
+                    self.assertIsNone(c.execute("SELECT id FROM proxy_lines WHERE id='failed'").fetchone())
+                runtime.return_value = {"ok":True}
+                self.assertEqual(do("delete",14,delete,id="made")[1]["state"],"applied")
+                self.assertFalse(panel.proxy_line_path("made").exists())
+                panel.delete_proxy_line("approved")
+                panel.create_proxy_line("approved",link.replace(private_password,"new-synthetic-secret"))
+                runtime.reset_mock()
+                self.assertEqual(do("set",15,writer,id="other",outbound_ref="approved")[0],409)
+                self.assertEqual(send(prefix+"/"+issued["id"]+"/revoke",session=admin,body={})[0],200)
+                self.assertEqual(do("set",16,writer,id="other",outbound_ref="approved")[0],401)
+                runtime.assert_not_called()
+
     def test_scoped_tokens_and_proposals_on_tls(self):
         with tempfile.TemporaryDirectory() as d, contextlib.ExitStack() as stack:
             root = Path(d)

@@ -1,10 +1,12 @@
-type Token = { id: string; label: string; nodes: string[]; execute: string[]; expires_at: number };
-type Inventory = { nodes: string[]; execute: string[]; items: Token[] };
+type Token = { id: string; label: string; nodes: string[]; execute: string[]; outbound_refs?: string[]; expires_at: number };
+type Inventory = { nodes: string[]; execute: string[]; outbound_refs?: string[]; items: Token[] };
 type Proposal = { operation: string; nodes: string[]; parameters: Record<string, unknown>; expires_at: number };
 const names: Record<string, string> = {
   'tunnel.create': 'IPIP و GRE (مجوز قدیمی)',
   'haproxy.forward.set': 'ساخت پورت‌فوروارد HAProxy روی IP داخلی Mesh',
   'haproxy.forward.delete': 'حذف پورت‌فوروارد داخلی Mesh بین نودهای مجاز',
+  'xray.outbound.set': 'ساخت Outbound در Core از منابع انتخاب‌شده',
+  'xray.outbound.delete': 'حذف Outboundهای ساخته‌شده با AI برای همین ادمین',
 };
 const tunnels: Record<string, string> = {
   backhaul: 'Backhaul (TUN/TCP)', pango: 'Pango (TUN/TCP)', wireguard: 'WireGuard', openvpn: 'OpenVPN',
@@ -37,7 +39,7 @@ export function createAiTokens(element: HTMLElement | null, canUse: () => boolea
     form.reset();
     issue.disabled = true;
     message.textContent = '';
-    for (const key of ['nodes', 'operations', 'tunnels', 'tokens', 'proposals']) el(key).replaceChildren();
+    for (const key of ['nodes', 'operations', 'tunnels', 'outbound-refs', 'tokens', 'proposals']) el(key).replaceChildren();
   }
   async function api<T>(path: string, body?: unknown): Promise<T> {
     const options: RequestInit = {cache: 'no-store', credentials: 'same-origin'};
@@ -58,12 +60,18 @@ export function createAiTokens(element: HTMLElement | null, canUse: () => boolea
       });
       const label = document.createElement('label');
       label.className = 'ai-token-option';
-      const caption = text('span', name === 'nodes' ? (value === 'local' ? 'سرور مرکزی' : value) : scopeLabel(value));
-      if (isTunnel(value) || (name === 'nodes' && value !== 'local')) caption.dir = 'ltr';
+      const caption = text('span', name === 'nodes' && value === 'local' ? 'سرور مرکزی' : name === 'execute' ? scopeLabel(value) : value);
+      if (isTunnel(value) || name === 'outbound_refs' || (name === 'nodes' && value !== 'local')) caption.dir = 'ltr';
       label.append(input, caption);
       host.append(label);
     }
   }
+  function syncOutboundSources() {
+    const setGranted = !!form.querySelector<HTMLInputElement>('input[value="xray.outbound.set"]:checked');
+    el('outbound-group').hidden = !setGranted;
+    el('outbound-refs').querySelectorAll<HTMLInputElement>('input').forEach(input => { input.disabled = !setGranted; });
+  }
+  form.addEventListener('change', syncOutboundSources);
   const fail = () => { message.textContent = 'درخواست انجام نشد. ورود ادمین و اتصال HTTPS را بررسی کن.'; };
   async function load() {
     if (!canUse()) return;
@@ -77,6 +85,9 @@ export function createAiTokens(element: HTMLElement | null, canUse: () => boolea
       options('nodes', inventory.nodes, 'nodes');
       options('operations', inventory.execute.filter(key => !isTunnel(key)), 'execute');
       options('tunnels', inventory.execute.filter(isTunnel), 'execute');
+      options('outbound-refs', inventory.outbound_refs ?? [], 'outbound_refs');
+      el('outbound-empty').hidden = !!inventory.outbound_refs?.length;
+      syncOutboundSources();
       el('tunnel-group').hidden = !inventory.execute.some(isTunnel);
       issue.disabled = !inventory.nodes.length;
       el('tokens').replaceChildren();
@@ -99,7 +110,12 @@ export function createAiTokens(element: HTMLElement | null, canUse: () => boolea
         });
         const item = document.createElement('li');
         item.className = 'ai-token-entry';
-        item.append(name, info, scope, remove);
+        item.append(name, info, scope);
+        if (row.outbound_refs?.length) {
+          const refs = text('p', 'منابع Outbound: ' + row.outbound_refs.join('، '));
+          refs.className = 'help'; item.append(refs);
+        }
+        item.append(remove);
         el('tokens').append(item);
       }
       if (!inventory.items.length) el('tokens').append(text('li', 'هنوز توکن فعالی نیست.'));
@@ -117,12 +133,21 @@ export function createAiTokens(element: HTMLElement | null, canUse: () => boolea
     if (issue.disabled || !canUse()) return;
     clear();
     const data = new FormData(form);
-    if (!data.getAll('nodes').length) { message.textContent = 'حداقل یک نود انتخاب کن.'; return; }
+    const nodes = data.getAll('nodes'), execute = data.getAll('execute'), refs = data.getAll('outbound_refs');
+    if (!nodes.length) { message.textContent = 'حداقل یک نود انتخاب کن.'; return; }
+    if (execute.some(op => String(op).startsWith('xray.outbound.')) && !nodes.includes('local')) {
+      message.textContent = 'برای مجوز Outbound، سرور مرکزی را انتخاب کن.'; return;
+    }
+    if (execute.includes('xray.outbound.set') && !refs.length) {
+      message.textContent = 'حداقل یک منبع Outbound انتخاب کن.'; return;
+    }
     const current = generation;
     issue.disabled = true;
     try {
-      const row = await api<{token: string}>('tokens', {label: data.get('label'), nodes: data.getAll('nodes'),
-        can_plan: data.has('can_plan'), execute: data.getAll('execute'), hours: Number(data.get('hours'))});
+      const row = await api<{token: string}>('tokens', {label: data.get('label'), nodes,
+        can_plan: data.has('can_plan'), execute, hours: Number(data.get('hours')),
+        ...(execute.includes('xray.outbound.set') ? {outbound_refs: refs} : {}),
+      });
       if (generation !== current || !canUse()) return;
       secret.value = row.token; el('reveal').hidden = false; secret.select();
       message.textContent = 'توکن ساخته شد.';

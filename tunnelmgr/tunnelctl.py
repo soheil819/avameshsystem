@@ -196,7 +196,7 @@ ROUTED_MESH_STATUS_LOCK_WAIT_SECONDS=240
 MESH_EVENT_COORDINATOR=None
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
 
-DB_SCHEMA_VERSION=17
+DB_SCHEMA_VERSION=18
 
 class LatestEventFrame:
     def __init__(self,event):
@@ -4130,42 +4130,65 @@ def delete_proxy_forward(ident,server_id):
             raise
         return {'ok':True,'service':service}
 
+def _install_proxy_line(line,*,ai_owner=None,ai_ref=None):
+    """Install a validated line while the caller owns PROXY_LOCK."""
+    ident=line['id']
+    with db() as c:
+        if c.execute('SELECT 1 FROM proxy_lines WHERE id=?',(ident,)).fetchone():raise ValueError('proxy line ID already exists')
+    line={**line,'socks_port':_proxy_socks_port(ident),'created_at':int(time.time())}
+    metadata={key:line[key] for key in ('id','tag','protocol','address','port','label','socks_port','created_at')}
+    if ai_owner is not None:metadata.update(ai_owner=ai_owner,ai_ref=ai_ref)
+    # A failed earlier operation may have left an untracked secret. Do not replace it.
+    if proxy_line_path(ident).exists():raise ValueError('proxy line file already exists')
+    _write_proxy_line(line)
+    try:
+        with db() as c:c.execute('INSERT INTO proxy_lines(id,metadata) VALUES(?,?)',(ident,json.dumps(metadata,ensure_ascii=False)))
+        result=apply_proxy_host('local',new_line=ident)
+        if not result.get('ok'):raise RuntimeError(result.get('error','Xray did not accept the proxy line'))
+    except Exception:
+        with db() as c:c.execute('DELETE FROM proxy_lines WHERE id=?',(ident,))
+        proxy_line_path(ident).unlink(missing_ok=True)
+        try:apply_proxy_host('local')
+        except Exception:pass
+        raise
+    return {'ok':True,'item':metadata,'service':result}
+
 def create_proxy_line(ident,link):
     from xray_profiles import parse_link
     with PROXY_LOCK:
-        with db() as c:
-            if c.execute('SELECT 1 FROM proxy_lines WHERE id=?',(ident,)).fetchone():raise ValueError('proxy line ID already exists')
-        line=parse_link(ident,link);line['socks_port']=_proxy_socks_port(ident);line['created_at']=int(time.time())
-        metadata={key:line[key] for key in ('id','tag','protocol','address','port','label','socks_port','created_at')}
-        _write_proxy_line(line)
-        try:
-            with db() as c:c.execute('INSERT INTO proxy_lines(id,metadata) VALUES(?,?)',(ident,json.dumps(metadata,ensure_ascii=False)))
-            result=apply_proxy_host('local',new_line=ident)
-            if not result.get('ok'):raise RuntimeError(result.get('error','Xray did not accept the proxy line'))
-        except Exception:
-            with db() as c:c.execute('DELETE FROM proxy_lines WHERE id=?',(ident,))
-            proxy_line_path(ident).unlink(missing_ok=True)
-            try:apply_proxy_host('local')
-            except Exception:pass
-            raise
-        return {'ok':True,'item':metadata,'service':result}
+        return _install_proxy_line(parse_link(ident,link))
+
+def create_ai_proxy_line(ident,source,owner):
+    # Copy a previously approved profile internally; never accept connection
+    # material from the AI. Generate an independent tag and local listener.
+    with PROXY_LOCK:
+        tag='line_'+ident
+        return _install_proxy_line({**source,'id':ident,'tag':tag,'label':ident,
+                                   'outbound':{**source['outbound'],'tag':tag}},ai_owner=owner,ai_ref=source['id'])
 
 def delete_proxy_line(ident):
     with PROXY_LOCK:
         line=proxy_line(ident)
         users=[row['id'] for row in server_rows() if row.get('proxy_line_id')==ident]
         forwards=[row['id'] for row in proxy_forward_rows() if row.get('line_id')==ident]
-        if users or forwards:
+        with db() as c:
+            derived=[r['id'] for r in c.execute("SELECT id,metadata FROM proxy_lines ORDER BY id")
+                     if json.loads(r['metadata']).get('ai_ref')==ident]
+        if users or forwards or derived:
             detail=[]
+            if derived:detail.append('خطوط ساخته‌شده از این منبع: '+', '.join(derived))
             if users:detail.append('SSH سرورها: '+', '.join(users))
             if forwards:detail.append('فورواردها: '+', '.join(forwards))
             raise ValueError('ابتدا مسیرهای استفاده‌کننده از خط را جدا کن؛ '+'؛ '.join(detail))
-        with db() as c:c.execute('DELETE FROM proxy_lines WHERE id=?',(ident,))
-        proxy_line_path(ident).unlink(missing_ok=True)
-        try:result=apply_proxy_host('local',retiring_line=ident)
+        with db() as c:
+            old_metadata=c.execute('SELECT metadata FROM proxy_lines WHERE id=?',(ident,)).fetchone()['metadata']
+            c.execute('DELETE FROM proxy_lines WHERE id=?',(ident,))
+        try:
+            proxy_line_path(ident).unlink(missing_ok=True)
+            result=apply_proxy_host('local',retiring_line=ident)
         except Exception:
             _write_proxy_line(line)
-            with db() as c:c.execute('INSERT INTO proxy_lines(id,metadata) VALUES(?,?)',(ident,json.dumps({key:line[key] for key in ('id','tag','protocol','address','port','label','socks_port','created_at')},ensure_ascii=False)))
+            with db() as c:c.execute('INSERT INTO proxy_lines(id,metadata) VALUES(?,?)',(ident,old_metadata))
             raise
         return {'ok':True,'service':result}
 

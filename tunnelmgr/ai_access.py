@@ -26,7 +26,8 @@ FORWARD_GRANTS = ("haproxy.forward.set", "haproxy.forward.delete")
 _EXEC_LOCK = threading.Lock()
 TRANSPORTS = frozenset("ipip gre gretap geneve vxlan sit-6to4 sit-isatap gre-fou ipip-fou sit-fou l2tpv3 ipsec-ikev2 ipsec-esp-udp esp backhaul pango wireguard openvpn".split())
 TUNNEL_GRANTS = tuple("tunnel.create:" + transport for transport in sorted(TRANSPORTS))
-ISSUABLE = (*TUNNEL_GRANTS, *FORWARD_GRANTS)
+OUTBOUND_GRANTS = ("xray.outbound.set", "xray.outbound.delete")
+ISSUABLE = (*TUNNEL_GRANTS, *FORWARD_GRANTS, *OUTBOUND_GRANTS)
 
 
 def action_allowed(grants, op, params):
@@ -54,6 +55,8 @@ def migrate(conn):
     conn.execute("CREATE INDEX IF NOT EXISTS ai_access_proposals_token ON ai_access_proposals(token_id)")
     if "execute" not in {row[1] for row in conn.execute("PRAGMA table_info(ai_access_tokens)")}:
         conn.execute("ALTER TABLE ai_access_tokens ADD COLUMN execute TEXT NOT NULL DEFAULT '[]'")
+    if "outbound_refs" not in {row[1] for row in conn.execute("PRAGMA table_info(ai_access_tokens)")}:
+        conn.execute("ALTER TABLE ai_access_tokens ADD COLUMN outbound_refs TEXT NOT NULL DEFAULT '{}'")
     conn.execute("""CREATE TABLE IF NOT EXISTS ai_access_actions (
         token_id TEXT NOT NULL, request_id TEXT NOT NULL, request_hash TEXT NOT NULL,
         operation TEXT NOT NULL, state TEXT NOT NULL, started INTEGER NOT NULL,
@@ -79,12 +82,42 @@ def digest(value):
 
 def public(row):
     return {"id": row["id"], "label": row["label"], "nodes": sorted(json.loads(row["binding"])),
-            "can_plan": bool(row["plan"]), "execute": json.loads(row["execute"]), "expires_at": row["expires"]}
+            "can_plan": bool(row["plan"]), "execute": json.loads(row["execute"]),
+            "outbound_refs": sorted(json.loads(row["outbound_refs"])), "expires_at": row["expires"]}
 
 
-def issue(conn, owner, body, registry, now):
+def outbound_catalog(conn):
+    candidates = []
+    for row in conn.execute("SELECT id,metadata FROM proxy_lines ORDER BY id"):
+        if not ID.fullmatch(row["id"]):
+            continue
+        try:
+            meta = json.loads(row["metadata"])
+            if isinstance(meta, dict) and "ai_owner" not in meta and meta.get("id") == row["id"]:
+                candidates.append(row["id"])
+        except (ValueError, TypeError):
+            continue
+    return candidates
+
+
+def outbound_profile(panel, ref):
+    try:
+        source = panel.proxy_line(ref)
+    except (OSError, RuntimeError, ValueError, KeyError):
+        raise Invalid(409, "outbound_source_unavailable") from None
+    require(source.get("id") == ref and "ai_owner" not in source
+            and isinstance(source.get("outbound"), dict), "outbound_source_unavailable", 409)
+    return source
+
+
+def outbound_pin(source):
+    # Digests are private and bind grants to the exact approved profile/version.
+    return digest(json.dumps(source, sort_keys=True, separators=(",", ":")))
+
+
+def issue(conn, owner, body, registry, now, panel=None):
     required = {"label", "nodes", "can_plan", "hours"}
-    require(required <= set(body) <= required | {"execute"})
+    require(required <= set(body) <= required | {"execute", "outbound_refs"})
     grant = body.get("execute", [])
     require(type(grant) is list and len(grant) <= len(ISSUABLE) + 1
             and all(type(op) is str and op in (*ISSUABLE, "tunnel.create") for op in grant)
@@ -94,14 +127,22 @@ def issue(conn, owner, body, registry, now):
     require(type(hours) is int and 1 <= hours <= 168 and type(body["can_plan"]) is bool)
     scope = nodes(body["nodes"])
     require(set(scope) <= set(registry), "node_not_registered")
+    refs = body.get("outbound_refs", [])
+    require(type(refs) is list and len(refs) <= 32
+            and all(type(ref) is str and ID.fullmatch(ref) for ref in refs)
+            and len(refs) == len(set(refs)), "invalid_outbound_refs")
+    require(not set(grant) & set(OUTBOUND_GRANTS) or "local" in scope, "outbound_requires_core")
+    require(bool(refs) == ("xray.outbound.set" in grant), "outbound_source_selection_required")
+    pins = {ref: outbound_pin(outbound_profile(panel, ref)) for ref in refs}
     conn.execute("DELETE FROM ai_access_proposals WHERE expires<=?", (now,))
     conn.execute("DELETE FROM ai_access_tokens WHERE expires<=?", (now,))
     require(conn.execute("SELECT COUNT(*) FROM ai_access_tokens").fetchone()[0] < 12, "token_limit", 409)
     ident = secrets.token_hex(12)
     secret = f"ava_ai_{ident}.{secrets.token_urlsafe(32)}"
     expires = now + hours * 3600
-    conn.execute("INSERT INTO ai_access_tokens(id,digest,owner,label,binding,plan,expires,execute) VALUES (?,?,?,?,?,?,?,?)", (
-        ident, digest(secret), owner, label.strip(), json.dumps({n: registry[n] for n in scope}), body["can_plan"], expires, json.dumps(grant)))
+    conn.execute("INSERT INTO ai_access_tokens(id,digest,owner,label,binding,plan,expires,execute,outbound_refs) VALUES (?,?,?,?,?,?,?,?,?)", (
+        ident, digest(secret), owner, label.strip(), json.dumps({n: registry[n] for n in scope}), body["can_plan"], expires,
+        json.dumps(grant), json.dumps(pins)))
     return {"id": ident, "token": secret, "expires_at": expires}
 
 
@@ -113,6 +154,8 @@ def authorize(conn, auth, registry, now):
     require(hmac.compare_digest(digest(auth[7:]), row["digest"] if row else "0" * 64) and row,
             "invalid_token", 401)
     actor = public(row)
+    actor["owner"] = row["owner"]
+    actor["source_pins"] = json.loads(row["outbound_refs"])
     actor["nodes"] = [nid for nid, pin in json.loads(row["binding"]).items() if registry.get(nid) == pin]
     require(actor["nodes"], "invalid_token", 401)
     return actor
@@ -283,11 +326,37 @@ def create_tunnel(p, ident, params, servers, aliases):
         raise RuntimeError("mutation did not confirm")
 
 
-def run_action(p, action, servers, aliases, allowed):
+def run_outbound(p, op, params, actor):
+    ident = params["id"]
+    with p.PROXY_LOCK:
+        with p.db() as c:
+            existing = c.execute("SELECT metadata FROM proxy_lines WHERE id=?", (ident,)).fetchone()
+        if op == "xray.outbound.set":
+            ref = params["outbound_ref"]
+            pin = actor["source_pins"].get(ref)
+            require(pin is not None, "outbound_source_out_of_scope", 403)
+            require(not existing, "outbound_already_exists", 409)
+            source = outbound_profile(p, ref)
+            require(hmac.compare_digest(pin, outbound_pin(source)), "outbound_source_changed", 409)
+            result = p.create_ai_proxy_line(ident, source, actor["owner"])
+        else:
+            require(existing and json.loads(existing["metadata"]).get("ai_owner") == actor["owner"],
+                    "managed_outbound_not_found", 404)
+            require(not any(s.get("proxy_line_id") == ident for s in p.server_rows())
+                    and not any(f.get("line_id") == ident for f in p.proxy_forward_rows()),
+                    "outbound_in_use", 409)
+            result = p.delete_proxy_line(ident)
+        if not isinstance(result, dict) or result.get("ok") is not True:
+            raise RuntimeError("Xray did not confirm the operation")
+
+
+def run_action(p, action, servers, aliases, allowed, actor=None):
     op, params = action["operation"], action["parameters"]
     ident = params["id"]
     if op == "tunnel.create":
         create_tunnel(p, ident, params, servers, aliases)
+    elif op in OUTBOUND_GRANTS:
+        run_outbound(p, op, params, actor)
     elif op.startswith("haproxy.forward."):
         node = params["node"]
         with p.FORWARD_LOCK:
@@ -355,7 +424,7 @@ def execute(p, credential, body):
                   (actor["id"], request_id, fingerprint, op, "running", now))
     rejection = None
     try:
-        run_action(p, action, servers, aliases, actor["nodes"])
+        run_action(p, action, servers, aliases, actor["nodes"], actor)
         state = "applied"
     except Invalid as error:
         state, rejection = "rejected", error
@@ -443,10 +512,12 @@ def _handle(handler, panel, route, post, rate, admin):
                 if not post:
                     with p.db() as c:
                         items = [public(r) for r in c.execute("SELECT * FROM ai_access_tokens WHERE expires>? ORDER BY expires", (now,))]
-                    return h.send(200, {"items": items, "nodes": sorted(aliases), "execute": ISSUABLE})
-                with p.db() as c:
+                        outbound_refs = outbound_catalog(c)
+                    return h.send(200, {"items": items, "nodes": sorted(aliases), "execute": ISSUABLE,
+                                        "outbound_refs": outbound_refs})
+                with p.PROXY_LOCK, p.db() as c:
                     c.execute("BEGIN IMMEDIATE")
-                    answer = issue(c, h.session()["name"], body, aliases, now)
+                    answer = issue(c, h.session()["name"], body, aliases, now, p)
                 return h.send(201, answer)
             if route == "/api/v1/admin/ai/proposals" and not post:
                 with p.db() as c:
@@ -480,10 +551,22 @@ def _handle(handler, panel, route, post, rate, admin):
             status["local"] = True
             tunnels = [(sid, x) for sid, _, group in statuses if sid != "local" for x in group]
             tunnels.extend(("local", x) for x in p.rows())
-            with p.db() as c:
-                outbounds = [dict(row) for row in c.execute("SELECT id FROM proxy_lines ORDER BY id")]
-            return h.send(200, scoped_snapshot(actor["nodes"], status, tunnels,
-                p.routed_mesh_status_snapshot(trigger_stale_refresh=False), p.forward_rows(), outbounds))
+            outbounds, managed = [], []
+            if "local" in actor["nodes"]:
+                with p.db() as c:
+                    for row in c.execute("SELECT id,metadata FROM proxy_lines ORDER BY id"):
+                        outbounds.append({"id": row["id"]})
+                        if ("xray.outbound.delete" in actor["execute"]
+                                and json.loads(row["metadata"]).get("ai_owner") == actor["owner"]):
+                            managed.append(row["id"])
+            view = scoped_snapshot(actor["nodes"], status, tunnels,
+                p.routed_mesh_status_snapshot(trigger_stale_refresh=False), p.forward_rows(), outbounds)
+            if "local" in actor["nodes"] and set(actor["execute"]) & set(OUTBOUND_GRANTS):
+                view["outbound_permissions"] = {
+                    "source_refs": sorted(actor["source_pins"]),
+                    "managed_ids": managed,
+                }
+            return h.send(200, view)
         if post and route == "/api/v1/ai/actions":
             require(bool(actor["execute"]), "execution_scope_required", 403)
             require(_EXEC_LOCK.acquire(blocking=False), "execution_busy", 409)
