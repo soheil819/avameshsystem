@@ -1,3 +1,10 @@
+## epsilon.16
+
+- Remove PasarGuard and MMD connections, provider account sign-in, and Ava subscription wrappers from AvaMeshSystem. Existing Ava wrapper links stop working after upgrade; replace them with links from the original providers.
+- Remove renewal requests, pricing, wallets, invoices, and receipt submission and review from the admin panel, API, and Telegram Mini App. Native AvaMesh accounts and network administration remain available.
+- Add an explicit, dry-run-first tool for purging historical Ava financial records. Installing the update does **not** delete existing data or backups. See the [upgrade and migration notes](https://github.com/soheil819/avameshsystem/blob/epsilon.16/docs/ava-service-subscriptions.md).
+- Add a read-only network status chart and expandable details for tunnels and Mesh links in the panel assistant. It reads local panel data without sending it to the model.
+
 ## epsilon.15
 
 - دستیار مدیر پنل با API سازگار با OpenAI، آدرس و مدل قابل‌انتخاب، فهرست خودکار مدل‌ها و پشتیبانی از Chat Completions و Responses.
