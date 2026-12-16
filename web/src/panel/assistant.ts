@@ -1,3 +1,6 @@
+import { readNetworkVisual, renderNetworkVisual } from './assistant-network-visual';
+import { wantsNetworkVisual } from './assistant-visual-intent';
+
 type Settings = {configured:boolean;model:string;base_url:string;api_mode:string};
 type Turn = {role:'user'|'assistant';content:string};
 type TranscriptTurn = Turn | {role:'panel';content:string};
@@ -15,6 +18,7 @@ export function createPanelAssistant(view:()=>Page) {
   const settingsStatus=part('settings-status'), chatStatus=part('chat-status');
   const preview=part('preview'), details=part('details');
   const older=part<HTMLButtonElement>('older-history');
+  const visual=part<HTMLButtonElement>('network-visual');
   let historyBefore:number|null=null;
   const controls=(where:HTMLElement,locked:boolean)=>where.querySelectorAll<HTMLButtonElement|HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement>('button,input,select,textarea')
     .forEach(el=>{el.disabled=locked;});
@@ -165,6 +169,7 @@ export function createPanelAssistant(view:()=>Page) {
     controls(part('chat-form'),busy||!configured||!!pending);
     controls(preview,busy||!pending);
     older.disabled=busy||!!pending;
+    if(visual)visual.disabled=busy||!!pending||active!=='assistant'||location.protocol!=='https:';
     part('setup-link').hidden=configured;
   }
   function current(turn:number){return generation===turn&&active===view()&&location.protocol==='https:';}
@@ -280,6 +285,35 @@ export function createPanelAssistant(view:()=>Page) {
     if(!confirm('کلید ذخیره‌شدهٔ سرویس مدل حذف شود؟'))return;
     clearDiscovery();key.value='';saveSettings({action:'clear'},'کلید ذخیره‌شده حذف شد.');
   };
+  async function showNetworkVisual(prompt?: string) {
+    if (busy || pending || active !== "assistant" || view() !== "assistant" || location.protocol !== "https:") return;
+    const turn = generation, controller = new AbortController();
+    request = controller;
+    const timeout = window.setTimeout(() => controller.abort(), 9e3);
+    busy = true;
+    chatStatus.textContent = "در حال دریافت وضعیت از پنل\u2026";
+    update();
+    try {
+      const data = await readNetworkVisual(controller.signal);
+      if (!current(turn)) return;
+      if (prompt) display({ role: "user", content: prompt });
+      const row = messageNode({ role: "panel", content: "" });
+      row.querySelector(".assistant-body")?.replaceChildren(renderNetworkVisual(data));
+      transcript.append(row);
+      transcript.scrollTop = transcript.scrollHeight;
+      chatStatus.textContent = "";
+    } catch {
+      if (current(turn)) chatStatus.textContent = "وضعیت شبکه از پنل دریافت نشد. کمی بعد دوباره امتحان کن.";
+    } finally {
+      clearTimeout(timeout);
+      if (current(turn)) {
+        request = null;
+        busy = false;
+        update();
+      }
+    }
+  }
+  if (visual) visual.onclick = () => void showNetworkVisual();
   part<HTMLFormElement>('chat-form').onsubmit=event=>{
     event.preventDefault();
     if(!configured||pending||busy||active!=='assistant')return;
@@ -298,6 +332,11 @@ export function createPanelAssistant(view:()=>Page) {
     }
     if(content.length>1600){chatStatus.textContent='متن گفتگو باید حداکثر ۱۶۰۰ نویسه باشد.';return;}
     if(secret.test(content)){chatStatus.textContent='کلید، توکن یا لینک اتصال را در گفتگو وارد نکن.';return;}
+    if(wantsNetworkVisual(content)){
+      message.value='';
+      void showNetworkVisual(content);
+      return;
+    }
     if(lastPanelResult&&resultQuery.test(content)){
       message.value='';chatStatus.textContent='';
       display({role:'user',content});display({role:'panel',content:lastPanelResult});

@@ -239,12 +239,6 @@ def db():
 def _migrate_db(c):
     from ai_access import migrate as migrate_ai_access
     migrate_ai_access(c)
-    from ava_subscriptions import migrate as migrate_ava_subscriptions
-    migrate_ava_subscriptions(c)
-    from ava_mmd_provider import migrate as migrate_mmd_provider
-    migrate_mmd_provider(c)
-    from ava_mmd_billing import migrate as migrate_mmd_billing
-    migrate_mmd_billing(c)
     c.execute("CREATE TABLE IF NOT EXISTS tunnels(id TEXT PRIMARY KEY,kind TEXT NOT NULL,mode TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,metadata TEXT NOT NULL DEFAULT '{}')")
     legacy=c.execute("SELECT id,metadata FROM tunnels WHERE kind LIKE 'backhaul-%'").fetchall()
     for row in legacy:
@@ -6268,6 +6262,15 @@ def _static_variants(body):
     packed=gzip.compress(body,compresslevel=5,mtime=0)
     return etag,packed if len(packed)<len(body) else None
 
+def retired_service_path(path):
+    # Reject legacy client calls before reading credentials or dispatching mutations.
+    return any(path == prefix or path.startswith(prefix + '/') for prefix in (
+        '/ava', '/api/v1/ava-service', '/api/v1/settings/ava-service',
+        '/api/v1/auth/pasarguard', '/api/v1/telegram/ava-service',
+        '/api/v1/settings/telegram/ava-service',
+    ))
+
+
 def server(host,port):
     global MESH_EVENT_COORDINATOR
     require_https=os.environ.get('TUNNELMGR_REQUIRE_HTTPS','1')!='0'
@@ -6276,48 +6279,8 @@ def server(host,port):
         return require_admin_totp and role=='admin' and name!='avatun-telegram'
     try:ipaddress.ip_address(host)
     except ValueError as e:raise ValueError("bind host must be an IP address") from e
-    from ava_service import CredentialStorageError, PasarGuardCredential
-    from ava_mmd import MmdError, MmdInventory, ROUTE as MMD_ROUTE
-    from ava_mmd_provider import MmdProvider, PUBLIC as MMD_PUBLIC, ROUTE as MMD_PROVIDER
-    from ava_mmd_representative import COOKIE as MMD_REP_COOKIE, LIFETIME as MMD_REP_LIFETIME, ROOT as MMD_REP, RepresentativeAuth
-    from ava_mmd_billing import ADMIN as MMD_BILLING_ADMIN, CUSTOMER as MMD_BILLING_CUSTOMER, MmdBilling
-    from ava_mmd_renewal_apply import apply as mmd_apply_renewal
-    from ava_subscriptions import ADMIN as AVA_ADMIN, CUSTOMER as AVA_CUSTOMER, DIRECTORY as AVA_DIRECTORY, PUBLIC as AVA_PUBLIC, AvaSubscriptions, Failure as AvaFailure
-    from ava_subscriptions import MANAGER_LOGIN, MANAGER_PORTAL, MANAGER_ROLE, MANAGER_USERS, MANAGER_WALLETS
-    from ava_billing import ACTIONS as BILLING_ACTIONS, MAX_BODY as BILLING_MAX_BODY
-    from ava_topups import ADMIN_ACTIONS as TOPUP_ACTIONS, SUBMIT as TOPUP_SUBMIT
     import ai_access
     import panel_assistant
-    import telegram_miniapp as tg_mini
-    from ava_wallet import WalletError
-    manager_attempts={}
-    manager_attempts_lock=threading.Lock()
-
-    def allow_manager_attempt(ip):
-        stamp=time.monotonic()
-        with manager_attempts_lock:
-            for address,(start,_) in list(manager_attempts.items()):
-                if stamp-start>=60:
-                    manager_attempts.pop(address,None)
-            if ip not in manager_attempts and len(manager_attempts)>=1024:
-                return False
-            start,count=manager_attempts.get(ip,(stamp,0))
-            if count>=10:
-                return False
-            manager_attempts[ip]=(start,count+1)
-            return True
-    pasarguard_credential=PasarGuardCredential(BASE)
-    ava_subscriptions=AvaSubscriptions(db,pasarguard_credential,BASE)
-    ava_mmd=MmdInventory(BASE)
-    mmd_provider=MmdProvider(db,BASE)
-    mmd_representatives=RepresentativeAuth(mmd_provider)
-    mmd_billing=MmdBilling(mmd_provider,BASE,applier=mmd_apply_renewal)
-    def run_mmd_billing_cleanup():
-        while True:
-            try:mmd_billing.cleanup()
-            except sqlite3.Error:pass
-            time.sleep(3600)
-    threading.Thread(target=run_mmd_billing_cleanup,daemon=True,name='mmd-billing-cleanup').start()
     resource_event=LatestEventFrame('resources')
     tunnel_event=LatestEventFrame('tunnels')
     class H(BaseHTTPRequestHandler):
@@ -6369,7 +6332,7 @@ def server(host,port):
             if isinstance(self.connection,ssl.SSLSocket):return True
             try:return ipaddress.ip_address(self.client_address[0]).is_loopback and self.headers.get('X-Forwarded-Proto','').lower()=='https'
             except ValueError:return False
-        def ava_service_admin(self,role):
+        def secure_web_admin(self,role):
             session=self.session() or {}
             return (role=='admin' and self.is_secure() and not session.get('telegram_id')
                 and not session.get('device_hash') and session.get('name')!='avatun-telegram')
@@ -6378,10 +6341,6 @@ def server(host,port):
                 self.send_header('Strict-Transport-Security','max-age=15552000' if require_https else 'max-age=0')
         def parse_request(self):
             if not super().parse_request():return False
-            if self.path.startswith((AVA_PUBLIC,MMD_PUBLIC)) and not self.is_secure():
-                self.close_connection=True
-                self.send(403,{'error':'HTTPS required'})
-                return False
             if not require_https or self.is_secure():return True
             try:
                 # Local services and SSH port forwards terminate on loopback.
@@ -6417,11 +6376,6 @@ def server(host,port):
             value=morsel.value; entry=SESSIONS.get(value)
             if not entry:return None
             if entry['expires']<time.time():SESSIONS.pop(value,None);return None
-            if entry.get('ava_manager') is not None:
-                scope=entry['ava_manager']
-                if not self.is_secure() or pasarguard_credential.current_connection()[0]!=scope.provider:
-                    return None
-                return MANAGER_ROLE
             if entry.get('telegram_id') and entry.get('telegram_role') in ('admin','viewer'):
                 try:
                     config=load_telegram_miniapp_config()
@@ -6456,47 +6410,11 @@ def server(host,port):
             if not token:return {}
             SESSIONS[session]['device_hash']=_device_hash(token)
             return {'device_key':token}
-        def same_origin_ava(self):
+        def same_origin_https(self):
             host=self.headers.get('Host','')
             origin=self.headers.get('Origin')
             return self.is_secure() and bool(host) and origin in ('https://'+host,'https://'+host.removesuffix(':443'))
-        def manager_json(self, operation, *, already_limited=False):
-            if not already_limited and not ava_subscriptions.slots.acquire(blocking=False):
-                return self.send(503,{'error':'سرویس مشغول است؛ دوباره امتحان کن.'})
-            try:
-                return self.send(200,operation())
-            except AvaFailure as error:
-                return self.ava_error(error)
-            except WalletError as error:
-                translations={'Invalid amount':'مبلغ یا تعداد نامعتبر است.',
-                  'Choose days or data':'روز یا حجم را مشخص کن.',
-                  'Choose direction and days or data':'افزایش یا کاهش و تعداد روز یا گیگ را مشخص کن.',
-                  'User cannot be changed':'وضعیت کاربر اجازهٔ تغییر حجم یا زمان را نمی‌دهد.',
-                  'Exhausted quota or time cannot be reduced':'حجم یا زمان کاربر تمام شده و قابل کاهش نیست.',
-                  'Unlimited or unknown unit cannot be changed':'مقدار نامحدود یا نامشخص قابل تغییر نیست.',
-                  'Cannot reduce beyond the remaining amount':'بیش از مقدار باقی‌مانده نمی‌شود کم کرد.',
-                  'No matching refundable purchase':'برای این مقدار، خرید استفاده‌نشدهٔ قابل برگشت از آوامش ثبت نشده.',
-                  'Used data cannot be refunded':'مصرف‌نشده بودن این حجم قابل تأیید نیست.',
-                  'Operation already finalized':'این تغییر قبلاً تعیین تکلیف شده.',
-                  'Refund unavailable':'برگشت وجه خودکار ممکن نیست؛ مدیر کل باید بررسی کند.',
-                  'Invalid sales category':'نوع قیمت فروش نامعتبر است.',
-                  'Base rates not configured':'مدیر کل هنوز تعرفهٔ خرید این ادمین را تعیین نکرده.',
-                  'Sale rate below purchase rate':'قیمت فروش هر گیگ یا روز نمی‌تواند از تعرفهٔ خرید همان مورد کمتر باشد. قیمت فروش را اصلاح کن.',
-                  'Base rate changed; request a fresh quote':'نرخ پایه تغییر کرد؛ دوباره مبلغ را بگیر.',
-                  'Insufficient wallet balance':'موجودی کیف پول کافی نیست.',
-                  'Credit reference already used':'شناسهٔ شارژ قبلاً استفاده شده.',
-                  'Wallet edit reference already used':'این شناسهٔ تغییر قبلاً استفاده شده.',
-                  'Wallet configuration changed; refresh':'موجودی یا تعرفه تغییر کرده. فهرست را تازه‌سازی و دوباره بررسی کن.',
-                  'Renewal has no open wallet hold':'وجه مسدودی برای این تمدید وجود ندارد.'}
-                return self.send(409,{'error':translations.get(str(error),'عملیات کیف پول نامعتبر است.')})
-            except sqlite3.Error:
-                return self.send(503,{'error':'سرویس موقتاً در دسترس نیست.'})
-            finally:
-                if not already_limited:
-                    ava_subscriptions.slots.release()
-        def ava_error(self,error):
-            return self.send(error.status,{'error':str(error)})
-        def ava_body(self,limit=4096):
+        def bounded_json_body(self,limit=4096):
             try:
                 size=int(self.headers.get('Content-Length','0'))
                 if self.headers.get('Transfer-Encoding') or not 1<=size<=limit:raise ValueError()
@@ -6505,17 +6423,8 @@ def server(host,port):
                 data=json.loads(raw)
                 if not isinstance(data,dict):raise ValueError()
                 return data
-            except (ValueError,OSError):raise AvaFailure(400,'Invalid request') from None
-        def ava_customer_request(self,action,before=None):
-            if not self.is_secure():return self.send(403,{'error':'HTTPS required'})
-            credential=self.headers.get('Authorization','')
-            token=credential[7:] if credential.startswith('Bearer ') else ''
-            if not ava_subscriptions.slots.acquire(blocking=False):return self.send(503,{'error':'Service busy'})
-            try:return self.send(200,ava_subscriptions.customer(token,action,before))
-            except AvaFailure as error:return self.ava_error(error)
-            except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
-            finally:ava_subscriptions.slots.release()
-        def reject_ava_customer_post(self,status,error):
+            except (ValueError,OSError):raise ValueError('Invalid request') from None
+        def reject_json_post(self,status,error):
             # Drain only a small already-sent request, so closing the TLS socket
             # does not reset a valid short error response. Never drain an upload.
             self.close_connection=True
@@ -6532,226 +6441,6 @@ def server(host,port):
                     finally:
                         self.connection.settimeout(timeout)
             return self.send(status,{'error':error})
-        def ava_customer_post(self):
-            if not self.is_secure():
-                return self.reject_ava_customer_post(403,'HTTPS required')
-            credential=self.headers.get('Authorization','')
-            token=credential[7:] if credential.startswith('Bearer ') else ''
-            if not ava_subscriptions.slots.acquire(blocking=False):
-                return self.reject_ava_customer_post(503,'Service busy')
-            try:
-                # Reject unauthenticated callers before reading an image upload.
-                try:
-                    ava_subscriptions._lookup(token)
-                except AvaFailure as error:
-                    return self.reject_ava_customer_post(error.status,str(error))
-                data=self.ava_body(BILLING_MAX_BODY)
-                if data=={'action':'request'}:
-                    return self.send(200,ava_subscriptions.customer(token,'request'))
-                return self.send(200,ava_subscriptions.billing.order(token,data))
-            except AvaFailure as error:
-                self.close_connection=True
-                return self.ava_error(error)
-            except WalletError as error:
-                return self.send(400 if str(error)=='Invalid amount' else 409,{'error':str(error)})
-            except sqlite3.Error:
-                self.close_connection=True
-                return self.send(503,{'error':'Service temporarily unavailable'})
-            finally:
-                ava_subscriptions.slots.release()
-        def ava_representative_post(self):
-            # Reject non-browser/non-representative callers before accepting a proof body.
-            if not self.same_origin_ava():
-                return self.reject_ava_customer_post(403,'درخواست HTTPS از همین پنل لازم است.')
-            if not server_rows():
-                return self.reject_ava_customer_post(404,'فقط پنل مرکزی')
-            scope=(self.session() or {}).get('ava_manager')
-            role=self.role()
-            if scope is None or role!=MANAGER_ROLE:
-                return self.reject_ava_customer_post(403 if role else 401,'ورود ادمین پاسارگارد لازم است.')
-            if not ava_subscriptions.slots.acquire(blocking=False):
-                return self.reject_ava_customer_post(503,'سرویس مشغول است؛ دوباره امتحان کن.')
-            try:
-                def process():
-                    size=self.headers.get('Content-Length','')
-                    large=bool(re.fullmatch(r'[0-9]{1,7}',size) and int(size)>4096)
-                    verified=False
-                    if large:
-                        try:
-                            ava_subscriptions.verify_manager(scope)
-                        except AvaFailure as error:
-                            self.close_connection=True
-                            raise error
-                        verified=True
-                    data=self.ava_body(BILLING_MAX_BODY if large else 4096)
-                    if data.get('action')==TOPUP_SUBMIT:
-                        return ava_subscriptions.topups.submit(scope,data,verified=verified)
-                    if large:
-                        raise AvaFailure(400,'بدنهٔ درخواست بیش از حد بزرگ است.')
-                    return ava_subscriptions.manager_action(scope,data)
-                try:
-                    return self.manager_json(process,already_limited=True)
-                finally:
-                    self.close_connection=True
-            finally:
-                ava_subscriptions.slots.release()
-        def mmd_rep_token(self):
-            from http.cookies import CookieError, SimpleCookie
-            try:
-                cookie=SimpleCookie(self.headers.get('Cookie',''))
-            except CookieError:
-                return None
-            value=cookie.get(MMD_REP_COOKIE)
-            return value.value if value else None
-        def mmd_rep_reply(self,token='',username=None):
-            data={'ok':True}
-            if username is not None:data.update(role='mmd_representative',username=username)
-            body=json.dumps(data,ensure_ascii=False).encode()
-            self.send_response(200)
-            self.send_header('Content-Type','application/json; charset=utf-8')
-            self.send_header('Cache-Control','no-store')
-            age=MMD_REP_LIFETIME if token else 0
-            self.send_header('Set-Cookie',f'{MMD_REP_COOKIE}={token}; Path={MMD_REP}; Max-Age={age}; Secure; HttpOnly; SameSite=Strict')
-            self.send_hsts()
-            self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
-        def mmd_rep_auth_post(self):
-            if not self.same_origin_ava():
-                return self.reject_ava_customer_post(403,'Same-origin HTTPS required')
-            if not server_rows():
-                return self.reject_ava_customer_post(404,'Central panel required')
-            try:
-                data=self.ava_body()
-                if self.path==MMD_REP+'/logout':
-                    if data:raise MmdError(400,'درخواست خروج نامعتبر است.')
-                    mmd_representatives.logout(self.mmd_rep_token())
-                    return self.mmd_rep_reply()
-                if set(data) not in ({'username','password'},{'username','password','code'}):
-                    raise MmdError(400,'اطلاعات ورود نامعتبر است.')
-                if not allow_manager_attempt(self.client_address[0]):
-                    raise MmdError(429,'تعداد تلاش‌ها زیاد شد؛ کمی بعد دوباره امتحان کن.')
-                if not mmd_provider.downloads.acquire(blocking=False):
-                    raise MmdError(503,'سرویس مشغول است.')
-                try:
-                    token,person=mmd_representatives.login(data['username'],data['password'],data.get('code',''))
-                finally:
-                    mmd_provider.downloads.release()
-                mmd_representatives.logout(self.mmd_rep_token())
-                return self.mmd_rep_reply(token,person.username)
-            except AvaFailure as error:return self.ava_error(error)
-            except MmdError as error:return self.send(error.status,{'error':str(error)})
-            except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
-        def mmd_billing_request(self,route,*,post=False,query=''):
-            if not self.is_secure() or (post and not self.same_origin_ava() and route!=MMD_BILLING_CUSTOMER):
-                if post:return self.reject_ava_customer_post(403,'HTTPS required')
-                return self.send(403,{'error':'HTTPS required'})
-            if not server_rows():
-                if post:return self.reject_ava_customer_post(404,'Central panel required')
-                return self.send(404,{'error':'Central panel required'})
-            if not mmd_provider.downloads.acquire(blocking=False):
-                if post:return self.reject_ava_customer_post(503,'Service busy')
-                return self.send(503,{'error':'Service busy'})
-            try:
-                if route==MMD_BILLING_CUSTOMER:
-                    header=self.headers.get('Authorization','')
-                    token=header[7:] if header.startswith('Bearer ') else ''
-                    if post:
-                        try:mmd_provider.customer_status(token)
-                        except MmdError as error:
-                            return self.reject_ava_customer_post(error.status,str(error))
-                        self.close_connection=True
-                        return self.send(200,mmd_billing.order(token,self.ava_body(BILLING_MAX_BODY)))
-                    before=None
-                    if query:
-                        match=re.fullmatch(r'history_before=([1-9][0-9]{0,18})',query)
-                        if not match:raise MmdError(404,'Subscription not found')
-                        before=match[1]
-                    return self.send(200,mmd_billing.status(token,before))
-                if query:raise MmdError(400,'درخواست نامعتبر است.')
-                if route==MMD_BILLING_ADMIN:
-                    if not self.ava_service_admin(self.role()):
-                        if post:return self.reject_ava_customer_post(403,'Web admin required')
-                        return self.send(403,{'error':'Web admin required'})
-                    person=None
-                else:
-                    try:person=mmd_representatives.verify(self.mmd_rep_token())
-                    except MmdError as error:
-                        if post:return self.reject_ava_customer_post(error.status,str(error))
-                        raise
-                if post:return self.send(200,mmd_billing.manage(person,self.ava_body()))
-                return self.send(200,mmd_billing.portal(person))
-            except (MmdError,AvaFailure) as error:return self.send(error.status,{'error':str(error)})
-            except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
-            finally:mmd_provider.downloads.release()
-        def telegram_service(self, suffix, *, post=False, query=''):
-            def reject(status, message):
-                if post:return self.reject_ava_customer_post(status,message)
-                return self.send(status,{'error':message})
-            if not self.is_secure() or (post and not self.same_origin_ava()) or (self.headers.get('Origin') and not self.same_origin_ava()):
-                return reject(403,'درخواست HTTPS از همین پنل لازم است.')
-            entry=self.session() or {}
-            if not entry.get('telegram_id'):
-                return reject(401,'ورود از مینی‌اپ تلگرام لازم است.')
-            role=self.role()
-            if role not in ('admin','viewer'):
-                return reject(401,'نشست مینی‌اپ تلگرام معتبر نیست.')
-            if not server_rows():
-                return reject(404,'این سرویس فقط روی پنل مرکزی در دسترس است.')
-            try:
-                config=load_telegram_miniapp_config()
-                grants=tg_mini.load_service_grants()
-                caps=tg_mini.service_entitlements(config,grants,entry,role)
-            except (OSError,ValueError,TypeError,KeyError):
-                return reject(403,'دسترسی سرویس مینی‌اپ قابل تأیید نیست.')
-            if suffix=='/capabilities' and not post and not query:
-                return self.send(200,{'ok':True,**caps})
-            directory=tg_mini.DIRECTORIES.get(suffix)
-            provider=tg_mini.BILLING_ROUTES.get(suffix)
-            if directory is not None and not post:
-                if not caps['directory']:return reject(403,'دسترسی فهرست کاربران فعال نیست.')
-                try:
-                    return self.send(200,tg_mini.service_directory(*directory,query,ava_subscriptions,mmd_provider))
-                except (AvaFailure,MmdError,tg_mini.ServiceError) as error:
-                    return reject(error.status,str(error))
-                except (sqlite3.Error,OSError,CredentialStorageError):
-                    return reject(503,'سرویس موقتاً در دسترس نیست.')
-            if provider is None:
-                return reject(404,'عملیات سرویس پیدا نشد.')
-            if not caps['billing']:return reject(403,'دسترسی بررسی تمدید فعال نیست یا نشست نیاز به تازه‌سازی دارد.')
-            if query:return reject(400,'درخواست تمدید نامعتبر است.')
-            slots=mmd_provider.downloads if provider=='mmd' else ava_subscriptions.slots
-            if not slots.acquire(blocking=False):
-                return reject(503,'سرویس مشغول است.')
-            try:
-                if not post:return self.send(200,tg_mini.service_billing_portal(provider,ava_subscriptions,mmd_billing))
-                payload=self.ava_body()
-                result=tg_mini.service_billing_action(provider,payload,entry['telegram_id'],ava_subscriptions,mmd_billing)
-                self.log_message("Telegram service billing action actor=%d provider=%s action=%s",
-                                 entry['telegram_id'],provider,payload['action'])
-                return self.send(200,result)
-            except (AvaFailure,MmdError,tg_mini.ServiceError) as error:
-                # The request body has already been consumed at this point.
-                return self.send(error.status,{'error':str(error)})
-            except (sqlite3.Error,OSError,CredentialStorageError,WalletError):
-                return self.send(503,{'error':'سرویس موقتاً در دسترس نیست.'})
-            finally:slots.release()
-        def telegram_service_settings(self, *, post=False, query=''):
-            if not self.ava_service_admin(self.role()) or (post and not self.same_origin_ava()):
-                if post:return self.reject_ava_customer_post(403,'مدیر کل وب با درخواست HTTPS از همین پنل لازم است.')
-                return self.send(403,{'error':'مدیر کل وب با HTTPS لازم است.'})
-            if not server_rows() or query:
-                if post:return self.reject_ava_customer_post(404,'فقط پنل مرکزی')
-                return self.send(404,{'error':'فقط پنل مرکزی'})
-            request={'op':'telegram-config','id':'telegram-config',
-                     'action':'ava-service-save' if post else 'ava-service-status'}
-            try:
-                if post:request['grants']=tg_mini.service_grants(self.ava_body())
-                result=privileged(request)
-                if not result.get('ok'):return self.send(400,{'error':result.get('error','دسترسی‌ها ذخیره نشدند.')})
-                return self.send(200,result)
-            except (ValueError,AvaFailure):
-                return self.send(400,{'error':'فهرست شناسه‌های دسترسی معتبر نیست.'})
-            except (OSError,TypeError):
-                return self.send(503,{'error':'سرویس موقتاً در دسترس نیست.'})
         def do_GET(self):
             from urllib.parse import urlsplit, parse_qs
             request=urlsplit(self.path)
@@ -6760,122 +6449,8 @@ def server(host,port):
                 return panel_assistant.handle(self,sys.modules[__name__],route,False)
             if route.startswith(('/api/v1/ai/','/api/v1/admin/ai/')) or route=='/ai-integrations':
                 return ai_access.handle(self,sys.modules[__name__],route,False)
-            if route.startswith(tg_mini.SERVICE_ROOT+'/'):
-                return self.telegram_service(route[len(tg_mini.SERVICE_ROOT):],query=request.query)
-            if route==tg_mini.SERVICE_SETTINGS:
-                return self.telegram_service_settings(query=request.query)
-            if route==MMD_REP+'/session':
-                if not self.is_secure() or request.query or not server_rows():
-                    return self.send(404,{'error':'Not found'})
-                if not mmd_provider.downloads.acquire(blocking=False):
-                    return self.send(503,{'error':'Service busy'})
-                try:
-                    person=mmd_representatives.verify(self.mmd_rep_token())
-                    return self.send(200,{'role':'mmd_representative','username':person.username})
-                except MmdError as error:return self.send(error.status,{'error':str(error)})
-                except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
-                finally:mmd_provider.downloads.release()
-            if route in (MMD_BILLING_CUSTOMER,MMD_BILLING_ADMIN,MMD_REP+'/billing'):
-                return self.mmd_billing_request(route,query=request.query)
-            if route.startswith(MMD_PUBLIC):
-                host=self.headers.get('Host','')
-                if (not self.is_secure() or not server_rows()
-                     or request.query not in ('','html=1','view=html')
-                     or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.\-]{0,252}(?::[0-9]{1,5})?',host)):
-                    return self.send(404,{'error':'Subscription not found'})
-                if not mmd_provider.downloads.acquire(blocking=False):
-                    return self.send(503,{'error':'Subscription temporarily busy'})
-                try:
-                    accept='text/html' if request.query else self.headers.get('Accept','')
-                    data,mime=mmd_provider.public(route[len(MMD_PUBLIC):],accept,authority=host)
-                    return self.send(200,data,mime)
-                except MmdError as error:
-                    label='Subscription not found' if error.status==404 else 'Subscription temporarily unavailable'
-                    return self.send(error.status,{'error':label})
-                except sqlite3.Error:
-                    return self.send(503,{'error':'Subscription temporarily unavailable'})
-                finally:
-                    mmd_provider.downloads.release()
-            if route.startswith(AVA_PUBLIC):
-                if request.query or not self.is_secure():return self.send(404,{'error':'Subscription not found'})
-                if not ava_subscriptions.slots.acquire(blocking=False):return self.send(503,{'error':'Service busy'})
-                try:
-                    body,_=ava_subscriptions.download(route[len(AVA_PUBLIC):])
-                    return self.send(200,body,'text/plain; charset=utf-8')
-                except AvaFailure as error:return self.ava_error(error)
-                except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
-                finally:ava_subscriptions.slots.release()
-            if route==AVA_CUSTOMER:
-                if not request.query:return self.ava_customer_request('status')
-                try:
-                    query=parse_qs(request.query,keep_blank_values=True,max_num_fields=1)
-                    if set(query)!={'history_before'} or len(query['history_before'])!=1 or not query['history_before'][0]:
-                        raise ValueError()
-                except ValueError:
-                    return self.send(400,{'error':'نشانهٔ صفحهٔ تاریخچه نامعتبر است.'})
-                return self.ava_customer_request('status',query['history_before'][0])
-            if route==MANAGER_PORTAL:
-                scope=(self.session() or {}).get('ava_manager')
-                role=self.role()
-                if scope is None or role!=MANAGER_ROLE:
-                    return self.send(403 if role else 401,{'error':'ورود ادمین پاسارگارد لازم است.'})
-                if request.query=='external=1':
-                    if not server_rows():return self.send(404,{'error':'فقط پنل مرکزی'})
-                    return self.manager_json(lambda:ava_subscriptions.external.portal(scope))
-                if request.query=='topups=1':
-                    if not server_rows():return self.send(404,{'error':'فقط پنل مرکزی'})
-                    return self.manager_json(lambda:ava_subscriptions.topups.portal(scope))
-                query=parse_qs(request.query,keep_blank_values=True)
-                val=query.get('before',[])
-                if set(query)-{'before'} or ('before' in query and (len(val)!=1 or not re.fullmatch(r'[1-9][0-9]{0,15}',val[0]))):
-                    return self.send(400,{'error':'صفحه نامعتبر است.'})
-                if not server_rows():return self.send(404,{'error':'فقط پنل مرکزی'})
-                return self.manager_json(lambda:ava_subscriptions.manager_portal(scope,int(val[0]) if val else None))
-            if route==MANAGER_USERS:
-                scope=(self.session() or {}).get('ava_manager')
-                role=self.role()
-                if scope is None or role!=MANAGER_ROLE:
-                    return self.send(403 if role else 401,{'error':'ورود ادمین پاسارگارد لازم است.'})
-                query=parse_qs(request.query,keep_blank_values=True)
-                values=query.get('offset',['0'])
-                if set(query)-{'offset'} or len(values)!=1 or not re.fullmatch(r'[0-9]{1,6}',values[0]):
-                    return self.send(400,{'error':'صفحه نامعتبر است.'})
-                if not server_rows():return self.send(404,{'error':'فقط پنل مرکزی'})
-                return self.manager_json(lambda:ava_subscriptions.manager_users(scope,int(values[0])))
-            if route==MANAGER_WALLETS:
-                if not self.ava_service_admin(self.role()):return self.send(403,{'error':'مدیر کل با HTTPS لازم است.'})
-                if not server_rows():return self.send(404,{'error':'فقط پنل مرکزی'})
-                if request.query=='external=1':
-                    return self.manager_json(ava_subscriptions.external.portal)
-                if request.query=='topups=1':
-                    return self.manager_json(ava_subscriptions.topups.portal)
-                if request.query:return self.send(404,{'error':'فقط پنل مرکزی'})
-                return self.manager_json(ava_subscriptions.wallet_admin)
-            if route in (AVA_DIRECTORY+'/users',AVA_DIRECTORY+'/admins'):
-                if not self.ava_service_admin(self.role()):return self.send(403,{'error':'Web admin over HTTPS required'})
-                if not server_rows():return self.send(404,{'error':'Central panel required'})
-                query=parse_qs(request.query,keep_blank_values=True)
-                kind=route.rsplit('/',1)[1]
-                allowed={'offset','sort','direction'} if kind=='users' else {'offset'}
-                if set(query)-allowed or any(len(values)!=1 for values in query.values()):
-                    return self.send(400,{'error':'Invalid directory query'})
-                offset=query.get('offset',['0'])[0]
-                if not re.fullmatch(r'[0-9]{1,6}',offset):
-                    return self.send(400,{'error':'Invalid page'})
-                try:return self.send(200,ava_subscriptions.directory(kind,int(offset),
-                                     query.get('sort',['username'])[0],query.get('direction',['asc'])[0]))
-                except AvaFailure as exc:return self.send(exc.status,{'error':str(exc)})
-                except sqlite3.Error:return self.send(503,{'error':'کیف پول موقتاً در دسترس نیست.'})
-            if route==AVA_ADMIN:
-                if not self.ava_service_admin(self.role()):return self.send(403,{'error':'Web admin over HTTPS required'})
-                if not server_rows():return self.send(404,{'error':'Central panel required'})
-                if request.query=='direct-pricing=1':
-                    return self.manager_json(ava_subscriptions.direct_pricing)
-                if request.query=='billing=1':
-                    return self.manager_json(lambda: {'billing':ava_subscriptions.billing.portal(None)})
-                offset=parse_qs(request.query).get('offset',['0'])[0]
-                if not re.fullmatch(r'[0-9]{1,6}',offset):return self.send(400,{'error':'Invalid page'})
-                return self.manager_json(lambda:ava_subscriptions.admin_list(int(offset)))
+            if retired_service_path(route):
+                return self.send(404,{"error":"not found"})
             if route=="/telegram-miniapp":
                 f=pathlib.Path(__file__).resolve().parents[1]/"web/telegram-miniapp.html"
                 if not f.is_file():return self.send(404,{"error":"Telegram Mini App is not installed"})
@@ -6931,7 +6506,6 @@ def server(host,port):
                 return self.send(200,{"ok":bool(role),"username":active['name'] if role else None,"role":role})
             role=self.role()
             if not role:return self.send(401,{"error":"sign in required"})
-            if role==MANAGER_ROLE:return self.send(403,{'error':'فقط بخش تمدید کاربران خودت در دسترس است.'})
             if role in ('mfa_setup','mfa_verify') and route not in ('/api/v1/auth/mfa','/api/v1/settings/panel-tls'):
                 return self.send(403,{"error":"Complete multi-factor authentication before using the panel"})
             if route=='/api/v1/mobile/outages':
@@ -7016,24 +6590,6 @@ def server(host,port):
             if route=="/api/v1/github/overview":
                 try:return self.send(200,github_dashboard_status())
                 except Exception as e:return self.send(502,{'error':str(e)[:200]})
-            if route==MMD_PROVIDER:
-                if not self.ava_service_admin(role):return self.send(403,{'error':'Web admin over HTTPS required'})
-                if not server_rows():return self.send(404,{'error':'Ava Service is available on the central panel only'})
-                query=request.query
-                if query and not re.fullmatch(r'offset=[0-9]{1,5}',query):
-                    return self.send(400,{'error':'Invalid page'})
-                try:return self.send(200,mmd_provider.status(int(query[7:]) if query else 0))
-                except MmdError as error:return self.send(error.status,{'error':str(error)})
-                except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
-            if route==MMD_ROUTE:
-                if not self.ava_service_admin(role):return self.send(403,{'error':'Web admin over HTTPS required'})
-                if request.query or not server_rows():return self.send(404,{'error':'Ava Service is available on the central panel only'})
-                try:return self.send(200,ava_mmd.status())
-                except MmdError as error:return self.send(error.status,{'error':str(error)})
-            if route=="/api/v1/settings/ava-service/pasarguard":
-                if not self.ava_service_admin(role):return self.send(403,{'error':'Web admin over HTTPS required'})
-                if not server_rows():return self.send(404,{'error':'Ava Service is available on the central panel only'})
-                return self.send(200,pasarguard_credential.status())
             if route=="/api/v1/settings/github":
                 if role!="admin":return self.send(403,{"error":"admin role required"})
                 return self.send(200,{'configured':(BASE/'github-dashboard-token.enc').is_file(),'repository':f'{GITHUB_DASHBOARD_OWNER}/{GITHUB_DASHBOARD_REPOSITORY}'})
@@ -7137,7 +6693,7 @@ def server(host,port):
                     telegram_resources_enabled=settings.get(status['id'],True),
                     telegram_resource_metrics=metrics.get(status['id'],list(RESOURCE_REPORT_METRICS))) for status in statuses]})
             if route=="/api/v1/mesh/routed-apply-status":
-                if not self.ava_service_admin(role):return self.send(403,{"error":"HTTPS web administrator required"})
+                if not self.secure_web_admin(role):return self.send(403,{"error":"HTTPS web administrator required"})
                 return self.send(200,ROUTED_MESH_APPLY_OPERATION.status())
             if route=="/api/v1/mesh/routed-status":
                 if server_rows():return self.send(200,routed_mesh_status_snapshot())
@@ -7232,101 +6788,8 @@ def server(host,port):
                 return panel_assistant.handle(self,sys.modules[__name__],ai_route,True)
             if ai_route.startswith(('/api/v1/ai/','/api/v1/admin/ai/')):
                 return ai_access.handle(self,sys.modules[__name__],ai_route,True)
-            if self.path.startswith((tg_mini.SERVICE_ROOT+'/',tg_mini.SERVICE_SETTINGS)):
-                from urllib.parse import urlsplit
-                route=urlsplit(self.path)
-                if route.path==tg_mini.SERVICE_SETTINGS:
-                    return self.telegram_service_settings(post=True,query=route.query)
-                if route.path.startswith(tg_mini.SERVICE_ROOT+'/'):
-                    return self.telegram_service(route.path[len(tg_mini.SERVICE_ROOT):],post=True,query=route.query)
-            if self.path in (MMD_BILLING_CUSTOMER,MMD_BILLING_ADMIN,MMD_REP+'/billing'):
-                return self.mmd_billing_request(self.path,post=True)
-            if self.path in (MMD_REP+'/login',MMD_REP+'/logout'):
-                return self.mmd_rep_auth_post()
-            if self.path==MANAGER_PORTAL:
-                return self.ava_representative_post()
-            if self.path in (MANAGER_LOGIN,MANAGER_WALLETS):
-                try:
-                    data=self.ava_body()
-                    if not self.same_origin_ava():
-                        raise AvaFailure(403,'درخواست HTTPS از همین پنل لازم است.')
-                    if not server_rows():
-                        raise AvaFailure(404,'فقط پنل مرکزی')
-                    if self.path==MANAGER_LOGIN:
-                        if set(data)!={'key'}:raise AvaFailure(400,'درخواست ورود نامعتبر است.')
-                        if not allow_manager_attempt(self.client_address[0]):
-                            raise AvaFailure(429,'تعداد تلاش‌ها زیاد شد؛ یک دقیقه صبر کن.')
-                        if not ava_subscriptions.slots.acquire(blocking=False):
-                            raise AvaFailure(503,'سرویس مشغول است.')
-                        try:scope=ava_subscriptions.manager_login(data['key'])
-                        finally:ava_subscriptions.slots.release()
-                        session=_new_session(scope.username,MANAGER_ROLE)
-                        SESSIONS[session].update({'ava_manager':scope,'expires':time.time()+7200})
-                        body=json.dumps({'ok':True,'role':MANAGER_ROLE,'username':scope.username},ensure_ascii=False).encode()
-                        self.send_response(200);self.send_header('Content-Type','application/json; charset=utf-8')
-                        self.send_header('Cache-Control','no-store');self.session_cookie(session);self.send_hsts()
-                        self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body);return
-                    if not self.ava_service_admin(self.role()):raise AvaFailure(403,'مدیر کل با HTTPS لازم است.')
-                    if data.get('action') in TOPUP_ACTIONS:
-                        return self.manager_json(lambda:ava_subscriptions.topups.manage(self.session()['name'],data))
-                    return self.manager_json(lambda:ava_subscriptions.wallet_admin(data,self.session()['name']))
-                except AvaFailure as error:
-                    return self.ava_error(error)
-            if self.path==AVA_DIRECTORY+'/users/search':
-                if not self.ava_service_admin(self.role()) or not self.same_origin_ava():
-                    return self.reject_ava_customer_post(403,'Same-origin HTTPS web administrator required')
-                if not server_rows():
-                    return self.reject_ava_customer_post(404,'Central panel required')
-                if len(self.headers.get_all('Content-Length',[]))!=1:
-                    return self.reject_ava_customer_post(400,'Invalid request')
-                try:
-                    self.close_connection=True
-                    self.connection.settimeout(4)
-                    query=self.ava_body(3072)
-                    if set(query)!={'offset','sort','direction','search','status'}:
-                        raise AvaFailure(400,'Invalid directory query')
-                    return self.manager_json(lambda:ava_subscriptions.directory('users',query['offset'],
-                        query['sort'],query['direction'],search=query['search'],status=query['status']))
-                except AvaFailure as error:
-                    return self.ava_error(error)
-            if self.path==AVA_CUSTOMER:
-                return self.ava_customer_post()
-            if self.path==AVA_ADMIN:
-                try:
-                    payload=self.ava_body()
-                    if not self.ava_service_admin(self.role()):raise AvaFailure(403,'Web admin over HTTPS required')
-                    if not server_rows():raise AvaFailure(404,'Central panel required')
-                    host=self.headers.get('Host','')
-                    if not host or self.headers.get('Origin') not in ('https://'+host,'https://'+host.removesuffix(':443')):
-                        raise AvaFailure(403,'Same-origin request required')
-                    action=payload.get('action')
-                    if action=='issue':return self.send(200,ava_subscriptions.issue_batch(payload.get('offset',0),payload.get('username')))
-                    if action in BILLING_ACTIONS:
-                        return self.manager_json(lambda:ava_subscriptions.billing.manage(None,self.session()['name'],payload))
-                    if action=='direct_rates' and set(payload)=={'action','gb','day'}:
-                        return self.manager_json(lambda:ava_subscriptions.direct_pricing(payload))
-                    ident=payload.get('id')
-                    if type(ident) is not int or not 1<=ident<=9223372036854775807:
-                        raise AvaFailure(400,'Invalid identifier')
-                    if action=='reveal' and set(payload)=={'action','id'}:
-                        if not ava_subscriptions.slots.acquire(blocking=False):raise AvaFailure(503,'Service busy')
-                        try:return self.send(200,ava_subscriptions.reveal(ident))
-                        finally:ava_subscriptions.slots.release()
-                    if action=='revoke':return self.send(200,ava_subscriptions.revoke(ident))
-                    if action=='rotate':return self.send(200,ava_subscriptions.rotate(ident))
-                    if action in ('direct_quote','direct_approve'):
-                        keys={'action','id','gb','days'}|({'expected'} if action=='direct_approve' else set())
-                        if set(payload)!=keys:raise AvaFailure(400,'درخواست قیمت نامعتبر است.')
-                        return self.manager_json(lambda:ava_subscriptions.decide(
-                            ident,self.session()['name'],payload['days'],gb=payload['gb'],direct=True,
-                            quote_only=action=='direct_quote',expected=payload.get('expected')))
-                    if action in ('approve','reject'):
-                        days=payload.get('days') if action=='approve' else None
-                        if action=='approve' and type(days) is not int:raise AvaFailure(400,'Specify renewal days')
-                        return self.send(200,ava_subscriptions.decide(ident,self.session()['name'],days))
-                    raise AvaFailure(400,'Invalid manager action')
-                except AvaFailure as error:return self.ava_error(error)
-                except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
+            if retired_service_path(ai_route):
+                return self.reject_json_post(404,"not found")
             if self.path in ('/api/v1/auth/device/resume','/api/v1/auth/device/revoke'):
                 if not self.is_secure():return self.send(403,{'error':'HTTPS required'})
                 try:
@@ -7357,9 +6820,7 @@ def server(host,port):
                     user_id=verified['user_id'];mini_role=telegram_miniapp_role(config,user_id)
                     if mini_role is None:return self.send(403,{'error':'این حساب تلگرام برای Mini App مجاز نیست.'})
                     token=_new_session('avatun-telegram',mini_role,True)
-                    SESSIONS[token].update({'telegram_id':user_id,'telegram_role':mini_role,
-                                            'telegram_auth_date':verified['auth_date'],
-                                            'telegram_service_binding':tg_mini.service_token_binding(config)})
+                    SESSIONS[token].update({'telegram_id':user_id,'telegram_role':mini_role})
                     self.send_response(200);self.send_header('Content-Type','application/json; charset=utf-8');self.send_header('Cache-Control','no-store');self.session_cookie(token)
                     payload=json.dumps({'ok':True,'role':mini_role,'telegram_id':user_id,'display_name':str((verified.get('user') or {}).get('first_name') or '')[:80]},ensure_ascii=False).encode();self.send_header('Content-Length',str(len(payload)));self.end_headers();self.wfile.write(payload);return
                 except (OSError,ValueError,KeyError,TypeError,json.JSONDecodeError) as e:
@@ -7423,71 +6884,6 @@ def server(host,port):
                     if old and old.get('device_hash'):
                         with db() as c:c.execute('DELETE FROM mobile_admin_devices WHERE token_hash=?',(old['device_hash'],))
                 self.send_response(200);self.send_header("Content-Type","application/json");self.send_header("Set-Cookie","tunnelmgr_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"+('; Secure' if isinstance(self.connection,ssl.SSLSocket) else ''));self.send_header("Cache-Control","no-store");self.send_header("Content-Length","11");self.end_headers();self.wfile.write(b'{"ok":true}');return
-            if self.path==MMD_PROVIDER+'/users/search':
-                if not self.ava_service_admin(self.role()) or not self.same_origin_ava():
-                    return self.reject_ava_customer_post(403,'Web admin over same-origin HTTPS required')
-                if not server_rows():
-                    return self.reject_ava_customer_post(404,'Ava Service is available on the central panel only')
-                if len(self.headers.get_all('Content-Length',[]))!=1:
-                    return self.reject_ava_customer_post(400,'Invalid request')
-                if not mmd_provider.search_slots.acquire(blocking=False):
-                    return self.reject_ava_customer_post(503,'Service busy')
-                try:
-                    self.close_connection=True
-                    self.connection.settimeout(4)
-                    return self.send(200,mmd_provider.search(self.ava_body(3072)))
-                except AvaFailure as error:return self.ava_error(error)
-                except MmdError as error:return self.send(error.status,{'error':str(error)})
-                except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
-                finally:mmd_provider.search_slots.release()
-            if self.path==MMD_PROVIDER:
-                role=self.role()
-                if not self.ava_service_admin(role) or not self.same_origin_ava():
-                    return self.reject_ava_customer_post(403,'Web admin over same-origin HTTPS required')
-                if not server_rows():
-                    return self.reject_ava_customer_post(404,'Ava Service is available on the central panel only')
-                try:return self.send(200,mmd_provider.update(self.ava_body()))
-                except AvaFailure as error:return self.ava_error(error)
-                except MmdError as error:return self.send(error.status,{'error':str(error)})
-                except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
-            if self.path==MMD_ROUTE:
-                role=self.role()
-                if not self.ava_service_admin(role) or not self.same_origin_ava():
-                    return self.reject_ava_customer_post(403,'Web admin over same-origin HTTPS required')
-                if not server_rows():
-                    return self.reject_ava_customer_post(404,'Ava Service is available on the central panel only')
-                try:return self.send(200,ava_mmd.update(self.ava_body()))
-                except AvaFailure as error:return self.ava_error(error)
-                except MmdError as error:return self.send(error.status,{'error':str(error)})
-            if self.path=="/api/v1/settings/ava-service/pasarguard":
-                # Consume the bounded POST body before sending a TLS rejection, but
-                # only parse it after the browser administrator checks pass.
-                try:
-                    size=int(self.headers.get('Content-Length','0'))
-                    if self.headers.get('Transfer-Encoding') or not 1<=size<=4096:raise ValueError()
-                    raw=self.rfile.read(size)
-                    if len(raw)!=size:raise ValueError()
-                except (ValueError,OSError):
-                    self.close_connection=True
-                    return self.send(400,{'error':'Invalid credential request'})
-                role=self.role()
-                if not role:return self.send(401,{'error':'Sign in required'})
-                if not self.ava_service_admin(role):return self.send(403,{'error':'Web admin over HTTPS required'})
-                if not server_rows():return self.send(404,{'error':'Ava Service is available on the central panel only'})
-                origin=self.headers.get('Origin','')
-                host=self.headers.get('Host','')
-                if not host or origin not in ('https://'+host,'https://'+host.removesuffix(':443')) or self.headers.get_content_type()!='application/json':
-                    return self.send(403,{'error':'Same-origin JSON required'})
-                try:
-                    revision=pasarguard_credential.sync_connection()[2]
-                    status=pasarguard_credential.update(json.loads(raw))
-                    if pasarguard_credential.sync_connection()[2]!=revision:
-                        ava_subscriptions.sync_wake.set()
-                except CredentialStorageError:
-                    return self.send(503,{'error':'Credential storage unavailable'})
-                except (ValueError,TypeError):
-                    return self.send(400,{'error':'Invalid credential request'})
-                return self.send(200,status)
             if self.path in ("/api/v1/mesh/wg-consent-identities",
                              "/api/v1/mesh/wg-consent-trust",
                              "/api/v1/mesh/wg-consent-trustfile",
@@ -7516,7 +6912,7 @@ def server(host,port):
                 role=self.role()
                 if not role:
                     return self.send(401,{'error':'Sign in required'})
-                if (not self.ava_service_admin(role) or not self.same_origin_ava()
+                if (not self.secure_web_admin(role) or not self.same_origin_https()
                         or self.headers.get_content_type()!='application/json'):
                     return self.send(403,{'error':'Same-origin HTTPS web administrator required'})
                 try:
@@ -7526,7 +6922,7 @@ def server(host,port):
                     if self.path.startswith('/api/v1/mesh/wg-consent-'):
                         session=self.session()
                         def authorized():
-                            return self.session() is session and self.ava_service_admin(self.role())
+                            return self.session() is session and self.secure_web_admin(self.role())
                         try:
                             if not session or not authorized():
                                 return self.send(403,{'error':'Web administrator required'})
@@ -7553,7 +6949,7 @@ def server(host,port):
                         raise ValueError(enrollment.STALE)
                     session=self.session()
                     def authorized_build():
-                        return self.session() is session and self.ava_service_admin(self.role())
+                        return self.session() is session and self.secure_web_admin(self.role())
                     try:
                         reply=mesh_consent_request('build',body,session,authorized_build)
                     except Exception:
@@ -7582,7 +6978,7 @@ def server(host,port):
                 role=self.role()
                 if not role:
                     return self.send(401,{'error':'Sign in required'})
-                if (not self.ava_service_admin(role) or not self.same_origin_ava()
+                if (not self.secure_web_admin(role) or not self.same_origin_https()
                         or self.headers.get_content_type()!='application/json'):
                     return self.send(403,{'error':'Same-origin HTTPS web administrator required'})
                 try:
@@ -7620,17 +7016,6 @@ def server(host,port):
                     return self.send(400,{'error':str(error)[:250]})
             role=self.role()
             if not role:return self.send(401,{"error":"unauthorized"})
-            if role==MANAGER_ROLE:
-                # A bounded drain avoids a TLS reset while rejecting a forbidden endpoint.
-                try:
-                    length=int(self.headers.get('Content-Length','0'))
-                    if self.headers.get('Transfer-Encoding') or not 0<=length<=4096:
-                        self.close_connection=True
-                    elif length:
-                        self.rfile.read(length)
-                except (ValueError,OSError):
-                    self.close_connection=True
-                return self.send(403,{"error":"فقط بخش تمدید کاربران خودت در دسترس است."})
             if role in ('mfa_setup','mfa_verify') and self.path!='/api/v1/auth/mfa' and not (role=='mfa_setup' and self.path=='/api/v1/settings/panel-tls'):
                 return self.send(403,{'error':'Complete multi-factor authentication before using the panel'})
             retry_match=re.fullmatch(r"/api/v1/tunnels/([a-z0-9][a-z0-9_-]{0,47})/retry-update",self.path)
@@ -7720,10 +7105,10 @@ def server(host,port):
             if self.path=="/api/v1/settings/telegram":
                 # A bot token can mint Telegram identity. Never let a Telegram
                 # session acquire ownership of that token or its own allowlist.
-                if not self.ava_service_admin(role) or not self.same_origin_ava():
-                    return self.reject_ava_customer_post(403,'مدیر کل وب با درخواست HTTPS از همین پنل لازم است.')
+                if not self.secure_web_admin(role) or not self.same_origin_https():
+                    return self.reject_json_post(403,'مدیر کل وب با درخواست HTTPS از همین پنل لازم است.')
                 try:
-                    data=self.ava_body()
+                    data=self.bounded_json_body()
                     result=privileged({'op':'telegram-config','id':'telegram-config','action':'save',
                         'bot_token':data.get('bot_token',''),'admin_ids':data.get('admin_ids')})
                     if result.get('error'):return self.send(400,result)
@@ -8131,10 +7516,6 @@ def server(host,port):
     threading.Thread(target=mesh_status_refresh_loop,name="mesh-status-refresh",daemon=True).start()
     threading.Thread(target=mesh_view_sync_loop,name="mesh-view-sync",daemon=True).start()
     http_server=ThreadingHTTPServer((host,port),H)
-    threading.Thread(target=ava_subscriptions.sync_loop,args=(server_rows,),
-                     name="ava-pasarguard-sync",daemon=True).start()
-    threading.Thread(target=mmd_provider.sync_loop,args=(server_rows,),
-                     name="ava-mmd-sync",daemon=True).start()
     http_server.serve_forever()
 
 def main():

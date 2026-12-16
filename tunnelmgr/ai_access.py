@@ -611,8 +611,8 @@ def _handle(handler, panel, route, post, rate, admin):
         aliases, _ = inventory(p)
         now = int(time.time())
         if admin:
-            require(not h.headers.get_all("Authorization") and h.ava_service_admin(h.role()), "web_admin_required", 403)
-            require(not post or h.same_origin_ava(), "same_origin_required", 403)
+            require(not h.headers.get_all("Authorization") and h.secure_web_admin(h.role()), "web_admin_required", 403)
+            require(not post or h.same_origin_https(), "same_origin_required", 403)
             if not post and route == "/ai-integrations":
                 h.send_response(302)
                 h.send_header("Location", "/#settings")

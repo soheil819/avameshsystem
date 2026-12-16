@@ -13,7 +13,7 @@ import time
 from urllib.parse import urlsplit
 
 import ai_access as ai
-from ava_service import CredentialStore
+from credential_store import CredentialStore
 import panel_assistant_tunnels as tunnel_ops
 
 PREFIX = "/api/v1/admin/assistant"
@@ -544,7 +544,7 @@ def conditional(p, h, binding, body, apply):
         with LOCK:
             ai.require(pending is PENDING.get(ident) and pending["preview"]["expires_at"]>time.time(),"proposal_not_found",404)
             pending["running"] = claimed = True
-        ai.require(h.ava_service_admin(h.role()),"web_admin_required",403)
+        ai.require(h.secure_web_admin(h.role()),"web_admin_required",403)
         row = config(p,binding[0])
         ai.require(row and all(row[k]==pending[k] for k in ("encrypted","model","base_url","api_mode")),"assistant_settings_changed",409)
         aliases,servers,pin,allowed,_ = current(p)
@@ -601,9 +601,9 @@ def handle(h,p,route,post):
             h.connection.settimeout(5)
             limit = {PREFIX+"/chat": 52000, PREFIX+"/outbound": 20000}.get(route,4096)
             body = ai.bounded_json(h.headers,h.rfile,limit=limit)
-        ai.require(h.path==route and not h.headers.get_all("Authorization") and h.ava_service_admin(h.role()),
+        ai.require(h.path==route and not h.headers.get_all("Authorization") and h.secure_web_admin(h.role()),
                    "web_admin_required",403)
-        ai.require(not post or h.same_origin_ava(),"same_origin_required",403)
+        ai.require(not post or h.same_origin_https(),"same_origin_required",403)
         owner = h.session()["name"]
         token = SimpleCookie(h.headers.get("Cookie",""))["tunnelmgr_session"].value
         binding = (owner,sha256(token.encode()).hexdigest())
