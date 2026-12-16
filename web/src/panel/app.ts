@@ -1,8 +1,5 @@
-import { createMmdBilling, createMmdRepresentative } from './ava-mmd-billing';
-import {createAvaBillingPage} from './ava-billing';
 import { createSelfRouteControls } from './self-route';
 import { createAuthentication } from './auth';
-import { createAdminWalletEditor, createAvaManager, createAvaWalletAdmin } from './ava-manager';
 import { escapeHtml as esc } from '../shared/html';
 import { createAiTokens } from './ai-tokens';
 import { createPanelAssistant } from './assistant';
@@ -11,12 +8,9 @@ import { requestJson } from '../shared/api';
 import { createGithubFeatures } from './github';
 import { createTelegramSettings } from './telegram-settings';
 import { createPanelTlsSettings } from './panel-tls';
-import { createAvaService } from './ava-service';
 import { createMfaSecurity } from './mfa';
 import { createForwardFeature } from './forward-feature';
 import { createAccountsFeature } from './accounts';
-import { createAvaSubscriptions } from './ava-subscriptions';
-import { createPasarGuardDirectory } from './pasarguard-directory';
 import { createProxyFeatures, proxyServicePresentation } from './proxy-features';
 import { createServerUpdates } from './server-update';
 import { createTunnelActions } from './tunnel-actions';
@@ -95,27 +89,12 @@ const page = createPageNavigator(state, {
   void refreshSelfRoute();
   syncResourceEvents();
   renderPageVisuals();
-  if(state.page!=='accounts')adminWalletEditor.close();
-  loadPasarGuardDirectory('admins');
-  syncMmdView();
-  if(canViewAvaUsers()) avaSubscriptions.open(); else avaSubscriptions.close();
-  if(canViewAvaBilling()) {
-   void avaBillingPage.open();
-   mmdOwnerSection.hidden=false;
-   if(mmdOwnerSection.open)mmdOwnerBilling.open();
-  } else {
-   avaBillingPage.close();
-   mmdOwnerSection.hidden=true;
-   mmdOwnerBilling.close();
-  }
-  if(!canViewAvaAdmins())avaWalletAdmin.close();
   if (state.page==='mesh') void loadRoutedMeshSnapshot();
  },
  refreshRoutedMeshStatus:()=>{if(state.page==='mesh')void loadRoutedMeshSnapshot()},
  renderOverviewGlobe:()=>renderOverviewGlobe(),
  loadMfaSecurity:()=>{void loadMfaSecurity()},
  loadPanelTls:()=>{void loadPanelTls()},
- loadAvaService:()=>{void loadAvaService()},
  loadTelegramSettings:()=>{void loadTelegramSettings()},
  loadGithubUpdate:()=>{void loadGithubUpdate()},
  loadGithubSettings:()=>{void loadGithubSettings()},
@@ -163,15 +142,13 @@ function renderPageVisuals():void{
 function stopLiveEvents():void{tunnelDetailGeneration++;stopResourceEvents();tunnelLiveStatus?.stop();tunnelEventsConnected=false;latestTunnelLiveSnapshot=null;restMonitor={tunnels:{},servers:{}}}
 function api<T = Record<string, any>>(path:string, options:RequestInit = {}):Promise<T>{
  return requestJson<T>(path, options, (requestPath, status, payload) => {
-  if(status===401 && requestPath!=='/api/v1/auth/pasarguard' && (requestPath!=='/api/v1/auth/mfa/verify'||payload.restart_login))showLogin();
+  if(status===401 && (requestPath!=='/api/v1/auth/mfa/verify'||payload.restart_login))showLogin();
   if(status===429 && requestPath==='/api/v1/auth/mfa/verify')showLogin();
  });
 }
 const { renderGithubUpdate, loadGithubUpdate, loadGithubSidebar, loadGithubSettings, checkPanelGithubUpdate, runPanelUpdate } = createGithubFeatures({state,api,page,panelVersion:()=>panelVersion(),refreshAll:()=>refreshAll(),renderServers:()=>renderServers()});
 const { loadTelegramSettings } = createTelegramSettings(api);
 const { loadPanelTls } = createPanelTlsSettings(api);
-const { loadAvaService,syncMmdView,closeMmdView } = createAvaService(api,()=>!$('#app').hidden&&state.role==='admin'&&state.page==='service-users',()=>page('service-users'),
- ()=>{clearPasarGuardDirectory();loadPasarGuardDirectory('users')});
 const { runServerUpdate, showServerUpdateDialog } = createServerUpdates({state,api,panelVersion:()=>panelVersion(),refreshAll:()=>refreshAll()});
 const { loadMfaSecurity } = createMfaSecurity({state,api,page,refreshAll:()=>refreshAll()});
 function showTunnelProgress(message:string):void{$('#tunnelProgressLabel').textContent=message;$('#tunnelProgress').hidden=false}
@@ -187,8 +164,8 @@ const { showLogin, signed, finishAuthentication } = createAuthentication({
  checkPanelGithubUpdate,
  renderGithubUpdate,
  panelVersion,
- onSigned:()=>{startLiveEvents();loadPasarGuardDirectory('users')},
- onLogout:()=>{stopForwardLoad(true);assistant.clear();aiTokens.close();closeMmdView();clearPasarGuardDirectory();avaSubscriptions.close();avaBillingPage.close();mmdOwnerSection.hidden=true;mmdOwnerBilling.close();avaWalletAdmin.close();adminWalletEditor.close();avaManager.close();stopLiveEvents()},
+ onSigned:()=>{startLiveEvents()},
+ onLogout:()=>{stopForwardLoad(true);assistant.clear();aiTokens.close();stopLiveEvents()},
 });
 tunnelLiveStatus=createTunnelLiveStatus(snapshot=>{
  const tunnels=liveSnapshotCanApply(snapshot,restMonitor.tunnels),servers=liveSnapshotCanApply(snapshot,restMonitor.servers);
@@ -881,34 +858,12 @@ $('#tunnelForm').onsubmit=async (e:SubmitEvent)=>{
  showTunnelProgress('تونل آماده شد؛ در حال سنجش سرعت دوطرفه…');const speed=await runTunnelSpeedtest(id,serverA,serverB);hideTunnelProgress();$('#tunnelError').className='notice';$('#tunnelError').textContent=(editing?'تنظیمات تونل روی دو سرور ذخیره شد. پنجره باز می‌ماند؛ برای بستن، خودت «بستن» را بزن.':`تونل ${id} روی هر دو سرور ساخته و اجرا شد. پنجره باز می‌ماند؛ برای بستن، خودت «بستن» را بزن.`)+speedtestNotice(speed);submit.disabled=true;submit.textContent='انجام شد';await refreshAll();
 };
 const { loadAccounts } = createAccountsFeature(api,state);
-const canViewAvaUsers=()=>!$('#app').hidden&&state.role==='admin'&&state.page==='service-users';
-const avaSubscriptions=createAvaSubscriptions(api,canViewAvaUsers);
-const canViewAvaBilling=()=>!$('#app').hidden&&state.role==='admin'&&state.page==='service-billing';
-const avaBillingPage=createAvaBillingPage($('#avaOwnerBilling'),$('#avaOwnerBillingStatus'),api,canViewAvaBilling);
-const mmdOwnerSection=$<HTMLDetailsElement>('#avaMmdOwnerSection');
-const mmdOwnerBilling=createMmdBilling($('#avaMmdOwnerBilling'),'owner');
-mmdOwnerSection.ontoggle=()=>{
- if(mmdOwnerSection.open&&canViewAvaBilling())mmdOwnerBilling.open();
- else mmdOwnerBilling.close();
-};
-const mmdRepresentative=createMmdRepresentative();
-
-const canViewAvaAdmins=()=>!$('#app').hidden&&state.role==='admin'&&state.page==='accounts';
-const avaWalletAdmin=createAvaWalletAdmin(api,canViewAvaAdmins,()=>void loadPasarGuardDirectory('admins'));
-// Use a clean document after switching identities so old admin data cannot linger in the DOM.
-const avaManager=createAvaManager(api,()=>{void api('/api/v1/auth/logout',{method:'POST',body:'{}'}).finally(showLogin);},()=>location.reload());
-const adminWalletEditor=createAdminWalletEditor(api,()=>panelVisible()&&state.role==='admin'&&state.page==='accounts',()=>loadPasarGuardDirectory('admins'));
-const { loadPasarGuardDirectory, clearPasarGuardDirectory } = createPasarGuardDirectory(api, (kind)=>
- !$('#app').hidden && state.role==='admin' && (kind==='users'||state.page==='accounts'),
- (id,action)=>{void avaSubscriptions.reveal(id,action)},admin=>adminWalletEditor.open(admin));
 showLogin();
 void loadPanelVersion();
 const hash=location.hash.slice(1);
 if(labels[hash])page(hash);
-if(mmdRepresentative.isRoute())mmdRepresentative.start();
-else api('/api/v1/auth/session').then(async d=>{
+api('/api/v1/auth/session').then(async d=>{
  if(!d.ok)return;
- if(d.role==='ava_manager'){avaManager.open(d.username);return;}
  state.role=d.role;
  state.username=d.username;
  void refreshRoutedMeshStatus(state.routedMesh??undefined,false);

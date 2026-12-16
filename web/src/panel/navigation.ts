@@ -6,9 +6,7 @@ export const labels: Record<string, string> = {
   'proxy-lines': 'خطوط پروکسی',
   mesh: 'نقشه Mesh',
   servers: 'سرورها',
-  accounts: 'مدیران سرویس',
-  'service-users': 'کاربران',
-  'service-billing': 'تمدیدها و رسیدها',
+  accounts: 'مدیران پنل',
   assistant: 'دستیار آوامش',
   settings: 'تنظیمات',
   security: 'امنیت حساب',
@@ -20,9 +18,7 @@ const subtitles: Record<string, string> = {
   tunnels: 'مدیریت، سلامت و عملیات تونل‌ها',
   mesh: 'نمایش گرافیکی گره‌ها و پیوندهای شبکه',
   servers: 'ثبت، اتصال و نصب پنل روی سرورها',
-  accounts: 'مدیریت دسترسی پنل و مشاهدهٔ مدیران پاسارگارد',
-  'service-users': 'مشاهدهٔ کاربران سرویس پاسارگارد',
-  'service-billing': 'بررسی فاکتورها و رسیدهای مشتریان مستقیم',
+  accounts: 'مدیریت حساب‌ها و دسترسی‌های پنل',
   forwards: 'فوروارد و توزیع TCP روی مسیرهای تونلی',
   'proxy-lines': 'مدیریت خطوط پروکسی و فورواردهای آن‌ها',
   assistant: 'گفتگو و بررسی تغییرات پیشنهادی',
@@ -42,7 +38,6 @@ type NavigationActions = {
   renderOverviewGlobe: () => void;
   loadMfaSecurity: () => void;
   loadPanelTls: () => void;
-  loadAvaService: () => void;
   loadTelegramSettings: () => void;
   loadGithubUpdate: () => void;
   loadGithubSettings: () => void;
@@ -58,7 +53,7 @@ export function createPageNavigator(state: NavigationState, actions: NavigationA
     if (!labels[name]) name = 'overview';
     if (['mfa_setup', 'mfa_verify'].includes(state.role) && name !== 'settings') name = 'settings';
 
-    const adminOnly = ['accounts', 'service-users', 'service-billing', 'assistant'];
+    const adminOnly = ['accounts', 'assistant'];
     if (adminOnly.includes(name) && state.role !== 'admin') name = 'overview';
     state.page = name;
     document.querySelectorAll<HTMLButtonElement>('[data-page]').forEach((button) => {
@@ -91,12 +86,7 @@ export function createPageNavigator(state: NavigationState, actions: NavigationA
     const panelTlsCard = document.querySelector<HTMLElement>('#panelTlsCard');
     if (panelTlsCard) panelTlsCard.hidden = !(isAdmin || isMfaSetup);
 
-    const avaServiceCard = document.querySelector<HTMLElement>('#avaServiceCard');
-    if (avaServiceCard && !isAdmin) avaServiceCard.hidden = true;
-    const avaMmdProvider = document.querySelector<HTMLElement>('#avaMmdProvider');
-    if (avaMmdProvider && !isAdmin) avaMmdProvider.hidden = true;
     if (isAdmin) {
-      actions.loadAvaService();
       actions.loadPanelTls();
       actions.loadTelegramSettings();
       actions.loadGithubUpdate();

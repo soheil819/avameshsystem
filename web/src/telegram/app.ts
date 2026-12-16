@@ -2,29 +2,16 @@ import { requestJson } from '../shared/api';
 import { escapeHtml } from '../shared/html';
 import {
   createPreviewForwards,
-  createPreviewServiceAdapter,
+  createPreviewPanelAccounts,
   createPreviewSnapshot,
   createPreviewUpdates,
 } from './fixtures';
-import { formatNumber, formatToman, t } from './i18n';
-import { formatMmdExpiryTarget, paintLocalQr } from './presenters';
-import {
-  createTelegramServiceAdapter,
-  decodeJpegReceiptBase64,
-  type TelegramServiceAdapter,
-} from './service-adapter';
+import { formatNumber, t } from './i18n';
+import { listPanelAccounts } from "./panel-accounts";
 import type {
   AuthResponse,
-  BillingProvider,
-  BillingRequestRow,
-  DirectoryViewState,
   Forward,
-  MmdUser,
   NetworkSubTab,
-  PasarGuardAdmin,
-  PasarGuardSortKey,
-  PasarGuardUser,
-  ServicesSubTab,
   Snapshot,
   TelegramLocale,
   TelegramRole,
@@ -41,29 +28,6 @@ const $ = <T extends HTMLElement = HTMLElement>(selector: string): T => document
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 let lastFocusedBeforeModal: HTMLElement | null = null;
-let activeReceiptUrl = '';
-let activeModalAbort: AbortController | null = null;
-
-function createEmptyDirectory<T>(): DirectoryViewState<T> {
-  return {
-    status: 'idle',
-    items: [],
-    offset: 0,
-    trail: [],
-    nextOffset: null,
-    total: null,
-    stale: false,
-    syncedAt: null,
-    syncProblem: null,
-    configured: true,
-    error: null,
-    search: '',
-    statusFilter: 'all',
-    sort: 'username',
-    direction: 'asc',
-  };
-}
-
 function resolveInitialTheme(params: URLSearchParams): TelegramTheme {
   const fromQuery = params.get('theme');
   if (fromQuery === 'atlas' || fromQuery === 'neon') return fromQuery;
@@ -103,20 +67,10 @@ const state: TelegramState = {
   snapshot: { servers: [], statuses: [], tunnels: [], resources: [] },
   forwards: [],
   updates: null,
-  capabilities: { ok: false, directory: false, billing: false, loaded: false, error: null },
-  pgUsers: createEmptyDirectory<PasarGuardUser>(),
-  pgAdmins: createEmptyDirectory<PasarGuardAdmin>(),
-  mmdUsers: createEmptyDirectory<MmdUser>(),
-  billing: {
-    pasarguard: { status: 'idle', requests: [], error: null, search: '', statusFilter: 'all' },
-    mmd: { status: 'idle', requests: [], error: null, search: '', statusFilter: 'all' },
-  },
   panelAccounts: { status: 'idle', items: [], error: null },
   busy: false,
   tab: 'home',
   networkSubTab: 'servers',
-  servicesSubTab: 'pg-users',
-  billingProvider: 'pasarguard',
   selectedTopologyId: null,
   lastUpdatedAt: null,
 };
@@ -125,14 +79,6 @@ function api<T = unknown>(path: string, options: RequestInit = {}): Promise<T> {
   if (isPreviewMode) return Promise.reject(new Error('Network requests are disabled in preview.'));
   return requestJson<T>(path, { credentials: 'include', ...options });
 }
-
-const previewCapsParam = searchParams.get('caps');
-const previewCapsMode: 'all' | 'dir' | 'none' =
-  previewCapsParam === 'none' || previewCapsParam === 'dir' ? previewCapsParam : 'all';
-
-const serviceAdapter: TelegramServiceAdapter = isPreviewMode
-  ? createPreviewServiceAdapter(previewCapsMode)
-  : createTelegramServiceAdapter(api);
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -208,12 +154,6 @@ function openModal(contentNode: HTMLElement | string, ariaLabel?: string): void 
 }
 
 function closeModal(restoreFocus = true): void {
-  activeModalAbort?.abort();
-  activeModalAbort = null;
-  if (activeReceiptUrl) {
-    URL.revokeObjectURL(activeReceiptUrl);
-    activeReceiptUrl = '';
-  }
   const layer = $('#modalLayer');
   const modal = $('#modal');
   layer.classList.remove('open');
@@ -225,447 +165,6 @@ function closeModal(restoreFocus = true): void {
   lastFocusedBeforeModal = null;
 }
 
-async function copyText(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // Fallback below.
-  }
-  try {
-    const area = document.createElement('textarea');
-    area.value = text;
-    area.style.position = 'fixed';
-    area.style.opacity = '0';
-    document.body.append(area);
-    area.select();
-    const ok = document.execCommand('copy');
-    area.remove();
-    return ok;
-  } catch {
-    return false;
-  }
-}
-
-function openSubscriptionModal(_provider: BillingProvider, username: string, safeUrl: string): void {
-  const loc = state.locale;
-  const wrap = document.createElement('div');
-  wrap.className = 'modal-stack';
-
-  const head = document.createElement('div');
-  head.className = 'modal-head';
-  const title = document.createElement('h3');
-  title.textContent = `${t(loc, 'services.user.subTitle')} · ${username}`;
-  const closeBtn = document.createElement('button');
-  closeBtn.type = 'button';
-  closeBtn.className = 'action ghost';
-  closeBtn.textContent = t(loc, 'action.close');
-  closeBtn.onclick = () => closeModal();
-  head.append(title, closeBtn);
-
-  const hint = document.createElement('p');
-  hint.className = 'item-sub';
-  hint.textContent = t(loc, 'services.user.subHint');
-
-  const canvas = document.createElement('canvas');
-  canvas.className = 'qr-canvas';
-  paintLocalQr(safeUrl, canvas);
-
-  const input = document.createElement('input');
-  input.type = 'text';
-  input.readOnly = true;
-  input.dir = 'ltr';
-  input.className = 'link-field';
-  input.value = safeUrl;
-  input.onclick = () => input.select();
-
-  const status = document.createElement('p');
-  status.className = 'item-sub';
-  status.setAttribute('role', 'status');
-
-  const actions = document.createElement('div');
-  actions.className = 'modal-foot';
-
-  const dlBtn = document.createElement('button');
-  dlBtn.type = 'button';
-  dlBtn.className = 'action';
-  dlBtn.textContent = t(loc, 'action.downloadQr');
-  dlBtn.onclick = () => {
-    const a = document.createElement('a');
-    a.download = `ava-sub-${username.replace(/[^a-zA-Z0-9_-]/g, '') || 'qr'}.png`;
-    a.href = canvas.toDataURL('image/png');
-    a.click();
-  };
-
-  const copyBtn = document.createElement('button');
-  copyBtn.type = 'button';
-  copyBtn.className = 'action primary';
-  copyBtn.textContent = t(loc, 'action.copy');
-  copyBtn.onclick = async () => {
-    const ok = await copyText(safeUrl);
-    status.textContent = ok ? t(loc, 'action.copied') : t(loc, 'action.copyFailed');
-  };
-
-  actions.append(dlBtn, copyBtn);
-  wrap.append(head, hint, canvas, input, status, actions);
-  openModal(wrap, title.textContent);
-}
-
-function openBillingReviewModal(provider: BillingProvider, row: BillingRequestRow): void {
-  const loc = state.locale;
-  const wrap = document.createElement('div');
-  wrap.className = 'modal-stack';
-
-  const head = document.createElement('div');
-  head.className = 'modal-head';
-  const title = document.createElement('h3');
-  title.textContent = t(loc, 'billing.modalTitle');
-  const closeBtn = document.createElement('button');
-  closeBtn.type = 'button';
-  closeBtn.className = 'action ghost';
-  closeBtn.textContent = t(loc, 'action.close');
-  closeBtn.onclick = () => closeModal();
-  head.append(title, closeBtn);
-
-  const summary = document.createElement('p');
-  summary.className = 'item-sub';
-  summary.textContent =
-    `${row.username} · ${formatNumber(loc, row.days)} ${loc === 'en' ? 'days' : 'روز'} · ${formatNumber(loc, row.gb)} GB · ${formatToman(loc, row.total_toman)}` +
-    (typeof row.charge_toman === 'number' ? ` · ${t(loc, 'billing.walletCharge')} ${formatToman(loc, row.charge_toman)}` : '');
-
-  const status = document.createElement('p');
-  status.className = 'item-sub';
-  status.setAttribute('role', 'status');
-
-  const img = document.createElement('img');
-  img.className = 'receipt-img';
-  img.alt = loc === 'en' ? 'Payment receipt' : 'تصویر رسید پرداخت';
-  img.hidden = true;
-
-  wrap.append(head, summary);
-
-  // MMD manual confirmation plan (review / applying)
-  const canManual =
-    provider === 'mmd' &&
-    (row.status === 'review' || row.status === 'applying') &&
-    Boolean(row.manual_plan);
-  let manualBtn: HTMLButtonElement | null = null;
-  if (canManual && row.manual_plan) {
-    const planBox = document.createElement('div');
-    planBox.className = 'notice';
-    const planTitle = document.createElement('strong');
-    planTitle.textContent = t(loc, 'billing.manualTargetTitle');
-    planBox.append(planTitle);
-    if (typeof row.manual_plan.expiry_after_ms === 'number') {
-      const p = document.createElement('p');
-      p.textContent = formatMmdExpiryTarget(row.manual_plan.expiry_after_ms, loc);
-      planBox.append(p);
-    }
-    if (typeof row.manual_plan.quota_after_bytes === 'number') {
-      const gbVal = row.manual_plan.quota_after_bytes / 1_073_741_824;
-      const p = document.createElement('p');
-      p.textContent =
-        loc === 'en'
-          ? `Expected quota: ${formatNumber(loc, gbVal, { maximumFractionDigits: 2 })} GB`
-          : `حجم کل مورد انتظار: ${formatNumber(loc, gbVal, { maximumFractionDigits: 2 })} گیگابایت`;
-      planBox.append(p);
-    }
-    const planHint = document.createElement('p');
-    planHint.className = 'item-sub';
-    planHint.textContent = t(loc, 'billing.manualTargetHint');
-    planBox.append(planHint);
-    wrap.append(planBox);
-  }
-
-  wrap.append(status, img);
-
-  let busy = false;
-  let receiptLoaded = !row.receipt && row.total_toman === 0;
-  let approveBtn: HTMLButtonElement | null = null;
-  let rejectToggleBtn: HTMLButtonElement | null = null;
-  let rejectSubmitBtn: HTMLButtonElement | null = null;
-
-  const syncButtons = () => {
-    closeBtn.disabled = busy;
-    if (approveBtn) approveBtn.disabled = busy || (!receiptLoaded && row.total_toman !== 0);
-    if (rejectToggleBtn) rejectToggleBtn.disabled = busy;
-    if (rejectSubmitBtn) rejectSubmitBtn.disabled = busy;
-    if (manualBtn) manualBtn.disabled = busy;
-  };
-
-  const actions = document.createElement('div');
-  actions.className = 'action-bar';
-  const mainActions = document.createElement('div');
-  mainActions.className = 'action-bar-main';
-  const dangerActions = document.createElement('div');
-  dangerActions.className = 'action-bar-danger';
-
-  if (canManual) {
-    manualBtn = document.createElement('button');
-    manualBtn.type = 'button';
-    manualBtn.className = 'action primary';
-    manualBtn.textContent = t(loc, 'billing.confirmManualBtn');
-    manualBtn.onclick = async () => {
-      if (busy) return;
-      const msg =
-        loc === 'en'
-          ? 'Have you verified these final values directly in the MMD panel?'
-          : 'آیا مقدارهای نهایی را در خود پنل MMD بررسی کرده‌ای؟';
-      if (!(await confirmAction(msg))) return;
-      busy = true;
-      syncButtons();
-      try {
-        await serviceAdapter.postMmdBilling({ action: 'confirm_manual', id: row.id });
-        closeModal();
-        toast(t(loc, 'billing.manualConfirmedToast'));
-        await loadBilling(provider);
-      } catch (err) {
-        status.textContent = errorMessage(err);
-      } finally {
-        busy = false;
-        syncButtons();
-      }
-    };
-    mainActions.append(manualBtn);
-  }
-
-  const rejectForm = document.createElement('form');
-  rejectForm.className = 'reject-form';
-  rejectForm.hidden = true;
-
-  if (row.status === 'pending') {
-    approveBtn = document.createElement('button');
-    approveBtn.type = 'button';
-    approveBtn.className = 'action primary';
-    approveBtn.textContent = t(loc, 'billing.approveBtn');
-    approveBtn.onclick = async () => {
-      if (busy || (!receiptLoaded && row.total_toman !== 0)) return;
-      const question =
-        row.total_toman === 0
-          ? (loc === 'en' ? 'Apply this free renewal?' : 'تمدید رایگان برای کاربر اعمال شود؟')
-          : (loc === 'en'
-              ? `Have you independently verified the transfer of ${formatToman(loc, row.total_toman)}?`
-              : `واریز ${formatToman(loc, row.total_toman)} را جداگانه بررسی کردی؟ با تأیید، تمدید اعمال می‌شود.`);
-      if (!(await confirmAction(question))) return;
-      busy = true;
-      syncButtons();
-      try {
-        if (provider === 'pasarguard') {
-          await serviceAdapter.postPasarGuardBilling({ action: 'billing_accept', id: row.id });
-        } else {
-          await serviceAdapter.postMmdBilling({ action: 'approve', id: row.id });
-        }
-        closeModal();
-        toast(t(loc, 'billing.approvedToast'));
-        await loadBilling(provider);
-      } catch (err) {
-        status.textContent = errorMessage(err);
-      } finally {
-        busy = false;
-        syncButtons();
-      }
-    };
-    mainActions.append(approveBtn);
-
-    rejectToggleBtn = document.createElement('button');
-    rejectToggleBtn.type = 'button';
-    rejectToggleBtn.className = 'action danger';
-    rejectToggleBtn.textContent = t(loc, 'billing.rejectToggleBtn');
-    rejectToggleBtn.onclick = () => {
-      rejectForm.hidden = !rejectForm.hidden;
-      if (!rejectForm.hidden) rejectForm.querySelector('textarea')?.focus();
-    };
-    dangerActions.append(rejectToggleBtn);
-
-    const field = document.createElement('div');
-    field.className = 'field';
-    const label = document.createElement('label');
-    label.textContent = t(loc, 'billing.rejectReasonLabel');
-    const textarea = document.createElement('textarea');
-    textarea.rows = 3;
-    textarea.maxLength = 500;
-    textarea.required = true;
-    textarea.placeholder = t(loc, 'billing.rejectReasonPlaceholder');
-    field.append(label, textarea);
-
-    rejectSubmitBtn = document.createElement('button');
-    rejectSubmitBtn.type = 'submit';
-    rejectSubmitBtn.className = 'action danger';
-    rejectSubmitBtn.textContent = t(loc, 'billing.rejectSubmitBtn');
-
-    rejectForm.append(field, rejectSubmitBtn);
-    rejectForm.onsubmit = async (ev) => {
-      ev.preventDefault();
-      if (busy) return;
-      const reason = textarea.value.trim();
-      if (!reason) {
-        textarea.focus();
-        return;
-      }
-      const confirmMsg =
-        loc === 'en'
-          ? `Reject request for ${row.username} and send this reason?`
-          : `درخواست ${row.username} رد و این دلیل ثبت شود؟`;
-      if (!(await confirmAction(confirmMsg))) return;
-      busy = true;
-      syncButtons();
-      try {
-        if (provider === 'pasarguard') {
-          await serviceAdapter.postPasarGuardBilling({ action: 'billing_reject', id: row.id, reason });
-        } else {
-          await serviceAdapter.postMmdBilling({ action: 'reject', id: row.id, reason });
-        }
-        closeModal();
-        toast(t(loc, 'billing.rejectedToast'));
-        await loadBilling(provider);
-      } catch (err) {
-        status.textContent = errorMessage(err);
-      } finally {
-        busy = false;
-        syncButtons();
-      }
-    };
-  }
-
-  if (mainActions.childElementCount || dangerActions.childElementCount) {
-    actions.append(mainActions);
-    if (dangerActions.childElementCount) actions.append(dangerActions);
-    wrap.append(actions);
-  }
-  if (row.status === 'pending') wrap.append(rejectForm);
-
-  openModal(wrap, title.textContent);
-  syncButtons();
-
-  if (!row.receipt) {
-    status.textContent = row.total_toman === 0 ? t(loc, 'billing.freeInvoice') : t(loc, 'billing.noReceipt');
-    return;
-  }
-
-  status.textContent = t(loc, 'billing.loadingReceipt');
-  const controller = new AbortController();
-  activeModalAbort = controller;
-  const fetchPromise =
-    provider === 'pasarguard'
-      ? serviceAdapter.postPasarGuardBilling<{ image?: string }>({ action: 'billing_receipt', id: row.id }, controller.signal)
-      : serviceAdapter.postMmdBilling<{ image?: string }>({ action: 'receipt', id: row.id }, controller.signal);
-
-  void fetchPromise
-    .then(async (res) => {
-      if (controller.signal.aborted) return;
-      const blob = decodeJpegReceiptBase64(res?.image);
-      activeReceiptUrl = URL.createObjectURL(blob);
-      img.src = activeReceiptUrl;
-      await img.decode();
-      if (controller.signal.aborted) return;
-      img.hidden = false;
-      receiptLoaded = true;
-      status.textContent = t(loc, 'billing.receiptHint');
-      syncButtons();
-    })
-    .catch((err) => {
-      if (!controller.signal.aborted) {
-        status.textContent = errorMessage(err);
-      }
-    });
-}
-
-async function loadCapabilities(): Promise<void> {
-  state.capabilities = await serviceAdapter.getCapabilities();
-  views.renderAll();
-}
-
-async function loadPasarGuardUsers(offset = 0, trail: number[] = []): Promise<void> {
-  if (!state.capabilities.directory) return;
-  const dir = state.pgUsers;
-  dir.status = 'loading';
-  dir.error = null;
-  views.renderServices();
-  try {
-    const res = await serviceAdapter.getPasarGuardUsers({
-      offset,
-      sort: dir.sort,
-      direction: dir.direction,
-    });
-    dir.offset = offset;
-    dir.trail = trail;
-    dir.status = res.state;
-    dir.items = Array.isArray(res.items) ? res.items : [];
-    dir.nextOffset = res.next_offset ?? null;
-    dir.total = typeof res.total === 'number' ? res.total : dir.items.length;
-    dir.stale = res.stale === true;
-    dir.syncedAt = res.synced_at ?? null;
-  } catch (err) {
-    dir.status = 'error';
-    dir.error = errorMessage(err);
-  }
-  views.renderServices();
-}
-
-async function loadPasarGuardAdmins(offset = 0, trail: number[] = []): Promise<void> {
-  if (!state.capabilities.directory) return;
-  const dir = state.pgAdmins;
-  dir.status = 'loading';
-  dir.error = null;
-  views.renderServices();
-  try {
-    const res = await serviceAdapter.getPasarGuardAdmins({ offset });
-    dir.offset = offset;
-    dir.trail = trail;
-    dir.status = res.state;
-    dir.items = Array.isArray(res.items) ? res.items : [];
-    dir.nextOffset = res.next_offset ?? null;
-    dir.total = typeof res.total === 'number' ? res.total : dir.items.length;
-    dir.syncedAt = res.synced_at ?? null;
-  } catch (err) {
-    dir.status = 'error';
-    dir.error = errorMessage(err);
-  }
-  views.renderServices();
-}
-
-async function loadMmdUsers(offset = 0, trail: number[] = []): Promise<void> {
-  if (!state.capabilities.directory) return;
-  const dir = state.mmdUsers;
-  dir.status = 'loading';
-  dir.error = null;
-  views.renderServices();
-  try {
-    const res = await serviceAdapter.getMmdUsers({ offset });
-    dir.offset = offset;
-    dir.trail = trail;
-    dir.configured = res.configured === true;
-    dir.status = res.configured ? 'connected' : 'unconfigured';
-    dir.items = Array.isArray(res.users) ? res.users : [];
-    dir.nextOffset = res.next_offset ?? null;
-    dir.syncedAt = res.checked_at ?? null;
-    dir.syncProblem = res.stale === true ? 'unavailable' : (res.sync_problem ?? null);
-  } catch (err) {
-    dir.status = 'error';
-    dir.error = errorMessage(err);
-  }
-  views.renderServices();
-}
-
-async function loadBilling(provider: BillingProvider): Promise<void> {
-  if (state.role !== 'admin' || !state.capabilities.billing) return;
-  const bucket = state.billing[provider];
-  bucket.status = 'loading';
-  bucket.error = null;
-  views.renderBilling();
-  try {
-    const res = await serviceAdapter.getBillingQueue(provider);
-    bucket.requests = res.requests;
-    bucket.status = 'ready';
-  } catch (err) {
-    bucket.status = 'error';
-    bucket.error = errorMessage(err);
-  }
-  views.renderAll();
-}
-
 async function loadPanelAccounts(): Promise<void> {
   if (state.role !== 'admin') {
     state.panelAccounts = { status: 'unavailable', items: [], error: null };
@@ -673,63 +172,16 @@ async function loadPanelAccounts(): Promise<void> {
   }
   state.panelAccounts.status = 'loading';
   views.renderMore();
-  const result = await serviceAdapter.listPanelAccounts();
+  const result = (isPreviewMode ? { available: true, items: createPreviewPanelAccounts(), error: null } : await listPanelAccounts(api));
   state.panelAccounts = result.available
     ? { status: 'ready', items: result.items, error: null }
     : { status: 'unavailable', items: [], error: result.error ?? null };
   views.renderMore();
 }
 
-const views = createTelegramViews(state, {
-  onOpenSubscription: openSubscriptionModal,
-  onCopySubscription: async (url) => {
-    const ok = await copyText(url);
-    toast(t(state.locale, ok ? 'action.copied' : 'action.copyFailed'));
-  },
-  onOpenBillingReview: openBillingReviewModal,
-  onSortPasarGuard: (key) => {
-    const dir = state.pgUsers;
-    dir.direction = dir.sort === key ? (dir.direction === 'asc' ? 'desc' : 'asc') : key === 'usage' ? 'desc' : 'asc';
-    dir.sort = key;
-    void loadPasarGuardUsers(0, []);
-  },
-  onDirectoryPage: (kind, dirAction) => {
-    if (kind === 'pg-users') {
-      const d = state.pgUsers;
-      if (dirAction === 'next' && d.nextOffset !== null) void loadPasarGuardUsers(d.nextOffset, [...d.trail, d.offset]);
-      else if (dirAction === 'prev' && d.trail.length) void loadPasarGuardUsers(d.trail[d.trail.length - 1], d.trail.slice(0, -1));
-      else void loadPasarGuardUsers(d.offset, d.trail);
-    } else if (kind === 'pg-admins') {
-      const d = state.pgAdmins;
-      if (dirAction === 'next' && d.nextOffset !== null) void loadPasarGuardAdmins(d.nextOffset, [...d.trail, d.offset]);
-      else if (dirAction === 'prev' && d.trail.length) void loadPasarGuardAdmins(d.trail[d.trail.length - 1], d.trail.slice(0, -1));
-      else void loadPasarGuardAdmins(d.offset, d.trail);
-    } else {
-      const d = state.mmdUsers;
-      if (dirAction === 'next' && d.nextOffset !== null) void loadMmdUsers(d.nextOffset, [...d.trail, d.offset]);
-      else if (dirAction === 'prev' && d.trail.length) void loadMmdUsers(d.trail[d.trail.length - 1], d.trail.slice(0, -1));
-      else void loadMmdUsers(d.offset, d.trail);
-    }
-  },
-  onRetryCapabilities: () => {
-    void loadCapabilities().then(() => ensureTabDataLoaded());
-  },
-  onRefreshBilling: () => {
-    void loadBilling(state.billingProvider);
-  },
-});
+const views = createTelegramViews(state);
 
 function ensureTabDataLoaded(): void {
-  if (state.tab === 'services' && state.capabilities.directory) {
-    if (state.servicesSubTab === 'pg-users' && state.pgUsers.status === 'idle') void loadPasarGuardUsers(0, []);
-    if (state.servicesSubTab === 'mmd-users' && state.mmdUsers.status === 'idle') void loadMmdUsers(0, []);
-    if (state.servicesSubTab === 'pg-admins' && state.pgAdmins.status === 'idle') void loadPasarGuardAdmins(0, []);
-  }
-  if (state.tab === 'billing' && state.role === 'admin' && state.capabilities.billing) {
-    if (state.billing[state.billingProvider].status === 'idle') {
-      void loadBilling(state.billingProvider);
-    }
-  }
   if (state.tab === 'more' && state.role === 'admin' && state.panelAccounts.status === 'idle') {
     void loadPanelAccounts();
   }
@@ -746,13 +198,6 @@ function switchNetworkSub(sub: NetworkSubTab): void {
   state.networkSubTab = sub;
   views.syncNavigation();
   if (sub === 'topology') views.renderTopologyView();
-}
-
-function switchServicesSub(sub: ServicesSubTab): void {
-  state.servicesSubTab = sub;
-  views.syncNavigation();
-  views.renderServices();
-  ensureTabDataLoaded();
 }
 
 async function auth(): Promise<AuthResponse> {
@@ -789,10 +234,6 @@ async function refresh(): Promise<void> {
       state.forwards = state.role === 'admin' ? createPreviewForwards() : [];
       state.updates = createPreviewUpdates();
       state.lastUpdatedAt = Date.now();
-      await loadCapabilities();
-      if (state.capabilities.billing && state.role === 'admin') {
-        await Promise.all([loadBilling('pasarguard'), loadBilling('mmd')]);
-      }
       ensureTabDataLoaded();
       views.renderAll();
       return;
@@ -807,10 +248,6 @@ async function refresh(): Promise<void> {
       } catch {
         // Updates endpoint is optional for non-central or offline states.
       }
-    }
-    await loadCapabilities();
-    if (state.role === 'admin' && state.capabilities.billing) {
-      await Promise.all([loadBilling('pasarguard'), loadBilling('mmd')]);
     }
     ensureTabDataLoaded();
     views.renderAll();
@@ -1074,8 +511,6 @@ document.addEventListener('click', (e: MouseEvent) => {
   if (navTarget?.dataset.navTarget) {
     const [tab, sub] = navTarget.dataset.navTarget.split(':');
     if (tab === 'network' && sub) state.networkSubTab = sub as NetworkSubTab;
-    if (tab === 'services' && sub) state.servicesSubTab = sub as ServicesSubTab;
-    if (tab === 'billing' && (sub === 'pasarguard' || sub === 'mmd')) state.billingProvider = sub;
     switchTab(tab as TelegramTab);
     return;
   }
@@ -1089,20 +524,6 @@ document.addEventListener('click', (e: MouseEvent) => {
   const netSub = target.closest<HTMLElement>('[data-network-sub]');
   if (netSub?.dataset.networkSub) {
     switchNetworkSub(netSub.dataset.networkSub as NetworkSubTab);
-    return;
-  }
-
-  const srvSub = target.closest<HTMLElement>('[data-services-sub]');
-  if (srvSub?.dataset.servicesSub) {
-    switchServicesSub(srvSub.dataset.servicesSub as ServicesSubTab);
-    return;
-  }
-
-  const billProv = target.closest<HTMLElement>('[data-billing-provider]');
-  if (billProv?.dataset.billingProvider) {
-    state.billingProvider = billProv.dataset.billingProvider as BillingProvider;
-    views.renderBilling();
-    ensureTabDataLoaded();
     return;
   }
 
@@ -1180,35 +601,9 @@ $('#addServerBtn').onclick = openServerModal;
 $('#addForwardBtn').onclick = openForwardModal;
 $('#checkUpdateBtn').onclick = () => void checkUpdate();
 $('#applyUpdateBtn').onclick = () => void applyUpdate();
-$('#billingRefreshBtn').onclick = () => void loadBilling(state.billingProvider);
 
 $('#modalLayer').onclick = (e: MouseEvent) => {
   if (e.target === e.currentTarget) closeModal();
-};
-
-$<HTMLInputElement>('#pgUsersSearch').oninput = (e) => {
-  state.pgUsers.search = (e.currentTarget as HTMLInputElement).value;
-  views.renderServices();
-};
-$<HTMLSelectElement>('#pgUsersStatusFilter').onchange = (e) => {
-  state.pgUsers.statusFilter = (e.currentTarget as HTMLSelectElement).value;
-  views.renderServices();
-};
-$<HTMLInputElement>('#mmdUsersSearch').oninput = (e) => {
-  state.mmdUsers.search = (e.currentTarget as HTMLInputElement).value;
-  views.renderServices();
-};
-$<HTMLSelectElement>('#mmdUsersStatusFilter').onchange = (e) => {
-  state.mmdUsers.statusFilter = (e.currentTarget as HTMLSelectElement).value;
-  views.renderServices();
-};
-$<HTMLInputElement>('#billingSearch').oninput = (e) => {
-  state.billing[state.billingProvider].search = (e.currentTarget as HTMLInputElement).value;
-  views.renderBilling();
-};
-$<HTMLSelectElement>('#billingStatusFilter').onchange = (e) => {
-  state.billing[state.billingProvider].statusFilter = (e.currentTarget as HTMLSelectElement).value;
-  views.renderBilling();
 };
 
 async function boot(): Promise<void> {
@@ -1221,20 +616,13 @@ async function boot(): Promise<void> {
     state.user = state.locale === 'en' ? 'Preview Admin' : 'مدیر پیش‌نمایش';
 
     const tabParam = searchParams.get('tab') as TelegramTab | null;
-    if (tabParam && ['home', 'network', 'services', 'billing', 'more'].includes(tabParam)) {
+    if (tabParam && ['home', 'network', 'more'].includes(tabParam)) {
       state.tab = tabParam;
     }
     const subParam = searchParams.get('sub');
     if (subParam && ['servers', 'tunnels', 'topology', 'resources'].includes(subParam)) {
       state.networkSubTab = subParam as NetworkSubTab;
     }
-    if (subParam && ['pg-users', 'mmd-users', 'pg-admins'].includes(subParam)) {
-      state.servicesSubTab = subParam as ServicesSubTab;
-    }
-    if (subParam === 'pasarguard' || subParam === 'mmd') {
-      state.billingProvider = subParam;
-    }
-
     await refresh();
     $('#boot').hidden = true;
     $('#app').hidden = false;

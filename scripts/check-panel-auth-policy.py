@@ -21,14 +21,8 @@ PASSWORD = 'test-only-password'
 
 
 @contextlib.contextmanager
-def running_panel(https=None, force_totp=None, remote=True, ava_sync=False):
+def running_panel(https=None, force_totp=None, remote=True):
     instances = []
-    original_start=threading.Thread.start
-    def start_fixture_thread(thread):
-        if ava_sync and thread.name == 'ava-pasarguard-sync':
-            return original_start(thread)
-
-
     class TestServer(ThreadingHTTPServer):
         def finish_request(self, request, client_address):
             if remote:
@@ -49,7 +43,7 @@ def running_panel(https=None, force_totp=None, remote=True, ava_sync=False):
     with patch.dict(os.environ, env, clear=True), \
          patch.object(panel, 'ThreadingHTTPServer', side_effect=capture), \
          patch.object(panel, 'MeshEventCoordinator'), \
-         patch.object(threading.Thread, 'start',start_fixture_thread):
+         patch.object(threading.Thread, 'start',return_value=None):
         panel.server('127.0.0.1', 0)
     httpd = instances[0]
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)

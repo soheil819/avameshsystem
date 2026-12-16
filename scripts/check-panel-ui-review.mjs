@@ -94,12 +94,12 @@ test('Traffic dashboard includes bar legend and preserves semantic table pill ov
   assert.match(css, /html\[data-layout-theme="atlas"\] \.table-wrap \.pill\.warn/);
 });
 
-test('User directories provide quick search/filter controls and Atlas badge contrast', () => {
-  assert.match(html, /id="pasarGuardUsersSearch"[^>]+type="search"/);
-  assert.match(html, /id="pasarGuardUsersStatusFilter"/);
-  assert.match(html, /id="avaMmdUsersSearch"[^>]+type="search"/);
-  assert.match(css, /html\[data-layout-theme="atlas"\] \.ava-user-badge\.is-active/);
-  assert.match(css, /html\[data-layout-theme="atlas"\] \.ava-user-badge\.is-expired/);
+test('Panel has no provider login, billing, or connection settings', () => {
+  assert.doesNotMatch(html, /id="(?:avaServiceCard|avaMmdProviderForm|avaManagerLoginForm|avaMmdLoginForm|avaOwnerBilling|avaWalletAdmin)"/);
+  assert.doesNotMatch(html, /data-page(?:-view)?="service-(?:users|billing)"/);
+  assert.match(html, /id="loginForm"/);
+  assert.match(html, /id="panelTlsCard"/);
+  assert.match(html, /data-page-view="accounts"/);
 });
 
 test('Panel CSS supports English LTR, responsive server cards, focus-visible, and reduced motion', () => {
