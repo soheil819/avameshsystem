@@ -284,6 +284,10 @@ install -o root -g root -m 0644 \
     "$ROOT/tunnelmgr/panel_assistant_outbound.py" "$ROOT/tunnelmgr/panel_assistant_tunnels.py" /opt/tunnelmgr/tunnelmgr/
 install -o root -g root -m 0644 \
     "$ROOT/tunnelmgr/credential_store.py" /opt/tunnelmgr/tunnelmgr/
+# Remove retired code left by in-place upgrades; do not touch stored state.
+for retired in ava_adjustments ava_billing ava_external ava_mmd ava_mmd_billing     ava_mmd_provider ava_mmd_renewal_apply ava_mmd_renewal_terms     ava_mmd_representative ava_service ava_subscriptions ava_topups ava_wallet; do
+    rm -f "/opt/tunnelmgr/tunnelmgr/$retired.py"
+done
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/mesh_self_route.py" /opt/tunnelmgr/tunnelmgr/mesh_self_route.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/server_cleanup.py" /opt/tunnelmgr/tunnelmgr/server_cleanup.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/ssh_fallback.py" /opt/tunnelmgr/tunnelmgr/ssh_fallback.py

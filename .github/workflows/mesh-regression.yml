@@ -54,7 +54,7 @@ jobs:
           npm ci
           export AVA_CHROME_BIN="$("$RUNNER_TEMP/mesh-browser/bin/python" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path)')"
           test -x "$AVA_CHROME_BIN"
-          node --test --test-concurrency=1 scripts/check-panel-openai-assistant.mjs scripts/check-panel-forward-loading.mjs
+          node --test --test-concurrency=1 scripts/check-panel-openai-assistant.mjs scripts/check-panel-forward-loading.mjs scripts/check-panel-assistant-network-visual.mjs
       - name: Verify the isolated UDP overlay with real Linux packets
         run: |
           sudo apt-get update -qq
