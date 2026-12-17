@@ -1,3 +1,4 @@
+import { panelText } from '../shared/language/panel';
 import { ApiNetworkError } from '../shared/api';
 
 export type RoutedMeshStatus = {
@@ -35,11 +36,11 @@ export type RoutedMeshEnvelope = {
 };
 
 export function parseRoutedMeshEnvelope(value: unknown): RoutedMeshEnvelope {
-  if (!value || typeof value !== 'object') throw new Error('پاسخ cache وضعیت Mesh ساختار معتبری ندارد.');
+  if (!value || typeof value !== 'object') throw new Error(panelText('panel.invalidCachedMeshStatusResponse'));
   const envelope = value as Partial<RoutedMeshEnvelope>;
   if (typeof envelope.stale !== 'boolean' || typeof envelope.refreshing !== 'boolean'
     || (envelope.status !== null && (!envelope.status || !Array.isArray(envelope.status.nodes)))) {
-    throw new Error('پاسخ cache وضعیت Mesh ساختار معتبری ندارد.');
+    throw new Error(panelText('panel.invalidCachedMeshStatusResponse'));
   }
   return {
     status: envelope.status ?? null,
@@ -75,15 +76,15 @@ export async function readRoutedMeshStatus(
   while (true) {
     if (operation.state === 'completed') {
       if (!Array.isArray(operation.result?.nodes)) {
-        throw new Error('پاسخ وضعیت Mesh ساختار معتبری ندارد.');
+        throw new Error(panelText('panel.invalidMeshStatusResponse'));
       }
       return operation.result;
     }
     if (operation.state === 'failed') {
-      throw new Error(operation.error || 'خواندن وضعیت زندهٔ Mesh ناموفق بود.');
+      throw new Error(operation.error || panelText('panel.couldnTReadLiveMeshStatus'));
     }
     if (operation.state === 'idle') {
-      throw new Error('وضعیت خواندن Mesh از پنل دریافت نشد.');
+      throw new Error(panelText('panel.noMeshStatusUpdateReceivedFrom'));
     }
 
     onProgress(operation.phase);
@@ -97,7 +98,7 @@ export async function readRoutedMeshStatus(
       if (!(error instanceof ApiNetworkError)) throw error;
       networkFailures += 1;
       if (networkFailures >= 12) {
-        throw new Error('اتصال برای خواندن وضعیت زندهٔ Mesh پایدار نیست؛ عملیات پس‌زمینه ممکن است هنوز ادامه داشته باشد.');
+        throw new Error(panelText('panel.connectionUnstableTheLiveMeshStatus'));
       }
     }
   }

@@ -1,3 +1,4 @@
+import { panelText } from '../shared/language/panel';
 type ServerStatus = { id: string; app_version?: string };
 type InstallResult = { ok?: boolean; app_version?: string; output?: string };
 type UpdateDialog = { title: string; subtitle: string; body: string; details?: string; retryId?: string };
@@ -21,12 +22,13 @@ function messageFrom(error: unknown): string {
 export function createServerUpdates({ state, api, panelVersion, refreshAll }: Dependencies) {
   async function runServerUpdate(id: string, button: HTMLButtonElement): Promise<void> {
     const desired = panelVersion();
-    const idleLabel = button.dataset.idleLabel || `به‌روزرسانی به ${desired}`;
-    state.serverUpdateProgress[id] = { label: 'در حال نصب و همگام‌سازی اسلیو…', idleLabel, phase: 'running' };
+    const idleLabel = button.dataset.idleLabel || panelText('panel.updateTo', { version: desired });
+    state.serverUpdateProgress[id] = { label: panelText('panel.installingAndSyncingTheManagedNode'), idleLabel, phase: 'running' };
     const selector = `#serverRows [data-server-action="install"][data-id="${CSS.escape(id)}"]`;
     const findButton = (): HTMLButtonElement | null => element<HTMLButtonElement>(selector);
-    const paintProgress = (text: string, done = false): void => {
-      state.serverUpdateProgress[id] = { label: text, idleLabel, phase: done ? 'done' : 'running', succeeded: done ? text === 'به‌روزرسانی کامل شد' : undefined };
+    const paintProgress = (text: string, succeeded?: boolean): void => {
+      const done = succeeded !== undefined;
+      state.serverUpdateProgress[id] = { label: text, idleLabel, phase: done ? 'done' : 'running', succeeded };
       const current = findButton() || button;
       current.disabled = true;
       current.classList.toggle('is-running', !done);
@@ -36,14 +38,14 @@ export function createServerUpdates({ state, api, panelVersion, refreshAll }: De
       if (label) label.textContent = text;
     };
 
-    paintProgress('در حال نصب و همگام‌سازی اسلیو…');
+    paintProgress(panelText('panel.installingAndSyncingTheManagedNode'));
     let result: InstallResult | null = null;
     let error = '';
     try { result = await api(`/api/v1/servers/${encodeURIComponent(id)}/install`, { method: 'POST', body: '{}' }) as InstallResult; }
-    catch (reason) { error = messageFrom(reason) || 'خطای نامشخص'; }
+    catch (reason) { error = messageFrom(reason) || panelText('panel.unknownError'); }
 
     const preflightConflict = (error || result?.output || '').includes('AVATUN_IPSEC_CONFLICT:');
-    if (!preflightConflict) paintProgress('در حال تأیید نتیجهٔ نصب…');
+    if (!preflightConflict) paintProgress(panelText('panel.verifyingInstallation'));
     for (let attempt = 0; !preflightConflict && attempt < 8; attempt += 1) {
       try { await refreshAll(); } catch { /* Recheck server state on the next attempt. */ }
       const currentVersion = state.serverStatus.find((item) => item.id === id)?.app_version;
@@ -54,27 +56,27 @@ export function createServerUpdates({ state, api, panelVersion, refreshAll }: De
     const status = state.serverStatus.find((item) => item.id === id);
     const verifiedVersion = result?.ok === true ? result.app_version : undefined;
     if (status && verifiedVersion) status.app_version = verifiedVersion;
-    const installed = status?.app_version || verifiedVersion || 'نامشخص';
+    const installed = status?.app_version || verifiedVersion || panelText('panel.unknown');
     const upToDate = installed === desired;
     const succeeded = !error && result?.ok === true && verifiedVersion === desired && upToDate;
     const details = error || result?.output || '';
-    paintProgress(succeeded ? 'به‌روزرسانی کامل شد' : 'به‌روزرسانی ناموفق بود', true);
+    paintProgress(succeeded ? panelText('panel.updateComplete') : panelText('panel.updateFailed'), succeeded);
     const finalButton = findButton() || button;
     const finalFill = finalButton.querySelector<HTMLElement>('.server-install-fill');
     if (finalFill) finalFill.style.background = succeeded ? 'linear-gradient(90deg,#087f78,#20b89f)' : 'linear-gradient(90deg,#a83d44,#e35c64)';
     await new Promise((resolve) => setTimeout(resolve, 450));
 
     if (preflightConflict) {
-      showServerUpdateDialog({ title: 'آپدیت متوقف شد: تداخل IPsec', subtitle: id,
-        body: 'آوامش تداخل strongSwan را تشخیص داد. جزئیات را ببین و قبل از تلاش دوباره، تداخل نصب‌های VPN را برطرف کن.',
+      showServerUpdateDialog({ title: panelText('panel.updateStoppedDueToAnIpsec'), subtitle: id,
+        body: panelText('panel.avameshDetectedAStrongswanConflictReview'),
         details });
     } else if (succeeded) {
-      showServerUpdateDialog({ title: 'به‌روزرسانی انجام شد', subtitle: `${id} · avameshsystem ${desired}`, body: `نصب‌کننده بدون خطا تمام شد و نسخهٔ ${desired} روی سرور تأیید شد.` });
+      showServerUpdateDialog({ title: panelText('panel.updateSuccessful'), subtitle: `${id} · avameshsystem ${desired}`, body: panelText('panel.theInstallerFinishedSuccessfullyVersionVerified', { value: desired }) });
     } else if (error || result?.ok === false) {
-      const versionNote = upToDate ? `شمارهٔ نسخه از قبل ${desired} بود، اما این به‌تنهایی موفقیت نصب وابستگی‌ها را تأیید نمی‌کند.` : `نسخهٔ گزارش‌شده ${installed} است و نسخهٔ مورد انتظار ${desired} می‌باشد.`;
-      showServerUpdateDialog({ title: 'به‌روزرسانی کامل نشد', subtitle: `${id} · نصب متوقف شد`, body: `نصب‌کننده با خطا متوقف شد. ${versionNote} جزئیات خطا را باز کن و پس از رفع آن دوباره تلاش کن.`, details, retryId: id });
+      const versionNote = upToDate ? panelText('panel.theVersionWasAlreadyThatAlone', { value: desired }) : panelText('panel.theServerReportedVersionExpected', { v0: installed, v1: desired });
+      showServerUpdateDialog({ title: panelText('panel.updateIncomplete'), subtitle: panelText('panel.installationStopped', { value: id }), body: panelText('panel.theInstallerStoppedWithAnError', { value: versionNote }), details, retryId: id });
     } else {
-      showServerUpdateDialog({ title: 'به‌روزرسانی کامل نشد', subtitle: `${id} · نسخهٔ فعلی ${installed}`, body: 'نصب‌کننده پایان یافت، اما نسخهٔ مورد انتظار تأیید نشد. اتصال SSH و سرویس پنل را بررسی کن و سپس دوباره به‌روزرسانی را بزن.', details, retryId: id });
+      showServerUpdateDialog({ title: panelText('panel.updateIncomplete'), subtitle: panelText('panel.currentVersion2', { v0: id, v1: installed }), body: panelText('panel.theInstallerFinishedButTheExpected'), details, retryId: id });
     }
 
     const resetButton = findButton() || button;

@@ -1,3 +1,4 @@
+import { panelText } from '../shared/language/panel';
 type TelegramSettings = {
   configured?: boolean;
   service_state?: string;
@@ -22,13 +23,13 @@ export function createTelegramSettings(api: ApiClient) {
   function renderStatus(data: TelegramSettings): void {
     const pill = element<HTMLElement>('#telegramSettingsState');
     if (!pill) return;
-    if (!data.configured) { pill.className = 'pill warn'; pill.textContent = 'ربات تنظیم نشده'; return; }
-    if (data.service_state !== 'active') { pill.className = 'pill down'; pill.textContent = 'سرویس ربات متوقف است'; return; }
-    if (data.bot_state === 'ready') { pill.className = 'pill up'; pill.textContent = 'ربات فعال · آمادهٔ پاسخ‌گویی'; }
-    else if (data.bot_state === 'starting') { pill.className = 'pill warn'; pill.textContent = 'ربات در حال راه‌اندازی'; }
-    else if (data.bot_state === 'retrying') { pill.className = 'pill down'; pill.textContent = 'اتصال تلگرام ناموفق · تلاش دوباره'; }
-    else if (data.bot_state === 'stale') { pill.className = 'pill down'; pill.textContent = 'وضعیت ربات به‌روز نیست'; }
-    else { pill.className = 'pill warn'; pill.textContent = 'سرویس فعال · بررسی اتصال تلگرام'; }
+    if (!data.configured) { pill.className = 'pill warn'; pill.textContent = panelText('panel.botNotConfigured'); return; }
+    if (data.service_state !== 'active') { pill.className = 'pill down'; pill.textContent = panelText('panel.botServiceStopped'); return; }
+    if (data.bot_state === 'ready') { pill.className = 'pill up'; pill.textContent = panelText('panel.botActiveReady'); }
+    else if (data.bot_state === 'starting') { pill.className = 'pill warn'; pill.textContent = panelText('panel.botStarting'); }
+    else if (data.bot_state === 'retrying') { pill.className = 'pill down'; pill.textContent = panelText('panel.telegramConnectionFailedRetrying'); }
+    else if (data.bot_state === 'stale') { pill.className = 'pill down'; pill.textContent = panelText('panel.botStatusOutOfDate'); }
+    else { pill.className = 'pill warn'; pill.textContent = panelText('panel.serviceActiveCheckingTelegramConnection'); }
   }
 
   async function loadTelegramSettings(): Promise<void> {
@@ -39,7 +40,7 @@ export function createTelegramSettings(api: ApiClient) {
       if (adminIds) adminIds.value = (data.admin_ids || []).join(', ');
     } catch (error) {
       const pill = element<HTMLElement>('#telegramSettingsState');
-      if (pill) { pill.className = 'pill down'; pill.textContent = 'وضعیت در دسترس نیست'; }
+      if (pill) { pill.className = 'pill down'; pill.textContent = panelText('panel.statusUnavailable2'); }
       const message = element<HTMLElement>('#telegramSettingsMessage');
       if (message) message.textContent = messageFrom(error);
     }
@@ -53,29 +54,29 @@ export function createTelegramSettings(api: ApiClient) {
         renderStatus(status);
         if (status.bot_state === 'ready' && Number(status.bot_updated_at) >= requestedAt) {
           const message = element<HTMLElement>('#telegramSettingsMessage');
-          if (message) message.textContent = 'ربات با موفقیت به تلگرام وصل شد و آمادهٔ پاسخ‌گویی است.';
+          if (message) message.textContent = panelText('panel.botConnectedToTelegramAndReady');
           return;
         }
         if (status.bot_state === 'ready') {
           const pill = element<HTMLElement>('#telegramSettingsState');
-          if (pill) { pill.className = 'pill warn'; pill.textContent = 'ربات در حال راه‌اندازی مجدد'; }
+          if (pill) { pill.className = 'pill warn'; pill.textContent = panelText('panel.botRestarting'); }
         }
         if (status.bot_state === 'retrying') {
           const message = element<HTMLElement>('#telegramSettingsMessage');
           const reason = status.bot_error ? ` (${status.bot_error})` : '';
-          if (message) message.textContent = `ربات به تلگرام وصل نشد و در حال تلاش دوباره است${reason}؛ وضعیت بالا را بررسی کن.`;
+          if (message) message.textContent = panelText('panel.theBotCouldnTConnectTo', { value: reason });
           return;
         }
         const message = element<HTMLElement>('#telegramSettingsMessage');
-        if (message) message.textContent = 'تنظیمات ذخیره شد؛ در انتظار اتصال ربات به تلگرام…';
+        if (message) message.textContent = panelText('panel.settingsSavedWaitingForTheBot');
       } catch (error) {
         const message = element<HTMLElement>('#telegramSettingsMessage');
-        if (message) message.textContent = `تنظیمات ذخیره شد، اما دریافت وضعیت ربات ناموفق بود: ${messageFrom(error)}`;
+        if (message) message.textContent = panelText('panel.settingsSavedButBotStatusCouldn', { value: messageFrom(error) });
         return;
       }
     }
     const message = element<HTMLElement>('#telegramSettingsMessage');
-    if (message) message.textContent = 'راه‌اندازی بیش از ۲۰ ثانیه طول کشید؛ وضعیت فعلی در نشانگر بالای این بخش نمایش داده می‌شود.';
+    if (message) message.textContent = panelText('panel.startupTookLongerThan20Seconds');
   }
 
   element<HTMLFormElement>('#telegramSettingsForm')?.addEventListener('submit', async (event) => {
@@ -88,13 +89,13 @@ export function createTelegramSettings(api: ApiClient) {
     if (!button || !message || !pill) return;
     const ids = String(data.get('admin_ids') || '').split(',').map((value) => Number(value.trim()));
     if (!ids.length || ids.some((value) => !Number.isSafeInteger(value) || value <= 0)) {
-      message.textContent = 'شناسهٔ عددی معتبر وارد کن؛ چند شناسه را با ویرگول جدا کن.';
+      message.textContent = panelText('panel.enterValidNumericIdsSeparatedBy');
       return;
     }
 
     button.disabled = true;
-    button.textContent = 'در حال ذخیره…';
-    message.textContent = 'تنظیمات امن ذخیره می‌شود…';
+    button.textContent = panelText('panel.saving');
+    message.textContent = panelText('panel.savingSettingsSecurely');
     try {
       const result = await api('/api/v1/settings/telegram', {
         method: 'POST',
@@ -103,16 +104,16 @@ export function createTelegramSettings(api: ApiClient) {
       (form.elements.namedItem('bot_token') as HTMLInputElement).value = '';
       (form.elements.namedItem('admin_ids') as HTMLInputElement).value = (result.admin_ids || []).join(', ');
       pill.className = 'pill warn';
-      pill.textContent = 'ربات در حال راه‌اندازی';
-      message.textContent = 'تنظیمات ذخیره شد؛ در انتظار اتصال ربات به تلگرام…';
+      pill.textContent = panelText('panel.botStarting');
+      message.textContent = panelText('panel.settingsSavedWaitingForTheBot');
       await waitUntilReady(Number(result.restart_requested_at) || Date.now() / 1000);
     } catch (error) {
       pill.className = 'pill down';
-      pill.textContent = 'ذخیره ناموفق';
+      pill.textContent = panelText('panel.saveFailed');
       message.textContent = messageFrom(error);
     } finally {
       button.disabled = false;
-      button.textContent = 'ذخیره و راه‌اندازی مجدد ربات';
+      button.textContent = panelText('panel.saveAndRestartBot');
     }
   });
 

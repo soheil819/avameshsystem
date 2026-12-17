@@ -1,3 +1,4 @@
+import { panelLocale, panelText } from '../shared/language/panel';
 import { readNetworkVisual, renderNetworkVisual } from './assistant-network-visual';
 import { wantsNetworkVisual } from './assistant-visual-intent';
 
@@ -28,22 +29,22 @@ export function createPanelAssistant(view:()=>Page) {
   let savedBase='', discoveryGeneration=0, discoveryTimer:number|undefined, discoveryRequest:AbortController|null=null;
   const secret=/(?:\bgsk_[a-z0-9_-]+|\bsk-[a-z0-9_-]{8,}|\bava_ai_[a-z0-9._-]+|\b(?:vless|vmess|trojan|ss|ssr):\/\/|\bBearer\s+\S+)/i;
   const tunnelErrors:Record<string,string>=Object.assign(Object.create(null),{
-    proposal_not_found:'پیش‌نمایش دیگر معتبر نیست. اگر قبلاً تأییدش کردی، قبل از تلاش دوباره وضعیت پنل را بررسی کن.',
-    execution_busy:'عملیات دیگری در حال اجراست؛ این تأیید اجرا نشد.',
-    assistant_settings_changed:'تنظیمات دستیار عوض شده؛ عملیات اجرا نشد. دوباره پیش‌نمایش بگیر.',
-    assistant_inventory_changed:'فهرست نودها عوض شده؛ عملیات اجرا نشد. دوباره پیش‌نمایش بگیر.',
-    inventory_changed:'فهرست نودها عوض شده؛ عملیات اجرا نشد. دوباره پیش‌نمایش بگیر.',
-    tunnel_preview_changed:'پیش‌نمایش معتبر نیست؛ عملیات اجرا نشد. دوباره پیش‌نمایش بگیر.',
-    protected_tunnel:'این تونل سیستمی است و از دستیار قابل حذف یا بازسازی نیست.',
-    tunnel_pair_not_verified:'تنظیمات زندهٔ هر دو سمت تأیید نشد؛ تغییری اعمال نشد.',
-    tunnel_endpoints_do_not_match:'دو سمت، جفت یک تونل تأیید نشدند؛ تغییری اعمال نشد.',
-    native_tunnel_pair_required:'این عملیات فعلاً فقط برای جفت‌تونل‌های بومی پنل فعال است.',
-    tunnel_update_pending:'این تونل تغییر ذخیره‌شدهٔ در انتظار دارد. اول وضعیتش را در بخش تونل‌ها بررسی کن.',
-    tunnel_used_by_mesh:'این تونل زیرساخت Mesh است و از چت حذف نمی‌شود. به‌جای حذف، بازسازی با تنظیمات فعلی را درخواست کن.',
-    tunnel_used_by_forward:'این تونل در پورت‌فوروارد استفاده می‌شود و از چت حذف نمی‌شود.',
-    mesh_dependency_not_verified:'وضعیت وابستگی Mesh تأیید نشد؛ تغییری اعمال نشد.',
-    tunnel_changed_since_preview:'تنظیمات تونل بعد از پیش‌نمایش تغییر کرده. دوباره پیش‌نمایش بگیر.',
-    tunnel_change_busy:'عملیات شبکه دیگری در جریان است. کمی بعد دوباره تلاش کن.',
+    proposal_not_found:panelText('panel.thisPreviewHasExpiredIfYou'),
+    execution_busy:panelText('panel.anotherOperationIsRunningThisConfirmation'),
+    assistant_settings_changed:panelText('panel.assistantSettingsChangedNothingRanRequest'),
+    assistant_inventory_changed:panelText('panel.theNodeListChangedNothingRan'),
+    inventory_changed:panelText('panel.theNodeListChangedNothingRan'),
+    tunnel_preview_changed:panelText('panel.invalidPreviewNothingRanRequestA'),
+    protected_tunnel:panelText('panel.theAssistantCanTDeleteOr'),
+    tunnel_pair_not_verified:panelText('panel.couldnTVerifyTheLiveSettings'),
+    tunnel_endpoints_do_not_match:panelText('panel.couldnTVerifyThatTheseEndpoints'),
+    native_tunnel_pair_required:panelText('panel.thisOperationCurrentlySupportsOnlyNative'),
+    tunnel_update_pending:panelText('panel.thisTunnelHasPendingChangesCheck'),
+    tunnel_used_by_mesh:panelText('panel.meshDependsOnThisTunnelYou'),
+    tunnel_used_by_forward:panelText('panel.portForwardingDependsOnThisTunnel'),
+    mesh_dependency_not_verified:panelText('panel.couldnTVerifyMeshDependenciesNothing'),
+    tunnel_changed_since_preview:panelText('panel.tunnelSettingsChangedSinceThePreview'),
+    tunnel_change_busy:panelText('panel.anotherNetworkOperationIsRunningTry'),
   });
   async function api<T>(path:string, signal:AbortSignal, body?:unknown):Promise<T>{
     const options:RequestInit={credentials:'same-origin',cache:'no-store',signal};
@@ -93,7 +94,7 @@ export function createPanelAssistant(view:()=>Page) {
   }
   function messageNode(turn:TranscriptTurn):HTMLLIElement {
     const li=document.createElement('li'), label=document.createElement('strong'), content=document.createElement('div');
-    li.dataset.role=turn.role;label.className='assistant-who';label.textContent=turn.role==='user'?'شما':turn.role==='panel'?'نتیجهٔ ثبت‌شده در پنل':'دستیار';
+    li.dataset.role=turn.role;label.className='assistant-who';label.textContent=turn.role==='user'?panelText('panel.you'):turn.role==='panel'?panelText('panel.panelResult'):panelText('panel.assistant');
     content.className='assistant-body';
     if(turn.role==='assistant')formatReply(content,turn.content);
     else{const paragraph=document.createElement('p');paragraph.dir='auto';paragraph.textContent=turn.content;content.append(paragraph);}
@@ -122,30 +123,30 @@ export function createPanelAssistant(view:()=>Page) {
     discoveryRequest=controller;
     const isCurrent=()=>generation===discoveryGeneration&&active==='settings'&&active===view();
     const address=base.value.trim(), api_key=key.value.trim();
-    modelStatus.textContent='در حال دریافت فهرست مدل‌ها…';update();
+    modelStatus.textContent=panelText('panel.loadingModels');update();
     try {
       const result=await api<{models:string[];truncated:boolean}>('models',controller.signal,
         {base_url:address,...(api_key?{api_key}:{})});
       if(!isCurrent())return;
       if(!result.models.length){
-        modelStatus.textContent='سرویس مدلی در فهرست برنگرداند. شناسه را دستی وارد کن.';return;
+        modelStatus.textContent=panelText('panel.theServiceReturnedNoModelsEnter');return;
       }
-      const hint=new Option('یک مدل انتخاب کن','');hint.disabled=true;
+      const hint=new Option(panelText('panel.selectAModel'),'');hint.disabled=true;
       modelList.replaceChildren(hint,...result.models.map(id=>new Option(id,id)));
       modelList.value=result.models.includes(model.value)?model.value:'';
       catalog.hidden=false;
       modelStatus.textContent=result.truncated
-        ?'بخشی از مدل‌ها نمایش داده شده. اگر مدلت در فهرست نیست، شناسه را دستی وارد کن.'
-        :result.models.length.toLocaleString('fa-IR')+' مدل دریافت شد.';
+        ?panelText('panel.onlySomeModelsAreShownEnter')
+        :panelText('panel.modelsCount', { count: result.models.length.toLocaleString(panelLocale()) });
     }catch(error){
       if(!isCurrent())return;
       const code=error instanceof Error?error.message:'';
       modelStatus.textContent=code==='provider_key_or_access'
-        ?'سرویس کلید را برای خواندن فهرست قبول نکرد. کلید و آدرس را بررسی کن.'
-        :code==='429'?'سقف درخواست‌های سرویس پر شده. کمی بعد بازخوانی کن.'
+        ?panelText('panel.theServiceRejectedTheKeyFor')
+        :code==='429'?panelText('panel.serviceRateLimitReachedRefreshLater')
         :code==='invalid_provider_base_url'||code==='public_outbound_target_required'
-          ?'برای دریافت مدل‌ها آدرس عمومی HTTPS تا /v1 را وارد کن.'
-          :'فهرست مدل‌ها از سرویس دریافت نشد. شناسه را می‌تونی دستی وارد کنی.';
+          ?panelText('panel.enterAPublicHttpsUrlEnding')
+          :panelText('panel.couldnTLoadTheModelList');
     }finally{if(isCurrent()){discoveryRequest=null;update();}}
   }
   function queueModels(){
@@ -176,7 +177,7 @@ export function createPanelAssistant(view:()=>Page) {
   async function run<T>(path:string,body:unknown,status:HTMLElement,done:(result:T)=>void,failed?:(code:string)=>void){
     if(busy||!active||active!==view()||location.protocol!=='https:')return;
     const turn=generation, controller=new AbortController();request=controller;
-    busy=true;status.textContent='در حال انجام…';update();
+    busy=true;status.textContent=panelText('panel.working2');update();
     try {
       const result=await api<T>(path,controller.signal,body);
       if(!current(turn))return;
@@ -184,18 +185,18 @@ export function createPanelAssistant(view:()=>Page) {
     } catch (error) {
       if(!current(turn))return;
       const code=error instanceof Error?error.message:'';
-      status.textContent=tunnelErrors[code]||(code==='provider_key_or_access'?'کلید API یا مجوز مدل در سرویس انتخاب‌شده را بررسی کن.'
-        :code==='provider_endpoint_or_model'?'این مدل یا نوع API در آدرس تنظیم‌شده در دسترس نیست.'
-        :code==='provider_new_key_required'?'برای آدرس جدید، کلید همان سرویس را وارد کن.'
-        :code==='invalid_provider_base_url'||code==='public_outbound_target_required'?'آدرس عمومی HTTPS را تا /v1 وارد کن؛ نشانی داخلی پذیرفته نیست.'
-        :code==='outbound_dns_unavailable'?'دامنهٔ API از سرور پنل قابل پیدا کردن نیست.'
-        :code==='provider_incomplete_response'?'پاسخ مدل کامل نشد. درخواست کوتاه‌تری را امتحان کن.'
-        :code==='provider_refused'?'مدل به این درخواست پاسخ نداد؛ هیچ تغییری اعمال نشد.'
-        :code==='sensitive_chat_content'?'کلید، رمز، نشانی خصوصی یا لینک اتصال را در گفتگو وارد نکن.'
-        :code==='429'?'سهمیه یا سقف درخواست سرویس پر شده. کمی بعد دوباره تلاش کن.'
-        :code==='403'?'دسترسی مدیر یا نشست HTTPS معتبر نیست.'
-        :code==='409'?'وضعیت تغییر کرده یا درخواست دیگر معتبر نیست.'
-        :'درخواست کامل نشد. اتصال و تنظیمات را بررسی کن.');
+      status.textContent=tunnelErrors[code]||(code==='provider_key_or_access'?panelText('panel.checkTheApiKeyAndModel')
+        :code==='provider_endpoint_or_model'?panelText('panel.thisModelOrApiTypeIs')
+        :code==='provider_new_key_required'?panelText('panel.enterTheProviderSKeyFor')
+        :code==='invalid_provider_base_url'||code==='public_outbound_target_required'?panelText('panel.enterAPublicHttpsUrlEnding2')
+        :code==='outbound_dns_unavailable'?panelText('panel.thePanelServerCouldnTResolve')
+        :code==='provider_incomplete_response'?panelText('panel.theModelResponseWasIncompleteTry')
+        :code==='provider_refused'?panelText('panel.theModelDidnTRespondNothing')
+        :code==='sensitive_chat_content'?panelText('panel.keepKeysPasswordsPrivateAddressesAnd')
+        :code==='429'?panelText('panel.serviceQuotaOrRateLimitReached')
+        :code==='403'?panelText('panel.invalidAdministratorAccessOrHttpsSession')
+        :code==='409'?panelText('panel.theStateChangedOrTheRequest')
+        :panelText('panel.requestFailedCheckYourConnectionAnd'));
       failed?.(code);
     } finally {if(current(turn)){request=null;busy=false;update();}}
   }
@@ -204,8 +205,8 @@ export function createPanelAssistant(view:()=>Page) {
     model.value=value.model;base.value=value.base_url;mode.value=value.api_mode;
     savedBase=value.base_url;
     if(active==='settings')queueModels();
-    settingsStatus.textContent=configured?'اتصال ذخیره شده است. کلید دوباره نمایش داده نمی‌شود.':'اتصال مدل هنوز تنظیم نشده.';
-    if(!configured)chatStatus.textContent='برای گفتگو، اول اتصال مدل را در تنظیمات ثبت کن.';
+    settingsStatus.textContent=configured?panelText('panel.connectionSavedTheKeyWonT'):panelText('panel.modelConnectionNotYetConfigured');
+    if(!configured)chatStatus.textContent=panelText('panel.configureAModelInSettingsBefore');
   }
   function showHistory(saved:SavedHistory,prepend=false){
     const previousHeight=transcript.scrollHeight, previousTop=transcript.scrollTop;
@@ -217,7 +218,7 @@ export function createPanelAssistant(view:()=>Page) {
         const time=document.createElement('time');
         time.dateTime=recorded.toISOString();
         time.className='assistant-history-time';
-        time.textContent=recorded.toLocaleString('fa-IR');
+        time.textContent=recorded.toLocaleString(panelLocale());
         user.insertBefore(time,user.lastChild);
       }
       batch.append(user,messageNode({role:'assistant',content:entry.reply}));
@@ -236,7 +237,7 @@ export function createPanelAssistant(view:()=>Page) {
     if(next===active)return;
     clear();active=next;if(!active)return;
     if(location.protocol!=='https:'){
-      (active==='settings'?settingsStatus:chatStatus).textContent='دستیار فقط روی HTTPS فعال است.';return;
+      (active==='settings'?settingsStatus:chatStatus).textContent=panelText('panel.theAssistantRequiresHttps');return;
     }
     if(active==='settings'){
       void run<Settings>('settings',undefined,settingsStatus,settings);
@@ -249,7 +250,7 @@ export function createPanelAssistant(view:()=>Page) {
         queueMicrotask(()=>{if(active==='assistant'&&view()==='assistant')
           void run<Settings>('settings',undefined,chatStatus,result=>{
             settings(result);
-            if(configured)chatStatus.textContent='تاریخچه باز نشد. هنوز می‌توانی پیام جدید بفرستی.';
+            if(configured)chatStatus.textContent=panelText('panel.couldnTLoadHistoryYouCan');
           });
         });
       });
@@ -264,7 +265,7 @@ export function createPanelAssistant(view:()=>Page) {
     event.preventDefault();
     clearDiscovery();
     const api_key=key.value.trim();key.value='';
-    saveSettings({action:'save',model:model.value.trim(),base_url:base.value.trim(),api_mode:mode.value,...(api_key?{api_key}:{})},'تنظیمات ذخیره شد.');
+    saveSettings({action:'save',model:model.value.trim(),base_url:base.value.trim(),api_mode:mode.value,...(api_key?{api_key}:{})},panelText('panel.settingsSaved'));
   };
   base.addEventListener('input',()=>{
     // A draft key typed for another address must not follow URL edits.
@@ -279,11 +280,11 @@ export function createPanelAssistant(view:()=>Page) {
   modelList.onchange=()=>{if(modelList.value)model.value=modelList.value;};
   model.oninput=()=>{modelList.value=Array.from(modelList.options).some(option=>option.value===model.value)?model.value:'';};
   part<HTMLButtonElement>('test').onclick=()=>void run<{ok:boolean}>('test',{},settingsStatus,result=>{
-    settingsStatus.textContent=result.ok?'اتصال به سرویس مدل برقرار است.':'اتصال تأیید نشد.';
+    settingsStatus.textContent=result.ok?panelText('panel.connectedToTheModelService'):panelText('panel.connectionUnverified');
   });
   part<HTMLButtonElement>('clear').onclick=()=>{
-    if(!confirm('کلید ذخیره‌شدهٔ سرویس مدل حذف شود؟'))return;
-    clearDiscovery();key.value='';saveSettings({action:'clear'},'کلید ذخیره‌شده حذف شد.');
+    if(!confirm(panelText('panel.removeTheSavedModelServiceKey')))return;
+    clearDiscovery();key.value='';saveSettings({action:'clear'},panelText('panel.savedKeyRemoved'));
   };
   async function showNetworkVisual(prompt?: string) {
     if (busy || pending || active !== "assistant" || view() !== "assistant" || location.protocol !== "https:") return;
@@ -291,7 +292,7 @@ export function createPanelAssistant(view:()=>Page) {
     request = controller;
     const timeout = window.setTimeout(() => controller.abort(), 9e3);
     busy = true;
-    chatStatus.textContent = "در حال دریافت وضعیت از پنل\u2026";
+    chatStatus.textContent = panelText('panel.gettingStatusFromThePanel');
     update();
     try {
       const data = await readNetworkVisual(controller.signal);
@@ -303,7 +304,7 @@ export function createPanelAssistant(view:()=>Page) {
       transcript.scrollTop = transcript.scrollHeight;
       chatStatus.textContent = "";
     } catch {
-      if (current(turn)) chatStatus.textContent = "وضعیت شبکه از پنل دریافت نشد. کمی بعد دوباره امتحان کن.";
+      if (current(turn)) chatStatus.textContent = panelText('panel.couldnTGetNetworkStatusFrom');
     } finally {
       clearTimeout(timeout);
       if (current(turn)) {
@@ -323,15 +324,15 @@ export function createPanelAssistant(view:()=>Page) {
       const link=links[0][0], target=content.replace(link,'').trim()
         .replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,'').trim();
       if(links.length!==1||! /^(?:روی\s+)?(?:core|local|کور|سرور\s+مرکزی)(?:\s+(?:ست|ثبت|اضافه)\s+کن)?[.!؟]?$/i.test(target)){
-        chatStatus.textContent='برای ثبت خصوصی، یک لینک و مقصد دقیق «روی Core ست کن» را در همان پیام بفرست. نود دیگری انتخاب نمی‌شود.';return;
+        chatStatus.textContent=panelText('panel.forPrivateRegistrationIncludeOneLink');return;
       }
       const id='outbound-'+crypto.randomUUID().slice(0,8);
       message.value='';
       void run<{proposal:Proposal}>('outbound',{id,link,server_id:'local'},chatStatus,result=>showProposal(result.proposal));
       return;
     }
-    if(content.length>1600){chatStatus.textContent='متن گفتگو باید حداکثر ۱۶۰۰ نویسه باشد.';return;}
-    if(secret.test(content)){chatStatus.textContent='کلید، توکن یا لینک اتصال را در گفتگو وارد نکن.';return;}
+    if(content.length>1600){chatStatus.textContent=panelText('panel.messagesCanContainUpTo1');return;}
+    if(secret.test(content)){chatStatus.textContent=panelText('panel.keepKeysTokensAndConnectionLinks');return;}
     if(wantsNetworkVisual(content)){
       message.value='';
       void showNetworkVisual(content);
@@ -348,20 +349,20 @@ export function createPanelAssistant(view:()=>Page) {
       response.forEach(display);
       history=[...history,...response].slice(-8).map(turn=>({...turn,content:turn.content.slice(0,1200)}));
       if(result.proposal)showProposal(result.proposal);
-      if(result.history_saved===false)chatStatus.textContent='پاسخ رسید، ولی در تاریخچه ذخیره نشد.';
+      if(result.history_saved===false)chatStatus.textContent=panelText('panel.replyReceivedButCouldnTBe');
     },()=>{message.value=content;});
   };
   function showProposal(proposal:Proposal) {
     lastPanelResult='';pending=proposal;preview.hidden=false;
     const isDelete=proposal.operation==='tunnel.delete', isRebuild=proposal.operation==='tunnel.rebuild';
-    part('preview-title').textContent=isDelete?'حذف هر دو سمت تونل':isRebuild?'بازسازی تونل با تنظیمات فعلی':'تغییر پیشنهادی';
-    part('preview-warning').textContent=isDelete?'حذف دائمی است و با تأیید، تونل دوباره ساخته نمی‌شود. هر دو نود را بررسی کن.':
-      isRebuild?'هر دو سمت با تنظیمات ثبت‌شده بازسازی می‌شوند؛ اتصال ممکن است موقتاً قطع شود.':
-      'جزئیات را بررسی کن. ادامه فقط با دکمهٔ «تأیید و اجرا» انجام می‌شود.';
-    part('apply').textContent=isDelete?'تأیید و حذف':isRebuild?'تأیید و بازسازی':'تأیید و اجرا';
+    part('preview-title').textContent=isDelete?panelText('panel.deleteBothTunnelEndpoints'):isRebuild?panelText('panel.rebuildTheTunnelWithItsCurrent'):panelText('panel.proposedChange');
+    part('preview-warning').textContent=isDelete?panelText('panel.deletionIsPermanentConfirmingWonT'):
+      isRebuild?panelText('panel.bothEndsWillBeRebuiltFrom'):
+      panelText('panel.reviewTheDetailsSelectConfirmAnd');
+    part('apply').textContent=isDelete?panelText('panel.confirmDeletion'):isRebuild?panelText('panel.confirmRebuild'):panelText('panel.confirmAndRun');
     details.textContent=proposal.operation+'\n'+JSON.stringify(proposal.parameters,null,2);
     const expiry=new Date(proposal.expires_at*1000);
-    part('expires').textContent=Number.isFinite(+expiry)?'مهلت تأیید: '+expiry.toLocaleTimeString('fa-IR'):'';
+    part('expires').textContent=Number.isFinite(+expiry)?`${panelText('panel.confirmBy')} `+expiry.toLocaleTimeString(panelLocale()):'';
     preview.scrollIntoView({block:'nearest'});
   }
   function resolve(action:'apply'|'cancel'){
@@ -369,34 +370,34 @@ export function createPanelAssistant(view:()=>Page) {
     if(!proposal||busy||active!=='assistant')return;
     const closePreview=()=>{pending=null;preview.hidden=true;details.textContent='';};
     const id=typeof proposal.parameters.id==='string'?' ('+proposal.parameters.id+')':'';
-    const operation=proposal.operation==='tunnel.rebuild'?'بازسازی تونل':proposal.operation==='tunnel.delete'?'حذف تونل':'عملیات';
+    const operation=proposal.operation==='tunnel.rebuild'?panelText('panel.rebuildTunnel'):proposal.operation==='tunnel.delete'?panelText('panel.deleteTunnel'):panelText('panel.actions');
     const report=(content:string)=>{
       lastPanelResult=operation+id+': '+content;
       chatStatus.textContent='';
       display({role:'panel',content:lastPanelResult});
     };
     if(action==='apply'&&proposal.expires_at<=Date.now()/1000){
-      closePreview();report('مهلت تأیید تمام شد؛ این درخواست اجرا نشد. دوباره پیش‌نمایش بگیر.');update();return;
+      closePreview();report(panelText('panel.confirmationExpiredNothingRanRequestA'));update();return;
     }
     void run<{state?:string;ok?:boolean}>(action,{id:proposal.id},chatStatus,result=>{
       closePreview();report(action==='cancel'
-        ? result.ok?'پیشنهاد رد شد و تغییری اعمال نشد.':'رد پیشنهاد تأیید نشد.'
+        ? result.ok?panelText('panel.proposalRejectedNothingChanged'):panelText('panel.rejectionUnverified')
         : result.state==='applied'
           ? proposal.operation==='tunnel.rebuild'
-            ?'پنل بازسازی هر دو سمت را تأیید کرد. وضعیت اتصال را در بخش تونل‌ها بررسی کن.'
-            :'پنل اجرای عملیات را تأیید کرد.'
-          :'نتیجهٔ اجرا قطعی نیست. قبل از تلاش دوباره وضعیت پنل را بررسی کن.');
+            ?panelText('panel.thePanelConfirmedBothEndpointsWere')
+            :panelText('panel.thePanelConfirmedTheOperationRan')
+          :panelText('panel.theOutcomeIsUncertainCheckThe'));
     },code=>{
       if((code==='tunnel_change_busy'||code==='execution_busy')&&proposal.expires_at>Date.now()/1000){
-        lastPanelResult=operation+id+': هنوز اجرا نشده. پنل مشغول است؛ از همین پیش‌نمایش دوباره تلاش کن.';
+        lastPanelResult=operation+id+panelText('panel.stillPendingThePanelIsBusy');
         chatStatus.textContent=lastPanelResult;
         return;
       }
       closePreview();report(tunnelErrors[code]||(action==='apply'
-        ?'پاسخ قطعی از پنل نرسید. قبل از تلاش دوباره وضعیت پنل را بررسی کن.'
-        :'پنل رد پیشنهاد را تأیید نکرد.'));
+        ?panelText('panel.noDefinitiveResponseFromThePanel')
+        :panelText('panel.thePanelDidnTConfirmThe')));
     });
-    chatStatus.textContent=action==='apply'?'تأیید ارسال شد؛ منتظر پاسخ پنل…':'در حال رد پیشنهاد…';
+    chatStatus.textContent=action==='apply'?panelText('panel.confirmationSentWaitingForThePanel'):panelText('panel.rejectingProposal');
   }
   part<HTMLButtonElement>('apply').onclick=()=>resolve('apply');
   part<HTMLButtonElement>('cancel').onclick=()=>resolve('cancel');

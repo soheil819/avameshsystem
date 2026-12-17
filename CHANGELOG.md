@@ -2,6 +2,7 @@
 
 - Redesign the admin panel navigation, overview, tables and settings in the existing Neon and Atlas themes. Add Glass, with a readable opaque fallback when reduced transparency is requested or blur is unsupported.
 - Support all eight existing accent palettes across all three themes. Save the selected theme and palette per account without changing existing preferences.
+- Apply the selected language to the web panel’s controls and live content, including traffic counters, status cards, and the GitHub sidebar. Preserve user-entered names and raw diagnostics.
 - Carry forward the epsilon.19 updater fixes: preserve existing Backhaul services when their ownership or permissions do not match, and atomically restore running binaries during rollback.
 
 ## epsilon.19

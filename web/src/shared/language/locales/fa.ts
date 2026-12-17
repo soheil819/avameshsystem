@@ -1,3 +1,4 @@
+import { panelFa } from './panel-fa';
 import type { LocaleDefinition } from '../types';
 
 const fa: LocaleDefinition = {
@@ -5,6 +6,7 @@ const fa: LocaleDefinition = {
   name: 'پارسی',
   direction: 'rtl',
   messages: {
+    ...panelFa,
     'nav.overview': 'نمای کلی',
     'nav.traffic': 'مصرف ترافیک',
     'nav.tunnels': 'تونل‌ها',

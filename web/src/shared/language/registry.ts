@@ -1,3 +1,4 @@
+import { interpolate } from './interpolate';
 import en from './locales/en';
 import fa from './locales/fa';
 import type { LocaleCode, LocaleDefinition } from './types';
@@ -23,8 +24,5 @@ export function listLocales(): LocaleDefinition[] {
 }
 
 export function translate(locale: LocaleDefinition, key: string, values: Record<string, string | number> = {}): string {
-  const template = locale.messages[key] ?? key;
-  return template.replace(/\{(\w+)\}/g, (match, name: string) => (
-    Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : match
-  ));
+  return interpolate(Object.prototype.hasOwnProperty.call(locale.messages, key) ? locale.messages[key] : key, values);
 }

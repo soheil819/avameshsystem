@@ -1,3 +1,4 @@
+import { panelHtml, panelText } from '../shared/language/panel';
 import { escapeHtml } from '../shared/html';
 
 type PanelTlsStatus = {
@@ -28,7 +29,7 @@ export function createPanelTlsSettings(api: ApiClient) {
     if (!domain) return;
     const safeDomain = escapeHtml(domain);
     links.hidden = false;
-    links.innerHTML = `HTTP: <a href="http://${safeDomain}:${port}/">http://${safeDomain}:${port}</a> &nbsp; HTTPS: <a href="https://${safeDomain}:${port}/">https://${safeDomain}:${port}</a><br><small>هر دو نشانی روی یک پورت هستند؛ HTTP بدون اجبار به HTTPS فعال می‌ماند.</small>`;
+    links.innerHTML = `HTTP: <a href="http://${safeDomain}:${port}/">http://${safeDomain}:${port}</a> &nbsp; HTTPS: <a href="https://${safeDomain}:${port}/">https://${safeDomain}:${port}</a><br><small>${panelHtml('panel.bothAddressesUseTheSamePort')}</small>`;
   }
 
   function render(data: PanelTlsStatus): void {
@@ -40,8 +41,8 @@ export function createPanelTlsSettings(api: ApiClient) {
     const policy = element<HTMLElement>('#panelTlsPolicy');
     if (policy && typeof data.require_https === 'boolean') {
       policy.textContent = data.require_https
-        ? 'برای اتصال مستقیم از شبکه، HTTPS اجباری است.'
-        : 'HTTPS اختیاری است. اتصال HTTP رمزنگاری نمی‌شود؛ فقط در شبکهٔ مورد اعتماد استفاده کن.';
+        ? panelText('panel.directNetworkConnectionsRequireHttps')
+        : panelText('panel.httpsIsOptionalHttpIsUnencrypted');
     }
     if (!pill || !form || !message || !progress || !progressText) return;
     const domain = form.elements.namedItem('domain') as HTMLInputElement;
@@ -53,24 +54,24 @@ export function createPanelTlsSettings(api: ApiClient) {
 
     if (data.state === 'ready') {
       pill.className = 'pill up';
-      pill.textContent = `HTTPS فعال · ${data.certificate_expires || ''}`;
-      message.textContent = data.message || 'گواهی نصب و تمدید خودکار فعال است.';
+      pill.textContent = panelText('panel.httpsEnabled', { value: data.certificate_expires || '' });
+      message.textContent = data.message || panelText('panel.certificateInstalledAutomaticRenewalEnabled');
       progress.hidden = true;
       renderLinks(data);
     } else if (data.state === 'working') {
       pill.className = 'pill warn';
-      pill.textContent = 'در حال راه‌اندازی HTTPS';
+      pill.textContent = panelText('panel.settingUpHttps');
       progress.hidden = false;
-      progressText.textContent = data.message || 'در حال صدور گواهی…';
+      progressText.textContent = data.message || panelText('panel.issuingCertificate');
     } else if (data.state === 'error') {
       pill.className = 'pill down';
-      pill.textContent = 'راه‌اندازی ناموفق';
+      pill.textContent = panelText('panel.setupFailed');
       progress.hidden = true;
-      message.textContent = data.message || 'صدور گواهی ناموفق بود.';
+      message.textContent = data.message || panelText('panel.certificateIssuanceFailed');
     } else {
       pill.className = 'pill up';
-      pill.textContent = 'HTTPS فعال · گواهی دامنه تنظیم نشده';
-      message.textContent = 'HTTPS با گواهی خودامضا فعال است؛ برای حذف هشدار مرورگر، گواهی معتبر دامنه نصب کن.';
+      pill.textContent = panelText('panel.httpsEnabledNoDomainCertificate');
+      message.textContent = panelText('panel.httpsUsesASelfSignedCertificate');
       progress.hidden = true;
       port.value = String(data.port || 8765);
     }
@@ -81,8 +82,8 @@ export function createPanelTlsSettings(api: ApiClient) {
     catch {
       const pill = element<HTMLElement>('#panelTlsState');
       const message = element<HTMLElement>('#panelTlsMessage');
-      if (pill) { pill.className = 'pill down'; pill.textContent = 'وضعیت در دسترس نیست'; }
-      if (message) message.textContent = 'وضعیت TLS در دسترس نیست.';
+      if (pill) { pill.className = 'pill down'; pill.textContent = panelText('panel.statusUnavailable2'); }
+      if (message) message.textContent = panelText('panel.tlsStatusUnavailable');
     }
   }
 
@@ -95,23 +96,23 @@ export function createPanelTlsSettings(api: ApiClient) {
         const button = element<HTMLButtonElement>('#panelTlsSubmit');
         const message = element<HTMLElement>('#panelTlsMessage');
         if (data.state === 'ready') {
-          if (button) { button.disabled = false; button.textContent = 'ذخیره و تمدید گواهی'; }
+          if (button) { button.disabled = false; button.textContent = panelText('panel.saveAndRenewCertificate'); }
           return;
         }
         if (data.state === 'error' || data.state === 'unconfigured') {
-          if (button) { button.disabled = false; button.textContent = 'تلاش دوباره'; }
-          if (data.state === 'unconfigured' && message) message.textContent = 'درخواست ثبت شد، اما سرویس صدور گواهی شروع نشد. وضعیت سرور را بازخوانی کن.';
+          if (button) { button.disabled = false; button.textContent = panelText('panel.retry'); }
+          if (data.state === 'unconfigured' && message) message.textContent = panelText('panel.requestReceivedButTheCertificateService');
           return;
         }
       } catch {
         const progressText = element<HTMLElement>('#panelTlsProgressText');
-        if (progressText) progressText.textContent = 'سرویس پنل در حال انتقال به پورت انتخابی است؛ برای اتصال دوباره از پیوندهای بالا استفاده کن.';
+        if (progressText) progressText.textContent = panelText('panel.thePanelIsMovingToThe');
       }
     }
     const button = element<HTMLButtonElement>('#panelTlsSubmit');
     const message = element<HTMLElement>('#panelTlsMessage');
     if (button) button.disabled = false;
-    if (message) message.textContent = 'عملیات هنوز در حال اجراست؛ چند لحظهٔ دیگر وضعیت را بازخوانی کن.';
+    if (message) message.textContent = panelText('panel.operationStillInProgressRefreshStatus');
   }
 
   element<HTMLFormElement>('#panelTlsForm')?.addEventListener('submit', async (event) => {
@@ -130,19 +131,19 @@ export function createPanelTlsSettings(api: ApiClient) {
       port: Number(fields.get('port')),
     };
     button.disabled = true;
-    button.textContent = 'در حال شروع…';
-    message.textContent = 'درخواست به سرویس پس‌زمینه فرستاده می‌شود…';
+    button.textContent = panelText('panel.starting');
+    message.textContent = panelText('panel.sendingRequestToTheBackgroundService');
     progress.hidden = false;
-    progressText.textContent = 'در حال آماده‌سازی صدور گواهی…';
+    progressText.textContent = panelText('panel.preparingToIssueCertificate');
     links.hidden = true;
     try {
       const queued = await api('/api/v1/settings/panel-tls', { method: 'POST', body: JSON.stringify(body) }) as PanelTlsStatus;
       render(queued);
-      button.textContent = 'در حال صدور گواهی…';
+      button.textContent = panelText('panel.issuingCertificate');
       await waitUntilComplete();
     } catch (error) {
       button.disabled = false;
-      button.textContent = 'تلاش دوباره';
+      button.textContent = panelText('panel.retry');
       progress.hidden = true;
       message.textContent = messageFrom(error);
     }

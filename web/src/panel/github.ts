@@ -1,3 +1,4 @@
+import { panelHtml, panelLocale, panelText } from '../shared/language/panel';
 import { escapeHtml } from '../shared/html';
 
 type GithubUpdate = {
@@ -11,7 +12,7 @@ type GithubUpdate = {
   backhaul_upgrade_skipped?: boolean;
 };
 
-const backhaulUpgradeNotice = 'نسخهٔ موجود Backhaul حفظ شد. برای ارتقای آن، ابتدا مالکیت سرویس و فایل‌های تنظیمات را بررسی کنید.';
+const backhaulUpgradeNotice = () => panelText('panel.theCurrentBackhaulVersionWasKept');
 // Older updaters pass the release installer's marker-derived notice through error.
 const legacyBackhaulErrorPrefix = 'RuntimeError: Backhaul upgrade skipped: existing runtime preserved.\n';
 
@@ -62,6 +63,8 @@ export function safeGithubUrl(value: unknown, fallback: string): string {
 }
 
 export function createGithubFeatures({ state, api, page, panelVersion, refreshAll, renderServers }: GithubDependencies) {
+  let latestOverview: GithubOverview | undefined;
+
   async function readGithubUpdate(): Promise<GithubUpdate> {
     const data = await api('/api/v1/updates') as GithubUpdate;
     if (state.role !== 'admin' || data.backhaul_upgrade_skipped !== undefined || data.state === 'installing') return data;
@@ -101,27 +104,27 @@ export function createGithubFeatures({ state, api, page, panelVersion, refreshAl
 
     button.hidden = false;
     button.disabled = data.state === 'installing';
-    button.textContent = data.update_available ? 'نصب نسخهٔ جدید روی پنل مرکزی' : 'بررسی و به‌روزرسانی پنل مرکزی';
+    button.textContent = data.update_available ? panelText('panel.installTheNewVersionOnCore') : panelText('panel.checkForUpdatesAndUpdateCore');
     if (data.state === 'available') {
       pill.className = 'pill warn';
-      pill.textContent = 'نسخهٔ جدید موجود است';
-      message.textContent = `نسخهٔ فعلی ${data.current_version || ''} · نسخهٔ ${data.channel === 'beta' ? 'کانال بتا' : 'کانال پایدار'} ${data.latest_version || ''}`;
+      pill.textContent = panelText('panel.updateAvailable');
+      message.textContent = panelText('panel.currentVersion', { current: data.current_version || '', channel: data.channel === 'beta' ? panelText('panel.betaChannel') : panelText('panel.stableChannel'), latest: data.latest_version || '' });
     } else if (data.state === 'installing') {
       pill.className = 'pill warn';
-      pill.textContent = 'در حال نصب';
-      message.textContent = 'پنل پس از به‌روزرسانی دوباره راه‌اندازی می‌شود.';
+      pill.textContent = panelText('panel.installing');
+      message.textContent = panelText('panel.thePanelWillRestartAfterThe');
     } else if (data.state === 'error') {
       pill.className = 'pill down';
-      pill.textContent = 'بررسی ناموفق';
-      message.textContent = data.error || 'اتصال به GitHub ناموفق بود.';
+      pill.textContent = panelText('panel.checkFailed');
+      message.textContent = data.error || panelText('panel.couldnTConnectToGithub');
     } else if (data.state === 'current' || data.state === 'updated') {
       pill.className = data.backhaul_upgrade_skipped ? 'pill warn' : 'pill up';
-      pill.textContent = data.backhaul_upgrade_skipped ? 'پنل به‌روز است' : 'به‌روز';
-      message.textContent = `نسخهٔ ${data.current_version || ''} نصب است.`;
+      pill.textContent = data.backhaul_upgrade_skipped ? panelText('panel.panelIsUpToDate') : panelText('panel.upToDate');
+      message.textContent = panelText('panel.versionInstalled', { version: data.current_version || '' });
     } else {
       pill.className = 'pill';
-      pill.textContent = 'در حال بررسی';
-      message.textContent = 'بررسی نسخهٔ GitHub در پس‌زمینه انجام می‌شود.';
+      pill.textContent = panelText('panel.checking2');
+      message.textContent = panelText('panel.checkingGithubForUpdatesInThe');
     }
 
     const available = state.role === 'admin' && data.update_available === true && data.state === 'available';
@@ -129,9 +132,9 @@ export function createGithubFeatures({ state, api, page, panelVersion, refreshAl
     notice.hidden = !available && !showBackhaulNotice;
     const noticeButton = element<HTMLButtonElement>('#panelUpdateNoticeButton');
     if (noticeButton) noticeButton.hidden = !available;
-    if (showBackhaulNotice) message.textContent += ` ${backhaulUpgradeNotice}`;
-    if (available) noticeText.textContent = `نسخهٔ ${data.latest_version} از GitHub آماده است؛ نسخهٔ فعلی پنل ${data.current_version} است.${showBackhaulNotice ? ` ${backhaulUpgradeNotice}` : ''}`;
-    else if (showBackhaulNotice) noticeText.textContent = backhaulUpgradeNotice;
+    if (showBackhaulNotice) message.textContent += ` ${backhaulUpgradeNotice()}`;
+    if (available) noticeText.textContent = panelText('panel.versionIsAvailableOnGithubThe', { latest: data.latest_version ?? '', current: data.current_version ?? '', notice: showBackhaulNotice ? ` ${backhaulUpgradeNotice()}` : '' });
+    else if (showBackhaulNotice) noticeText.textContent = backhaulUpgradeNotice();
     if (state.page === 'servers' && data.state !== 'checking' && data.state !== 'installing') renderServers();
   }
 
@@ -144,6 +147,7 @@ export function createGithubFeatures({ state, api, page, panelVersion, refreshAl
   }
 
   function renderGithubSidebar(data: GithubOverview): void {
+    latestOverview = data;
     const stars = element<HTMLElement>('#githubStarCount');
     const count = element<HTMLElement>('#githubGoalCount');
     const status = element<HTMLElement>('#githubSidebarStatus');
@@ -155,7 +159,7 @@ export function createGithubFeatures({ state, api, page, panelVersion, refreshAl
     if (!data.configured) {
       stars.textContent = '—';
       count.textContent = '—';
-      status.textContent = state.role === 'admin' ? 'برای دیدن آمار، GitHub را از تنظیمات وصل کن.' : 'برای اتصال GitHub از مدیر پنل کمک بگیر.';
+      status.textContent = state.role === 'admin' ? panelText('panel.connectGithubInSettingsToSee') : panelText('panel.askAPanelAdministratorToConnect');
       connect.hidden = state.role !== 'admin';
       list.innerHTML = '';
       toggle.setAttribute('aria-expanded', 'false');
@@ -172,17 +176,17 @@ export function createGithubFeatures({ state, api, page, panelVersion, refreshAl
     }
 
     const goalCount = Number(data.goal_count ?? data.goals?.length ?? 0);
-    stars.textContent = Number(data.stars || 0).toLocaleString('fa-IR');
-    count.textContent = goalCount.toLocaleString('fa-IR');
-    status.textContent = `${goalCount.toLocaleString('fa-IR')} هدف باز · به‌روزرسانی هر ۵ دقیقه`;
+    stars.textContent = Number(data.stars || 0).toLocaleString(panelLocale());
+    count.textContent = goalCount.toLocaleString(panelLocale());
+    status.textContent = panelText(goalCount === 1 ? 'panel.openMilestone' : 'panel.openMilestones', { count: goalCount.toLocaleString(panelLocale()) });
     const goals = Array.isArray(data.goals) ? data.goals : [];
     list.innerHTML = goals.length ? goals.slice(0, 5).map((goal) => {
       const url = safeGithubUrl(goal.url, 'https://github.com/soheil819/avameshsystem/milestones');
       const progress = Number(goal.closed_issues || 0) + Number(goal.open_issues || 0);
-      const due = goal.due_on ? ` · موعد ${escapeHtml(String(goal.due_on).slice(0, 10))}` : '';
-      return `<a class="gh-goal" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(goal.title || 'هدف بدون عنوان')}<small>${Number(goal.closed_issues || 0)} از ${progress} مورد تکمیل‌شده${due}</small></a>`;
-    }).join('') : '<div class="gh-goals-empty">هدف بازی برای مخزن ثبت نشده است.</div>';
-    list.insertAdjacentHTML('beforeend', '<a class="gh-goal" href="https://github.com/soheil819/avameshsystem/milestones" target="_blank" rel="noopener noreferrer">مشاهدهٔ همهٔ هدف‌ها در GitHub</a>');
+      const due = goal.due_on ? ` ${panelText('panel.due', { date: String(goal.due_on).slice(0, 10) })}` : '';
+      return `<a class="gh-goal" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(goal.title || panelText('panel.untitledMilestone'))}<small>${panelHtml('panel.milestoneProgress', { closed: Number(goal.closed_issues || 0), total: progress, due: due })}</small></a>`;
+    }).join('') : `<div class="gh-goals-empty">${panelHtml('panel.noOpenMilestonesForThisRepository')}</div>`;
+    list.insertAdjacentHTML('beforeend', `<a class="gh-goal" href="https://github.com/soheil819/avameshsystem/milestones" target="_blank" rel="noopener noreferrer">${panelHtml('panel.viewAllMilestonesOnGithub')}</a>`);
   }
 
   async function loadGithubSidebar(): Promise<void> {
@@ -192,10 +196,15 @@ export function createGithubFeatures({ state, api, page, panelVersion, refreshAl
       const status = element<HTMLElement>('#githubSidebarStatus');
       const stars = element<HTMLElement>('#githubStarCount');
       const count = element<HTMLElement>('#githubGoalCount');
-      if (status) status.textContent = 'اتصال GitHub در دسترس نیست';
+      if (status) status.textContent = panelText('panel.githubConnectionUnavailable');
       if (stars) stars.textContent = '—';
       if (count) count.textContent = '—';
     }
+  }
+
+  function localizeGithubStatus(): void {
+    if (latestOverview) renderGithubSidebar(latestOverview);
+    if (state.panelUpdateStatus) renderGithubUpdate(state.panelUpdateStatus);
   }
 
   async function loadGithubSettings(): Promise<void> {
@@ -206,12 +215,12 @@ export function createGithubFeatures({ state, api, page, panelVersion, refreshAl
     try {
       const data = await api('/api/v1/settings/github') as GithubSettings;
       pill.className = data.configured ? 'pill up' : 'pill warn';
-      pill.textContent = data.configured ? 'متصل · توکن رمزگذاری‌شده' : 'نیازمند اتصال';
+      pill.textContent = data.configured ? panelText('panel.connectedTokenEncrypted') : panelText('panel.connectionRequired');
       disconnect.hidden = !data.configured;
-      message.textContent = data.configured ? 'توکن ذخیره شده و در مرورگر نمایش داده نمی‌شود.' : 'توکن Fine-grained همین مخزن را با Metadata، Contents و Issues فقط‌خواندنی وارد کن.';
+      message.textContent = data.configured ? panelText('panel.tokenSavedItWonTAppear') : panelText('panel.enterAFineGrainedTokenFor');
     } catch (error) {
       pill.className = 'pill down';
-      pill.textContent = 'وضعیت نامشخص';
+      pill.textContent = panelText('panel.statusUnknown');
       message.textContent = messageFrom(error);
     }
   }
@@ -228,7 +237,7 @@ export function createGithubFeatures({ state, api, page, panelVersion, refreshAl
       if ((Number(data.checked_at) || 0) > before || data.state === 'error') break;
     }
     if (!data || !data.checked_at || (Number(data.checked_at) <= before && data.state !== 'error')) {
-      throw new Error('بررسی GitHub هنوز تمام نشده است؛ کمی بعد دوباره تلاش کن.');
+      throw new Error(panelText('panel.theGithubCheckIsStillRunning'));
     }
     renderGithubUpdate(data);
     return data;
@@ -241,22 +250,22 @@ export function createGithubFeatures({ state, api, page, panelVersion, refreshAl
       ...document.querySelectorAll<HTMLButtonElement>('[data-panel-action="update"]'),
     ].filter((button): button is HTMLButtonElement => button !== null);
     let installing = false;
-    buttons().forEach((button) => { button.disabled = true; button.textContent = 'در حال بررسی GitHub…'; });
+    buttons().forEach((button) => { button.disabled = true; button.textContent = panelText('panel.checkingGithub'); });
     try {
       renderGithubUpdate({ state: 'checking', current_version: panelVersion(), update_available: false });
       const data = await checkPanelGithubUpdate();
-      if (data.state === 'error') throw new Error(data.error || 'بررسی GitHub ناموفق بود.');
+      if (data.state === 'error') throw new Error(data.error || panelText('panel.githubCheckFailed'));
       if (!data.update_available) {
         const output = element<HTMLElement>('#globalError');
-        if (output) { output.textContent = 'پنل به‌روز است؛ نسخهٔ جدیدی در GitHub پیدا نشد.'; setTimeout(() => { output.textContent = ''; }, 6000); }
+        if (output) { output.textContent = panelText('panel.thePanelIsUpToDate'); setTimeout(() => { output.textContent = ''; }, 6000); }
         return;
       }
-      if (!window.confirm(`نسخهٔ ${data.latest_version} از کانال ${data.channel === 'beta' ? 'بتا' : 'پایدار'} نصب شود؟ پنل هنگام به‌روزرسانی برای چند لحظه دوباره راه‌اندازی می‌شود.`)) return;
+      if (!window.confirm(panelText('panel.installVersionFromTheChannelThe', { version: data.latest_version ?? '', channel: data.channel === 'beta' ? panelText('panel.beta') : panelText('panel.stable') }))) return;
       await api('/api/v1/updates', { method: 'POST', body: JSON.stringify({ action: 'apply' }) });
       installing = true;
       renderGithubUpdate({ ...data, state: 'installing' });
       const output = element<HTMLElement>('#globalError');
-      if (output) output.textContent = 'در حال نصب نسخهٔ جدید؛ این صفحه وضعیت نصب را دنبال می‌کند.';
+      if (output) output.textContent = panelText('panel.installingTheUpdateThisPageWill');
       let sawTargetInstalling = false;
       for (let index = 0; index < 600; index += 1) {
         await new Promise((resolve) => setTimeout(resolve, 2000));
@@ -265,35 +274,35 @@ export function createGithubFeatures({ state, api, page, panelVersion, refreshAl
           renderGithubUpdate(status);
           if (status.state === 'updated') {
             installing = false;
-            if (output) output.textContent = `avameshsystem ${status.current_version} نصب شد.${state.panelUpdateStatus?.backhaul_upgrade_skipped ? ` ${backhaulUpgradeNotice}` : ''}`;
+            if (output) output.textContent = panelText('panel.avameshsystemInstalled', { version: status.current_version ?? '', notice: state.panelUpdateStatus?.backhaul_upgrade_skipped ? ` ${backhaulUpgradeNotice()}` : '' });
             await refreshAll();
             break;
           }
-          if (status.state === 'error') { installing = false; throw new Error(state.panelUpdateStatus?.error || 'نصب به‌روزرسانی ناموفق بود.'); }
+          if (status.state === 'error') { installing = false; throw new Error(state.panelUpdateStatus?.error || panelText('panel.updateInstallationFailed')); }
           if (status.state === 'installing' && status.current_version === data.latest_version) sawTargetInstalling = true;
           if (sawTargetInstalling && status.state !== 'installing' && status.current_version
               && status.current_version !== data.latest_version) {
             installing = false;
-            if (output) output.textContent = `نصب کامل نشد. پنل به نسخهٔ ${status.current_version} بازگشت.${state.panelUpdateStatus?.backhaul_upgrade_skipped ? ` ${backhaulUpgradeNotice}` : ''}`;
+            if (output) output.textContent = panelText('panel.installationIncompleteThePanelRevertedTo', { version: status.current_version ?? '', notice: state.panelUpdateStatus?.backhaul_upgrade_skipped ? ` ${backhaulUpgradeNotice()}` : '' });
             break;
           }
         } catch (error) {
           if (!(error instanceof TypeError)) throw error;
-          if (output) output.textContent = 'پنل هنگام نصب راه‌اندازی مجدد می‌شود؛ در حال اتصال دوباره…';
+          if (output) output.textContent = panelText('panel.thePanelIsRestartingDuringInstallation');
         }
       }
-      if (installing) throw new Error('نصب هنوز در حال اجراست؛ وضعیت را کمی بعد دوباره بررسی کن.');
+      if (installing) throw new Error(panelText('panel.installationIsStillRunningCheckAgain'));
     } catch (error) {
       const message = messageFrom(error);
       renderGithubUpdate({ state: 'error', current_version: panelVersion(), update_available: false, error: message });
       const output = element<HTMLElement>('#globalError');
       if (output) output.textContent = state.panelUpdateStatus?.backhaul_upgrade_skipped
-        ? `${message} ${backhaulUpgradeNotice}`
+        ? `${message} ${backhaulUpgradeNotice()}`
         : message;
     } finally {
       buttons().forEach((button) => {
         button.disabled = installing;
-        if (!installing) button.textContent = state.panelUpdateStatus?.update_available ? `به‌روزرسانی پنل به ${state.panelUpdateStatus.latest_version}` : 'بررسی و به‌روزرسانی پنل';
+        if (!installing) button.textContent = state.panelUpdateStatus?.update_available ? panelText('panel.updatePanelTo', { version: state.panelUpdateStatus.latest_version ?? '' }) : panelText('panel.checkForUpdatesAndUpdatePanel');
       });
     }
   }
@@ -318,25 +327,25 @@ export function createGithubFeatures({ state, api, page, panelVersion, refreshAl
     const pill = element<HTMLElement>('#githubSettingsState');
     const disconnect = element<HTMLButtonElement>('#githubSettingsDisconnect');
     if (!button || !message || !pill || !disconnect) return;
-    if (!token) { message.textContent = 'توکن را وارد کن.'; return; }
+    if (!token) { message.textContent = panelText('panel.enterAToken'); return; }
     button.disabled = true;
-    button.textContent = 'در حال اعتبارسنجی…';
-    message.textContent = 'دسترسی read-only مخزن در حال بررسی است…';
+    button.textContent = panelText('panel.validating');
+    message.textContent = panelText('panel.checkingReadOnlyAccessToThe');
     try {
       const result = await api('/api/v1/settings/github', { method: 'POST', body: JSON.stringify({ action: 'connect', token }) }) as GithubOverview;
       (form.elements.namedItem('token') as HTMLInputElement).value = '';
       pill.className = 'pill up';
-      pill.textContent = 'متصل · توکن رمزگذاری‌شده';
+      pill.textContent = panelText('panel.connectedTokenEncrypted');
       disconnect.hidden = false;
-      message.textContent = 'GitHub وصل شد؛ ستاره‌ها و Goalهای باز در پایین منو نمایش داده می‌شوند.';
+      message.textContent = panelText('panel.githubConnectedStarsAndOpenMilestones');
       renderGithubSidebar(result);
     } catch (error) {
       pill.className = 'pill down';
-      pill.textContent = 'اتصال ناموفق';
+      pill.textContent = panelText('panel.connectionFailed');
       message.textContent = messageFrom(error);
     } finally {
       button.disabled = false;
-      button.textContent = 'اتصال و ذخیرهٔ امن';
+      button.textContent = panelText('panel.connectAndSaveSecurely');
     }
   });
   element<HTMLButtonElement>('#githubSettingsDisconnect')?.addEventListener('click', async () => {
@@ -349,8 +358,8 @@ export function createGithubFeatures({ state, api, page, panelVersion, refreshAl
     try {
       const result = await api('/api/v1/settings/github', { method: 'POST', body: JSON.stringify({ action: 'disconnect' }) }) as GithubOverview;
       pill.className = 'pill warn';
-      pill.textContent = 'نیازمند اتصال';
-      message.textContent = 'توکن از پنل حذف شد.';
+      pill.textContent = panelText('panel.connectionRequired');
+      message.textContent = panelText('panel.tokenRemovedFromThePanel');
       button.hidden = true;
       renderGithubSidebar(result);
       (form.elements.namedItem('token') as HTMLInputElement).value = '';
@@ -386,11 +395,11 @@ export function createGithubFeatures({ state, api, page, panelVersion, refreshAl
   element<HTMLButtonElement>('#githubCheckButton')?.addEventListener('click', async (event) => {
     const button = event.currentTarget as HTMLButtonElement;
     button.disabled = true;
-    button.textContent = 'در حال بررسی…';
+    button.textContent = panelText('panel.checking');
     try { await checkPanelGithubUpdate(); }
     catch (error) { renderGithubUpdate({ state: 'error', current_version: panelVersion(), update_available: false, error: messageFrom(error) }); }
-    finally { button.disabled = false; button.textContent = 'بررسی اکنون'; }
+    finally { button.disabled = false; button.textContent = panelText('panel.checkNow'); }
   });
 
-  return { renderGithubUpdate, loadGithubUpdate, loadGithubSidebar, loadGithubSettings, checkPanelGithubUpdate, runPanelUpdate };
+  return { renderGithubUpdate, loadGithubUpdate, loadGithubSidebar, loadGithubSettings, checkPanelGithubUpdate, runPanelUpdate, localizeGithubStatus };
 }

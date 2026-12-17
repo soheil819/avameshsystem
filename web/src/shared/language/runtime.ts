@@ -4,23 +4,29 @@ import type { LocaleCode } from './types';
 const storageKey = 'avatun.locale';
 let activeCode: LocaleCode = 'fa';
 
-function applyCatalog(root: ParentNode = document): void {
-  const locale = getLocale(activeCode);
-  if (!locale) return;
+const translatedAttributes = ['placeholder', 'title', 'aria-label', 'alt'] as const;
+const selector = ['[data-i18n]', ...translatedAttributes.map(name => '[data-i18n-' + name + ']')].join(',');
+// A renderer may replace initial loading copy with live data or controls.
+// Only update the original text node while the catalog still owns it.
+const rendered = new WeakMap<Element, { key: string; node: ChildNode | null }>();
 
-  const elements: HTMLElement[] = root instanceof HTMLElement ? [root, ...root.querySelectorAll<HTMLElement>('[data-i18n], [data-i18n-placeholder], [data-i18n-title]')] : [...root.querySelectorAll<HTMLElement>('[data-i18n], [data-i18n-placeholder], [data-i18n-title]')];
+function applyCatalog(root: ParentNode = document): void {
+  const elements = [...root.querySelectorAll<HTMLElement>(selector)];
+  if (root instanceof HTMLElement && root.matches(selector)) elements.unshift(root);
   for (const element of elements) {
-    if (!element.matches('[data-i18n]')) continue;
-    const text = translate(locale, element.dataset.i18n || '');
-    if (element.textContent !== text) element.textContent = text;
-  }
-  for (const element of elements.filter((item): item is HTMLInputElement | HTMLTextAreaElement => item instanceof HTMLInputElement || item instanceof HTMLTextAreaElement).filter((item) => item.hasAttribute('data-i18n-placeholder'))) {
-    const text = translate(locale, element.dataset.i18nPlaceholder || '');
-    if (element.placeholder !== text) element.placeholder = text;
-  }
-  for (const element of elements.filter((item) => item.hasAttribute('data-i18n-title'))) {
-    const text = translate(locale, element.dataset.i18nTitle || '');
-    if (element.title !== text) element.title = text;
+    const key = element.dataset.i18n;
+    if (key) {
+      const previous = rendered.get(element);
+      if (!previous || previous.key !== key || previous.node === element.firstChild) {
+        const text = t(key);
+        if (element.textContent !== text) element.textContent = text;
+        rendered.set(element, { key, node: element.firstChild });
+      }
+    }
+    for (const name of translatedAttributes) {
+      const attributeKey = element.getAttribute('data-i18n-' + name);
+      if (attributeKey) element.setAttribute(name, t(attributeKey));
+    }
   }
 }
 
@@ -31,6 +37,8 @@ function setLocale(code: LocaleCode): void {
   document.documentElement.lang = locale.code;
   document.documentElement.dir = locale.direction;
   try { localStorage.setItem(storageKey, locale.code); } catch { /* Storage can be unavailable in private contexts. */ }
+  const picker = document.querySelector<HTMLSelectElement>('#uiLanguage');
+  if (picker) picker.value = activeCode;
   applyCatalog();
   document.dispatchEvent(new CustomEvent('avatun:localechange', { detail: locale.code }));
 }
@@ -61,7 +69,6 @@ try {
   const stored = localStorage.getItem(storageKey);
   if (stored && getLocale(stored)) activeCode = stored;
 } catch { /* Use the default locale when storage is unavailable. */ }
-if (settings) settings.querySelector<HTMLSelectElement>('#uiLanguage')!.value = activeCode;
 setLocale(activeCode);
 
 new MutationObserver((records) => {
@@ -69,7 +76,6 @@ new MutationObserver((records) => {
     for (const node of record.addedNodes) {
       if (node instanceof HTMLElement) {
         applyCatalog(node);
-        if (node.matches('[data-i18n]')) node.textContent = t(node.dataset.i18n || '');
       }
     }
   }

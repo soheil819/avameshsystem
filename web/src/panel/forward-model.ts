@@ -1,3 +1,4 @@
+import { panelHtml, panelText } from '../shared/language/panel';
 import { escapeHtml } from '../shared/html';
 
 export type TunnelRecord = {
@@ -106,11 +107,11 @@ export function createForwardModel(state: PanelForwardState) {
   }
 
   function pathBadge(rule: ForwardRule, backend: ForwardBackend): string {
-    if (rule.enabled === false) return '<span class="pill warn">متوقف</span>';
+    if (rule.enabled === false) return `<span class="pill warn">${panelHtml('panel.stopped')}</span>`;
     const service = !state.forwardStatusServer || state.forwardStatusServer === (rule.server_id || 'local') ? state.haproxy : null;
     const status = service?.active === false ? undefined : service?.paths?.[rule.id]?.[backendId(backend) || ''];
     const className = status === 'UP' ? 'up' : ['DOWN', 'MAINT', 'NOLB'].includes(status || '') ? 'down' : '';
-    return `<span class="pill ${className}">${escapeHtml(status || (service?.active === false && service.status === 'inactive' ? 'سرویس متوقف' : 'نامشخص'))}</span>`;
+    return `<span class="pill ${className}">${escapeHtml(status || (service?.active === false && service.status === 'inactive' ? panelText('panel.serviceStopped') : panelText('panel.unknown')))}</span>`;
   }
 
   return { tunnelList, isIpx, peerAddress, tunnelOptions, backendId, pathBadge };

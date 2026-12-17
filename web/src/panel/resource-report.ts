@@ -1,3 +1,4 @@
+import { panelText } from '../shared/language/panel';
 type ResourceSettings = {
   telegram_resource_metrics?: string[];
   telegram_resources_enabled?: boolean;
@@ -26,7 +27,7 @@ export function createResourceReport({ getSettings, api, refreshAll }: Dependenc
     const enabled = form.elements.namedItem('enabled') as HTMLInputElement | null;
     if (serverId) serverId.value = id;
     const subtitle = element<HTMLElement>('#resourceReportSubtitle');
-    if (subtitle) subtitle.textContent = `${id === 'local' ? 'سرور مرکزی پنل' : id} · انتخاب شاخص‌های گزارش`;
+    if (subtitle) subtitle.textContent = panelText('panel.selectReportMetrics', { value: id === 'local' ? panelText('panel.coreServer') : id });
     if (enabled) enabled.checked = settings?.telegram_resources_enabled !== false;
     form.querySelectorAll<HTMLInputElement>('input[name="metric"]').forEach((input) => {
       input.checked = selected.has(input.value);
@@ -52,7 +53,7 @@ export function createResourceReport({ getSettings, api, refreshAll }: Dependenc
     const message = element<HTMLElement>('#resourceReportMessage');
     if (!button || !message) return;
     button.disabled = true;
-    message.textContent = 'در حال ذخیره تنظیمات…';
+    message.textContent = panelText('panel.savingSettings');
     try {
       await api('/api/v1/servers/resources', {
         method: 'POST',

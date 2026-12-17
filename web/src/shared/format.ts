@@ -1,3 +1,4 @@
+import { panelHtml, panelLocale, panelText } from '../shared/language/panel';
 import { escapeHtml } from './html';
 
 export type TrafficSnapshot = {
@@ -36,30 +37,30 @@ export function formatUptime(value: unknown): string {
   seconds %= 86400;
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
-  return days ? `${days} روز و ${hours} ساعت` : `${hours} ساعت و ${minutes} دقیقه`;
+  return days ? panelText('panel.daysHours', { days: days, hours: hours }) : panelText('panel.hoursMinutes', { hours: hours, minutes: minutes });
 }
 
 export function transferTrafficCell(
   traffic: TrafficSnapshot | null | undefined,
-  receivedLabel = '↓ دریافت',
-  sentLabel = '↑ ارسال',
+  receivedLabel = panelText('panel.received2'),
+  sentLabel = panelText('panel.sent'),
 ): string {
-  if (!traffic) return '<span class="muted">در حال جمع‌آوری آمار…</span>';
+  if (!traffic) return `<span class="muted">${panelHtml('panel.collectingStatistics')}</span>`;
   const received = formatBytes(traffic.received_bytes);
   const sent = formatBytes(traffic.sent_bytes);
   const total = formatBytes(traffic.total_bytes);
-  const server = escapeHtml(traffic.server_id || 'سرور');
+  const server = traffic.server_id || panelText('panel.server');
   const sampledAt = traffic.checked_at
-    ? new Date(traffic.checked_at * 1000).toLocaleTimeString('fa-IR')
+    ? new Date(traffic.checked_at * 1000).toLocaleTimeString(panelLocale())
     : '—';
 
-  return `<span class="traffic-counter" title="شمارندهٔ ${server} · آخرین نمونه ${sampledAt}"><span>${receivedLabel} <bdi dir="ltr">${escapeHtml(received)}</bdi></span><span>${sentLabel} <bdi dir="ltr">${escapeHtml(sent)}</bdi></span><small>جمع <bdi dir="ltr">${escapeHtml(total)}</bdi></small></span>`;
+  return `<span class="traffic-counter" title="${panelHtml('panel.counterLastSample', { server: server, time: sampledAt })}"><span>${escapeHtml(receivedLabel)} <bdi dir="ltr">${escapeHtml(received)}</bdi></span><span>${escapeHtml(sentLabel)} <bdi dir="ltr">${escapeHtml(sent)}</bdi></span><small>${panelHtml('panel.total')} <bdi dir="ltr">${escapeHtml(total)}</bdi></small></span>`;
 }
 
 export function resourceMeter(icon: string, label: string, percentage: unknown, detail: string): string {
   const value = Math.max(0, Math.min(100, Number(percentage) || 0));
   const tone = value >= 90 ? 'high' : value >= 75 ? 'mid' : '';
   return '<div class="resource-meter"><div class="resource-meter-top"><span class="resource-meter-label"><span class="resource-meter-icon">'
-    + icon + '</span>' + label + '</span><b>' + value.toFixed(1) + '٪</b></div><div class="resource-track"><div class="resource-fill '
+    + icon + '</span>' + label + '</span><b>' + value.toFixed(1) + `${panelHtml('panel.percent')}</b></div><div class="resource-track"><div class="resource-fill `
     + tone + '" style="width:' + value + '%"></div></div><div class="resource-meter-foot">' + detail + '</div></div>';
 }

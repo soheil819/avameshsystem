@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { transform } from 'esbuild';
+import { build } from 'esbuild';
 
 const fromRoot = (path) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
 const html = fromRoot('web/index.html');
-const proxySource = fromRoot('web/src/panel/proxy-features.ts');
-const { code } = await transform(proxySource, { loader: 'ts', format: 'esm' });
-const { proxyServicePresentation } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
+const { outputFiles } = await build({ entryPoints: ['web/src/panel/proxy-features.ts'], bundle: true, write: false, format: 'esm' });
+const { proxyServicePresentation } = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
 
 function page(name) {
   return html.match(new RegExp('<section data-page-view="' + name + '"[^>]*>(.*?)</section>', 's'))?.[1] || '';
@@ -37,7 +36,7 @@ test('server panel installation is opt-in and SSH route dropdowns have persisten
 test('account identity and normal actions do not share the destructive action column', () => {
   const accountSource = fromRoot('web/src/panel/accounts.ts');
   assert.match(accountSource, /class="account-list-identity".+class="account-list-actions".+class="account-list-revoke"/);
-  assert.match(accountSource, /window\.confirm\(`دسترسی/);
+  assert.match(accountSource, /window\.confirm\(panelText\('panel\.revokeAccessFor', \{ user: revoke\.dataset\.revoke/);
 });
 
 test('proxy service does not hide a failure as an empty inventory', () => {

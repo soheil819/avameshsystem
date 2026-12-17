@@ -1,3 +1,4 @@
+import { panelText } from '../shared/language/panel';
 import { attachMeshEnrollment } from './mesh-enrollment';
 import { ApiNetworkError } from '../shared/api';
 import type { RoutedMeshStatus } from './mesh-status';
@@ -34,14 +35,14 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
     try {
       const job = await api('/api/v1/mesh/routed-apply-status');
       if (!['queued', 'running'].includes(job.state)) {
-        output.textContent = job.error || (job.state === 'completed' ? 'آخرین ساخت یا همگام‌سازی Mesh تکمیل شد.' : 'عملیات فعالی وجود ندارد.');
+        output.textContent = job.error || (job.state === 'completed' ? panelText('panel.latestMeshCreationOrSyncComplete') : panelText('panel.noOperationInProgress'));
         return;
       }
       const detail = [job.owner, phaseLabel(job.phase), job.pid && 'PID ' + job.pid].filter(Boolean).join(' · ');
       output.textContent = detail;
-      if (!job.cancel_requested && window.confirm(detail + '\nلغو این عملیات در اولین نقطهٔ امن درخواست شود؟')) {
+      if (!job.cancel_requested && window.confirm(detail + `\n${panelText('panel.requestCancellationAtTheNextSafe')}`)) {
         await api('/api/v1/mesh/routed-apply-cancel', { method: 'POST', body: JSON.stringify({id: job.id}) });
-        output.textContent = 'درخواست لغو ثبت شد. مرحلهٔ جاری یا بازگردانی تغییرات ممکن است زمان ببرد.';
+        output.textContent = panelText('panel.cancellationRequestedTheCurrentStepOr');
       }
     } catch (error) {
       output.textContent = error instanceof Error ? error.message : String(error);
@@ -97,10 +98,10 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
             await refreshStatus(result.status);
             const verified = result.forwarding_verified === true;
             const summary = document.createElement('p');
-            summary.textContent = `Mesh روی ${result.nodes || 0} سرور و ${result.links || 0} لینک اعمال شد${verified && cleanupWarningCount === 0 ? '؛ تأیید نهایی موفق بود' : `؛ وضعیت کامل تأیید نشد${cleanupWarningCount ? ` و ${cleanupWarningCount} مورد پاک‌سازی باقی مانده` : ''}`}.`;
+            summary.textContent = panelText('panel.meshAppliedServersLinks', { v0: result.nodes || 0, v1: result.links || 0, v2: verified && cleanupWarningCount === 0 ? panelText('panel.finalVerificationPassed') : panelText('panel.verificationIncomplete', { value: cleanupWarningCount ? ` ${panelText('panel.andCleanupTasksRemain', { value: cleanupWarningCount })}` : '' }) });
             const excluded = result.excluded_nodes || result.status?.excluded_nodes || [];
             if (excluded.length) {
-              summary.textContent += ' نودهای خارج از این Mesh: ' + excluded.map(id => id === 'local' ? 'Core' : id).join('، ') + '.';
+              summary.textContent += ` ${panelText('panel.nodesOutsideThisMesh')} ` + excluded.map(id => id === 'local' ? 'Core' : id).join(`${panelText('panel.listSeparator')} `) + '.';
             }
             if (verified && cleanupWarningCount === 0) {
               output.prepend(summary);
@@ -110,7 +111,7 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
             }
             break;
           }
-          if (['failed', 'cancelled'].includes(operation.state)) throw new Error(operation.error || 'اعمال Mesh ناموفق بود.');
+          if (['failed', 'cancelled'].includes(operation.state)) throw new Error(operation.error || panelText('panel.couldnTApplyMesh'));
           if (operation.state === 'idle') {
             throw new Error(t('mesh.apply.lost'));
           }
@@ -120,14 +121,14 @@ export function createMeshMaintenance({ api, getRole, refreshStatus, t }: MeshMa
         } catch (error) {
           if (!(error instanceof ApiNetworkError)) throw error;
           failures += 1;
-          if (failures >= 12) throw new Error('اتصال برای پیگیری وضعیت پایدار نیست؛ اجرای Mesh ممکن است همچنان در پس‌زمینه ادامه داشته باشد. صفحه را بازخوانی کن تا وضعیت دوباره خوانده شود.');
+          if (failures >= 12) throw new Error(panelText('panel.connectionUnstableMeshMayStillBe'));
         }
       }
     } catch (error) {
       output.textContent = '';
       notice.hidden = false;
       notice.className = 'mesh-routed-result is-error';
-      notice.textContent = `اعمال Mesh کامل نشد: ${error instanceof Error ? error.message : String(error)}`;
+      notice.textContent = panelText('panel.meshApplicationIncomplete', { value: error instanceof Error ? error.message : String(error) });
     } finally {
       building = false;
       controls.forEach((button) => { button.disabled = false; });

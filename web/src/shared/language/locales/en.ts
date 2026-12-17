@@ -1,3 +1,4 @@
+import { panelEn } from './panel-en';
 import type { LocaleDefinition } from '../types';
 
 const en: LocaleDefinition = {
@@ -5,6 +6,7 @@ const en: LocaleDefinition = {
   name: 'English',
   direction: 'ltr',
   messages: {
+    ...panelEn,
     'nav.overview': 'Overview',
     'nav.traffic': 'Traffic usage',
     'nav.tunnels': 'Tunnels',

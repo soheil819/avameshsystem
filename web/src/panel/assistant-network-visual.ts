@@ -1,3 +1,4 @@
+import { panelLocale, panelText } from '../shared/language/panel';
 import { parseRoutedMeshEnvelope } from './mesh-status';
 
 type Health = 'up' | 'down' | 'unknown';
@@ -10,7 +11,7 @@ type Visual = {checkedAt: number; tunnels: Details | null; mesh: Details | null;
   meshStale: boolean; meshUpdatedAt: number | null};
 
 const statuses = ["up", "down", "unknown"] as const;
-const stateLabels = { up: "برقرار", down: "قطع", unknown: "نامشخص" };
+const stateLabels = { up: panelText('panel.up'), down: panelText('panel.down'), unknown: panelText('panel.unknown') };
 function count(states: readonly Health[]) {
   const result = { up: 0, down: 0, unknown: 0 };
   for (const state2 of states) result[state2]++;
@@ -21,7 +22,7 @@ function label(value: unknown) {
 }
 function endpoint(value: unknown) {
   const name = label(value);
-  return name === "local" ? "سرور مرکزی" : name;
+  return name === "local" ? panelText('panel.coreServer2') : name;
 }
 function makeDetails(rows: Detail[]): Details {
   const order = { down: 0, unknown: 1, up: 2 };
@@ -59,7 +60,7 @@ export function summarizeTunnelSides(items: readonly unknown[]): Details {
 }
 function meshDetails(links: readonly {id?: unknown; a?: unknown; b?: unknown; active?: unknown}[]): Details {
   return makeDetails(links.map((link, index) => ({
-    id: label(link?.id) || "لینک " + (index + 1).toLocaleString("fa-IR"),
+    id: label(link?.id) || `${panelText('panel.link')} ` + (index + 1).toLocaleString(panelLocale()),
     state: link?.active === true ? "up" : link?.active === false ? "down" : "unknown",
     endpoints: [endpoint(link?.a), endpoint(link?.b)].filter(Boolean)
   })));
@@ -92,12 +93,12 @@ export async function readNetworkVisual(signal: AbortSignal): Promise<Visual> {
 export function renderNetworkVisual(data: Visual) {
   const card = document.createElement("section");
   card.className = "assistant-network-visual";
-  card.setAttribute("aria-label", "وضعیت گرافیکی شبکه");
+  card.setAttribute("aria-label", panelText('panel.networkStatusDiagram'));
   const title = document.createElement("h3");
-  title.textContent = "وضعیت شبکه";
+  title.textContent = panelText('panel.networkStatus');
   const date = document.createElement("p");
   date.className = "help";
-  date.textContent = "دریافت از پنل\u060C ساعت " + new Date(data.checkedAt).toLocaleTimeString("fa-IR");
+  date.textContent = `${panelText('panel.retrievedFromThePanelAt')} ` + new Date(data.checkedAt).toLocaleTimeString(panelLocale());
   const grid = document.createElement("div");
   grid.className = "assistant-network-grid";
   const renderGroup = (name: string, details: Details | null, note = "", states = stateLabels) => {
@@ -111,7 +112,7 @@ export function renderNetworkVisual(data: Visual) {
     if (!counts || total === 0) {
       const empty = document.createElement("p");
       empty.className = "help";
-      empty.textContent = counts ? "موردی ثبت نشده." : "وضعیت در دسترس نیست.";
+      empty.textContent = counts ? panelText('panel.noEntriesYet') : panelText('panel.statusUnavailable');
       group.append(empty);
     } else {
       const bars = document.createElement("div");
@@ -129,7 +130,7 @@ export function renderNetworkVisual(data: Visual) {
         }
         const row = document.createElement("li");
         row.dataset.health = status2;
-        row.textContent = states[status2] + " " + value.toLocaleString("fa-IR");
+        row.textContent = states[status2] + " " + value.toLocaleString(panelLocale());
         list.append(row);
       }
       group.append(bars, list);
@@ -144,7 +145,7 @@ export function renderNetworkVisual(data: Visual) {
       const drawer = document.createElement("details");
       drawer.className = "assistant-network-drawer";
       const summary = document.createElement("summary");
-      summary.textContent = "جزئیات " + details.rows.length.toLocaleString("fa-IR") + " اتصال";
+      summary.textContent = panelText('panel.connectionsCount', { count: details.rows.length.toLocaleString(panelLocale()) });
       drawer.append(summary);
       drawer.addEventListener("toggle", () => {
         if (!drawer.open || drawer.children.length > 1) return;
@@ -171,15 +172,15 @@ export function renderNetworkVisual(data: Visual) {
               ends.append(node2);
             });
           }
-          if (row.endpoints.length === 1) ends.append(document.createTextNode(" \xB7 سمت مقابل گزارش نشده"));
-          if (!row.endpoints.length) ends.textContent = "نودها گزارش نشده\u200Cاند";
+          if (row.endpoints.length === 1) ends.append(document.createTextNode(` ${panelText('panel.peerNotReported')}`));
+          if (!row.endpoints.length) ends.textContent = panelText('panel.nodesNotReported');
           item.append(ends);
           if (row.transport || row.rtt !== void 0) {
             const meta = document.createElement("div");
             meta.className = "assistant-network-meta";
             const pieces = [];
             if (row.transport) pieces.push(row.transport);
-            if (row.rtt !== void 0) pieces.push("پینگ ثبت\u200Cشده: " + row.rtt.toLocaleString("fa-IR", { maximumFractionDigits: 1 }) + " ms");
+            if (row.rtt !== void 0) pieces.push(`${panelText('panel.recordedPing')} ` + row.rtt.toLocaleString(panelLocale(), { maximumFractionDigits: 1 }) + " ms");
             meta.textContent = pieces.join(" \xB7 ");
             item.append(meta);
           }
@@ -191,12 +192,12 @@ export function renderNetworkVisual(data: Visual) {
     }
     return group;
   };
-  const time = data.meshUpdatedAt === null ? "" : " \xB7 زمان ثبت: " + new Date(data.meshUpdatedAt * 1e3).toLocaleString("fa-IR");
-  grid.append(renderGroup("تونل\u200Cها", data.tunnels), renderGroup(
-    "لینک\u200Cهای Mesh",
+  const time = data.meshUpdatedAt === null ? "" : ` ${panelText('panel.recordedAt')} ` + new Date(data.meshUpdatedAt * 1e3).toLocaleString(panelLocale());
+  grid.append(renderGroup(panelText('panel.tunnels'), data.tunnels), renderGroup(
+    panelText('panel.meshLinks'),
     data.mesh,
-    data.mesh === null ? "" : (data.meshStale ? "دادهٔ قدیمی Mesh" : "آخرین وضعیت ثبت\u200Cشدهٔ Mesh") + time,
-    { up: "تأییدشده", down: "تأییدنشده", unknown: "بررسی\u200Cنشده" }
+    data.mesh === null ? "" : (data.meshStale ? panelText('panel.outdatedMeshData') : panelText('panel.lastRecordedMeshStatus')) + time,
+    { up: panelText('panel.verified'), down: panelText('panel.unverified2'), unknown: panelText('panel.unchecked2') }
   ));
   card.append(title, date, grid);
   return card;

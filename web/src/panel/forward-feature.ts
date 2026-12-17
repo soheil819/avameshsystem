@@ -1,3 +1,4 @@
+import { panelHtml, panelText } from '../shared/language/panel';
 import { transferTrafficCell, type TrafficSnapshot } from '../shared/format';
 import { escapeHtml } from '../shared/html';
 import { createForwardModel, type ForwardBackend, type ForwardRule, type ForwardService, type MeshNode, type PanelForwardState, type TunnelRecord } from './forward-model';
@@ -86,20 +87,20 @@ export function createForwardFeature({ state, api, isOpen, refreshAll, renderPro
     const status = selected ? state.haproxy : null;
     const readOnly = selected && Boolean(state.forwardReadOnly);
     const unavailable = selected && (state.forwardStatusError || status?.inventory_available === false);
-    const serverLabel = serverId === 'local' ? 'این سرور' : serverId;
+    const serverLabel = serverId === 'local' ? panelText('panel.thisServer') : serverId;
     const service = element<HTMLElement>('#haproxyServiceState');
     if (service) {
-      service.textContent = !selected ? 'در حال دریافت وضعیت…'
-        : status?.active ? `HAProxy فعال روی ${serverLabel}${status.stats_available === false ? ' · آمار زنده در دسترس نیست' : ''}`
-          : ['inactive', 'failed', 'deactivating'].includes(status?.status || '') ? `HAProxy متوقف روی ${serverLabel}`
-            : `وضعیت HAProxy روی ${serverLabel} در دسترس نیست`;
+      service.textContent = !selected ? panelText('panel.loadingStatus2')
+        : status?.active ? panelText('panel.haproxyActiveOn', { server: serverLabel, detail: status.stats_available === false ? ` ${panelText('panel.liveStatisticsUnavailable')}` : '' })
+          : ['inactive', 'failed', 'deactivating'].includes(status?.status || '') ? panelText('panel.haproxyStoppedOn', { server: serverLabel })
+            : panelText('panel.haproxyStatusUnavailableOn', { server: serverLabel });
       service.className = `pill ${status?.active ? 'up' : 'warn'}`;
     }
     const notice = element<HTMLElement>('#forwardReadOnlyNotice');
     if (notice) {
       notice.hidden = !readOnly && !unavailable;
-      notice.textContent = unavailable ? 'خواندن وضعیت کامل پورت‌فورواردهای این سرور ممکن نشد.'
-        : 'این سرور فورواردهایی دارد که از پنل دیگری اعمال شده‌اند. برای تغییر قوانین از همان پنل استفاده کن.';
+      notice.textContent = unavailable ? panelText('panel.couldnTLoadTheFullPort')
+        : panelText('panel.anotherPanelManagesForwardsOnThis');
     }
     const submit = element<HTMLButtonElement>('#forwardSubmit');
     if (submit) submit.disabled = !selected || readOnly || Boolean(unavailable);
@@ -117,28 +118,28 @@ export function createForwardFeature({ state, api, isOpen, refreshAll, renderPro
       const failover = algorithm === 'first';
       const hint = element<HTMLElement>('#forwardAlgorithmHint');
       if (hint) hint.textContent = algorithm === 'first'
-        ? 'در Failover دقیقاً یک مسیر را «اصلی» و بقیه را «پشتیبان» کن. پشتیبان فقط وقتی مسیر اصلی ناسالم باشد استفاده می‌شود. اتصال‌های TCP قطع‌شده با تغییر مسیر خودکار از ابتدا وصل می‌شوند.'
+        ? panelText('panel.chooseExactlyOnePrimaryRouteAnd')
         : algorithm === 'consistent'
-          ? 'هش پایدار، اتصال‌های هر IP مبدأ را به مقصد ثابتی می‌فرستد و هنگام اضافه یا حذف مسیرها جابه‌جایی مقصدها را محدود می‌کند.'
+          ? panelText('panel.consistentHashingKeepsEachSourceIp')
           : algorithm === 'source'
-            ? 'Source بر اساس IP مبدأ مقصد ثابتی انتخاب می‌کند؛ با تغییر تعداد مقصدها ممکن است تعداد زیادی از IPها به مقصد دیگری بروند.'
+            ? panelText('panel.sourceIpAffinitySelectsAFixed')
             : algorithm === 'random'
-              ? 'HAProxy دو مقصد را تصادفی انتخاب می‌کند و اتصال را به کم‌بارترشان می‌فرستد؛ وزن مسیرها هم در انتخاب اثر دارد.'
+              ? panelText('panel.haproxyPicksTwoDestinationsAtRandom')
               : algorithm === 'roundrobin'
-                ? 'اتصال‌های جدید به‌ترتیب بین مقصدهای سالم پخش می‌شوند؛ وزن هر مسیر سهم آن را مشخص می‌کند.'
-                : 'هر اتصال جدید به مسیری با کمترین تعداد اتصال فعال هدایت می‌شود؛ برای اتصال‌های طولانی‌مدت مناسب است.';
+                ? panelText('panel.newConnectionsRotateThroughHealthyDestinations')
+                : panelText('panel.eachNewConnectionGoesToThe');
       const tunnelHtml = model.tunnelOptions(serverId).map((tunnel) => {
         const id = escapeHtml(tunnel.id);
         const role = roles.get(tunnel.id);
         const peer = model.peerAddress(tunnel, serverId);
-        return `<label class="path-option"><input type="checkbox" name="forward_tunnels" value="${id}" ${selectedTunnels.has(tunnel.id) ? 'checked' : ''}><b>${id}</b><span class="pill path-type">${escapeHtml(tunnelType(tunnel))}</span><span class="path-distribution"><span class="path-priority" ${failover ? '' : 'hidden'}>نقش <select data-forward-role="${id}"><option value="primary" ${role !== 'backup' ? 'selected' : ''}>اصلی</option><option value="backup" ${role === 'backup' ? 'selected' : ''}>پشتیبان</option></select></span><span class="path-weight-control" ${failover ? 'hidden' : ''}>وزن <input type="number" min="1" max="256" value="${escapeHtml(weights.get(tunnel.id) || '1')}" data-forward-weight="${id}"></span></span><span class="pill path-health ${tunnel.health?.state === 'up' ? 'up' : tunnel.health?.state === 'down' ? 'down' : ''}">${escapeHtml(tunnel.health?.state || 'نامشخص')}</span><code>${escapeHtml(peer || 'IP مقصد مسیر را وارد کن')}</code><input class="path-target" type="text" dir="ltr" placeholder="${model.isIpx(tunnel) ? 'IP مقصد از مسیر رابط TUN/IPX' : 'IP مقصد مسیر (اختیاری)'}" value="${escapeHtml(addresses.get(tunnel.id) || peer)}" data-forward-address="${id}"></label>`;
+        return `<label class="path-option"><input type="checkbox" name="forward_tunnels" value="${id}" ${selectedTunnels.has(tunnel.id) ? 'checked' : ''}><b>${id}</b><span class="pill path-type">${escapeHtml(tunnelType(tunnel))}</span><span class="path-distribution"><span class="path-priority" ${failover ? '' : 'hidden'}>${panelHtml('panel.role2')} <select data-forward-role="${id}"><option value="primary" ${role !== 'backup' ? 'selected' : ''}>${panelHtml('panel.primary')}</option><option value="backup" ${role === 'backup' ? 'selected' : ''}>${panelHtml('panel.backup')}</option></select></span><span class="path-weight-control" ${failover ? 'hidden' : ''}>${panelHtml('panel.weight')} <input type="number" min="1" max="256" value="${escapeHtml(weights.get(tunnel.id) || '1')}" data-forward-weight="${id}"></span></span><span class="pill path-health ${tunnel.health?.state === 'up' ? 'up' : tunnel.health?.state === 'down' ? 'down' : ''}">${escapeHtml(tunnel.health?.state || panelText('panel.unknown'))}</span><code>${escapeHtml(peer || panelText('panel.enterTheDestinationIp'))}</code><input class="path-target" type="text" dir="ltr" placeholder="${model.isIpx(tunnel) ? panelText('panel.destinationIpFromTheTunIpx') : panelText('panel.routeDestinationIpOptional')}" value="${escapeHtml(addresses.get(tunnel.id) || peer)}" data-forward-address="${id}"></label>`;
       }).join('');
       const meshHtml = (state.routedMesh?.nodes || []).filter((node) => node.id !== serverId).map((node) => {
         const key = `mesh_${node.id}`;
         const role = roles.get(key);
-        return `<label class="path-option"><input type="checkbox" name="forward_mesh_nodes" value="${escapeHtml(node.id)}" ${selectedMesh.has(node.id) ? 'checked' : ''}><b>${escapeHtml(node.id)}</b><span class="pill path-type">Mesh</span><span class="path-distribution"><span class="path-priority" ${failover ? '' : 'hidden'}>نقش <select data-forward-role="${escapeHtml(key)}"><option value="primary" ${role !== 'backup' ? 'selected' : ''}>اصلی</option><option value="backup" ${role === 'backup' ? 'selected' : ''}>پشتیبان</option></select></span><span class="path-weight-control" ${failover ? 'hidden' : ''}>وزن <input type="number" min="1" max="256" value="${escapeHtml(weights.get(key) || '1')}" data-forward-weight="${escapeHtml(key)}"></span></span><span class="pill path-health ${node.active ? 'up' : 'down'}">${node.active ? 'route فعال' : 'route غیرفعال'}</span><code>${escapeHtml(node.mesh_ip || '')}</code></label>`;
+        return `<label class="path-option"><input type="checkbox" name="forward_mesh_nodes" value="${escapeHtml(node.id)}" ${selectedMesh.has(node.id) ? 'checked' : ''}><b>${escapeHtml(node.id)}</b><span class="pill path-type">Mesh</span><span class="path-distribution"><span class="path-priority" ${failover ? '' : 'hidden'}>${panelHtml('panel.role2')} <select data-forward-role="${escapeHtml(key)}"><option value="primary" ${role !== 'backup' ? 'selected' : ''}>${panelHtml('panel.primary')}</option><option value="backup" ${role === 'backup' ? 'selected' : ''}>${panelHtml('panel.backup')}</option></select></span><span class="path-weight-control" ${failover ? 'hidden' : ''}>${panelHtml('panel.weight')} <input type="number" min="1" max="256" value="${escapeHtml(weights.get(key) || '1')}" data-forward-weight="${escapeHtml(key)}"></span></span><span class="pill path-health ${node.active ? 'up' : 'down'}">${node.active ? panelText('panel.routeActive') : panelText('panel.routeInactive')}</span><code>${escapeHtml(node.mesh_ip || '')}</code></label>`;
       }).join('');
-      choices.innerHTML = tunnelHtml || meshHtml ? tunnelHtml + meshHtml : '<div class="empty">تونل یا گره Mesh دیگری برای این سرور پیدا نشد.</div>';
+      choices.innerHTML = tunnelHtml || meshHtml ? tunnelHtml + meshHtml : `<div class="empty">${panelHtml('panel.noOtherTunnelsOrMeshNodes')}</div>`;
     }
 
     const body = element<HTMLTableSectionElement>('#forwardRows');
@@ -150,32 +151,32 @@ export function createForwardFeature({ state, api, isOpen, refreshAll, renderPro
       const paths = (rule.backends || []).map((backend) => {
         const tunnel = tunnelById.get(backend.tunnel_id || '') || { id: backend.tunnel_id || '' };
         const mesh = backend.target_type === 'mesh';
-        const role = rule.algorithm === 'first' ? backend.role === 'backup' ? 'پشتیبان' : 'اصلی' : '';
+        const role = rule.algorithm === 'first' ? backend.role === 'backup' ? panelText('panel.backup') : panelText('panel.primary') : '';
         const label = backend.runtime_id || (mesh ? backend.node_id || '' : backend.tunnel_id || '');
         const backendType = backend.runtime_id ? 'HAProxy' : mesh ? 'Mesh' : tunnelType(tunnel as TunnelRecord);
-        return `<div class="forward-path-item"><div class="forward-path-head"><strong>${escapeHtml(label)}</strong><span class="pill">${escapeHtml(backendType)}</span>${role ? `<span class="pill path-role">${role}</span>` : ''}${model.pathBadge(rule, backend)}</div><code class="forward-path-address">${escapeHtml(endpoint(backend.address, backend.port ?? rule.backend_port))}</code></div>`;
+        return `<div class="forward-path-item"><div class="forward-path-head"><strong>${escapeHtml(label)}</strong><span class="pill">${escapeHtml(backendType)}</span>${role ? `<span class="pill path-role">${escapeHtml(role)}</span>` : ''}${model.pathBadge(rule, backend)}</div><code class="forward-path-address">${escapeHtml(endpoint(backend.address, backend.port ?? rule.backend_port))}</code></div>`;
       }).join('');
-      const algorithm = rule.algorithm === 'first' ? 'Failover · اصلی و پشتیبان' : rule.algorithm === 'leastconn' ? 'کمترین اتصال' : rule.algorithm === 'roundrobin' ? 'چرخشی' : rule.algorithm === 'source' ? 'ثبات بر اساس IP مبدأ' : rule.algorithm === 'consistent' ? 'هش پایدار IP مبدأ' : rule.algorithm === 'random' ? 'تصادفی · دو انتخاب' : rule.algorithm || '';
-      const listener = rule.enabled === false ? 'غیرفعال'
-        : status?.active === false && ['inactive', 'failed', 'deactivating'].includes(status.status || '') ? 'سرویس متوقف'
-          : status?.active && rule.listener_status === 'OPEN' ? 'شنود فعال'
+      const algorithm = rule.algorithm === 'first' ? panelText('panel.failoverPrimaryAndBackup') : rule.algorithm === 'leastconn' ? panelText('panel.leastConnections2') : rule.algorithm === 'roundrobin' ? panelText('panel.roundRobin2') : rule.algorithm === 'source' ? panelText('panel.sourceIpAffinity2') : rule.algorithm === 'consistent' ? panelText('panel.consistentSourceIpHashing2') : rule.algorithm === 'random' ? panelText('panel.randomTwoChoices') : rule.algorithm || '';
+      const listener = rule.enabled === false ? panelText('panel.disabled')
+        : status?.active === false && ['inactive', 'failed', 'deactivating'].includes(status.status || '') ? panelText('panel.serviceStopped')
+          : status?.active && rule.listener_status === 'OPEN' ? panelText('panel.listening')
             : status?.active && rule.listener_status ? rule.listener_status
-              : status?.active && status.stats_available ? 'شنود تأیید نشد' : 'وضعیت شنود نامشخص';
-      const listenerClass = listener === 'شنود فعال' ? 'up' : 'warn';
+              : status?.active && status.stats_available ? panelText('panel.listenerUnverified') : panelText('panel.listenerStatusUnknown');
+      const listenerClass = rule.enabled !== false && status?.active && rule.listener_status === 'OPEN' ? 'up' : 'warn';
       const actions = rule.runtime_only || readOnly || unavailable
-        ? '<small>فقط نمایش</small>'
-        : `<button class="ghost" data-forward-edit="${escapeHtml(rule.id)}">ویرایش</button><button class="danger" data-forward-delete="${escapeHtml(rule.id)}" data-forward-server="${escapeHtml(ruleServerId)}">حذف</button>`;
+        ? `<small>${panelHtml('panel.readOnly')}</small>`
+        : `<button class="ghost" data-forward-edit="${escapeHtml(rule.id)}">${panelHtml('panel.edit')}</button><button class="danger" data-forward-delete="${escapeHtml(rule.id)}" data-forward-server="${escapeHtml(ruleServerId)}">${panelHtml('panel.delete')}</button>`;
       return `<tr class="forward-rule-row"><td class="code"><strong>${escapeHtml(rule.id)}</strong><br><small>${escapeHtml(serverLabel)}</small><br><span class="pill ${listenerClass}">${escapeHtml(listener)}</span></td><td class="code">${escapeHtml(endpoint(rule.listen_ip, rule.listen_port))}</td><td class="forward-paths-cell"><div class="forward-backend-grid">${paths}</div></td><td><span class="pill algorithm-pill">${escapeHtml(algorithm)}</span></td><td><div class="forward-actions">${actions}</div></td></tr>`;
     }).join('');
-    const empty = !selected ? 'در حال دریافت قوانین…' : unavailable ? 'فهرست قوانین در دسترس نیست.' : 'روی این سرور پورت‌فورواردی ثبت نشده است.';
-    body.innerHTML = rows || `<tr><td colspan="6" class="empty">${empty}</td></tr>`;
+    const empty = !selected ? panelText('panel.loadingRules') : unavailable ? panelText('panel.ruleListUnavailable') : panelText('panel.noPortForwardsConfiguredOnThis');
+    body.innerHTML = rows || `<tr><td colspan="6" class="empty">${escapeHtml(empty)}</td></tr>`;
     for (const row of body.rows) {
       if (row.cells.length < 3) continue;
       const id = row.cells[0].querySelector('strong')?.textContent;
       const rule = items.find((item) => item.id === id);
       const cell = row.insertCell(4);
       cell.className = 'traffic-cell';
-      cell.innerHTML = transferTrafficCell(rule?.traffic as TrafficSnapshot | undefined, '↓ از کاربران', '↑ به کاربران');
+      cell.innerHTML = transferTrafficCell(rule?.traffic as TrafficSnapshot | undefined, panelText('panel.fromClients'), panelText('panel.toClients'));
     }
   }
 
@@ -193,7 +194,7 @@ export function createForwardFeature({ state, api, isOpen, refreshAll, renderPro
     const submit = element<HTMLButtonElement>('#forwardSubmit');
     const cancel = element<HTMLButtonElement>('#forwardCancel');
     const message = element<HTMLElement>('#forwardMessage');
-    if (submit) submit.textContent = 'ساخت و فعال‌سازی';
+    if (submit) submit.textContent = panelText('panel.createAndEnable');
     if (cancel) cancel.hidden = true;
     if (message) message.textContent = '';
     renderForwards();
@@ -243,7 +244,7 @@ export function createForwardFeature({ state, api, isOpen, refreshAll, renderPro
     const submit = element<HTMLButtonElement>('#forwardSubmit');
     const cancel = element<HTMLButtonElement>('#forwardCancel');
     const message = element<HTMLElement>('#forwardMessage');
-    if (submit) submit.textContent = 'ذخیره و اعمال';
+    if (submit) submit.textContent = panelText('panel.saveAndApply');
     if (cancel) cancel.hidden = false;
     if (message) message.textContent = '';
     form.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -276,7 +277,7 @@ export function createForwardFeature({ state, api, isOpen, refreshAll, renderPro
     const button = element<HTMLButtonElement>('#forwardSubmit');
     if (!message || !button) return;
     if ((element<HTMLSelectElement>('#forwardServer')?.value || 'local') === state.forwardStatusServer && (state.forwardReadOnly || state.forwardStatusError)) return;
-    if (!backends.length) { message.textContent = 'حداقل یک مسیر تونلی یا Mesh انتخاب کن.'; return; }
+    if (!backends.length) { message.textContent = panelText('panel.selectAtLeastOneTunnelOr'); return; }
     const server = element<HTMLSelectElement>('#forwardServer');
     const data = {
       action: editingForward ? 'update' : 'create',
@@ -292,15 +293,15 @@ export function createForwardFeature({ state, api, isOpen, refreshAll, renderPro
       backends,
     };
     button.disabled = true;
-    message.textContent = 'در حال اعتبارسنجی و اعمال HAProxy روی سرور انتخاب‌شده…';
+    message.textContent = panelText('panel.validatingAndApplyingHaproxySettingsOn');
     try {
       const saved = await api('/api/v1/forwards', { method: 'POST', body: JSON.stringify(data) }) as { ha_apply?: { skipped_ipx_backends?: Array<{ rule_id: string; tunnel_id: string }> } };
       resetForwardForm();
       await Promise.all([loadForwards(true),refreshAll()]);
       const skipped = saved.ha_apply?.skipped_ipx_backends || [];
       if (skipped.length) {
-        const routes = skipped.map((item) => `${item.rule_id}/${item.tunnel_id}`).join('، ');
-        message.textContent = `تغییر ذخیره شد؛ ${skipped.length} مسیر IPX بدون route امن در HAProxy فعال نشد (${routes}). پس از اصلاح route و ذخیرهٔ دوباره فعال می‌شود.`;
+        const routes = skipped.map((item) => `${item.rule_id}/${item.tunnel_id}`).join(`${panelText('panel.listSeparator')} `);
+        message.textContent = panelText('panel.savedHaproxyLeftIpxRoutesDisabled', { v0: skipped.length, v1: routes });
       }
     } catch (error) {
       message.textContent = messageFrom(error);
@@ -319,9 +320,9 @@ export function createForwardFeature({ state, api, isOpen, refreshAll, renderPro
     const edit = target?.closest<HTMLElement>('[data-forward-edit]');
     const del = target?.closest<HTMLElement>('[data-forward-delete]');
     if (edit) { editForward(edit.dataset.forwardEdit || ''); return; }
-    if (!del || !window.confirm(`قانون ${del.dataset.forwardDelete} حذف شود؟`)) return;
+    if (!del || !window.confirm(panelText('panel.deleteRule', { id: del.dataset.forwardDelete ?? '' }))) return;
     try {
-      await api('/api/v1/forwards', { method: 'POST', body: JSON.stringify({ action: 'delete', id: del.dataset.forwardDelete, server_id: del.dataset.forwardServer || 'local' }) });
+      await api('/api/v1/forwards', { method: 'POST', body: JSON.stringify({ action: 'delete', id: del.dataset.forwardDelete ?? '', server_id: del.dataset.forwardServer || 'local' }) });
       await Promise.all([loadForwards(true),refreshAll()]);
     } catch (error) { window.alert(messageFrom(error)); }
   });

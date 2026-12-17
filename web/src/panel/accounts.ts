@@ -1,3 +1,4 @@
+import { panelHtml, panelText } from '../shared/language/panel';
 import { escapeHtml } from '../shared/html';
 
 type Account = { name: string; role: string; totp_enabled?: boolean };
@@ -20,10 +21,10 @@ export function createAccountsFeature(api: ApiClient, state: AccountState) {
       rows.innerHTML = (result.items || []).map((account) => {
         const name = escapeHtml(account.name);
         const role = escapeHtml(account.role);
-        const resetMfa = account.name !== state.username ? `<button class="ghost" data-reset-mfa="${name}">بازنشانی MFA</button> ` : '';
-        const mfa = account.totp_enabled ? '<span class="pill up">MFA فعال</span>' : '<span class="pill warn">MFA خاموش</span>';
-        return `<div class="account-list-row"><div class="account-list-identity"><bdi>${name}</bdi><span class="pill"><bdi>${role}</bdi></span>${mfa}</div><div class="account-list-actions">${resetMfa}<button class="ghost" data-password="${name}">تغییر گذرواژه</button></div><div class="account-list-revoke"><button class="danger" data-revoke="${name}">لغو دسترسی</button></div></div>`;
-      }).join('') || '<p class="empty">کاربری ثبت نشده</p>';
+        const resetMfa = account.name !== state.username ? `<button class="ghost" data-reset-mfa="${name}">${panelHtml('panel.resetMfa')}</button> ` : '';
+        const mfa = account.totp_enabled ? `<span class="pill up">${panelHtml('panel.mfaEnabled')}</span>` : `<span class="pill warn">${panelHtml('panel.mfaDisabled')}</span>`;
+        return `<div class="account-list-row"><div class="account-list-identity"><bdi>${name}</bdi><span class="pill"><bdi>${role}</bdi></span>${mfa}</div><div class="account-list-actions">${resetMfa}<button class="ghost" data-password="${name}">${panelHtml('panel.changePassword')}</button></div><div class="account-list-revoke"><button class="danger" data-revoke="${name}">${panelHtml('panel.revokeAccess')}</button></div></div>`;
+      }).join('') || `<p class="empty">${panelHtml('panel.noAccountsYet')}</p>`;
     } catch (error) {
       rows.textContent = messageFrom(error);
     }
@@ -36,7 +37,7 @@ export function createAccountsFeature(api: ApiClient, state: AccountState) {
     const message = element<HTMLElement>('#accountMessage');
     try {
       await api('/api/v1/admin/accounts', { method: 'POST', body: JSON.stringify({ ...data, action: 'create' }) });
-      if (message) message.textContent = 'کاربر ساخته شد.';
+      if (message) message.textContent = panelText('panel.accountCreated');
       form.reset();
       await loadAccounts();
     } catch (error) {
@@ -51,19 +52,19 @@ export function createAccountsFeature(api: ApiClient, state: AccountState) {
     const passwordButton = target.closest<HTMLElement>('[data-password]');
     const reset = target.closest<HTMLElement>('[data-reset-mfa]');
     try {
-      if (reset && window.confirm(`ورود دومرحله‌ای ${reset.dataset.resetMfa} بازنشانی شود؟ نشست‌های او لغو می‌شوند.`)) {
+      if (reset && window.confirm(panelText('panel.resetTwoFactorAuthenticationForThis', { user: reset.dataset.resetMfa ?? '' }))) {
         await api('/api/v1/admin/accounts', { method: 'POST', body: JSON.stringify({ action: 'mfa-reset', name: reset.dataset.resetMfa }) });
         await loadAccounts();
         return;
       }
       if (passwordButton) {
-        const password = window.prompt('گذرواژه جدید (حداقل ۱۲ نویسه):');
+        const password = window.prompt(panelText('panel.newPasswordAtLeast12Characters'));
         if (!password) return;
         await api('/api/v1/admin/accounts', { method: 'POST', body: JSON.stringify({ action: 'password', name: passwordButton.dataset.password, password }) });
         await loadAccounts();
         return;
       }
-      if (revoke && window.confirm(`دسترسی ${revoke.dataset.revoke} لغو شود؟`)) {
+      if (revoke && window.confirm(panelText('panel.revokeAccessFor', { user: revoke.dataset.revoke ?? '' }))) {
         await api('/api/v1/admin/accounts', { method: 'POST', body: JSON.stringify({ action: 'revoke', name: revoke.dataset.revoke }) });
         await loadAccounts();
       }

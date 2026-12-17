@@ -1,3 +1,4 @@
+import { panelText } from '../shared/language/panel';
 import type { TunnelRecord } from './forward-model';
 import { escapeHtml as esc } from '../shared/html';
 
@@ -74,7 +75,7 @@ function renderOverviewGlobe(){
  const canvas=$<HTMLCanvasElement>('#overviewGlobeCanvas');if(!canvas)return;
  const nodes:GlobeNode[]=[];
  const valid=(lat:unknown,lon:unknown):boolean=>Number.isFinite(Number(lat))&&Number.isFinite(Number(lon))&&Math.abs(Number(lat))<=90&&Math.abs(Number(lon))<=180;
- const local=state.localGeo;if(local&&valid(local.latitude,local.longitude))nodes.push({id:'local',name:'سرور مرکزی',host:'',city:local.city||'',country:local.country_name||'',lat:Number(local.latitude),lon:Number(local.longitude),online:true});
+ const local=state.localGeo;if(local&&valid(local.latitude,local.longitude))nodes.push({id:'local',name:panelText('panel.coreServer2'),host:'',city:local.city||'',country:local.country_name||'',lat:Number(local.latitude),lon:Number(local.longitude),online:true});
  for(const server of state.servers){if(!valid(server.geo_latitude,server.geo_longitude))continue;const status=state.serverStatus.find(x=>x.id===server.id);nodes.push({id:server.id,name:server.name||server.id,host:server.host||'',city:server.geo_city||'',country:server.geo_country_name||'',lat:Number(server.geo_latitude),lon:Number(server.geo_longitude),online:status?.reachable!==false})}
  const byId=new Map(nodes.map(n=>[n.id,n])),links=new Map<string,GlobeLink>(),groups=new Map<string,TunnelRecord[]>();
  for(const tunnel of state.tunnels){const id=tunnel.id||'unknown',list=groups.get(id)||[];list.push(tunnel);groups.set(id,list)}
@@ -85,9 +86,9 @@ function renderOverviewGlobe(){
  }
  overviewGlobeNodes=nodes;overviewGlobeLinks=[...links.values()];
  if(overviewGlobeRotation===null&&nodes.length){const avg=nodes.reduce((sum,n)=>sum+n.lon,0)/nodes.length;overviewGlobeRotation=-avg*Math.PI/180}
- const count=$<HTMLElement>('#overviewGlobeCount');if(count)count.textContent=`${nodes.length} سرور · ${overviewGlobeLinks.length} مسیر`;
- const serverList=$<HTMLElement>('#overviewGlobeServers');if(serverList)serverList.innerHTML=nodes.map(n=>`<span class="globe-server-chip ${n.online?'':'offline'}"><i></i><span>${esc(n.name)}</span><small>${esc([n.city,n.country].filter(Boolean).join(' · ')||'مکان GeoIP')}</small></span>`).join('')||'';
- const missing=state.servers.length+1-nodes.length,message=$<HTMLElement>('#overviewGlobeMessage');if(!message)return;if(document.documentElement.dataset.layoutTheme!=='atlas'&&overviewGlobeWebGL?.error){message.textContent='بافت نقشه روی این مرورگر بارگذاری نشد.';message.hidden=false}else if(missing){message.textContent=`مکان GeoIP برای ${missing} سرور هنوز مشخص نشده است؛ اگر تازه ثبت شده، چند لحظه بعد دوباره بررسی می‌شود.`;message.hidden=false}else message.hidden=true;
+ const count=$<HTMLElement>('#overviewGlobeCount');if(count)count.textContent=panelText('panel.serversRoutes', { servers: nodes.length, routes: overviewGlobeLinks.length });
+ const serverList=$<HTMLElement>('#overviewGlobeServers');if(serverList)serverList.innerHTML=nodes.map(n=>`<span class="globe-server-chip ${n.online?'':'offline'}"><i></i><span>${esc(n.name)}</span><small>${esc([n.city,n.country].filter(Boolean).join(' · ')||panelText('panel.geoipLocation'))}</small></span>`).join('')||'';
+ const missing=state.servers.length+1-nodes.length,message=$<HTMLElement>('#overviewGlobeMessage');if(!message)return;if(document.documentElement.dataset.layoutTheme!=='atlas'&&overviewGlobeWebGL?.error){message.textContent=panelText('panel.thisBrowserCouldnTLoadThe');message.hidden=false}else if(missing){message.textContent=panelText('panel.serversAwaitingGeoipDataRecentlyRegistered', { value: missing });message.hidden=false}else message.hidden=true;
  if(!overviewGlobeObserver){overviewGlobeObserver=new ResizeObserver(()=>{if(state.page==='overview'&&!($<HTMLElement>('#app')?.hidden ?? true)&&!overviewGlobeFrame)overviewGlobeFrame=requestAnimationFrame(drawOverviewGlobe)});const parent=canvas.parentElement;if(parent)overviewGlobeObserver.observe(parent)}
  if(!overviewGlobeFrame)overviewGlobeFrame=requestAnimationFrame(drawOverviewGlobe);
 }

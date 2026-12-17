@@ -1,0 +1,124 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { join } from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
+const web = new URL('../web/', import.meta.url);
+const chrome = process.env.AVA_CHROME_BIN;
+const exec = promisify(execFile);
+
+// The real panel bundles run against synthetic, same-origin API responses only.
+const fixtures = {
+  'auth/session': { ok: true, role: 'admin', username: 'fixture' },
+  'settings/theme': { layout_theme: 'glass', palette: 'coral' },
+  servers: { items: [{ id: 'test-edge', name: 'لبهٔ آزمایشی', host: '192.0.2.10' }] },
+  'servers/status': { items: [{ id: 'local', reachable: true, resources: {
+    download_bytes_per_sec: 1e6, upload_bytes_per_sec: 2e6,
+  } }] },
+  'tunnels/snapshot': { items: [{ id: 'fixture-tunnel', server_id: 'local', transport: 'wireguard',
+    traffic: { received_bytes: 2000, sent_bytes: 1000, total_bytes: 3000, checked_at: 1700000000 } }] },
+  forwards: { items: [{ id: 'fixture-forward', server_id: 'local',
+    traffic: { received_bytes: 2000, sent_bytes: 1000, total_bytes: 3000 } }] },
+  'github/overview': { configured: true, stars: 2, goal_count: 1,
+    goals: [{ title: 'Fixture milestone', url: 'https://github.com/soheil819/avameshsystem/milestone/1' }] },
+  updates: { current_version: 'epsilon.20', state: 'current', backhaul_upgrade_skipped: false },
+  version: { version: 'epsilon.20' },
+};
+
+const seed = `const params=new URLSearchParams(location.search);
+if(params.has('locale')) localStorage.setItem('avatun.locale',params.get('locale'));`;
+
+const checks = `
+const result = document.createElement('output');
+result.id = 'locale-smoke-result';
+document.body.append(result);
+const assert = (ok, detail) => { if (!ok) throw Error(detail); };
+const waitFor = async (check) => {
+  for (let i=0;i<80;i++) {
+    if(check()) return;
+    await new Promise(resolve=>setTimeout(resolve,50));
+  }
+  throw Error('Timed out waiting for the real panel');
+};
+const read = selector => document.querySelector(selector)?.textContent || '';
+const click = page => document.querySelector('#nav [data-page="'+page+'"]').click();
+const traffic = () => read('#trafficDashboard');
+const arabic = /[\\u0600-\\u06ff]/u;
+try {
+  await waitFor(()=>traffic().includes('fixture-forward') && read('#githubSidebarStatus').includes('milestone'));
+  assert(document.documentElement.dir==='ltr', 'English did not set LTR');
+  for(const copy of ['Received','Sent','Live rate','Tunnels','Port forwards']) {
+    assert(traffic().toLowerCase().includes(copy.toLowerCase()), 'Missing English traffic label: '+copy);
+  }
+  assert(traffic().includes('لبهٔ آزمایشی'), 'A server name was translated or removed');
+  assert(!arabic.test(traffic().replaceAll('لبهٔ آزمایشی','')), 'Traffic still has Persian panel copy');
+  for(const page of ['overview','mesh','servers','tunnels','forwards','proxy-lines','accounts','assistant','settings']){
+    click(page);
+    const section = document.querySelector('[data-page-view="'+page+'"]');
+    assert(section && !section.hidden && !arabic.test(read('#pageTitle')), 'English navigation: '+page);
+  }
+  const uiLanguage = document.querySelector('#uiLanguage');
+  uiLanguage.value = 'fa';
+  uiLanguage.dispatchEvent(new Event('change'));
+  assert(document.documentElement.dir==='rtl' && read('#pageTitle').includes('تنظیمات'), 'Persian direction or title');
+  click('traffic');
+  assert(traffic().includes('دریافت') && arabic.test(read('#githubSidebarStatus')), 'Cached dynamic copy did not switch to Persian');
+  click('settings');
+  uiLanguage.value='en';
+  uiLanguage.dispatchEvent(new Event('change'));
+  assert(localStorage.getItem('avatun.locale')==='en', 'Language not persisted');
+  click('traffic');
+  assert(!arabic.test(traffic().replaceAll('لبهٔ آزمایشی','')) &&
+    !arabic.test(read('#githubSidebarStatus')), 'Dynamic copy stayed Persian after switching back');
+  result.textContent='PASS';
+} catch(error) {result.textContent=error.message;}
+`;
+
+export function createPanelLocaleFixture() {
+  const markup = readFileSync(new URL('index.html', web), 'utf8');
+  return createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const path = url.pathname;
+    if(path === '/') {
+      const auto = url.searchParams.has('check');
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(markup.replace('</head>', '<script>'+seed+'</script></head>')
+        .replace('</body>', (auto?'<script type="module">'+checks+'</script>':'')+'</body>'));
+    } else if (path.startsWith('/api/v1/') || path === '/version.json') {
+      const key = path.replace('/api/v1/','').replace(/^version\.json$/,'version');
+      if (key.endsWith('/events')) return res.writeHead(204).end();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      const auth = key==='auth/session' && url.searchParams.has('logged-out') ? {ok:false} : fixtures[key];
+      res.end(JSON.stringify(auth || { items: [], links: [], nodes: [] }));
+    } else if (/^\/assets\/[\w.-]+$/.test(path)) {
+      try {
+        const types = {js:'text/javascript', css:'text/css', svg:'image/svg+xml', json:'application/json', png:'image/png', woff2:'font/woff2'};
+        const data = readFileSync(new URL(path.slice(1), web));
+        res.writeHead(200, { 'Content-Type': types[path.split('.').at(-1)] || 'application/octet-stream' });
+        res.end(data);
+      } catch { res.writeHead(404).end(); }
+    } else res.writeHead(404).end();
+  });
+}
+
+test('English panel labels and counters render and switch back from Persian', {skip:!chrome,timeout:40000}, async()=>{
+  const directory=mkdtempSync('/tmp/ava-locale-ui-');
+  const server=createPanelLocaleFixture();
+  try {
+    await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+    const result=await exec(chrome,[
+      '--headless=new','--no-sandbox','--disable-background-networking',
+      '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+      '--user-data-dir='+directory,'--virtual-time-budget=9000','--dump-dom',
+      'http://127.0.0.1:'+server.address().port+'/?locale=en&check=1#traffic',
+    ],{maxBuffer:8_000_000,timeout:25000});
+    assert.equal(result.stdout.match(/<output id="locale-smoke-result">([^<]*)<\/output>/)?.[1],'PASS');
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve=>server.close(resolve));
+    rmSync(directory,{force:true,recursive:true});
+  }
+});

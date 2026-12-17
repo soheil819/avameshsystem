@@ -1,3 +1,4 @@
+import { panelText } from '../shared/language/panel';
 import { labels } from './navigation';
 
 type AuthState = {
@@ -54,7 +55,7 @@ export function createAuthentication({
     const code = document.querySelector<HTMLInputElement>('#loginMfaCode');
     if (code) code.required = false;
     const submit = document.querySelector<HTMLButtonElement>('#loginSubmit');
-    if (submit) submit.textContent = 'ورود امن';
+    if (submit) submit.textContent = panelText('panel.signInSecurely');
   }
 
   function signed(): void {
@@ -128,7 +129,7 @@ export function createAuthentication({
           code.focus();
         }
         const submit = document.querySelector<HTMLButtonElement>('#loginSubmit');
-        if (submit) submit.textContent = 'تأیید کد';
+        if (submit) submit.textContent = panelText('panel.verifyCode');
         return;
       }
       await finishAuthentication(data);

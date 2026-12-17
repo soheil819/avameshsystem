@@ -1,3 +1,4 @@
+import { panelText } from '../shared/language/panel';
 import { escapeHtml } from '../shared/html';
 
 type MfaStatus = { required?: boolean; enabled?: boolean };
@@ -38,7 +39,7 @@ export function createMfaSecurity({ state, api, page, refreshAll }: MfaDependenc
       const data = await api('/api/v1/auth/mfa') as MfaStatus;
       state.mfaStatus = data;
       const info = element<HTMLElement>('#mfaSecurityInfo');
-      if (info) info.textContent = data.required ? 'برای مدیرها ورود دومرحله‌ای اجباری است.' : 'می‌توانی ورود دومرحله‌ای را برای این حساب فعال کنی.';
+      if (info) info.textContent = data.required ? panelText('panel.administratorsMustUseTwoFactorAuthentication') : panelText('panel.youCanEnableTwoFactorAuthentication');
       const secure = location.protocol === 'https:';
       const setHidden = (selector: string, hidden: boolean): void => { const node = element<HTMLElement>(selector); if (node) node.hidden = hidden; };
       setHidden('#mfaHttpsNotice', secure);
@@ -88,7 +89,7 @@ export function createMfaSecurity({ state, api, page, refreshAll }: MfaDependenc
       const message = element<HTMLElement>('#mfaActionMessage');
       if (enrollment) enrollment.hidden = true;
       if (enabled) enabled.hidden = true;
-      if (message) message.textContent = 'ورود دومرحله‌ای فعال شد.';
+      if (message) message.textContent = panelText('panel.twoFactorAuthenticationEnabled');
     } catch (error) {
       const message = element<HTMLElement>('#mfaEnrollMessage');
       if (message) message.textContent = messageFrom(error);
@@ -125,13 +126,13 @@ export function createMfaSecurity({ state, api, page, refreshAll }: MfaDependenc
 
   element<HTMLFormElement>('#mfaDisableForm')?.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (!window.confirm('ورود دومرحله‌ای این حساب غیرفعال شود؟')) return;
+    if (!window.confirm(panelText('panel.disableTwoFactorAuthenticationForThis'))) return;
     const form = event.currentTarget as HTMLFormElement;
     try {
       const values = Object.fromEntries(new FormData(form));
       await api('/api/v1/auth/mfa', { method: 'POST', body: JSON.stringify({ action: 'disable', ...values }) });
       const message = element<HTMLElement>('#mfaActionMessage');
-      if (message) message.textContent = 'ورود دومرحله‌ای غیرفعال شد.';
+      if (message) message.textContent = panelText('panel.twoFactorAuthenticationDisabled');
       await loadMfaSecurity();
     } catch (error) {
       const message = element<HTMLElement>('#mfaActionMessage');
