@@ -19,6 +19,11 @@ command -v sha256sum >/dev/null 2>&1 || { echo 'sha256sum is required to verify 
 
 install_backhaul() {
     notice=/opt/tunnelmgr-backhaul-upgrade-skipped
+    if [ "${AVATUN_KEEP_ACTIVE_BACKHAUL:-0}" = 1 ]; then
+        touch "$notice"
+        printf '%s\n' 'Backhaul upgrade skipped: operator requested preservation of the running Backhaul service.'
+        return 0
+    fi
     if [ "$(uname -m)" != x86_64 ]; then
         printf 'Backhaul TUN core is bundled for amd64; skipped on %s.\n' "$(uname -m)"
         return 0

@@ -2,6 +2,7 @@
 """Test backup retention and the operator's rollback CLI in a local fixture."""
 import importlib.util
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -92,7 +93,7 @@ class Retention(unittest.TestCase):
         (scripts/'check-strongswan-preflight.sh').write_text('echo AVATUN_IPSEC_PREFLIGHT_OK\n')
         helper = (ROOT/'scripts/retention.py').read_text().replace("'/var/backups/tunnelmgr'",repr(str(self.backup))).replace('if os.geteuid() != 0:', 'if False:')
         (scripts/'retention.py').write_text(helper)
-        updater = (ROOT/'scripts/update-release.sh').read_text()
+        updater = (ROOT/'scripts/update-release.sh').read_text().replace('install -d -o root -g root', 'install -d')
         for source, replacement in (
             ('/var/backups/tunnelmgr', str(self.backup)),
             ('/run/lock/tunnelmgr-update.lock',str(self.root/'lock')),
@@ -120,6 +121,23 @@ class Retention(unittest.TestCase):
         env={**os.environ,'PATH':str(shim)+':'+os.environ['PATH']}
         env.pop('AVATUN_UPDATE_LOCK_HELD',None)
         return cli, env, app, private
+
+    def test_rollback_replaces_running_binary_without_stopping_it(self):
+        before, after = self.root/'before', self.root/'after'
+        for d in (before, after):
+            (d/'bin').mkdir(parents=True)
+        executable=after/'bin/xray'
+        shutil.copyfile('/bin/sleep', executable)
+        executable.chmod(0o755)
+        shutil.copyfile('/bin/echo', before/'bin/xray')
+        proc=subprocess.Popen([str(executable), '15'])
+        try:
+            retention.restore_app(before, after)
+            self.assertIsNone(proc.poll())
+            self.assertEqual(executable.read_bytes(),(before/'bin/xray').read_bytes())
+        finally:
+            proc.terminate()
+            proc.wait(timeout=5)
 
     def test_manual_restore_uses_confirmation_and_preserves_current_mfa(self):
         cli, env, app, private = self.fixture_cli()

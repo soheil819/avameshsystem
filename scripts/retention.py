@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Maintain AvaMesh rollback copies and retained logs; no live log truncation."""
+import filecmp
 import pathlib
+import tempfile
 import re
 import shutil
 import stat
@@ -102,18 +104,42 @@ def prune_haproxy(logs, budget=256 * MiB):
     return total
 
 
-def restore_app(source, destination):
+def restore_app(source, destination, keep_tools=False):
     protected = {"update-release.sh", "retention.py", "install-log-retention.sh"}
+
+    def copy(item, directory):
+        subprocess.run(['/bin/cp', '-a', '--', str(item), str(directory) + '/'], check=True)
+
     for item in source.iterdir():
-        if item.name == 'scripts':
+        if item.name == 'scripts' and keep_tools:
             safe_stat(item, stat.S_ISDIR)
             scripts = destination / 'scripts'
             safe_stat(scripts, stat.S_ISDIR)
             for script in item.iterdir():
                 if script.name not in protected:
-                    subprocess.run(['/bin/cp', '-a', '--', str(script), str(scripts) + '/'], check=True)
+                    copy(script, scripts)
+        elif item.name == 'bin':
+            safe_stat(item, stat.S_ISDIR)
+            binaries = destination / item.name
+            binaries.mkdir(mode=0o755, exist_ok=True)
+            safe_stat(binaries, stat.S_ISDIR)
+            for binary in item.iterdir():
+                target = binaries / binary.name
+                if not stat.S_ISREG(binary.lstat().st_mode):
+                    copy(binary, binaries)
+                    continue
+                if target.is_file() and not target.is_symlink():
+                    a, b = binary.stat(), target.stat()
+                    if ((a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode)) == (b.st_uid,b.st_gid,stat.S_IMODE(b.st_mode))
+                        and filecmp.cmp(binary, target, shallow=False)):
+                        continue
+                # cp onto a live executable fails with ETXTBSY. Stage on the
+                # same filesystem and rename; the running process keeps its inode.
+                with tempfile.TemporaryDirectory(prefix='.rollback-', dir=binaries) as stage:
+                    copy(binary, stage)
+                    os.replace(pathlib.Path(stage) / binary.name, target)
         else:
-            subprocess.run(['/bin/cp', '-a', '--', str(item), str(destination) + '/'], check=True)
+            copy(item, destination)
 
 
 def main():
@@ -128,8 +154,8 @@ def main():
         print(f'{path}\n{version}')
     elif op == 'prune' and not args:
         prune_snapshots(SNAPSHOTS)
-    elif op == 'restore-app' and len(args) == 2:
-        restore_app(*map(pathlib.Path, args))
+    elif op == 'restore-app' and len(args) == 3 and args[2] in ('manual', 'automatic'):
+        restore_app(pathlib.Path(args[0]), pathlib.Path(args[1]), args[2] == 'manual')
     elif op == 'logs' and not args:
         subprocess.run(['/usr/bin/journalctl', '--vacuum-size=768M'], check=True)
         prune_haproxy(LOGS)

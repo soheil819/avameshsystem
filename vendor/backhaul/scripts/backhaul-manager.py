@@ -550,7 +550,7 @@ class Manager:
         for path, mode in ((core, 0o755), (self.state_path, 0o600)):
             meta = path.stat()
             if stat.S_IMODE(meta.st_mode) != mode or (not self.root and (meta.st_uid != 0 or meta.st_gid != 0)):
-                raise ManagerError('Backhaul core or state ownership or mode is invalid.')
+                raise UnownedBackhaulError('Backhaul core or state ownership or mode is invalid.')
         if state.get('core_sha256') != digest(core):
             raise ManagerError('Installed core changed outside this manager; refusing reconciliation.')
         pending = []
@@ -563,7 +563,7 @@ class Manager:
             for path, mode in ((config, 0o600), (unit, 0o644)):
                 meta = path.stat()
                 if stat.S_IMODE(meta.st_mode) != mode or (not self.root and (meta.st_uid != 0 or meta.st_gid != 0)):
-                    raise ManagerError('Managed tunnel file ownership or mode is invalid.')
+                    raise UnownedBackhaulError('Managed tunnel file ownership or mode is invalid.')
             if digest(unit) != record.get('unit_sha256'):
                 raise ManagerError('A tunnel unit changed outside this manager; refusing reconciliation.')
             current = digest(config)
@@ -1165,10 +1165,10 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 manager.install(args.binary, expected_digest(args.binary, args.sha256, args.manifest, args.manifest_entry),
                                 args.replace_existing, args.previous_sha256, preserve_legacy=args.preserve_legacy)
-            except UnownedBackhaulError:
+            except UnownedBackhaulError as error:
                 if not args.preserve_legacy:
                     raise
-                print("Backhaul upgrade skipped: existing Backhaul files or services are outside manager ownership.")
+                print(f"Backhaul upgrade skipped: {error}")
             else:
                 print(f"Verified offline core and manager installed - {CHANNEL}")
         elif args.command == "create":

@@ -253,6 +253,9 @@ class LegacyUpgrade(unittest.TestCase):
         self.release_driver = scripts / 'update-release.sh'
         self.release_driver.write_text(self.sandbox_paths((ROOT / 'scripts/update-release.sh').read_text()))
         self.fixture(scripts / 'github-update.py', (ROOT / 'scripts/github-update.py').read_bytes(), 0o755)
+        helper = self.sandbox_paths((ROOT / 'scripts/retention.py').read_text())
+        self.fixture(scripts / 'retention.py', helper.replace('if os.geteuid() != 0:', 'if False:').encode(), 0o755)
+        self.fixture(scripts / 'install-log-retention.sh', b'#!/bin/sh\nexit 0\n', 0o755)
         self.fixture(scripts / 'github-update-bootstrap.sh',
                      self.sandbox_paths((ROOT / 'scripts/github-update-bootstrap.sh').read_text()).encode(), 0o755)
         # The real preflight would inspect the host running the fixture.
@@ -540,6 +543,17 @@ exec {python} "$@"
         self.assertNotIn('backhaul', self.trace.read_text().splitlines())
         self.assertNotIn(SKIP_NOTICE, result.stderr)
         self.assertFalse(self.notice.exists())
+
+    def test_legacy_file_mode_preserves_running_backhaul_during_panel_upgrade(self):
+        self.owned()
+        self.manager.state_path.chmod(0o644)
+        self.release_fixture()
+        before = self.backhaul_files()
+        result = self.run_release()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(SKIP_NOTICE, result.stdout)
+        self.assertEqual(self.backhaul_files(), before)
+        self.assertTrue(self.manager.service('is-active', 'owned'))
 
     def test_owned_backhaul_commit_runs_after_panel_health_and_clears_old_notice(self):
         self.owned()
@@ -829,7 +843,7 @@ raise SystemExit(result.returncode)
         panel.BASE = status_path.parent
         service = 'active' if installing else 'inactive'
         panel.subprocess = SimpleNamespace(run=lambda *a, **k: SimpleNamespace(stdout=service + '\n'))
-        with patch('builtins.print'), patch.object(sys, 'path', [str(ROOT / 'tunnelmgr'), *sys.path]):
+        with patch('builtins.print'), patch.object(sys, 'path', [str(ROOT / 'tunnelmgr'), *sys.path]), patch.dict(sys.modules, {'fixture_panel': panel}):
             panel.server('127.0.0.1', 8765)
         self.assertEqual(codes, [200])
         self.assertEqual(headers['Cache-Control'], 'no-store')

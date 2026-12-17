@@ -133,14 +133,9 @@ restore(){
    echo 'Rollback snapshot is incomplete.' >&2
    return 1
  fi
- if [ "${2:-automatic}" = manual ]; then
-   # Keep the maintenance entry point and retention policy even when the
-   # selected application predates them. Do not overwrite this running script.
-   /usr/bin/python3 -I "$root/scripts/retention.py" restore-app "$backup/app" /opt/tunnelmgr ||
-     restore_failed 'restore application files'
- else
-   cp -a "$backup/app/." /opt/tunnelmgr/ || restore_failed 'restore application files'
- fi
+ # Keep running executables mapped during both automatic and manual rollback.
+ /usr/bin/python3 -I "$root/scripts/retention.py" restore-app "$backup/app" /opt/tunnelmgr "${2:-automatic}" ||
+   restore_failed 'restore application files'
  publish_rollback_backhaul_notice || restore_failed 'publish the Backhaul notice'
  for src in "$root"/packaging/systemd/*.service "$root"/packaging/systemd/*.timer; do
    name=$(basename "$src")
@@ -164,7 +159,7 @@ restore(){
  return "$restore_result"
 }
 take_snapshot(){
- install -d -m 0700 /var/backups/tunnelmgr || return 1
+ install -d -o root -g root -m 0700 /var/backups/tunnelmgr || return 1
  backup=$(mktemp -d /var/backups/tunnelmgr/release.XXXXXX) || return 1
  cp -a /opt/tunnelmgr "$backup/app" || return 1
  # The installer no longer writes this bundle. A standalone Backhaul service
