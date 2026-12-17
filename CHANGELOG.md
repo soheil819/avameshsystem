@@ -1,3 +1,9 @@
+## epsilon.19
+
+- Keep existing Backhaul services running when older files fail the installer's ownership or permissions checks. Skip Backhaul reconciliation without weakening those checks, and allow the panel update to finish.
+- Restore application binaries atomically on rollback, including when Xray is still running. Leave identical binaries untouched.
+- Ensure the rollback backup directory has the ownership required by retention and manual restore.
+
 ## epsilon.18
 
 - Add a Stable/Beta selector for signed updates; existing installations default to Stable. New releases are prereleases unless explicitly marked stable.

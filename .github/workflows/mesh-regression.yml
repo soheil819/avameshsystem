@@ -23,6 +23,8 @@ on:
       - 'scripts/sync-dependencies.py'
       - 'scripts/check-certbot-optional.py'
       - 'scripts/check-retention.py'
+      - 'scripts/check-backhaul-legacy-preflight.py'
+      - 'vendor/backhaul/**'
       - 'scripts/check-github-update.py'
       - 'scripts/github-update.py'
       - 'scripts/retention.py'
@@ -44,6 +46,9 @@ jobs:
           python3 -B scripts/check-installer-lock.py
           python3 -B scripts/check-certbot-optional.py
           python3 -B scripts/check-retention.py
+          python3 -B scripts/check-backhaul-legacy-preflight.py \
+            LegacyUpgrade.test_legacy_file_mode_preserves_running_backhaul_during_panel_upgrade \
+            LegacyUpgrade.test_backhaul_failure_at_commit_rolls_back_panel_and_managed_runtime
           python3 -B scripts/check-github-update.py
           python3 -B scripts/check-ai-access-http.py
           python3 -B scripts/check-tunnel-lifecycle.py
