@@ -1,3 +1,9 @@
+## epsilon.20
+
+- Redesign the admin panel navigation, overview, tables and settings in the existing Neon and Atlas themes. Add Glass, with a readable opaque fallback when reduced transparency is requested or blur is unsupported.
+- Support all eight existing accent palettes across all three themes. Save the selected theme and palette per account without changing existing preferences.
+- Carry forward the epsilon.19 updater fixes: preserve existing Backhaul services when their ownership or permissions do not match, and atomically restore running binaries during rollback.
+
 ## epsilon.19
 
 - Keep existing Backhaul services running when older files fail the installer's ownership or permissions checks. Skip Backhaul reconciliation without weakening those checks, and allow the panel update to finish.

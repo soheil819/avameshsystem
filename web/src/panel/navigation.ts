@@ -67,10 +67,28 @@ export function createPageNavigator(state: NavigationState, actions: NavigationA
       view.hidden = view.dataset.pageView !== name;
     });
 
+    // Reveal deep links in the horizontal rail without moving the page vertically.
+    const nav = document.querySelector<HTMLElement>('#nav');
+    if (nav && nav.scrollWidth > nav.clientWidth) {
+      const current = nav.querySelector<HTMLElement>('[aria-current="page"]');
+      if (current) {
+        const rail = nav.getBoundingClientRect(), item = current.getBoundingClientRect();
+        if (item.left < rail.left || item.right > rail.right) {
+          nav.scrollBy({ left: (item.left + item.right - rail.left - rail.right) / 2 });
+        }
+      }
+    }
+
     const pageTitle = document.querySelector<HTMLElement>('#pageTitle');
-    if (pageTitle) pageTitle.textContent = name === 'settings' ? 'تنظیمات' : labels[name];
+    if (pageTitle) {
+      pageTitle.dataset.i18n = 'nav.' + name;
+      pageTitle.textContent = window.avatunLanguage?.t(pageTitle.dataset.i18n) || labels[name];
+    }
     const subtitle = document.querySelector<HTMLElement>('#subtitle');
-    if (subtitle) subtitle.textContent = subtitles[name];
+    if (subtitle) {
+      subtitle.dataset.i18n = 'subtitle.' + name;
+      subtitle.textContent = window.avatunLanguage?.t(subtitle.dataset.i18n) || subtitles[name];
+    }
     location.hash = name;
     actions.onPageChange?.();
 

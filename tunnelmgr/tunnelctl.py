@@ -54,7 +54,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="epsilon.19"
+APP_VERSION="epsilon.20"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -338,13 +338,15 @@ def set_account_theme(name,palette):
         c.commit()
     return palette
 
+PANEL_LAYOUT_THEMES = ('classic', 'atlas', 'glass')
+
 def account_layout_theme(name):
     with db() as c:
         row=c.execute("SELECT layout_theme FROM accounts WHERE name=?",(name,)).fetchone()
-    return (row['layout_theme'] if row and row['layout_theme'] in {'classic','atlas'} else 'classic')
+    return (row['layout_theme'] if row and row['layout_theme'] in PANEL_LAYOUT_THEMES else 'classic')
 
 def set_account_layout_theme(name,theme):
-    if theme not in {'classic','atlas'}:raise ValueError('تم چیدمان نامعتبر است')
+    if theme not in PANEL_LAYOUT_THEMES:raise ValueError('تم چیدمان نامعتبر است')
     with db() as c:
         if not c.execute("UPDATE accounts SET layout_theme=? WHERE name=?",(theme,name)).rowcount:raise ValueError('حساب کاربری پیدا نشد')
         c.commit()

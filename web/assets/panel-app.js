@@ -1,3 +1,19 @@
+// web/src/panel/connection-indicator.ts
+var connectionLabels = {
+  syncing: "\u062F\u0631 \u062D\u0627\u0644 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC\u2026",
+  live: "\u067E\u0627\u06CC\u0634 \u0632\u0646\u062F\u0647\u0654 \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \u0641\u0639\u0627\u0644 \u0627\u0633\u062A",
+  retrying: "\u0627\u062A\u0635\u0627\u0644 \u0632\u0646\u062F\u0647\u0654 \u062A\u0648\u0646\u0644 \u0642\u0637\u0639 \u0634\u062F\u061B \u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647\u2026",
+  polling: "\u067E\u0627\u06CC\u0634 \u0641\u0639\u0627\u0644 \xB7 \u0645\u0646\u0627\u0628\u0639 \u0632\u0646\u062F\u0647\u060C \u0648\u0636\u0639\u06CC\u062A \u062A\u0648\u0646\u0644 \u0647\u0631 \u06F1\u06F0 \u062B\u0627\u0646\u06CC\u0647",
+  failed: "\u0627\u062A\u0635\u0627\u0644 \u0646\u0627\u0645\u0648\u0641\u0642"
+};
+function showConnection(state2) {
+  const indicator = document.querySelector("#connection");
+  if (!indicator) return;
+  indicator.dataset.state = state2;
+  indicator.dataset.i18n = "connection." + state2;
+  indicator.textContent = window.avatunLanguage?.t(indicator.dataset.i18n) || connectionLabels[state2];
+}
+
 // web/src/panel/self-route.ts
 var path = "/api/v1/servers/self-route";
 var label = (value) => value.startsWith("jump:") ? "\u067E\u0631\u0648\u06A9\u0633\u06CC SSH \xB7 " + value.slice(5) : value.startsWith("outbound:") ? "\u0627\u0648\u062A\u0628\u0627\u0646\u062F Xray \xB7 " + value.slice(9) : "\u0645\u0633\u062A\u0642\u06CC\u0645";
@@ -130,10 +146,26 @@ function createPageNavigator(state2, actions) {
     document.querySelectorAll("[data-page-view]").forEach((view) => {
       view.hidden = view.dataset.pageView !== name;
     });
+    const nav = document.querySelector("#nav");
+    if (nav && nav.scrollWidth > nav.clientWidth) {
+      const current = nav.querySelector('[aria-current="page"]');
+      if (current) {
+        const rail = nav.getBoundingClientRect(), item = current.getBoundingClientRect();
+        if (item.left < rail.left || item.right > rail.right) {
+          nav.scrollBy({ left: (item.left + item.right - rail.left - rail.right) / 2 });
+        }
+      }
+    }
     const pageTitle = document.querySelector("#pageTitle");
-    if (pageTitle) pageTitle.textContent = name === "settings" ? "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A" : labels[name];
+    if (pageTitle) {
+      pageTitle.dataset.i18n = "nav." + name;
+      pageTitle.textContent = window.avatunLanguage?.t(pageTitle.dataset.i18n) || labels[name];
+    }
     const subtitle = document.querySelector("#subtitle");
-    if (subtitle) subtitle.textContent = subtitles[name];
+    if (subtitle) {
+      subtitle.dataset.i18n = "subtitle." + name;
+      subtitle.textContent = window.avatunLanguage?.t(subtitle.dataset.i18n) || subtitles[name];
+    }
     location.hash = name;
     actions.onPageChange?.();
     if (name === "overview") actions.renderOverviewGlobe();
@@ -4861,7 +4893,7 @@ tunnelLiveStatus = createTunnelLiveStatus((snapshot) => {
 }, showLogin, (connected) => {
   tunnelEventsConnected = connected;
   if (!connected) latestTunnelLiveSnapshot = null;
-  if (!$("#app").hidden) $("#connection").textContent = connected ? "\u25CF \u067E\u0627\u06CC\u0634 \u0632\u0646\u062F\u0647\u0654 \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \u0641\u0639\u0627\u0644 \u0627\u0633\u062A" : "\u25CF \u0627\u062A\u0635\u0627\u0644 \u0632\u0646\u062F\u0647\u0654 \u062A\u0648\u0646\u0644 \u0642\u0637\u0639 \u0634\u062F\u061B \u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647\u2026";
+  if (!$("#app").hidden) showConnection(connected ? "live" : "retrying");
 });
 $("#nav").onclick = (e) => {
   const b = e.target?.closest("[data-page]");
@@ -5130,7 +5162,7 @@ async function refreshAll() {
   if (state.busy) return;
   state.busy = true;
   const generation = ++tunnelDetailGeneration;
-  $("#connection").textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0647\u0645\u06AF\u0627\u0645\u200C\u0633\u0627\u0632\u06CC\u2026";
+  showConnection("syncing");
   try {
     const mapOnly = state.page === "mesh";
     const proxyHost = $("#proxyForwardServer")?.value || "local";
@@ -5187,10 +5219,10 @@ async function refreshAll() {
     }
     if (!mapOnly && !state.sharedMeshView && ["tunnels", "overview"].includes(state.page)) loadLocalTunnelDetails(state.tunnels, generation);
     void refreshLocalGeo();
-    $("#connection").textContent = tunnelEventsConnected ? "\u25CF \u067E\u0627\u06CC\u0634 \u0632\u0646\u062F\u0647\u0654 \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \u0641\u0639\u0627\u0644 \u0627\u0633\u062A" : "\u25CF \u067E\u0627\u06CC\u0634 \u0641\u0639\u0627\u0644 \xB7 \u0645\u0646\u0627\u0628\u0639 \u0632\u0646\u062F\u0647\u060C \u0648\u0636\u0639\u06CC\u062A \u062A\u0648\u0646\u0644 \u0647\u0631 \u06F1\u06F0 \u062B\u0627\u0646\u06CC\u0647";
+    showConnection(tunnelEventsConnected ? "live" : "polling");
     $("#globalError").textContent = "";
   } catch (e) {
-    $("#connection").textContent = "\u25CF \u0627\u062A\u0635\u0627\u0644 \u0646\u0627\u0645\u0648\u0641\u0642";
+    showConnection("failed");
     $("#globalError").textContent = errorMessage(e);
   } finally {
     state.busy = false;

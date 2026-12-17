@@ -1,5 +1,6 @@
+import { createLayoutPicker } from './layout-picker';
 import { requestJson } from '../shared/api';
-import { legacyPalettes, palettes, type Palette } from './palette-registry';
+import { legacyPalettes, palettes } from './palette-registry';
 
 const root = document.documentElement;
 let selected = 'teal';
@@ -10,13 +11,8 @@ function apply(id: string): void {
   const palette = palettes.find((item) => item.id === (legacyPalettes[id] || id)) || palettes[0];
   selected = palette.id;
   root.dataset.colorPalette = palette.id;
-  const cssKeys: Record<keyof Omit<Palette, 'id' | 'name'>, string> = {
-    primary:'primary',secondary:'secondary',soft:'soft',border:'border',highlight:'highlight',
-    glow:'glow',glowSoft:'glow-soft',page:'page',pageMid:'page-mid',sidebar:'sidebar',panel:'panel',
-    panelAlt:'panel-alt',panelRaised:'panel-raised',field:'field',note:'note',line:'line',grid:'grid',
-  };
-  for (const [key, cssKey] of Object.entries(cssKeys) as [keyof typeof cssKeys, string][]) {
-    root.style.setProperty(`--palette-${cssKey}`, palette[key]);
+  for (const key of ['primary', 'secondary', 'soft', 'border', 'highlight', 'deep'] as const) {
+    root.style.setProperty(`--palette-${key}`, palette[key]);
   }
   root.style.setProperty('--teal', palette.primary);
   root.style.setProperty('--teal2', palette.soft);
@@ -30,20 +26,17 @@ heading.className = 'row';
 const headingCopy = document.createElement('div');
 const title = document.createElement('h2');
 title.id = 'paletteTitle';
-title.textContent = localized('theme.title', 'تم رنگی پنل');
 const description = document.createElement('p');
 description.className = 'help';
-description.textContent = localized('theme.description', 'یک رنگ تأکیدی انتخاب کن؛ زمینه، متن و چیدمان پنل ثابت می‌مانند.');
 headingCopy.append(title, description);
 const count = document.createElement('span');
 count.className = 'pill';
-count.textContent = localized('theme.count', '{count} تم').replace('{count}', String(palettes.length));
 heading.append(headingCopy, count);
 
 const grid = document.createElement('div');
 grid.className = 'palette-grid';
 grid.setAttribute('role', 'group');
-grid.setAttribute('aria-label', 'انتخاب تم رنگی');
+grid.setAttribute('aria-labelledby', title.id);
 
 for (const palette of palettes) {
   const button = document.createElement('button');
@@ -77,7 +70,6 @@ for (const palette of palettes) {
 const reset = document.createElement('button');
 reset.type = 'button';
 reset.className = 'ghost palette-reset';
-reset.textContent = localized('theme.reset', 'بازگشت به رنگ پایه');
 reset.addEventListener('click', () => void persist('teal'));
 card.append(heading, grid, reset);
 
@@ -88,6 +80,7 @@ function renderSelection(): void {
 }
 
 function renderLabels(): void {
+  picker.translate(localized);
   title.textContent = localized('theme.title', 'تم رنگی پنل');
   description.textContent = localized('theme.description', 'یک رنگ تأکیدی انتخاب کن؛ زمینه، متن و چیدمان پنل ثابت می‌مانند.');
   count.textContent = localized('theme.count', '{count} تم').replace('{count}', String(palettes.length));
@@ -98,40 +91,46 @@ function renderLabels(): void {
   }
 }
 
+function showSaveError(container: HTMLElement): void {
+  const error = document.createElement('p');
+  error.className = 'error';
+  error.setAttribute('role', 'alert');
+  error.textContent = localized('theme.saveFailed', 'ذخیرهٔ تم ناموفق بود؛ دوباره تلاش کن.');
+  container.querySelector('[role="alert"]')?.remove();
+  container.append(error);
+}
+
 async function persist(id: string): Promise<void> {
   const palette = palettes.some((item) => item.id === id) ? id : 'teal';
+  card.querySelector('[role="alert"]')?.remove();
   apply(palette);
   renderSelection();
   try {
     await requestJson('/api/v1/settings/theme', { method: 'POST', body: JSON.stringify({ palette }) });
   } catch (error) {
-    description.textContent = 'ذخیرهٔ تم ناموفق بود؛ دوباره تلاش کن.';
+    showSaveError(card);
     console.warn(error);
   }
 }
 
 const settings = document.querySelector<HTMLElement>('[data-page-view="settings"]');
-const layoutCard = document.createElement('div');
-layoutCard.className = 'card layout-theme-card';
-layoutCard.innerHTML = '<div class="row"><div><h2>تم چیدمان پنل</h2><p class="help">تم اطلس یک چیدمان مستقل است. تم‌های رنگی و نمای سه‌بعدی کرهٔ زمین حفظ می‌شوند.</p></div></div><div class="layout-theme-options" role="group" aria-label="انتخاب تم چیدمان"><button type="button" class="ghost" data-layout-theme="classic" aria-pressed="false"><span>نئون</span><span class="layout-theme-check" aria-hidden="true">✓</span></button><button type="button" class="ghost" data-layout-theme="atlas" aria-pressed="false"><span>اطلس</span><span class="layout-theme-check" aria-hidden="true">✓</span></button></div>';
-const layoutButtons = layoutCard.querySelectorAll<HTMLButtonElement>('[data-layout-theme]');
+const picker = createLayoutPicker(id => void persistLayout(id));
 function applyLayout(id: string): void {
-  selectedLayout = id === 'atlas' ? 'atlas' : 'classic';
+  selectedLayout = picker.select(id);
   root.dataset.layoutTheme = selectedLayout;
-  for (const button of layoutButtons) {
-    button.setAttribute('aria-pressed', String(button.dataset.layoutTheme === selectedLayout));
-  }
 }
 async function persistLayout(id: string): Promise<void> {
+  picker.card.querySelector('[role="alert"]')?.remove();
   applyLayout(id);
   try {
     await requestJson('/api/v1/settings/theme', { method: 'POST', body: JSON.stringify({ layout_theme: selectedLayout }) });
   } catch (error) {
+    showSaveError(picker.card);
     console.warn('layout theme save failed', error);
   }
 }
-layoutButtons.forEach((button) => button.addEventListener('click', () => void persistLayout(button.dataset.layoutTheme || 'classic')));
-if (settings) settings.prepend(layoutCard, card);
+if (settings) settings.prepend(picker.card, card);
+applyLayout(selectedLayout);
 document.addEventListener('avatun:localechange', renderLabels);
 renderLabels();
 apply(selected);
