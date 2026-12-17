@@ -1,3 +1,11 @@
+## epsilon.18
+
+- Add a Stable/Beta selector for signed updates; existing installations default to Stable. New releases are prereleases unless explicitly marked stable.
+
+- Cap retained node logs at a 1 GiB budget (768 MiB for the system journal, 256 MiB for HAProxy log retention). Do not truncate open log files or change the policy on external-MMD coexistence hosts.
+- Take rollback snapshots on managed-node updates and retain the two most recent distinct versions after a successful update.
+- List rollback snapshots and restore a selected application version from the root CLI. Manual restore requires confirmation, keeps the current database and MFA, and reapplies the previous application if health checks fail.
+
 ## epsilon.17
 
 - Certbot is optional for issuing panel HTTPS certificates. Node installs and updates no longer install it automatically or apply Certbot pins from older central panels.

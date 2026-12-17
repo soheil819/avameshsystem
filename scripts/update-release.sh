@@ -16,6 +16,9 @@ if [ "${AVATUN_UPDATE_LOCK_HELD:-0}" != 1 ]; then
  flock -n 9 || { echo 'Another AvaMesh install or update is already running.' >&2; exit 75; }
 fi
 export AVATUN_UPDATE_LOCK_HELD=1
+if [ "${1:-update}" = backups ]; then
+ exec /usr/bin/python3 -I "$root/scripts/retention.py" list
+fi
 # Check before snapshots, stopping the panel, or committing changes.
 ipsec_report=$(sh "$root/scripts/check-strongswan-preflight.sh")
 ipsec_mode=system
@@ -130,17 +133,29 @@ restore(){
    echo 'Rollback snapshot is incomplete.' >&2
    return 1
  fi
- cp -a "$backup/app/." /opt/tunnelmgr/ || restore_failed 'restore application files'
+ if [ "${2:-automatic}" = manual ]; then
+   # Keep the maintenance entry point and retention policy even when the
+   # selected application predates them. Do not overwrite this running script.
+   /usr/bin/python3 -I "$root/scripts/retention.py" restore-app "$backup/app" /opt/tunnelmgr ||
+     restore_failed 'restore application files'
+ else
+   cp -a "$backup/app/." /opt/tunnelmgr/ || restore_failed 'restore application files'
+ fi
  publish_rollback_backhaul_notice || restore_failed 'publish the Backhaul notice'
  for src in "$root"/packaging/systemd/*.service "$root"/packaging/systemd/*.timer; do
    name=$(basename "$src")
+   if [ "${2:-automatic}" = manual ]; then
+     case "$name" in tunnelmgr-log-retention.service|tunnelmgr-log-retention.timer) continue;; esac
+   fi
    if [ -f "$backup/$name" ]; then
      cp -a "$backup/$name" "/etc/systemd/system/$name" || restore_failed "restore unit $name"
    else
      rm -f "/etc/systemd/system/$name" || restore_failed "remove new unit $name"
    fi
  done
- restore_mfa_state "$backup/panel-data" || restore_failed 'restore MFA state'
+ if [ "${2:-automatic}" != manual ]; then
+   restore_mfa_state "$backup/panel-data" || restore_failed 'restore MFA state'
+ fi
  systemctl daemon-reload || restore_failed 'reload systemd units'
  systemctl restart tunnelmgr-privd tunnelmgr || restore_failed 'restart panel services'
  if [ -f /etc/avatun/telegram.json ] && systemctl is-enabled --quiet avatun-telegram.service; then
@@ -148,10 +163,77 @@ restore(){
  fi
  return "$restore_result"
 }
+take_snapshot(){
+ install -d -m 0700 /var/backups/tunnelmgr || return 1
+ backup=$(mktemp -d /var/backups/tunnelmgr/release.XXXXXX) || return 1
+ cp -a /opt/tunnelmgr "$backup/app" || return 1
+ # The installer no longer writes this bundle. A standalone Backhaul service
+ # can execute files there, so exclude it from the application restore.
+ if [ -d "$backup/app/vendor" ] && [ ! -L "$backup/app/vendor" ]; then
+  rm -rf -- "$backup/app/vendor/backhaul" || return 1
+ fi
+ for src in "$root"/packaging/systemd/*.service "$root"/packaging/systemd/*.timer; do
+  name=$(basename "$src"); if [ -f "/etc/systemd/system/$name" ]; then cp -a "/etc/systemd/system/$name" "$backup/" || return 1; fi
+ done
+ if [ "${1:-automatic}" != manual ]; then snapshot_mfa_state "$backup/panel-data" || return 1; fi
+ : >"$backup/ready"
+}
+prune_backups(){
+ /usr/bin/python3 -I "$root/scripts/retention.py" prune ||
+   echo 'Warning: rollback retention could not be fully enforced.' >&2
+}
+manual_health(){
+ for delay in 1 2 3 4 5 6 7 8 9 10; do
+   if systemctl is-active --quiet tunnelmgr-privd.service &&
+      curl -fsS --connect-timeout 2 --max-time 4 http://127.0.0.1:8765/health >/dev/null; then
+      return 0
+   fi
+   sleep 2
+ done
+ return 1
+}
+manual_rollback(){
+ selection=$(/usr/bin/python3 -I "$root/scripts/retention.py" check "$1") || return 1
+ target=$(printf '%s\n' "$selection" | sed -n '1p')
+ version=$(printf '%s\n' "$selection" | sed -n '2p')
+ name=$(basename -- "$target")
+ printf 'Restore %s (%s), keeping current data and MFA? The panel will briefly restart. This requires a compatible database schema.\n' "$name" "$version"
+ printf 'Type RESTORE %s to continue: ' "$name"
+ IFS= read -r answer || return 1
+ [ "$answer" = "RESTORE $name" ] || { echo 'Cancelled; nothing changed.'; return 1; }
+ take_snapshot manual || return 1
+ recovery=$backup
+ manual_done=0
+ manual_exit(){
+   code=$?
+   trap - EXIT INT TERM
+   if [ "$manual_done" -eq 0 ]; then
+     echo 'Restore failed; reapplying the previously running application.' >&2
+     systemctl stop avatun-telegram.service tunnelmgr.service tunnelmgr-privd.service 2>/dev/null || :
+     if restore "$recovery" manual && manual_health; then
+       prune_backups
+     else
+       printf 'Recovery not verified; snapshot retained: %s\n' "$recovery" >&2
+     fi
+     [ "$code" -ne 0 ] || code=1
+   fi
+   exit "$code"
+ }
+ trap manual_exit EXIT
+ trap 'exit 143' TERM
+ trap 'exit 130' INT
+ systemctl stop avatun-telegram.service tunnelmgr.service tunnelmgr-privd.service 2>/dev/null || :
+ if ! restore "$target" manual || ! manual_health; then
+   exit 1
+ fi
+ manual_done=1
+ prune_backups
+ printf 'Restored panel %s. Current data and MFA were not restored from the snapshot.\n' "$version"
+}
 case "${1:-update}" in
- rollback) restore "${2:?provide snapshot path}"; exit;;
+ rollback) manual_rollback "${2:?provide rollback ID from backups}"; exit;;
  update) ;;
- *) exit 2;;
+ *) echo 'Usage: update-release.sh [update|backups|rollback BACKUP_ID]' >&2; exit 2;;
 esac
 [ -d /opt/tunnelmgr ]
 # A delta.19 updater has already loaded its 1100s subprocess timeout before it
@@ -312,19 +394,7 @@ if [ -r /opt/tunnelmgr/scripts/github-update.py ] &&
    exit "$bootstrap_status"
  fi
 fi
-install -d -m 0700 /var/backups/tunnelmgr
-backup=$(mktemp -d /var/backups/tunnelmgr/release.XXXXXX)
-cp -a /opt/tunnelmgr "$backup/app"
-# The installer no longer writes this bundle. A standalone Backhaul service
-# can execute files there, so exclude it from the application restore.
-if [ -d "$backup/app/vendor" ] && [ ! -L "$backup/app/vendor" ]; then
- rm -rf -- "$backup/app/vendor/backhaul"
-fi
-for src in "$root"/packaging/systemd/*.service "$root"/packaging/systemd/*.timer; do
- name=$(basename "$src"); if [ -f "/etc/systemd/system/$name" ]; then cp -a "/etc/systemd/system/$name" "$backup/"; fi
-done
-touch "$backup/ready"
-snapshot_mfa_state "$backup/panel-data"
+take_snapshot
 diagnostics=$(mktemp)
 transaction_active=0
 transaction_success=0
@@ -362,6 +432,7 @@ finish_release(){
  fi
  rm -f -- "$diagnostics"
  if [ "$rollback_completed" -eq 1 ]; then
+   prune_backups
    printf 'AVATUN_ROLLBACK_COMPLETED\n'
  fi
  exit "$result"
@@ -396,6 +467,10 @@ if { AVATUN_INSTALL_DEFER_START=1 AVATUN_INSTALL_DEFER_BACKHAUL=1 AVATUN_INSTALL
    systemctl is-active --quiet tunnelmgr-privd &&
    { [ "$ipsec_mode" = isolated-mmd ] || sh "$root/scripts/install-preview.sh" --commit-backhaul; }; } 2>"$diagnostics"; then
  transaction_success=1
+ prune_backups
+ if [ "$ipsec_mode" = system ]; then
+   sh "$root/scripts/install-log-retention.sh" || echo 'Warning: log retention could not be configured.' >&2
+ fi
  cat "$diagnostics" >&2 || :
  printf 'Rollback snapshot: %s\n' "$backup" || :
 else

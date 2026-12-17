@@ -779,6 +779,19 @@ def handle(c):
             return send(c,{'ok':result.returncode==0,'output':(result.stdout+result.stderr).strip()})
         if op=='github-update':
             action=req.get('action')
+            channel_path=Path('/etc/tunnelmgr/update-channel')
+            if action=='channel':
+                channel=req.get('channel')
+                if channel not in ('stable','beta'):raise ValueError('کانال به‌روزرسانی نامعتبر است.')
+                if subprocess.run(['/usr/bin/systemctl','is-active','--quiet','tunnelmgr-github-update.service'],timeout=5).returncode==0:
+                    raise ValueError('در زمان نصب نمی‌توان کانال به‌روزرسانی را تغییر داد.')
+                with tempfile.NamedTemporaryFile('w',dir=channel_path.parent,delete=False) as file:
+                    pending=Path(file.name)
+                    try:
+                        os.fchmod(file.fileno(),0o644)
+                        file.write(channel+'\n');file.flush();os.fsync(file.fileno());os.replace(pending,channel_path)
+                    finally:pending.unlink(missing_ok=True)
+                return send(c,{'ok':True,'channel':channel})
             if action=='check':
                 active=subprocess.run(['/usr/bin/systemctl','is-active','--quiet','tunnelmgr-github-update-check.service']).returncode==0
                 if not active:
@@ -788,8 +801,9 @@ def handle(c):
             if action=='start':
                 status_path=Path('/var/lib/tunnelmgr/github-update.json')
                 status=json.loads(status_path.read_text()) if status_path.is_file() else {}
-                if not status.get('update_available'):
-                    raise ValueError('نسخهٔ جدیدی برای نصب پیدا نشد؛ ابتدا بررسی نسخه را اجرا کن.')
+                channel='beta' if channel_path.is_file() and channel_path.read_text().strip()=='beta' else 'stable'
+                if not status.get('update_available') or status.get('channel','stable')!=channel:
+                    raise ValueError('ابتدا نسخهٔ جدید را در کانال انتخاب‌شده بررسی کن.')
                 active=subprocess.run(['/usr/bin/systemctl','is-active','--quiet','tunnelmgr-github-update.service']).returncode==0
                 if active:return send(c,{'ok':True,'state':'installing'})
                 result=subprocess.run(['/usr/bin/systemctl','start','--no-block','tunnelmgr-github-update.service'],capture_output=True,text=True,timeout=10)

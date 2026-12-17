@@ -54,7 +54,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="epsilon.17"
+APP_VERSION="epsilon.18"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -351,16 +351,21 @@ def set_account_layout_theme(name,theme):
     return theme
 
 GITHUB_UPDATE_STATUS_PATH=pathlib.Path('/var/lib/tunnelmgr/github-update.json')
+GITHUB_UPDATE_CHANNEL_PATH=pathlib.Path('/etc/tunnelmgr/update-channel')
 BACKHAUL_UPGRADE_NOTICE_PATH=pathlib.Path('/opt/tunnelmgr-backhaul-upgrade-skipped')
 
 def github_update_status():
     path=GITHUB_UPDATE_STATUS_PATH
     try:data=json.loads(path.read_text()) if path.is_file() else {}
     except (OSError,ValueError):data={}
+    try:channel='beta' if GITHUB_UPDATE_CHANNEL_PATH.read_text().strip()=='beta' else 'stable'
+    except OSError:channel='stable'
+    if not isinstance(data,dict) or data.get('channel','stable')!=channel:data={}
     if not data:
         data={'current_version':APP_VERSION,'latest_version':None,'update_available':False,
               'state':'checking','checked_at':None,'error':None}
     data['current_version']=APP_VERSION
+    data['channel']=channel
     data['backhaul_upgrade_skipped']=BACKHAUL_UPGRADE_NOTICE_PATH.is_file()
     service=subprocess.run(['/usr/bin/systemctl','is-active','tunnelmgr-github-update.service'],capture_output=True,text=True,timeout=5).stdout.strip()
     if service in ('active','activating'):
@@ -3896,7 +3901,7 @@ def install_remote(server):
     backhaul_bundle=root/"vendor/backhaul-release"
     if not backhaul_bundle.is_dir():
         backhaul_bundle=root/"vendor/backhaul"
-    remote_scripts=("install-preview.sh","install-xray-core.py","mesh-deploy.py","mesh-worker.py","github-update.py","sync-dependencies.py","check-strongswan-preflight.sh","update-release.sh","github-update-bootstrap.sh","tunnelmgr")
+    remote_scripts=("install-preview.sh","install-xray-core.py","mesh-deploy.py","mesh-worker.py","github-update.py","sync-dependencies.py","check-strongswan-preflight.sh","update-release.sh","github-update-bootstrap.sh","tunnelmgr","retention.py","install-log-retention.sh")
     missing=[name for name in remote_scripts if not (root/"scripts"/name).is_file()]
     if missing:raise RuntimeError("Central panel is missing remote installer files: "+", ".join(missing)+". Update the central panel, then retry.")
     allowed_signers=root/"packaging/avaTUN-release-allowed-signers"
@@ -3928,8 +3933,14 @@ def install_remote(server):
             arch={'x86_64':'linux-amd64','aarch64':'linux-arm64'}.get(platform.machine().lower())
             if not isolated and arch and xray.is_file():tf.add(xray,arcname=f'runtime/xray-core-{arch}')
         payload=pathlib.Path(bundle.name).read_bytes()
-    script="update-release.sh" if isolated else "install-preview.sh"
-    remote="set -eu; umask 077; stage=$(mktemp -d /tmp/tunnelmgr-bootstrap.XXXXXXXX); trap 'rm -rf -- \"$stage\"' EXIT; tar -xzf - -C \"$stage\"; "+("AVATUN_INSTALL_EXPECT_ISOLATED=1 " if isolated else "")+"sh \"$stage/scripts/"+script+"\""
+    # Upgrades of installed nodes need the same rollback transaction as a
+    # central update. An empty node has nothing to snapshot.
+    remote="set -eu; umask 077; stage=$(mktemp -d /tmp/tunnelmgr-bootstrap.XXXXXXXX); trap 'rm -rf -- \"$stage\"' EXIT; tar -xzf - -C \"$stage\"; "
+    if isolated:
+        remote+='AVATUN_INSTALL_EXPECT_ISOLATED=1 sh "$stage/scripts/update-release.sh"'
+    else:
+        remote+=('if [ -f /opt/tunnelmgr/tunnelmgr/tunnelctl.py ]; then '
+                 'sh "$stage/scripts/update-release.sh"; else sh "$stage/scripts/install-preview.sh"; fi')
     p=subprocess.run(ssh_argv(server)+[remote],input=payload,capture_output=True,timeout=600)
     if p.returncode:raise RuntimeError((p.stderr or p.stdout).decode(errors="replace")[-5000:])
     output=p.stdout.decode(errors="replace")[-5000:]
@@ -7149,6 +7160,11 @@ def server(host,port):
                 try:
                     data=self.body()
                     action=data.get('action')
+                    if action=='channel':
+                        channel=data.get('channel')
+                        if channel not in ('stable','beta'):raise ValueError('کانال به‌روزرسانی نامعتبر است.')
+                        result=privileged({'op':'github-update','id':'github-update','action':'channel','channel':channel},timeout=15)
+                        return self.send(200 if result.get('ok') else 400,result)
                     if action not in ('check','apply'):raise ValueError('عملیات به‌روزرسانی نامعتبر است.')
                     result=privileged({'op':'github-update','id':'github-update','action':'start' if action=='apply' else 'check'},timeout=20)
                     if result.get('error'):return self.send(400,result)

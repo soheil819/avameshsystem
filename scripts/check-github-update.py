@@ -35,6 +35,27 @@ class RemoteReleaseTests(unittest.TestCase):
             self.assertEqual(github_update.remote_release(), (commit, 'delta.03'))
         self.assertIn('/releases/latest', request.call_args_list[0].args[0])
 
+    def test_beta_ignores_pilots_and_drafts_and_chooses_newer_beta(self):
+        commit = 'a' * 40
+        replies = [
+            {'tag_name':'epsilon.17','draft':False,'prerelease':False},
+            [{'tag_name':'epsilon.99','name':'avameshsystem epsilon.99','prerelease':True},
+             {'tag_name':'epsilon.98','name':'avameshsystem epsilon.98 (Beta)','prerelease':True,'draft':True},
+             {'tag_name':'epsilon.18','name':'avameshsystem epsilon.18 (Beta)','prerelease':True}],
+            {'object':{'type':'commit','sha':commit}},
+        ]
+        with patch.object(github_update,'request',side_effect=[json.dumps(x).encode() for x in replies]):
+            self.assertEqual(github_update.remote_release('beta'), (commit, 'epsilon.18'))
+
+    def test_stable_cannot_install_prerelease_and_beta_cannot_install_pilot(self):
+        commit = 'b' * 40
+        for channel, name in (('stable','avameshsystem epsilon.18 (Beta)'),('beta','avameshsystem epsilon.18')):
+            replies=[{'object':{'type':'commit','sha':commit}},
+                     {'tag_name':'epsilon.18','name':name,'prerelease':True}]
+            with patch.object(github_update,'request',side_effect=[json.dumps(x).encode() for x in replies]):
+                with self.assertRaisesRegex(ValueError,'selected update channel'):
+                    github_update.release_archive('epsilon.18',commit,channel)
+
     def test_rejects_unsupported_release_tag(self):
         with patch.object(github_update, 'request', return_value=json.dumps({'tag_name': 'delta.next'}).encode()):
             with self.assertRaisesRegex(ValueError, 'unsupported'):
@@ -361,9 +382,9 @@ except RuntimeError as error:
         self.assertEqual(health_budget, 208)
         self.assertEqual(start_timeout, github_update.UPDATE_START_TIMEOUT_SECONDS)
         self.assertEqual(stop_timeout, github_update.UPDATE_STOP_TIMEOUT_SECONDS)
-        self.assertEqual(github_update.UPDATE_METADATA_REQUEST_LIMIT, 12)
-        self.assertEqual(bounded_network_and_verify, 510)
-        self.assertGreaterEqual(start_timeout - health_budget - bounded_network_and_verify, 1982)
+        self.assertEqual(github_update.UPDATE_METADATA_REQUEST_LIMIT, 13)
+        self.assertEqual(bounded_network_and_verify, 530)
+        self.assertGreaterEqual(start_timeout - health_budget - bounded_network_and_verify, 1962)
         self.assertGreaterEqual(start_timeout + stop_timeout, 3600)
         self.assertIn('Do not impose subprocess.run(timeout=...)', updater_source)
 

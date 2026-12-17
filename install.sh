@@ -70,6 +70,10 @@ systemctl is-active --quiet tunnelmgr.service || {
     exit 1
 }
 
+if [ "$ipsec_mode" = system ]; then
+    sh "$ROOT/scripts/install-log-retention.sh" || echo 'Warning: log retention could not be configured.' >&2
+fi
+
 PANEL_HOST=${PANEL_HOST:-}
 if [ -z "$PANEL_HOST" ]; then
     PANEL_HOST=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1; i<=NF; i++) if ($i=="src") {print $(i+1); exit}}')

@@ -22,6 +22,7 @@ REPOSITORY = 'avameshsystem'
 REF = 'latest-release'
 API = f'https://api.github.com/repos/{OWNER}/{REPOSITORY}'
 STATUS = pathlib.Path('/var/lib/tunnelmgr/github-update.json')
+CHANNEL_FILE = pathlib.Path('/etc/tunnelmgr/update-channel')
 UPDATE_STAGING_PARENT = pathlib.Path('/run')
 INSTALLED_APP = pathlib.Path('/opt/tunnelmgr/tunnelmgr/tunnelctl.py')
 TOKEN_FILE = pathlib.Path('/var/lib/tunnelmgr/github-dashboard-token.enc')
@@ -35,7 +36,7 @@ UPDATE_START_TIMEOUT_SECONDS = 2700
 UPDATE_STOP_TIMEOUT_SECONDS = 900
 GITHUB_REQUEST_TIMEOUT_SECONDS = 20
 MAX_ANNOTATED_TAG_DEPTH = 4
-UPDATE_METADATA_REQUEST_LIMIT = 2 * (2 + MAX_ANNOTATED_TAG_DEPTH)
+UPDATE_METADATA_REQUEST_LIMIT = 1 + 2 * (2 + MAX_ANNOTATED_TAG_DEPTH)
 RELEASE_ARCHIVE_DOWNLOAD_TIMEOUT_SECONDS = 180
 RELEASE_SIGNATURE_DOWNLOAD_TIMEOUT_SECONDS = 60
 RELEASE_SIGNATURE_VERIFY_TIMEOUT_SECONDS = 30
@@ -143,17 +144,42 @@ def installed_version():
     return match.group(1)
 
 
-def remote_release():
-    # The release is the installable source of truth. main can lag behind its
-    # tag (delta.03 was published while main still declared delta.02).
+def configured_channel():
+    try:
+        return 'beta' if CHANNEL_FILE.read_text().strip() == 'beta' else 'stable'
+    except OSError:
+        return 'stable'
+
+
+def beta_release(release):
+    # Pilot releases are not offered to general beta-channel users.
+    return (release.get('prerelease') is True and not release.get('draft')
+            and release.get('name') == f"avameshsystem {release.get('tag_name')} (Beta)")
+
+
+def remote_release(channel='stable'):
+    # The stable channel never looks at prereleases. Beta can pick a more
+    # recent explicitly public beta, falling back to the current stable.
     release = json.loads(request(f'{API}/releases/latest'))
     version = release.get('tag_name', '')
     try:
-        version_tuple(version)
+        stable_order = version_tuple(version)
     except ValueError as error:
         raise ValueError('GitHub latest release has an unsupported avameshsystem version tag.') from error
     if release.get('draft') or release.get('prerelease'):
         raise ValueError('GitHub latest release is not a published stable release.')
+    if channel == 'beta':
+        candidates = []
+        for item in json.loads(request(f'{API}/releases?per_page=30')):
+            if beta_release(item):
+                try:
+                    order = version_tuple(item.get('tag_name', ''))
+                except ValueError:
+                    continue
+                if order > stable_order:
+                    candidates.append((order, item['tag_name']))
+        if candidates:
+            version = max(candidates)[1]
     tag_url = f'{API}/git/ref/tags/{urllib.parse.quote(version, safe="")}'
     target = json.loads(request(tag_url)).get('object', {})
     for _ in range(MAX_ANNOTATED_TAG_DEPTH):
@@ -168,7 +194,7 @@ def remote_release():
     return commit, version
 
 
-def release_archive(version, expected_commit):
+def release_archive(version, expected_commit, channel='stable'):
     tag_url = f'{API}/git/ref/tags/{urllib.parse.quote(version, safe="")}'
     target = json.loads(request(tag_url)).get('object', {})
     for _ in range(MAX_ANNOTATED_TAG_DEPTH):
@@ -182,6 +208,8 @@ def release_archive(version, expected_commit):
     release = json.loads(request(f'{API}/releases/tags/{urllib.parse.quote(version, safe="")}'))
     if release.get('draft') or release.get('tag_name') != version:
         raise ValueError('A published GitHub release is not available for this version.')
+    if release.get('prerelease') and not (channel == 'beta' and beta_release(release)):
+        raise ValueError('Release does not belong to the selected update channel.')
     assets = {asset.get('name'): asset.get('url') for asset in release.get('assets', [])}
     # Prefer the repository name; retain the avaTUN alias for older releases.
     archive_url = assets.get(f'avameshsystem-{version}.tar.gz') or assets.get(f'avaTUN-{version}.tar.gz')
@@ -237,7 +265,7 @@ def write_status(data):
         temp.unlink(missing_ok=True)
 
 
-def cached_release_after_rate_limit(previous, current, error):
+def cached_release_after_rate_limit(previous, current, error, channel='stable'):
     """Reuse a recently checked release only when GitHub applies its API limit."""
     if not isinstance(error, urllib.error.HTTPError) or error.code != 403:
         return None
@@ -260,6 +288,7 @@ def cached_release_after_rate_limit(previous, current, error):
         valid = (
             previous.get('repository') == f'{OWNER}/{REPOSITORY}'
             and previous.get('ref') == REF
+            and previous.get('channel', 'stable') == channel
             and isinstance(previous.get('update_available'), bool)
             and previous.get('current_version') == current
             and version_is_usable
@@ -286,14 +315,17 @@ def cached_release_after_rate_limit(previous, current, error):
 
 
 def check(save=True):
+    channel = configured_channel()
     previous = read_status()
+    if previous.get("channel", "stable") != channel:
+        previous = {}
     current = installed_version()
     try:
-        commit, latest = remote_release()
+        commit, latest = remote_release(channel)
         newer = version_tuple(latest) > version_tuple(current)
-        archive_url,signature_url = release_archive(latest, commit) if newer else (None,None)
+        archive_url,signature_url = release_archive(latest, commit, channel) if newer else (None,None)
         status = {
-            'repository': f'{OWNER}/{REPOSITORY}', 'ref': REF,
+            'repository': f'{OWNER}/{REPOSITORY}', 'ref': REF, 'channel': channel,
             'current_version': current, 'latest_version': latest,
             'latest_commit': commit,
             'archive_url': archive_url,
@@ -304,10 +336,10 @@ def check(save=True):
             'checked_at': time.time(), 'error': None,
         }
     except Exception as error:
-        status = cached_release_after_rate_limit(previous, current, error)
+        status = cached_release_after_rate_limit(previous, current, error, channel)
         if status is None:
             status = {
-            **previous, 'current_version': current, 'checked_at': time.time(),
+            **previous, 'channel': channel, 'current_version': current, 'checked_at': time.time(),
             'state': 'error', 'error': f'{type(error).__name__}: {str(error)[:300]}',
             }
     if save:
@@ -408,6 +440,8 @@ def install():
             # installer, which prevents its EXIT trap from rolling back. At
             # the systemd start deadline, let the shell receive SIGTERM and
             # roll back while this parent waits for it to finish.
+            if status.get('channel', 'stable') != configured_channel():
+                raise RuntimeError('Update channel changed before installation; check again.')
             update = run_release_installer(source / 'scripts/update-release.sh')
             for line in update.stdout.splitlines():
                 if line.startswith('Backhaul upgrade skipped:'):

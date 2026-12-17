@@ -14,7 +14,7 @@ Environment=XDG_CACHE_HOME=/run/tunnelmgr-github-update
 Environment=PYTHONNOUSERSITE=1
 ExecStart=/usr/bin/python3 -I /opt/tunnelmgr/scripts/github-update.py install
 # 2700s for metadata, install, and the 208s maximum health loop. Known bounded
-# metadata/download/signature work uses at most 510s; 900s stop window lets the
+# metadata/download/signature work uses at most 530s; 900s stop window lets the
 # installer restore its snapshot after SIGTERM if the start deadline expires.
 TimeoutStartSec=2700
 TimeoutStopSec=900

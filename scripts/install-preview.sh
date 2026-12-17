@@ -385,7 +385,7 @@ install -d -o root -g root -m 0700 /etc/tunnelmgr/openvpn
 install -d -o root -g root -m 0700 /etc/tunnelmgr/openconnect
 install -d -m 0700 /etc/tunnelmgr/mesh
 install -d -m 0755 /opt/tunnelmgr/scripts
-install -m 0755 "$ROOT/scripts/mesh-worker.py" "$ROOT/scripts/mesh-deploy.py" "$ROOT/scripts/github-update.py" "$ROOT/scripts/sync-dependencies.py" "$ROOT/scripts/install-preview.sh" "$ROOT/scripts/update-release.sh" "$ROOT/scripts/github-update-bootstrap.sh" "$ROOT/scripts/check-strongswan-preflight.sh" "$ROOT/scripts/tunnelmgr" /opt/tunnelmgr/scripts/
+install -m 0755 "$ROOT/scripts/mesh-worker.py" "$ROOT/scripts/mesh-deploy.py" "$ROOT/scripts/github-update.py" "$ROOT/scripts/sync-dependencies.py" "$ROOT/scripts/install-preview.sh" "$ROOT/scripts/update-release.sh" "$ROOT/scripts/github-update-bootstrap.sh" "$ROOT/scripts/check-strongswan-preflight.sh" "$ROOT/scripts/tunnelmgr" "$ROOT/scripts/retention.py" "$ROOT/scripts/install-log-retention.sh" /opt/tunnelmgr/scripts/
 # Keep the distribution copy separate from the old bundle a service may execute.
 install -d -o root -g root -m 0755 /opt/tunnelmgr/vendor/backhaul-release/bin /opt/tunnelmgr/vendor/backhaul-release/scripts
 install -o root -g root -m 0644 "$ROOT/vendor/backhaul/bin/backhaul" /opt/tunnelmgr/vendor/backhaul-release/bin/backhaul
@@ -448,6 +448,9 @@ if [ "${AVATUN_INSTALL_DEFER_START:-0}" != "1" ]; then
         systemctl restart avatun-telegram.service
     fi
     systemctl --no-pager status tunnelmgr.service
+    if [ "$ipsec_mode" = system ]; then
+        sh "$ROOT/scripts/install-log-retention.sh" || echo 'Warning: log retention could not be configured.' >&2
+    fi
 fi
 if [ "$ipsec_mode" = system ] && [ "${AVATUN_INSTALL_DEFER_BACKHAUL:-0}" != "1" ]; then
     install_backhaul

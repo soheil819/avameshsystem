@@ -111,24 +111,22 @@ jobs:
             }
             found { print }
           ' CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
-          # An annotated pilot keeps the fleet's /releases/latest updater on
-          # the established stable release while named nodes are validated.
+          # New tags are beta by default. Only an explicit stable rollout
+          # annotation may move /releases/latest. Pilots stay separate.
           rollout=$(git for-each-ref --format='%(contents:body)' "refs/tags/${RELEASE_TAG}")
-          if [[ "$RELEASE_TAG" = epsilon.* && "$rollout" = "rollout: pilot" ]]; then
-            release_flags="--prerelease --latest=false"
-          elif [[ "$RELEASE_TAG" = "gamma.33" || "$RELEASE_TAG" = delta.* || "$RELEASE_TAG" = epsilon.* ]]; then
+          release_title="avameshsystem ${RELEASE_TAG}"
+          if [[ "$rollout" = "rollout: stable" ]]; then
             release_flags="--prerelease=false --latest"
           else
             release_flags="--prerelease --latest=false"
-          fi
-          # Stable releases can opt in to public changelog notes in the tag body.
-          if [[ "$RELEASE_TAG" = epsilon.* && "$rollout" != "rollout: pilot" && "$rollout" != "rollout: stable" ]]; then
-            : > "$RUNNER_TEMP/release-notes.md"
+            if [[ "$rollout" != "rollout: pilot" ]]; then
+              release_title="$release_title (Beta)"
+            fi
           fi
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             if [[ "$RELEASE_TAG" = epsilon.* ]]; then exit 1; fi
             gh release upload "$RELEASE_TAG" "dist/avameshsystem-${RELEASE_TAG}.tar.gz" "dist/avameshsystem-${RELEASE_TAG}.tar.gz.sig" "dist/avaTUN-${RELEASE_TAG}.tar.gz" "dist/avaTUN-${RELEASE_TAG}.tar.gz.sig" --clobber
-            gh release edit "$RELEASE_TAG" --title "avameshsystem ${RELEASE_TAG}" --notes-file "$RUNNER_TEMP/release-notes.md" $release_flags
+            gh release edit "$RELEASE_TAG" --title "$release_title" --notes-file "$RUNNER_TEMP/release-notes.md" $release_flags
           else
-            gh release create "$RELEASE_TAG" --verify-tag "dist/avameshsystem-${RELEASE_TAG}.tar.gz" "dist/avameshsystem-${RELEASE_TAG}.tar.gz.sig" "dist/avaTUN-${RELEASE_TAG}.tar.gz" "dist/avaTUN-${RELEASE_TAG}.tar.gz.sig" --title "avameshsystem ${RELEASE_TAG}" --notes-file "$RUNNER_TEMP/release-notes.md" $release_flags
+            gh release create "$RELEASE_TAG" --verify-tag "dist/avameshsystem-${RELEASE_TAG}.tar.gz" "dist/avameshsystem-${RELEASE_TAG}.tar.gz.sig" "dist/avaTUN-${RELEASE_TAG}.tar.gz" "dist/avaTUN-${RELEASE_TAG}.tar.gz.sig" --title "$release_title" --notes-file "$RUNNER_TEMP/release-notes.md" $release_flags
           fi

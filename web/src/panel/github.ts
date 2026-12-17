@@ -1,6 +1,7 @@
 import { escapeHtml } from '../shared/html';
 
 type GithubUpdate = {
+  channel?: "stable" | "beta";
   state?: 'available' | 'installing' | 'error' | 'current' | 'checking' | 'updated' | string;
   current_version?: string;
   latest_version?: string;
@@ -80,6 +81,11 @@ export function createGithubFeatures({ state, api, page, panelVersion, refreshAl
 
   function renderGithubUpdate(data: GithubUpdate): void {
     const legacyNotice = hasLegacyBackhaulNotice(data);
+    const channelSelect = element<HTMLSelectElement>('#githubUpdateChannel');
+    if (channelSelect) {
+      if (data.channel) channelSelect.value = data.channel;
+      channelSelect.disabled = state.role !== 'admin' || data.state === 'installing';
+    }
     data = {
       ...data,
       error: legacyNotice ? data.error?.slice(legacyBackhaulErrorPrefix.length) : data.error,
@@ -99,7 +105,7 @@ export function createGithubFeatures({ state, api, page, panelVersion, refreshAl
     if (data.state === 'available') {
       pill.className = 'pill warn';
       pill.textContent = 'نسخهٔ جدید موجود است';
-      message.textContent = `نسخهٔ فعلی ${data.current_version || ''} · نسخهٔ GitHub ${data.latest_version || ''}`;
+      message.textContent = `نسخهٔ فعلی ${data.current_version || ''} · نسخهٔ ${data.channel === 'beta' ? 'کانال بتا' : 'کانال پایدار'} ${data.latest_version || ''}`;
     } else if (data.state === 'installing') {
       pill.className = 'pill warn';
       pill.textContent = 'در حال نصب';
@@ -245,7 +251,7 @@ export function createGithubFeatures({ state, api, page, panelVersion, refreshAl
         if (output) { output.textContent = 'پنل به‌روز است؛ نسخهٔ جدیدی در GitHub پیدا نشد.'; setTimeout(() => { output.textContent = ''; }, 6000); }
         return;
       }
-      if (!window.confirm(`نسخهٔ ${data.latest_version} از GitHub نصب شود؟ پنل هنگام به‌روزرسانی برای چند لحظه دوباره راه‌اندازی می‌شود.`)) return;
+      if (!window.confirm(`نسخهٔ ${data.latest_version} از کانال ${data.channel === 'beta' ? 'بتا' : 'پایدار'} نصب شود؟ پنل هنگام به‌روزرسانی برای چند لحظه دوباره راه‌اندازی می‌شود.`)) return;
       await api('/api/v1/updates', { method: 'POST', body: JSON.stringify({ action: 'apply' }) });
       installing = true;
       renderGithubUpdate({ ...data, state: 'installing' });
@@ -353,6 +359,27 @@ export function createGithubFeatures({ state, api, page, panelVersion, refreshAl
     } finally {
       button.disabled = false;
     }
+  });
+  element<HTMLSelectElement>('#githubUpdateChannel')?.addEventListener('change', async (event) => {
+    const select = event.currentTarget as HTMLSelectElement;
+    if (state.role !== 'admin' || select.disabled) return;
+    const channel = select.value === 'beta' ? 'beta' : 'stable';
+    const previous = state.panelUpdateStatus?.channel || 'stable';
+    select.disabled = true;
+    try {
+      await api('/api/v1/updates', { method: 'POST', body: JSON.stringify({ action: 'channel', channel }) });
+    } catch (error) {
+      select.value = previous;
+      const message = element<HTMLElement>('#githubUpdateMessage');
+      if (message) message.textContent = messageFrom(error);
+      select.disabled = false;
+      return;
+    }
+    renderGithubUpdate({ channel, state: 'checking', current_version: panelVersion(), update_available: false });
+    select.disabled = true;
+    try { await checkPanelGithubUpdate(); }
+    catch (error) { renderGithubUpdate({ channel, state: 'error', current_version: panelVersion(), error: messageFrom(error) }); }
+    finally { select.disabled = state.panelUpdateStatus?.state === 'installing'; }
   });
   element<HTMLButtonElement>('#githubUpdateButton')?.addEventListener('click', () => void runPanelUpdate());
   element<HTMLButtonElement>('#panelUpdateNoticeButton')?.addEventListener('click', () => void runPanelUpdate());

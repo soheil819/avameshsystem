@@ -1379,6 +1379,11 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
   }
   function renderGithubUpdate2(data) {
     const legacyNotice = hasLegacyBackhaulNotice(data);
+    const channelSelect = element("#githubUpdateChannel");
+    if (channelSelect) {
+      if (data.channel) channelSelect.value = data.channel;
+      channelSelect.disabled = state2.role !== "admin" || data.state === "installing";
+    }
     data = {
       ...data,
       error: legacyNotice ? data.error?.slice(legacyBackhaulErrorPrefix.length) : data.error,
@@ -1397,7 +1402,7 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
     if (data.state === "available") {
       pill.className = "pill warn";
       pill.textContent = "\u0646\u0633\u062E\u0647\u0654 \u062C\u062F\u06CC\u062F \u0645\u0648\u062C\u0648\u062F \u0627\u0633\u062A";
-      message.textContent = `\u0646\u0633\u062E\u0647\u0654 \u0641\u0639\u0644\u06CC ${data.current_version || ""} \xB7 \u0646\u0633\u062E\u0647\u0654 GitHub ${data.latest_version || ""}`;
+      message.textContent = `\u0646\u0633\u062E\u0647\u0654 \u0641\u0639\u0644\u06CC ${data.current_version || ""} \xB7 \u0646\u0633\u062E\u0647\u0654 ${data.channel === "beta" ? "\u06A9\u0627\u0646\u0627\u0644 \u0628\u062A\u0627" : "\u06A9\u0627\u0646\u0627\u0644 \u067E\u0627\u06CC\u062F\u0627\u0631"} ${data.latest_version || ""}`;
     } else if (data.state === "installing") {
       pill.className = "pill warn";
       pill.textContent = "\u062F\u0631 \u062D\u0627\u0644 \u0646\u0635\u0628";
@@ -1541,7 +1546,7 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
         }
         return;
       }
-      if (!window.confirm(`\u0646\u0633\u062E\u0647\u0654 ${data.latest_version} \u0627\u0632 GitHub \u0646\u0635\u0628 \u0634\u0648\u062F\u061F \u067E\u0646\u0644 \u0647\u0646\u06AF\u0627\u0645 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0628\u0631\u0627\u06CC \u0686\u0646\u062F \u0644\u062D\u0638\u0647 \u062F\u0648\u0628\u0627\u0631\u0647 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F.`)) return;
+      if (!window.confirm(`\u0646\u0633\u062E\u0647\u0654 ${data.latest_version} \u0627\u0632 \u06A9\u0627\u0646\u0627\u0644 ${data.channel === "beta" ? "\u0628\u062A\u0627" : "\u067E\u0627\u06CC\u062F\u0627\u0631"} \u0646\u0635\u0628 \u0634\u0648\u062F\u061F \u067E\u0646\u0644 \u0647\u0646\u06AF\u0627\u0645 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0628\u0631\u0627\u06CC \u0686\u0646\u062F \u0644\u062D\u0638\u0647 \u062F\u0648\u0628\u0627\u0631\u0647 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F.`)) return;
       await api2("/api/v1/updates", { method: "POST", body: JSON.stringify({ action: "apply" }) });
       installing = true;
       renderGithubUpdate2({ ...data, state: "installing" });
@@ -1650,6 +1655,31 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
       message.textContent = messageFrom2(error);
     } finally {
       button.disabled = false;
+    }
+  });
+  element("#githubUpdateChannel")?.addEventListener("change", async (event) => {
+    const select = event.currentTarget;
+    if (state2.role !== "admin" || select.disabled) return;
+    const channel = select.value === "beta" ? "beta" : "stable";
+    const previous = state2.panelUpdateStatus?.channel || "stable";
+    select.disabled = true;
+    try {
+      await api2("/api/v1/updates", { method: "POST", body: JSON.stringify({ action: "channel", channel }) });
+    } catch (error) {
+      select.value = previous;
+      const message = element("#githubUpdateMessage");
+      if (message) message.textContent = messageFrom2(error);
+      select.disabled = false;
+      return;
+    }
+    renderGithubUpdate2({ channel, state: "checking", current_version: panelVersion2(), update_available: false });
+    select.disabled = true;
+    try {
+      await checkPanelGithubUpdate2();
+    } catch (error) {
+      renderGithubUpdate2({ channel, state: "error", current_version: panelVersion2(), error: messageFrom2(error) });
+    } finally {
+      select.disabled = state2.panelUpdateStatus?.state === "installing";
     }
   });
   element("#githubUpdateButton")?.addEventListener("click", () => void runPanelUpdate2());

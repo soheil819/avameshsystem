@@ -8,7 +8,7 @@
     <a href="docs/guides/ru.md">Русский</a> ·
     <a href="docs/guides/zh-CN.md">简体中文</a>
   </p>
-  <p><a href="https://github.com/soheil819/avameshsystem/releases/tag/epsilon.12">epsilon.12 — official release</a> · <a href="CHANGELOG.md">Changelog</a></p>
+  <p><a href="https://github.com/soheil819/avameshsystem/releases/latest">Latest stable release</a> · <a href="CHANGELOG.md">Changelog</a></p>
 </div>
 
 ![AvaMeshSystem epsilon.02 dashboard with the network globe and Mesh overview](docs/screenshots/overview-epsilon.01.png)
@@ -38,7 +38,7 @@ On Debian or Ubuntu with systemd, use Bash as a regular user with sudo access. Y
 (
   set -e
   umask 077
-  tag=epsilon.12
+  tag=epsilon.17
   signers=/path/to/trusted/avaTUN-release-allowed-signers
   if [[ ! -f "$signers" || ! -r "$signers" ]]; then
     printf 'Set signers to your independently trusted allowed-signers file.\n' >&2
@@ -58,7 +58,7 @@ On Debian or Ubuntu with systemd, use Bash as a regular user with sudo access. Y
 )
 ```
 
-3. Review the extracted files, then run the printed `sudo bash` command. To install a different version, replace `epsilon.12` with its exact tag from [GitHub Releases](https://github.com/soheil819/avameshsystem/releases). Never pipe a script from the mutable `main` branch into a privileged shell.
+3. Review the extracted files, then run the printed `sudo bash` command. To install a different version, replace `epsilon.17` with its exact tag from [GitHub Releases](https://github.com/soheil819/avameshsystem/releases). Never pipe a script from the mutable `main` branch into a privileged shell.
 
 The installer installs missing runtime dependencies and starts the panel on TCP 8765. On recognized MMD hosts it does not run APT. Save the randomly generated initial `admin` password shown in the terminal. Linux amd64 builds include the Backhaul and Pango cores.
 
@@ -72,3 +72,5 @@ Certbot is optional. Install it from your system repositories only on a host whe
 ## Technical references
 
 [Architecture](outputs/architecture-plan-fa.md) · [Local preview](docs/run-local-fa.md) · [Tunnel lifecycle](docs/tunnel-lifecycle.md) · [Backhaul carriers](docs/backhaul-ip-carriers.md) · [Routed Mesh](docs/routed-mesh-fa.md) · [HAProxy stats](docs/haproxy-stats.md) · [Xray](docs/xray-proxy-lines.md) · [Telegram](docs/telegram.md) · [Updates](docs/github-updates.md)
+
+The central panel defaults to the **Stable** update channel. An administrator can select **Beta** in Settings → Panel update to see newer signed betas. To try a beta on an older panel, follow the verified install instructions above using its exact tag. Switching channels never downgrades an installed panel. New releases are marked as GitHub prereleases by default; only a release explicitly marked stable replaces GitHub Latest.

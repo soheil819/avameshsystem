@@ -45,7 +45,7 @@ for unit in \
     avatun-telegram.service avatun-panel-tls.service \
     tunnelmgr.service tunnelmgr-privd.service tunnelmgr-xray.service \
     tunnelmgr-github-update.service tunnelmgr-github-update-check.service \
-    tunnelmgr-github-update-check.timer; do
+    tunnelmgr-github-update-check.timer tunnelmgr-log-retention.timer tunnelmgr-log-retention.service; do
     systemctl disable --now "$unit" >/dev/null 2>&1 || true
 done
 
@@ -63,6 +63,11 @@ rm -rf -- \
     /etc/avatun \
     /var/lib/tunnelmgr \
     /var/backups/tunnelmgr
+
+if [ -f /etc/systemd/journald.conf.d/80-avamesh-retention.conf ]; then
+    rm -f -- /etc/systemd/journald.conf.d/80-avamesh-retention.conf
+    systemctl try-restart systemd-journald.service || :
+fi
 
 echo 'avameshsystem files and owned services have been removed.'
 echo 'Shared packages, system networking, firewall rules, swap, and the tunnelmgr system account were preserved.'
