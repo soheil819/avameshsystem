@@ -194,14 +194,13 @@ for package in libstrongswan-extra-plugins libcharon-extra-plugins; do
     case "$PACKAGE_STATUS" in 'install ok installed') ;; *) PACKAGES="$PACKAGES $package" ;; esac
 done
 command -v openssl >/dev/null 2>&1 || PACKAGES="$PACKAGES openssl"
-command -v certbot >/dev/null 2>&1 || PACKAGES="$PACKAGES certbot"
 command -v modprobe >/dev/null 2>&1 || PACKAGES="$PACKAGES kmod"
 command -v qrencode >/dev/null 2>&1 || PACKAGES="$PACKAGES qrencode"
 command -v ssh-keygen >/dev/null 2>&1 || PACKAGES="$PACKAGES openssh-client"
 PYTHON_CRYPTO_STATUS=$(dpkg-query -W -f='${Status}' python3-cryptography 2>/dev/null || true)
 case "$PYTHON_CRYPTO_STATUS" in 'install ok installed') ;; *) PACKAGES="$PACKAGES python3-cryptography" ;; esac
 if [ -n "$PACKAGES" ] || [ -s "$ROOT/runtime/slave-package-lock.json" ]; then
-    command -v apt-get >/dev/null 2>&1 || { echo 'HAProxy, WireGuard, OpenVPN, OpenConnect and Certbot require a Debian/Ubuntu package manager' >&2; exit 1; }
+    command -v apt-get >/dev/null 2>&1 || { echo 'HAProxy, WireGuard, OpenVPN and OpenConnect require a Debian/Ubuntu package manager' >&2; exit 1; }
     apt_with_lock_retry update
     if [ -s "$ROOT/runtime/slave-package-lock.json" ]; then
         python3 "$ROOT/scripts/sync-dependencies.py" "$ROOT/runtime/slave-package-lock.json"

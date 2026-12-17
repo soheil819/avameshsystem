@@ -1,3 +1,8 @@
+## epsilon.17
+
+- Certbot is optional for issuing panel HTTPS certificates. Node installs and updates no longer install it automatically or apply Certbot pins from older central panels.
+- Existing certificates and renewal timers are unchanged. Update the central panel first, then retry the affected nodes.
+
 ## epsilon.16
 
 - Remove PasarGuard and MMD connections, provider account sign-in, and Ava subscription wrappers from AvaMeshSystem. Existing Ava wrapper links stop working after upgrade; replace them with links from the original providers.

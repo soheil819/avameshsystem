@@ -58,7 +58,7 @@ def apply():
     try:old=json.loads(STATUS.read_text())
     except Exception:pass
     status('working','dependencies','در حال آماده‌سازی سرویس صدور گواهی…',domain=domain,email=email,port=port)
-    if not shutil.which('certbot'):raise RuntimeError('Certbot هنوز نصب نیست؛ پنل را با نصب‌کنندهٔ رسمی به‌روزرسانی کن تا وابستگی آماده شود.')
+    if not shutil.which('certbot'):raise RuntimeError('Certbot نصب نیست. برای دریافت گواهی Let’s Encrypt از داخل پنل، ابتدا روی همین سرور sudo apt install certbot را اجرا کن. اگر HTTPS بیرون پنل مدیریت می‌شود، لازم نیست Certbot نصب کنی.')
     cert_name='avatun-panel-'+hashlib.sha256(domain.encode()).hexdigest()[:12]
     status('working','challenge','در حال دریافت گواهی؛ دامنه باید به این سرور برسد و TCP/80 از اینترنت باز باشد…',domain=domain,email=email,port=port)
     run(['/usr/bin/certbot','certonly','--standalone','--http-01-port','80','--cert-name',cert_name,'-d',domain,'--email',email,'--agree-tos','--non-interactive','--keep-until-expiring'],600)

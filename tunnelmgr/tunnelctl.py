@@ -54,7 +54,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="epsilon.16"
+APP_VERSION="epsilon.17"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -3851,7 +3851,7 @@ def mesh_status_refresh_loop():
         except Exception as error:
             print(f'routed Mesh status refresh: {error}',file=sys.stderr,flush=True)
 
-SLAVE_SYNC_PACKAGES=("ca-certificates","curl","python3","iproute2","iputils-ping","haproxy","wireguard-tools","openvpn","iperf3","strongswan-swanctl","charon-systemd","libstrongswan-extra-plugins","libcharon-extra-plugins","bird2","openssl","certbot","kmod","qrencode","openssh-client","python3-cryptography")
+SLAVE_SYNC_PACKAGES=("ca-certificates","curl","python3","iproute2","iputils-ping","haproxy","wireguard-tools","openvpn","iperf3","strongswan-swanctl","charon-systemd","libstrongswan-extra-plugins","libcharon-extra-plugins","bird2","openssl","kmod","qrencode","openssh-client","python3-cryptography")
 
 def slave_package_lock():
     lock={}

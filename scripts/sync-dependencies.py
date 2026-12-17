@@ -135,6 +135,14 @@ def main(lock_path):
         if not isinstance(version, str) or not PACKAGE_VERSION.fullmatch(version):
             raise RuntimeError(f"The central server package lock contains an invalid version for {package}")
 
+    # Older central panels may still ship a Certbot pin. Panel TLS is
+    # optional and the node's own APT security policy manages these packages.
+    lock = {package: version for package, version in lock.items()
+            if package not in {"certbot", "python3-certbot"}}
+    if not lock:
+        print("No mandatory Debian packages to synchronize.")
+        return
+
     changes = []
     exact_count = 0
     compatible_count = 0

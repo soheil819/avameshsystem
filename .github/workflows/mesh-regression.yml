@@ -20,6 +20,8 @@ on:
       - 'scripts/test-mesh-wg-panel-linux.py'
       - 'scripts/mesh-wg-systemd-fixture.py'
       - 'scripts/check-core-installer.py'
+      - 'scripts/sync-dependencies.py'
+      - 'scripts/check-certbot-optional.py'
       - 'scripts/test-mesh-staged-vm.sh'
       - 'scripts/mesh-staged-vm-fixture.py'
       - '.github/workflows/mesh-regression.yml'
@@ -35,6 +37,7 @@ jobs:
           sh -n install.sh
           sh -n scripts/install-preview.sh
           python3 -B scripts/check-installer-lock.py
+          python3 -B scripts/check-certbot-optional.py
           python3 -B scripts/check-ai-access-http.py
           python3 -B scripts/check-tunnel-lifecycle.py
           python3 -B scripts/check-server-host-rewrite.py

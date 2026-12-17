@@ -62,6 +62,8 @@ On Debian or Ubuntu with systemd, use Bash as a regular user with sudo access. Y
 
 The installer installs missing runtime dependencies and starts the panel on TCP 8765. On recognized MMD hosts it does not run APT. Save the randomly generated initial `admin` password shown in the terminal. Linux amd64 builds include the Backhaul and Pango cores.
 
+Certbot is optional. Install it from your system repositories only on a host where the panel should issue its own Let’s Encrypt certificate. It is not needed for Mesh or for HTTPS terminated outside the panel. Existing certificates and their renewal timers are left in place.
+
 - [English operator guide](docs/guides/en.md)
 - [راهنمای فارسی](docs/guides/fa.md)
 - [Руководство на русском](docs/guides/ru.md)
