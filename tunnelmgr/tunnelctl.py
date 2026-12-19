@@ -54,7 +54,7 @@ import pango_engine
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="epsilon.20"
+APP_VERSION="epsilon.21"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -179,6 +179,22 @@ def mark_shared_mesh_tunnel_loss(server_ids,reason):
     status={**current,'nodes':nodes,'links':links,'applied':False,'ready':mesh_graph_connected(node_ids,graph_links,active_ids),
             'active_link_count':len(active_ids),'stale':True,'stale_reason':str(reason)[:200]}
     cache_shared_mesh_status(status,previous_publication=publication)
+def mark_shared_mesh_inventory_unknown(server_ids):
+    """Mark observations stale without publishing a false tunnel loss or new check time."""
+    global MONITOR_TUNNELS_REVISION,SHARED_MESH_STATUS_PUBLICATION
+    with SHARED_MESH_STATUS_LOCK:
+        if SHARED_MESH_STATUS.get('stale') or not any(
+            link.get('a') in server_ids or link.get('b') in server_ids
+            for link in SHARED_MESH_STATUS.get('links',[])):
+            return
+        SHARED_MESH_STATUS_PUBLICATION=max(SHARED_MESH_STATUS_PUBLICATION+1,time.time_ns()//1_000_000)
+        SHARED_MESH_STATUS.update(publication=SHARED_MESH_STATUS_PUBLICATION,
+            stale=True,stale_reason='A managed server inventory could not be verified.',
+            state='unknown',ready=False,applied=False,forwarding_verified=False,routing_verified=False)
+    with MONITOR_TUNNELS_CONDITION:
+        MONITOR_TUNNELS_REVISION+=1
+        MONITOR_TUNNELS_CONDITION.notify_all()
+
 SERVER_REMOTE_LOCKS={}
 SERVER_REMOTE_LOCKS_LOCK=threading.Lock()
 SSH_FALLBACK_ROUTER=SSHFallbackRouter()
@@ -1374,11 +1390,70 @@ def resource_snapshot():
 def server_probe(server):
     try:
         result=server_remote(server,{"op":"list"})
-        return {"id":server["id"],"host":server["host"],"reachable":True,"services":result.get("services",[]),"tunnels":result.get("items",[]),"resources":result.get("resources"),"forward_counters":result.get("forward_counters",{}),"app_version":result.get("app_version","نامشخص")}
+        items=result.get("items")
+        if (result.get("error") or not isinstance(items,list)
+                or any(not isinstance(item,dict) or not item.get("id") for item in items)):
+            raise RuntimeError("Managed tunnel inventory could not be verified")
+        return {"id":server["id"],"host":server["host"],"reachable":True,"services":result.get("services",[]),"tunnels":items,"resources":result.get("resources"),"forward_counters":result.get("forward_counters",{}),"app_version":result.get("app_version","نامشخص")}
     except Exception as e:return {"id":server["id"],"host":server["host"],"reachable":False,"error":str(e)[-500:],"tunnels":[]}
+
+def _mesh_monitor_remote_health(health):
+    if health.get('error') or health.get('state') in ('error','monitor-only'):return None
+    if health.get('state')=='up' or health.get('reachable') is True:return True
+    if health.get('state')=='down' or health.get('reachable') is False:return False
+    return None
+
+def _mesh_monitor_inventory_baseline(previous,remote):
+    """Retain only definitive observations for currently registered endpoints."""
+    baseline={}
+    for row in remote:
+        sid=row['id']
+        old=previous.get(sid,{})
+        same_host=old.get('host')==row.get('host')
+        if row.get('reachable') is not True:
+            if same_host:baseline[sid]=old
+            continue
+        old_tunnels={item['id']:item for item in old.get('tunnels',[])} if same_host else {}
+        tunnels=[]
+        for item in row['tunnels']:
+            last_health=old_tunnels.get(item['id'],{}).get('health') or {}
+            if (_mesh_monitor_remote_health(item.get('health') or {}) is None
+                    and _mesh_monitor_remote_health(last_health) is not None):
+                item={**item,'health':last_health}
+            tunnels.append(item)
+        baseline[sid]={**row,'tunnels':tunnels}
+    return baseline
+
+def _mesh_monitor_tunnel_changes(previous_local,local,previous_remote,remote):
+    """Compare only real observations; a missing remote management reply is not a deletion."""
+    def health_up(health):
+        return health.get('state')=='up' or health.get('reachable') is True
+
+    inventory_changed=set(previous_local)!=set(local)
+    removed={('local',tid) for tid in previous_local.keys()-local.keys()}
+    changed={('local',tid):health_up(local.get(tid,{})) for tid in previous_local.keys()|local.keys()
+             if health_up(previous_local.get(tid,{}))!=health_up(local.get(tid,{}))}
+    for row in remote:
+        sid=row['id']
+        previous=previous_remote.get(sid)
+        if (row.get('reachable') is not True or previous is None
+                or previous.get('reachable') is not True or previous.get('host')!=row.get('host')):
+            continue
+        old={item['id']:item.get('health') or {} for item in previous['tunnels']}
+        new={item['id']:item.get('health') or {} for item in row['tunnels']}
+        inventory_changed=inventory_changed or old.keys()!=new.keys()
+        removed.update((sid,tid) for tid in old.keys()-new.keys())
+        for tid,new_health in new.items():
+            before=_mesh_monitor_remote_health(old.get(tid,{}))
+            after=_mesh_monitor_remote_health(new_health)
+            if (before is not None and after is not None and before!=after
+                    or tid not in old and after is True):
+                changed[sid,tid]=after
+    return inventory_changed,removed,changed
 
 def monitor_loop():
     global MONITOR_TUNNELS,MONITOR_SERVERS,MONITOR_TUNNELS_REVISION
+    last_remote_inventory={}
     while True:
         try:
             with MONITOR_LOCK:
@@ -1414,39 +1489,25 @@ def monitor_loop():
                 old_ids={row.get('id') for row in previous_servers if row.get('id')!='local'}
                 new_ids={row.get('id') for row in remote}
                 if old_ids!=new_ids:queue_mesh_reconcile('server-inventory-changed',urgent=True)
-                old_tunnels={('local',tid) for tid in previous_local}
-                for row in previous_servers:
-                    if row.get('id')=='local':continue
-                    old_tunnels.update((row['id'],item.get('id')) for item in row.get('tunnels',[])
-                                       if isinstance(item,dict) and item.get('id'))
-                new_tunnels={('local',item['id']) for item in current if item.get('id')}
-                for row in remote:
-                    new_tunnels.update((row['id'],item.get('id')) for item in row.get('tunnels',[])
-                                       if isinstance(item,dict) and item.get('id'))
-                if old_tunnels!=new_tunnels:
-                    removed_tunnels=old_tunnels-new_tunnels
-                    if removed_tunnels:
-                        missing_nodes={server_id for server_id,_tunnel_id in removed_tunnels}
-                        mark_shared_mesh_tunnel_loss(missing_nodes,'A monitored tunnel endpoint disappeared from the server inventory.')
-                    if all(row.get('reachable') is True for row in remote):
-                        # The create/delete API event may arrive before these
-                        # remote inventories refresh. Queue again once the
-                        # authoritative endpoint tunnel IDs have been observed.
-                        queue_mesh_reconcile('tunnel-inventory-changed')
-                old_health={(sid,tid):value for sid,values in [('local',previous_local)] for tid,value in values.items()}
-                for row in previous_servers:
-                    if row.get('id')=='local':continue
-                    for item in row.get('tunnels',[]):old_health[(row['id'],item.get('id'))]=item.get('health') or {}
-                new_health={( 'local',tid):value for tid,value in local.items()}
-                for row in remote:
-                    for item in row.get('tunnels',[]):new_health[(row['id'],item.get('id'))]=item.get('health') or {}
-                for key in set(old_health)|set(new_health):
-                    before=old_health.get(key,{});after=new_health.get(key,{})
-                    was_up=before.get('state')=='up' or before.get('reachable') is True
-                    is_up=after.get('state')=='up' or after.get('reachable') is True
-                    if was_up!=is_up:
-                        if not is_up:mark_shared_mesh_tunnel_loss({key[0]},'A monitored tunnel became unreachable.')
-                        queue_mesh_reconcile('tunnel-health-changed:'+str(key[0])+':'+str(key[1]),urgent=not is_up)
+                inventory_changed,removed,health_changes=_mesh_monitor_tunnel_changes(
+                    previous_local,local,last_remote_inventory,remote)
+                if removed:
+                    mark_shared_mesh_tunnel_loss({sid for sid,_ in removed},
+                        'A monitored tunnel endpoint disappeared from the server inventory.')
+                all_reachable=all(row.get('reachable') is True for row in remote)
+                if inventory_changed and all_reachable:
+                    queue_mesh_reconcile('tunnel-inventory-changed')
+                for (sid,tid),is_up in health_changes.items():
+                    if not is_up:mark_shared_mesh_tunnel_loss({sid},'A monitored tunnel became unreachable.')
+                    queue_mesh_reconcile('tunnel-health-changed:'+str(sid)+':'+str(tid),urgent=not is_up)
+                old_unreachable={row['id'] for row in previous_servers if row.get('id')!='local'
+                                 and row.get('reachable') is not True}
+                if all_reachable and old_unreachable & new_ids:
+                    request_mesh_status_refresh()
+                    queue_mesh_reconcile('server-inventory-recovered')
+            unavailable={row['id'] for row in remote if row.get('reachable') is not True}
+            if unavailable:mark_shared_mesh_inventory_unknown(unavailable)
+            last_remote_inventory=_mesh_monitor_inventory_baseline(last_remote_inventory,remote)
         except Exception as e:print(f"monitor: {e}",file=sys.stderr,flush=True)
         time.sleep(10)
 

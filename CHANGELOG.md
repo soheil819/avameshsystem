@@ -1,3 +1,8 @@
+## epsilon.21
+
+- Treat missing SSH inventory from a Mesh participant as unknown, not as tunnel removal. Keep the last measured link and route counts marked stale until they can be checked again, and still report confirmed tunnel removals and failures.
+- Check the active Mesh address and route selector before recording a new route update as pending. If live state is missing, leave the update retryable once that state is restored, and preserve any existing receipt for exact replay.
+
 ## epsilon.20
 
 - Redesign the admin panel navigation, overview, tables and settings in the existing Neon and Atlas themes. Add Glass, with a readable opaque fallback when reduced transparency is requested or blur is unsupported.

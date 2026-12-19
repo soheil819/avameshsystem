@@ -7,7 +7,9 @@ import subprocess
 import tempfile
 
 from mesh_wg_profile import require_lab_opt_in, require_migration_opt_in
-from mesh_wg_route_profile import _IDS, apply, read_legacy_address, reconcile_address_routes, validate
+from mesh_wg_route_profile import (
+    _IDS, apply, read_legacy_address, reconcile_address_routes, validate, verify_live_generation,
+)
 from mesh_wg_route_stage import destination_route_manifest
 
 PROFILE_IDS = frozenset(_IDS.values())
@@ -151,6 +153,11 @@ def _reconcile(req,path,current,pending_path):
         reconcile_address_routes(candidate,candidate,prefix,replacement)
         return {"ok":True,"config":candidate}
     if pending is None:
+        # A reboot may leave valid saved profiles but no live address or table.
+        # Do not strand their next start behind a receipt for a write we cannot begin.
+        # An existing receipt is different: preserve it for exact replay.
+        if not verify_live_generation(previous,old_selector):
+            raise ValueError("Restore the active Mesh address and selector before changing routes")
         _durable_replace(pending_path,receipt)
     # On a lost acknowledgment the exact same request must observe and
     # finalize an already-live change (or retry only proven old state).

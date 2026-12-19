@@ -19,6 +19,7 @@ class Manager(unittest.TestCase):
         self.profile_dir.mkdir()
         self.enterContext(patch.object(manager,"_LOCK",self.root/"lock"))
         self.enterContext(patch.object(manager,"require_migration_opt_in"))
+        self.live=self.enterContext(patch.object(manager,"verify_live_generation",return_value=True))
         self.enterContext(patch.object(profiles,"Path",side_effect=lambda path:
             self.root if str(path)=="/etc/tunnelmgr" else Path(path)))
         self.kind="mesh-wg-route-address"
@@ -89,6 +90,27 @@ class Manager(unittest.TestCase):
                 self.assertEqual(self.action("mesh-route-reconcile",**args)["config"],candidate)
                 kernel.assert_called_once_with(candidate,candidate,args["prefix"],next_hop)
 
+
+    def test_down_node_does_not_journal_a_new_route_change(self):
+        selector={**self.cfg,"kind":"mesh-wg-route-select"}
+        next_hop={"prefix":"10.10.0.2/32","via":"10.9.0.1",
+                  "device":"amw12345678","edge":"fixture"}
+        args=dict(previous=self.cfg,prefix=next_hop["prefix"],replacement=next_hop)
+        recovery=self.profile_dir/"rmesh-wg-route-address.pending"
+        with patch.object(manager,"require_lab_opt_in"), \
+             patch.object(manager,"reconcile_address_routes") as kernel:
+            self.action("create",config=self.cfg)
+            self.action("create",name="rmesh-wg-route-select",config=selector)
+            for verdict,error in ((False,"Restore the active Mesh"),
+                                  (ValueError("Mesh address is absent"),"Mesh address is absent")):
+                self.live.side_effect=verdict if isinstance(verdict,Exception) else None
+                self.live.return_value=verdict
+                with self.assertRaisesRegex(ValueError,error):
+                    self.action("mesh-route-reconcile",**args)
+                self.assertFalse(recovery.exists())
+                self.assertEqual(self.action("read")["config"],self.cfg)
+                self.assertEqual(self.action("read",name="rmesh-wg-route-select")["config"],selector)
+            kernel.assert_not_called()
 
     def test_existing_ip_is_borrowed_only_from_matching_legacy_records(self):
         manifest=self.cfg["manifest"]
