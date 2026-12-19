@@ -8,7 +8,7 @@
     <a href="docs/guides/ru.md">Русский</a> ·
     <a href="docs/guides/zh-CN.md">简体中文</a>
   </p>
-  <p><a href="https://github.com/soheil819/avameshsystem/releases/tag/delta.01">delta.01 — official release</a> · <a href="CHANGELOG.md">Changelog</a></p>
+  <p><a href="https://soheil819.github.io/avameshsystem/">Project site</a> · <a href="https://soheil819.github.io/avameshsystem/fa/">وب‌سایت آوامش‌سیستم</a> · <a href="https://github.com/soheil819/avameshsystem/releases/latest">Latest stable release</a> · <a href="CHANGELOG.md">Changelog</a></p>
 </div>
 
 ![AvaMeshSystem epsilon.02 dashboard with the network globe and Mesh overview](docs/screenshots/overview-epsilon.01.png)
