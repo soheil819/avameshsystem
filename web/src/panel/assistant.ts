@@ -1,4 +1,4 @@
-import { panelLocale, panelText } from '../shared/language/panel';
+import { panelLocale, panelText, setPanelText } from '../shared/language/panel';
 import { readNetworkVisual, renderNetworkVisual } from './assistant-network-visual';
 import { wantsNetworkVisual } from './assistant-visual-intent';
 
@@ -131,13 +131,14 @@ export function createPanelAssistant(view:()=>Page) {
       if(!result.models.length){
         modelStatus.textContent=panelText('panel.theServiceReturnedNoModelsEnter');return;
       }
-      const hint=new Option(panelText('panel.selectAModel'),'');hint.disabled=true;
+      const hint=new Option('', '');hint.disabled=true;
+      setPanelText(hint, () => panelText('panel.selectAModel'));
       modelList.replaceChildren(hint,...result.models.map(id=>new Option(id,id)));
       modelList.value=result.models.includes(model.value)?model.value:'';
       catalog.hidden=false;
-      modelStatus.textContent=result.truncated
+      setPanelText(modelStatus, () => result.truncated
         ?panelText('panel.onlySomeModelsAreShownEnter')
-        :panelText('panel.modelsCount', { count: result.models.length.toLocaleString(panelLocale()) });
+        :panelText('panel.modelsCount', { count: result.models.length.toLocaleString(panelLocale()) }));
     }catch(error){
       if(!isCurrent())return;
       const code=error instanceof Error?error.message:'';
@@ -205,7 +206,7 @@ export function createPanelAssistant(view:()=>Page) {
     model.value=value.model;base.value=value.base_url;mode.value=value.api_mode;
     savedBase=value.base_url;
     if(active==='settings')queueModels();
-    settingsStatus.textContent=configured?panelText('panel.connectionSavedTheKeyWonT'):panelText('panel.modelConnectionNotYetConfigured');
+    setPanelText(settingsStatus, () => configured?panelText('panel.connectionSavedTheKeyWonT'):panelText('panel.modelConnectionNotYetConfigured'));
     if(!configured)chatStatus.textContent=panelText('panel.configureAModelInSettingsBefore');
   }
   function showHistory(saved:SavedHistory,prepend=false){

@@ -1,4 +1,4 @@
-import { panelText } from '../shared/language/panel';
+import { panelText, setPanelText } from '../shared/language/panel';
 import { escapeHtml } from '../shared/html';
 
 type MfaStatus = { required?: boolean; enabled?: boolean };
@@ -39,7 +39,7 @@ export function createMfaSecurity({ state, api, page, refreshAll }: MfaDependenc
       const data = await api('/api/v1/auth/mfa') as MfaStatus;
       state.mfaStatus = data;
       const info = element<HTMLElement>('#mfaSecurityInfo');
-      if (info) info.textContent = data.required ? panelText('panel.administratorsMustUseTwoFactorAuthentication') : panelText('panel.youCanEnableTwoFactorAuthentication');
+      setPanelText(info, () => data.required ? panelText('panel.administratorsMustUseTwoFactorAuthentication') : panelText('panel.youCanEnableTwoFactorAuthentication'));
       const secure = location.protocol === 'https:';
       const setHidden = (selector: string, hidden: boolean): void => { const node = element<HTMLElement>(selector); if (node) node.hidden = hidden; };
       setHidden('#mfaHttpsNotice', secure);

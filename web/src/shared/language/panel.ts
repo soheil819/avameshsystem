@@ -23,3 +23,27 @@ export function panelText<K extends PanelKey>(key: K, ...args: ArgumentsFor<K>):
 export function panelHtml<K extends PanelKey>(key: K, ...args: ArgumentsFor<K>): string {
   return escapeHtml(panelText(key, ...args));
 }
+
+// Bind dynamic copy to its current state, without touching fields or refetching.
+const boundPanelText = new Map<HTMLElement, { render: () => string; last: string }>();
+if (typeof document !== 'undefined') document.addEventListener('avatun:localechange', () => {
+  for (const [element, binding] of boundPanelText) {
+    if (!element.isConnected || element.textContent !== binding.last) {
+      boundPanelText.delete(element);
+      continue;
+    }
+    const next = binding.render();
+    if (next !== binding.last) element.textContent = next;
+    binding.last = next;
+  }
+});
+
+export function setPanelText(element: HTMLElement | null, render: () => string): void {
+  if (!element) return;
+  for (const [node] of boundPanelText) {
+    if (!node.isConnected) boundPanelText.delete(node);
+  }
+  const last = render();
+  if (element.textContent !== last) element.textContent = last;
+  boundPanelText.set(element, { render, last });
+}

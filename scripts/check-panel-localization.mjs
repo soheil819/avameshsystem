@@ -13,6 +13,14 @@ const exec = promisify(execFile);
 // The real panel bundles run against synthetic, same-origin API responses only.
 const fixtures = {
   'auth/session': { ok: true, role: 'admin', username: 'fixture' },
+  'settings/github': { configured: true },
+  'settings/telegram': { configured: true, service_state: 'active', bot_state: 'ready', admin_ids: [1] },
+  'settings/panel-tls': { state: 'ready', domain: 'panel.example.test', email: 'fixture@example.test',
+    port: 8765, require_https: true, certificate_expires: 'Feb 12 20:14:31 2027 GMT', message: 'گواهی نصب شد' },
+  'auth/mfa': { enabled: false, required: false },
+  'mesh/routed-status': { stale: false, refreshing: false, updated_at: 1700000000, age_seconds: 10,
+    status: { installed: true, applied: true, state: 'verified', nodes: [{ id: 'test-edge', active: true, configured: true }],
+      verified_route_count: 1, route_count: 1 } },
   'settings/theme': { layout_theme: 'glass', palette: 'coral' },
   servers: { items: [{ id: 'test-edge', name: 'لبهٔ آزمایشی', host: '192.0.2.10' }] },
   'servers/status': { items: [{ id: 'local', reachable: true, resources: {
@@ -100,6 +108,22 @@ try {
   assert(document.documentElement.lang==='ru' && document.documentElement.dir==='ltr', 'Russian document locale or direction');
   assert(localStorage.getItem('avatun.locale')==='ru' && read('#pageTitle').includes('Настройки'), 'Russian selection not saved or translated');
   assert(read('.language-card').includes('Язык панели'), 'Russian language card missing');
+  uiLanguage.value='en';
+  uiLanguage.dispatchEvent(new Event('change'));
+  await waitFor(()=>read('#githubSettingsState').includes('Connected')&&read('#panelTlsState').includes('HTTPS enabled')&&read('#telegramSettingsState').includes('Bot active'));
+  const adminInput=document.querySelector('#telegramSettingsForm [name=admin_ids]');
+  adminInput.value='1234';
+  uiLanguage.value='ru';
+  uiLanguage.dispatchEvent(new Event('change'));
+  assert(read('#githubSettingsState').includes('Подключено') && read('#mfaSecurityInfo').includes('двухфакторную'), 'Settings statuses stayed in the previous language');
+  assert(read('#panelTlsMessage').includes('Сертификат установлен') && read('#panelTlsState').includes('HTTPS активен'), 'TLS status was not relocalized');
+  assert(read('#telegramSettingsState').includes('Бот активен') && adminInput.value==='1234', 'Telegram language switch reset the form or left stale copy');
+  click('mesh');
+  await waitFor(()=>read('#meshRoutedPlanResult').includes('Маршрут подтверждён'));
+  window.avatunLanguage.set('en');
+  assert(read('#meshRoutedPlanResult').includes('Route verified'), 'Mesh snapshot stayed in Russian after switching');
+  window.avatunLanguage.set('ru');
+  assert(read('#meshRoutedPlanResult').includes('Маршрут подтверждён') && read('#meshRoutedApply').includes('Создать'), 'Mesh snapshot or action stayed in English');
   for(const [page,label] of [['overview','Обзор'],['tunnels','Туннели'],['forwards','Переадресация портов'],['servers','Серверы'],['traffic','Трафик'],['mcp','Подключение MCP']]) {
     click(page);
     assert(read('#pageTitle').includes(label), 'Missing Russian page title: '+page);

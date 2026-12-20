@@ -1,4 +1,4 @@
-import { panelHtml, panelLocale, panelText } from '../shared/language/panel';
+import { panelHtml, panelLocale, panelText, setPanelText } from '../shared/language/panel';
 import { escapeHtml } from '../shared/html';
 
 type GithubUpdate = {
@@ -215,9 +215,9 @@ export function createGithubFeatures({ state, api, page, panelVersion, refreshAl
     try {
       const data = await api('/api/v1/settings/github') as GithubSettings;
       pill.className = data.configured ? 'pill up' : 'pill warn';
-      pill.textContent = data.configured ? panelText('panel.connectedTokenEncrypted') : panelText('panel.connectionRequired');
+      setPanelText(pill, () => data.configured ? panelText('panel.connectedTokenEncrypted') : panelText('panel.connectionRequired'));
       disconnect.hidden = !data.configured;
-      message.textContent = data.configured ? panelText('panel.tokenSavedItWonTAppear') : panelText('panel.enterAFineGrainedTokenFor');
+      setPanelText(message, () => data.configured ? panelText('panel.tokenSavedItWonTAppear') : panelText('panel.enterAFineGrainedTokenFor'));
     } catch (error) {
       pill.className = 'pill down';
       pill.textContent = panelText('panel.statusUnknown');

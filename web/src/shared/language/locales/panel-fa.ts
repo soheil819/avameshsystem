@@ -1,6 +1,8 @@
 import type { panelEn } from './panel-en';
 
 export const panelFa = {
+  'panel.githubFineGrainedToken': "توکن دسترسی شخصی با مجوز محدود",
+  'panel.tlsCertificateReady': "گواهی نصب شده و HTTPS آماده است.",
   'panel.mcpWindowsNote': "در Windows، دستورها را در PowerShell اجرا کن. توکن در Credential Manager همان حساب Windows ذخیره می‌شود.",
   'panel.mcpLinuxNote': "لینوکس به سرویس Secret Service فعال و باز در نشست کاربر نیاز دارد، مثلاً GNOME Keyring. روی سرور بدون این سرویس، اتصال توکن را در فایل ذخیره نمی‌کند.",
   'panel.mcpMacNote': "در macOS توکن در Keychain ذخیره می‌شود. برای Apple Silicon از uv نسخهٔ ARM64 استفاده کن.",

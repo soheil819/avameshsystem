@@ -12,6 +12,8 @@ function escapeHtml(value) {
 
 // web/src/shared/language/locales/panel-fa.ts
 var panelFa = {
+  "panel.githubFineGrainedToken": "\u062A\u0648\u06A9\u0646 \u062F\u0633\u062A\u0631\u0633\u06CC \u0634\u062E\u0635\u06CC \u0628\u0627 \u0645\u062C\u0648\u0632 \u0645\u062D\u062F\u0648\u062F",
+  "panel.tlsCertificateReady": "\u06AF\u0648\u0627\u0647\u06CC \u0646\u0635\u0628 \u0634\u062F\u0647 \u0648 HTTPS \u0622\u0645\u0627\u062F\u0647 \u0627\u0633\u062A.",
   "panel.mcpWindowsNote": "\u062F\u0631 Windows\u060C \u062F\u0633\u062A\u0648\u0631\u0647\u0627 \u0631\u0627 \u062F\u0631 PowerShell \u0627\u062C\u0631\u0627 \u06A9\u0646. \u062A\u0648\u06A9\u0646 \u062F\u0631 Credential Manager \u0647\u0645\u0627\u0646 \u062D\u0633\u0627\u0628 Windows \u0630\u062E\u06CC\u0631\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.",
   "panel.mcpLinuxNote": "\u0644\u06CC\u0646\u0648\u06A9\u0633 \u0628\u0647 \u0633\u0631\u0648\u06CC\u0633 Secret Service \u0641\u0639\u0627\u0644 \u0648 \u0628\u0627\u0632 \u062F\u0631 \u0646\u0634\u0633\u062A \u06A9\u0627\u0631\u0628\u0631 \u0646\u06CC\u0627\u0632 \u062F\u0627\u0631\u062F\u060C \u0645\u062B\u0644\u0627\u064B GNOME Keyring. \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u0628\u062F\u0648\u0646 \u0627\u06CC\u0646 \u0633\u0631\u0648\u06CC\u0633\u060C \u0627\u062A\u0635\u0627\u0644 \u062A\u0648\u06A9\u0646 \u0631\u0627 \u062F\u0631 \u0641\u0627\u06CC\u0644 \u0630\u062E\u06CC\u0631\u0647 \u0646\u0645\u06CC\u200C\u06A9\u0646\u062F.",
   "panel.mcpMacNote": "\u062F\u0631 macOS \u062A\u0648\u06A9\u0646 \u062F\u0631 Keychain \u0630\u062E\u06CC\u0631\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F. \u0628\u0631\u0627\u06CC Apple Silicon \u0627\u0632 uv \u0646\u0633\u062E\u0647\u0654 ARM64 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646.",
@@ -1335,6 +1337,27 @@ function panelText(key, ...args) {
 function panelHtml(key, ...args) {
   return escapeHtml(panelText(key, ...args));
 }
+var boundPanelText = /* @__PURE__ */ new Map();
+if (typeof document !== "undefined") document.addEventListener("avatun:localechange", () => {
+  for (const [element14, binding] of boundPanelText) {
+    if (!element14.isConnected || element14.textContent !== binding.last) {
+      boundPanelText.delete(element14);
+      continue;
+    }
+    const next = binding.render();
+    if (next !== binding.last) element14.textContent = next;
+    binding.last = next;
+  }
+});
+function setPanelText(element14, render2) {
+  if (!element14) return;
+  for (const [node] of boundPanelText) {
+    if (!node.isConnected) boundPanelText.delete(node);
+  }
+  const last = render2();
+  if (element14.textContent !== last) element14.textContent = last;
+  boundPanelText.set(element14, { render: render2, last });
+}
 
 // web/src/panel/connection-indicator.ts
 var connectionLabels = {
@@ -2403,12 +2426,13 @@ function createPanelAssistant(view) {
         modelStatus.textContent = panelText("panel.theServiceReturnedNoModelsEnter");
         return;
       }
-      const hint = new Option(panelText("panel.selectAModel"), "");
+      const hint = new Option("", "");
       hint.disabled = true;
+      setPanelText(hint, () => panelText("panel.selectAModel"));
       modelList.replaceChildren(hint, ...result.models.map((id) => new Option(id, id)));
       modelList.value = result.models.includes(model.value) ? model.value : "";
       catalog.hidden = false;
-      modelStatus.textContent = result.truncated ? panelText("panel.onlySomeModelsAreShownEnter") : panelText("panel.modelsCount", { count: result.models.length.toLocaleString(panelLocale()) });
+      setPanelText(modelStatus, () => result.truncated ? panelText("panel.onlySomeModelsAreShownEnter") : panelText("panel.modelsCount", { count: result.models.length.toLocaleString(panelLocale()) }));
     } catch (error) {
       if (!isCurrent()) return;
       const code = error instanceof Error ? error.message : "";
@@ -2501,7 +2525,7 @@ function createPanelAssistant(view) {
     mode.value = value.api_mode;
     savedBase = value.base_url;
     if (active === "settings") queueModels();
-    settingsStatus.textContent = configured ? panelText("panel.connectionSavedTheKeyWonT") : panelText("panel.modelConnectionNotYetConfigured");
+    setPanelText(settingsStatus, () => configured ? panelText("panel.connectionSavedTheKeyWonT") : panelText("panel.modelConnectionNotYetConfigured"));
     if (!configured) chatStatus.textContent = panelText("panel.configureAModelInSettingsBefore");
   }
   function showHistory(saved, prepend = false) {
@@ -2891,9 +2915,9 @@ function createGithubFeatures({ state: state2, api: api2, page: page2, panelVers
     try {
       const data = await api2("/api/v1/settings/github");
       pill.className = data.configured ? "pill up" : "pill warn";
-      pill.textContent = data.configured ? panelText("panel.connectedTokenEncrypted") : panelText("panel.connectionRequired");
+      setPanelText(pill, () => data.configured ? panelText("panel.connectedTokenEncrypted") : panelText("panel.connectionRequired"));
       disconnect.hidden = !data.configured;
-      message.textContent = data.configured ? panelText("panel.tokenSavedItWonTAppear") : panelText("panel.enterAFineGrainedTokenFor");
+      setPanelText(message, () => data.configured ? panelText("panel.tokenSavedItWonTAppear") : panelText("panel.enterAFineGrainedTokenFor"));
     } catch (error) {
       pill.className = "pill down";
       pill.textContent = panelText("panel.statusUnknown");
@@ -3109,29 +3133,29 @@ function createTelegramSettings(api2) {
     if (!pill) return;
     if (!data.configured) {
       pill.className = "pill warn";
-      pill.textContent = panelText("panel.botNotConfigured");
+      setPanelText(pill, () => panelText("panel.botNotConfigured"));
       return;
     }
     if (data.service_state !== "active") {
       pill.className = "pill down";
-      pill.textContent = panelText("panel.botServiceStopped");
+      setPanelText(pill, () => panelText("panel.botServiceStopped"));
       return;
     }
     if (data.bot_state === "ready") {
       pill.className = "pill up";
-      pill.textContent = panelText("panel.botActiveReady");
+      setPanelText(pill, () => panelText("panel.botActiveReady"));
     } else if (data.bot_state === "starting") {
       pill.className = "pill warn";
       pill.textContent = panelText("panel.botStarting");
     } else if (data.bot_state === "retrying") {
       pill.className = "pill down";
-      pill.textContent = panelText("panel.telegramConnectionFailedRetrying");
+      setPanelText(pill, () => panelText("panel.telegramConnectionFailedRetrying"));
     } else if (data.bot_state === "stale") {
       pill.className = "pill down";
-      pill.textContent = panelText("panel.botStatusOutOfDate");
+      setPanelText(pill, () => panelText("panel.botStatusOutOfDate"));
     } else {
       pill.className = "pill warn";
-      pill.textContent = panelText("panel.serviceActiveCheckingTelegramConnection");
+      setPanelText(pill, () => panelText("panel.serviceActiveCheckingTelegramConnection"));
     }
   }
   async function loadTelegramSettings2() {
@@ -3241,7 +3265,7 @@ function createPanelTlsSettings(api2) {
     if (!domain) return;
     const safeDomain = escapeHtml(domain);
     links.hidden = false;
-    links.innerHTML = `HTTP: <a href="http://${safeDomain}:${port}/">http://${safeDomain}:${port}</a> &nbsp; HTTPS: <a href="https://${safeDomain}:${port}/">https://${safeDomain}:${port}</a><br><small>${panelHtml("panel.bothAddressesUseTheSamePort")}</small>`;
+    links.innerHTML = `HTTP: <a href="http://${safeDomain}:${port}/">http://${safeDomain}:${port}</a> &nbsp; HTTPS: <a href="https://${safeDomain}:${port}/">https://${safeDomain}:${port}</a><br><small data-i18n="panel.bothAddressesUseTheSamePort">${panelHtml("panel.bothAddressesUseTheSamePort")}</small>`;
   }
   function render2(data) {
     const pill = element3("#panelTlsState");
@@ -3251,7 +3275,7 @@ function createPanelTlsSettings(api2) {
     const progressText = element3("#panelTlsProgressText");
     const policy = element3("#panelTlsPolicy");
     if (policy && typeof data.require_https === "boolean") {
-      policy.textContent = data.require_https ? panelText("panel.directNetworkConnectionsRequireHttps") : panelText("panel.httpsIsOptionalHttpIsUnencrypted");
+      setPanelText(policy, () => data.require_https ? panelText("panel.directNetworkConnectionsRequireHttps") : panelText("panel.httpsIsOptionalHttpIsUnencrypted"));
     }
     if (!pill || !form || !message || !progress || !progressText) return;
     const domain = form.elements.namedItem("domain");
@@ -3262,8 +3286,13 @@ function createPanelTlsSettings(api2) {
     if (data.port) port.value = String(data.port);
     if (data.state === "ready") {
       pill.className = "pill up";
-      pill.textContent = panelText("panel.httpsEnabled", { value: data.certificate_expires || "" });
-      message.textContent = data.message || panelText("panel.certificateInstalledAutomaticRenewalEnabled");
+      setPanelText(pill, () => {
+        const expires = data.certificate_expires || "";
+        const date = new Date(expires);
+        const value = Number.isFinite(date.getTime()) ? date.toLocaleString(panelLocale()) : expires;
+        return panelText("panel.httpsEnabled", { value });
+      });
+      setPanelText(message, () => panelText("panel.tlsCertificateReady"));
       progress.hidden = true;
       renderLinks(data);
     } else if (data.state === "working") {
@@ -3278,8 +3307,8 @@ function createPanelTlsSettings(api2) {
       message.textContent = data.message || panelText("panel.certificateIssuanceFailed");
     } else {
       pill.className = "pill up";
-      pill.textContent = panelText("panel.httpsEnabledNoDomainCertificate");
-      message.textContent = panelText("panel.httpsUsesASelfSignedCertificate");
+      setPanelText(pill, () => panelText("panel.httpsEnabledNoDomainCertificate"));
+      setPanelText(message, () => panelText("panel.httpsUsesASelfSignedCertificate"));
       progress.hidden = true;
       port.value = String(data.port || 8765);
     }
@@ -3386,7 +3415,7 @@ function createMfaSecurity({ state: state2, api: api2, page: page2, refreshAll: 
       const data = await api2("/api/v1/auth/mfa");
       state2.mfaStatus = data;
       const info = element4("#mfaSecurityInfo");
-      if (info) info.textContent = data.required ? panelText("panel.administratorsMustUseTwoFactorAuthentication") : panelText("panel.youCanEnableTwoFactorAuthentication");
+      setPanelText(info, () => data.required ? panelText("panel.administratorsMustUseTwoFactorAuthentication") : panelText("panel.youCanEnableTwoFactorAuthentication"));
       const secure = location.protocol === "https:";
       const setHidden2 = (selector, hidden) => {
         const node = element4(selector);
@@ -4541,7 +4570,7 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
   const installPanel = element9("#serverForm [name=install]");
   const registerSubmit = element9("#serverRegisterSubmit");
   function renderRegisterAction() {
-    if (registerSubmit) registerSubmit.textContent = installPanel?.checked ? panelText("panel.registerServerAndInstallOrUpdate") : panelText("panel.registerServerOnly");
+    setPanelText(registerSubmit, () => installPanel?.checked ? panelText("panel.registerServerAndInstallOrUpdate") : panelText("panel.registerServerOnly"));
   }
   installPanel?.addEventListener("change", renderRegisterAction);
   renderRegisterAction();
@@ -5410,9 +5439,9 @@ function attachMeshEnrollment(api2, getRole, apply, output, build, refreshStatus
   remove.id = "meshRemove";
   remove.type = "button";
   remove.className = "ghost";
-  remove.textContent = panelText("panel.deleteMesh");
+  setPanelText(remove, () => panelText("panel.deleteMesh"));
   apply.after(remove);
-  apply.textContent = panelText("panel.createOrApplyMesh");
+  setPanelText(apply, () => panelText("panel.createOrApplyMesh"));
   const plan = document.querySelector("#meshRoutedPlan");
   let ticket = "";
   let next;
@@ -6328,8 +6357,9 @@ function rememberRoutedMeshStatus(status, merge = false) {
   saveCachedRoutedMeshStatus(state.routedMesh);
   return true;
 }
-function renderRoutedMeshStatus(status, cached = false) {
-  if (status && !cached) meshMaintenance.onStatus(status);
+var routedMeshPresentation = null;
+function renderRoutedMeshStatus(status, cached = false, localeOnly = false) {
+  if (status && !cached && !localeOnly) meshMaintenance.onStatus(status);
   const output = $("#meshRoutedPlanResult");
   if (output && !meshMaintenance.isDeleting()) {
     if (!status) {
@@ -6346,6 +6376,7 @@ function renderRoutedMeshStatus(status, cached = false) {
       output.className = `mesh-routed-result ${status.applied ? "is-ready" : "is-incomplete"}${status.stale ? " is-stale" : ""}`;
       output.innerHTML = `<div class="mesh-routed-overview"><span class="pill ${status.applied ? "up" : "warn"}">${status.state === "legacy" ? panelText("panel.legacyMeshMigrationPending") : status.state === "mixed" ? status.forwarding_verified ? panelText("panel.wireguardRoutesVerifiedLegacyMeshRemains") : panelText("panel.meshMigrationIncomplete") : status.state === "unknown" ? panelText("panel.couldnTVerifyMeshStatus") : status.applied ? panelText("panel.wireguardMeshRoutesVerified") : panelText("panel.someMeshRoutesAreUnverified")}</span><span>${panelHtml("panel.servers2", { count: status.node_count ?? status.nodes.length })}</span><span>${panelHtml("panel.meshLinksOf", { active: status.active_link_count ?? 0, total: status.link_count ?? status.links?.length ?? 0 })}</span><span>${panelHtml("panel.routesVerifiedOf", { verified: status.verified_route_count ?? 0, total: status.route_count ?? 0 })}</span>${freshness}${status.last_error ? `<span class="pill down">${panelHtml("panel.lastUpdateFailed", { value: status.last_error })}</span>` : ""}${cached ? `<span class="pill warn">${panelHtml("panel.browserCache")}</span>` : ""}${status.excluded_nodes?.length ? `<span class="pill">${panelHtml("panel.outsideMesh", { value: status.excluded_nodes.map((id) => id === "local" ? "Core" : id).join(`${panelText("panel.listSeparator")} `) })}</span>` : ""}${drift ? `<span class="pill warn">${escapeHtml(drift)}</span>` : ""}</div>${meshStatusRepairHtml(status)}<div class="mesh-routed-nodes">${nodeCards}</div>`;
     }
+    routedMeshPresentation = { status, cached, node: output.firstChild };
   }
   renderMeshGraph();
   if (state.page === "forwards") renderForwards();
@@ -6714,7 +6745,7 @@ function applyMesh3d() {
   const canvas = $(".mesh-canvas"), button = $("#mesh3dToggle");
   canvas?.classList.toggle("is-3d", mesh3d);
   if (button) {
-    button.textContent = mesh3d ? panelText("panel.view2d") : panelText("panel.view3d");
+    setPanelText(button, () => mesh3d ? panelText("panel.view2d") : panelText("panel.view3d"));
     button.setAttribute("aria-pressed", String(mesh3d));
   }
 }
@@ -8049,7 +8080,10 @@ api("/api/v1/auth/session").then(async (d) => {
 document.addEventListener("avatun:localechange", () => {
   if (!panelVisible()) return;
   localizeGithubStatus();
-  if (state.page !== "accounts") renderPageVisuals();
+  const shown = routedMeshPresentation, output = $("#meshRoutedPlanResult");
+  if (state.page === "mesh" && shown && output?.firstChild === shown.node && !state.routedMeshBusy && !meshMaintenance.isBuilding() && !meshMaintenance.isDeleting()) {
+    renderRoutedMeshStatus(shown.status, shown.cached, true);
+  } else if (state.page !== "accounts") renderPageVisuals();
 });
 var lastAutoRefresh = performance.now();
 document.addEventListener("visibilitychange", () => {

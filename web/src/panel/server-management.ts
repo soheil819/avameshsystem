@@ -1,4 +1,4 @@
-import { panelHtml, panelText } from '../shared/language/panel';
+import { panelHtml, panelText, setPanelText } from '../shared/language/panel';
 import { escapeHtml } from '../shared/html';
 import { ApiNetworkError } from '../shared/api';
 import type { TunnelRecord } from './forward-model';
@@ -237,7 +237,7 @@ export function createServerManagement({ state, api, refreshAll, runPanelUpdate,
   const installPanel = element<HTMLInputElement>('#serverForm [name=install]');
   const registerSubmit = element<HTMLButtonElement>('#serverRegisterSubmit');
   function renderRegisterAction(): void {
-    if (registerSubmit) registerSubmit.textContent = installPanel?.checked ? panelText('panel.registerServerAndInstallOrUpdate') : panelText('panel.registerServerOnly');
+    setPanelText(registerSubmit, () => installPanel?.checked ? panelText('panel.registerServerAndInstallOrUpdate') : panelText('panel.registerServerOnly'));
   }
   installPanel?.addEventListener('change', renderRegisterAction);
   renderRegisterAction();

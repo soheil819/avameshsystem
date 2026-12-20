@@ -1,4 +1,4 @@
-import { panelText } from '../shared/language/panel';
+import { panelText, setPanelText } from '../shared/language/panel';
 import type { RoutedMeshStatus } from './mesh-status';
 
 type Client = (path: string, options: RequestInit) => Promise<any>;
@@ -59,9 +59,9 @@ export function attachMeshEnrollment(
   remove.id = 'meshRemove';
   remove.type = 'button';
   remove.className = 'ghost';
-  remove.textContent = panelText('panel.deleteMesh');
+  setPanelText(remove, () => panelText('panel.deleteMesh'));
   apply.after(remove);
-  apply.textContent = panelText('panel.createOrApplyMesh');
+  setPanelText(apply, () => panelText('panel.createOrApplyMesh'));
   const plan = document.querySelector<HTMLButtonElement>('#meshRoutedPlan');
   let ticket = '';
   let next: (() => Promise<void>) | undefined;

@@ -1,4 +1,4 @@
-import { panelText } from '../shared/language/panel';
+import { panelText, setPanelText } from '../shared/language/panel';
 type TelegramSettings = {
   configured?: boolean;
   service_state?: string;
@@ -23,13 +23,13 @@ export function createTelegramSettings(api: ApiClient) {
   function renderStatus(data: TelegramSettings): void {
     const pill = element<HTMLElement>('#telegramSettingsState');
     if (!pill) return;
-    if (!data.configured) { pill.className = 'pill warn'; pill.textContent = panelText('panel.botNotConfigured'); return; }
-    if (data.service_state !== 'active') { pill.className = 'pill down'; pill.textContent = panelText('panel.botServiceStopped'); return; }
-    if (data.bot_state === 'ready') { pill.className = 'pill up'; pill.textContent = panelText('panel.botActiveReady'); }
+    if (!data.configured) { pill.className = 'pill warn'; setPanelText(pill, () => panelText('panel.botNotConfigured')); return; }
+    if (data.service_state !== 'active') { pill.className = 'pill down'; setPanelText(pill, () => panelText('panel.botServiceStopped')); return; }
+    if (data.bot_state === 'ready') { pill.className = 'pill up'; setPanelText(pill, () => panelText('panel.botActiveReady')); }
     else if (data.bot_state === 'starting') { pill.className = 'pill warn'; pill.textContent = panelText('panel.botStarting'); }
-    else if (data.bot_state === 'retrying') { pill.className = 'pill down'; pill.textContent = panelText('panel.telegramConnectionFailedRetrying'); }
-    else if (data.bot_state === 'stale') { pill.className = 'pill down'; pill.textContent = panelText('panel.botStatusOutOfDate'); }
-    else { pill.className = 'pill warn'; pill.textContent = panelText('panel.serviceActiveCheckingTelegramConnection'); }
+    else if (data.bot_state === 'retrying') { pill.className = 'pill down'; setPanelText(pill, () => panelText('panel.telegramConnectionFailedRetrying')); }
+    else if (data.bot_state === 'stale') { pill.className = 'pill down'; setPanelText(pill, () => panelText('panel.botStatusOutOfDate')); }
+    else { pill.className = 'pill warn'; setPanelText(pill, () => panelText('panel.serviceActiveCheckingTelegramConnection')); }
   }
 
   async function loadTelegramSettings(): Promise<void> {

@@ -1,4 +1,4 @@
-import { panelHtml, panelText } from '../shared/language/panel';
+import { panelHtml, panelText, panelLocale, setPanelText } from '../shared/language/panel';
 import { escapeHtml } from '../shared/html';
 
 type PanelTlsStatus = {
@@ -29,7 +29,7 @@ export function createPanelTlsSettings(api: ApiClient) {
     if (!domain) return;
     const safeDomain = escapeHtml(domain);
     links.hidden = false;
-    links.innerHTML = `HTTP: <a href="http://${safeDomain}:${port}/">http://${safeDomain}:${port}</a> &nbsp; HTTPS: <a href="https://${safeDomain}:${port}/">https://${safeDomain}:${port}</a><br><small>${panelHtml('panel.bothAddressesUseTheSamePort')}</small>`;
+    links.innerHTML = `HTTP: <a href="http://${safeDomain}:${port}/">http://${safeDomain}:${port}</a> &nbsp; HTTPS: <a href="https://${safeDomain}:${port}/">https://${safeDomain}:${port}</a><br><small data-i18n="panel.bothAddressesUseTheSamePort">${panelHtml('panel.bothAddressesUseTheSamePort')}</small>`;
   }
 
   function render(data: PanelTlsStatus): void {
@@ -40,9 +40,9 @@ export function createPanelTlsSettings(api: ApiClient) {
     const progressText = element<HTMLElement>('#panelTlsProgressText');
     const policy = element<HTMLElement>('#panelTlsPolicy');
     if (policy && typeof data.require_https === 'boolean') {
-      policy.textContent = data.require_https
+      setPanelText(policy, () => data.require_https
         ? panelText('panel.directNetworkConnectionsRequireHttps')
-        : panelText('panel.httpsIsOptionalHttpIsUnencrypted');
+        : panelText('panel.httpsIsOptionalHttpIsUnencrypted'));
     }
     if (!pill || !form || !message || !progress || !progressText) return;
     const domain = form.elements.namedItem('domain') as HTMLInputElement;
@@ -54,8 +54,13 @@ export function createPanelTlsSettings(api: ApiClient) {
 
     if (data.state === 'ready') {
       pill.className = 'pill up';
-      pill.textContent = panelText('panel.httpsEnabled', { value: data.certificate_expires || '' });
-      message.textContent = data.message || panelText('panel.certificateInstalledAutomaticRenewalEnabled');
+      setPanelText(pill, () => {
+        const expires = data.certificate_expires || '';
+        const date = new Date(expires);
+        const value = Number.isFinite(date.getTime()) ? date.toLocaleString(panelLocale()) : expires;
+        return panelText('panel.httpsEnabled', { value });
+      });
+      setPanelText(message, () => panelText('panel.tlsCertificateReady'));
       progress.hidden = true;
       renderLinks(data);
     } else if (data.state === 'working') {
@@ -70,8 +75,8 @@ export function createPanelTlsSettings(api: ApiClient) {
       message.textContent = data.message || panelText('panel.certificateIssuanceFailed');
     } else {
       pill.className = 'pill up';
-      pill.textContent = panelText('panel.httpsEnabledNoDomainCertificate');
-      message.textContent = panelText('panel.httpsUsesASelfSignedCertificate');
+      setPanelText(pill, () => panelText('panel.httpsEnabledNoDomainCertificate'));
+      setPanelText(message, () => panelText('panel.httpsUsesASelfSignedCertificate'));
       progress.hidden = true;
       port.value = String(data.port || 8765);
     }
