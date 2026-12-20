@@ -76,9 +76,13 @@ def check_monitor_loop_gap_then_recovery():
         calls.append(('tick',))
         if calls.count(('tick',))==5:
             raise SystemExit
+    inventory_threads=[]
+    def probe(_):
+        inventory_threads.append(threading.current_thread())
+        return next(samples)
     hooks={'MONITOR_SERVERS':[],'MONITOR_TUNNELS':{},'rows':lambda:[],
            'server_rows':lambda:[{'id':'edge','host':host}],
-           'server_probe':lambda _:next(samples),'probe_tunnel_links':lambda *_:None,
+           'server_probe':probe,'probe_tunnel_links':lambda *_:None,
            'refresh_forwards_from_inventory':lambda *_:None,'update_tunnel_traffic':lambda *_:None,
            'privileged':lambda *_:{},'update_forward_traffic_many':lambda *_:None,
            'tunnel_traffic_index':lambda:{},
@@ -98,6 +102,47 @@ def check_monitor_loop_gap_then_recovery():
     assert ('reconcile','tunnel-health-changed:edge:tun',True) in calls,calls
     assert ('reconcile','server-inventory-recovered',False) in calls,calls
     assert calls.count(('refresh',))==1,calls
+    assert len(inventory_threads)==5 and len(set(inventory_threads))==1,inventory_threads
+    assert not inventory_threads[0].is_alive(), 'inventory worker outlived its monitor'
+
+
+def check_failed_inventory_batch_drains_workers():
+    from concurrent.futures import ThreadPoolExecutor
+    from unittest.mock import patch
+    running=threading.Event()
+    release=threading.Event()
+    draining=threading.Event()
+    drained=threading.Event()
+
+    def probe(server):
+        if server=='slow':
+            running.set()
+            assert release.wait(5)
+            drained.set()
+            return server
+        if server=='fail':
+            assert running.wait(5)
+            raise RuntimeError('fixture probe failed')
+        return server
+
+    def wait_for_running(futures):
+        from concurrent.futures import wait
+        draining.set()
+        return wait(futures)
+
+    with ThreadPoolExecutor(max_workers=2) as inventory, ThreadPoolExecutor(max_workers=1) as caller:
+        with patch.object(panel,'server_probe',side_effect=probe), patch.object(panel,'wait',side_effect=wait_for_running):
+            batch=caller.submit(panel._monitor_remote_probes,inventory,['fail','slow'])
+            try:
+                assert draining.wait(5), 'unexpected error was not handled'
+                assert not batch.done(), 'failed batch returned with a probe still running'
+            finally:
+                release.set()
+            try:batch.result(timeout=5)
+            except RuntimeError as error:assert str(error)=='fixture probe failed'
+            else:raise AssertionError('probe error was swallowed')
+            assert drained.is_set(), 'failed batch did not drain its workers'
+            assert panel._monitor_remote_probes(inventory,['b','a'])==['b','a']
 
 
 def check():
@@ -191,4 +236,5 @@ def check():
 if __name__=='__main__':
     check_inventory_gap()
     check_monitor_loop_gap_then_recovery()
+    check_failed_inventory_batch_drains_workers()
     check()

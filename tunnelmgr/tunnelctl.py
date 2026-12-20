@@ -10,7 +10,7 @@ import tarfile, tempfile
 import platform
 import zlib
 import ssl, socket, urllib.request, urllib.parse, urllib.error, signal
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
 import contextvars
 import threading
@@ -1451,7 +1451,28 @@ def _mesh_monitor_tunnel_changes(previous_local,local,previous_remote,remote):
                 changed[sid,tid]=after
     return inventory_changed,removed,changed
 
+def _monitor_remote_probes(executor,servers):
+    """Reuse workers, preserving the inventory batch boundary on errors."""
+    pending=[]
+    try:
+        for server in servers:pending.append(executor.submit(server_probe,server))
+        return [future.result() for future in pending]
+    except BaseException:
+        # Match the previous per-round executor: no remote probe may carry
+        # over into the next poll if submission or result collection fails.
+        for future in pending:future.cancel()
+        wait(pending)
+        raise
+
+
 def monitor_loop():
+    # The inventory worker pool belongs only to this monitor. Threads are
+    # started on demand, and the original bound of eight probes still holds.
+    with ThreadPoolExecutor(max_workers=8,thread_name_prefix="tunnel-inventory") as remote_pool:
+        _monitor_loop(remote_pool)
+
+
+def _monitor_loop(remote_pool):
     global MONITOR_TUNNELS,MONITOR_SERVERS,MONITOR_TUNNELS_REVISION
     last_remote_inventory={}
     while True:
@@ -1466,7 +1487,7 @@ def monitor_loop():
             with ThreadPoolExecutor(max_workers=min(8,max(1,len(current)))) as pool:probes=list(pool.map(tunnel_health,current))
             for item,probe in zip(current,probes):item['health']=probe
             servers=server_rows()
-            with ThreadPoolExecutor(max_workers=min(8,max(1,len(servers)))) as pool:remote=list(pool.map(server_probe,servers))
+            remote=_monitor_remote_probes(remote_pool,servers)
             probe_tunnel_links(current,remote,{server['id']:server for server in servers})
             try:refresh_forwards_from_inventory(current,remote,previous_local,previous_servers)
             except Exception as error:print(f"forward inventory refresh: {error}",file=sys.stderr,flush=True)
