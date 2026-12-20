@@ -1,17 +1,124 @@
 <!doctype html>
 <html lang="fa" dir="rtl">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>آوامش‌سیستم | پنل مدیریت مش WireGuard و تونل سرورها</title><meta name="description" content="با آوامش‌سیستم، مسیرهای مش WireGuard، تونل بین سرورها و پورت‌فوروارد HAProxy را در یک پنل خودمیزبان مدیریت کنید. راهنمای نصب و نسخهٔ پایدار.">
-<link rel="canonical" href="https://soheil819.github.io/avameshsystem/fa/">
-<link rel="alternate" hreflang="en" href="https://soheil819.github.io/avameshsystem/">
-<link rel="alternate" hreflang="fa" href="https://soheil819.github.io/avameshsystem/fa/">
-<link rel="alternate" hreflang="x-default" href="https://soheil819.github.io/avameshsystem/">
-<meta property="og:type" content="website"><meta property="og:title" content="آوامش‌سیستم | پنل مدیریت مش WireGuard و تونل سرورها">
-<meta property="og:description" content="با آوامش‌سیستم، مسیرهای مش WireGuard، تونل بین سرورها و پورت‌فوروارد HAProxy را در یک پنل خودمیزبان مدیریت کنید. راهنمای نصب و نسخهٔ پایدار."><meta property="og:url" content="https://soheil819.github.io/avameshsystem/fa/">
-<link rel="stylesheet" href="../style.css"></head>
-<body><a class="skip" href="#main">رفتن به محتوای اصلی</a><header><a class="brand" href="https://soheil819.github.io/avameshsystem/fa/" lang="en" dir="ltr">AvaMeshSystem</a><nav aria-label="زبان صفحه"><a href="../" lang="en" hreflang="en">English</a></nav></header>
-<main id="main"><section class="hero"><div><p class="kicker">پنل خودمیزبان مدیریت شبکه</p><h1>مسیر بین سرورها را یک‌جا ببینید.</h1><p class="lead">آوامش‌سیستم پنلی برای مدیریت تونل بین سرورها، بررسی مسیرهای مش WireGuard و تنظیم پورت‌فوروارد است که روی سرور خودتان اجرا می‌شود.</p><div class="actions"><a class="button primary" href="https://github.com/soheil819/avameshsystem/releases/latest">دریافت نسخهٔ پایدار</a><a class="button" href="https://github.com/soheil819/avameshsystem/blob/epsilon.20/docs/guides/fa.md">راهنمای راه‌اندازی</a></div></div>
-<figure class="chart"><svg viewBox="0 0 480 290" role="img" aria-labelledby="mesh-title"><title id="mesh-title">طرح شماتیک چهار سرور و مسیرهای مش میان آن‌ها</title><g fill="none" stroke="#719d99" stroke-width="2"><path d="M75 143 241 55 404 126 245 235Z"/><path d="m75 143 329-17M241 55l4 180" stroke-dasharray="6 7"/></g><g fill="#153e39" stroke="#8ef5ce" stroke-width="2"><circle cx="75" cy="143" r="20"/><circle cx="241" cy="55" r="20"/><circle cx="404" cy="126" r="20"/><circle cx="245" cy="235" r="20"/></g><g fill="#8ef5ce"><circle cx="75" cy="143" r="5"/><circle cx="241" cy="55" r="5"/><circle cx="404" cy="126" r="5"/><circle cx="245" cy="235" r="5"/></g></svg><figcaption>تصویر شماتیک است و وضعیت زنده را نمایش نمی‌دهد.</figcaption></figure></section>
-<section aria-labelledby="capabilities"><h2 id="capabilities">چه چیزهایی را مدیریت می‌کنید؟</h2><div class="cards"><article class="card"><h3>مش WireGuard</h3><p>ببینید پنل کدام لینک‌ها و مسیرهای بین سرورها را تأیید کرده است.</p></article><article class="card"><h3>تونل بین سرورها</h3><p>تونل‌های پشتیبانی‌شده از جمله GRE، IPIP و WireGuard را بسازید و وضعیتشان را بررسی کنید.</p></article><article class="card"><h3>پورت‌فوروارد</h3><p>قوانین فوروارد HAProxy را از داخل پنل تنظیم کنید.</p></article></div></section>
-<section class="release"><h2>نسخهٔ پایدار و بتا</h2><p class="subtle">برای استفادهٔ روزمره سراغ آخرین نسخهٔ پایدار بروید. گیت‌هاب نسخه‌های بتا را جداگانه با برچسب پیش‌انتشار نمایش می‌دهد.</p><a href="https://github.com/soheil819/avameshsystem/releases">همهٔ نسخه‌ها</a></section></main>
-<footer><a href="https://github.com/soheil819/avameshsystem">کد منبع</a> · <bdi>AvaMeshSystem</bdi> · <a href="https://soheil819.github.io/avaroute/fa/">پروژهٔ مرتبط: آواروت</a></footer></body></html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>آوامش‌سیستم | راهنمای مدیریت مش WireGuard، تونل و پورت‌فوروارد</title>
+  <meta name="description" content="معرفی پنل متن‌باز آوامش‌سیستم با نقشهٔ نمونهٔ مش WireGuard، تصاویر پنل، راهنمای نصب امن روی لینوکس، مدیریت تونل‌ها و پورت‌فوروارد HAProxy.">
+  <link rel="canonical" href="https://soheil819.github.io/avameshsystem/fa/">
+  <link rel="alternate" hreflang="en" href="https://soheil819.github.io/avameshsystem/">
+  <link rel="alternate" hreflang="fa" href="https://soheil819.github.io/avameshsystem/fa/">
+  <link rel="alternate" hreflang="x-default" href="https://soheil819.github.io/avameshsystem/">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="fa_IR">
+  <meta property="og:title" content="آوامش‌سیستم | مدیریت شبکهٔ بین سرورهای لینوکسی">
+  <meta property="og:description" content="مش WireGuard، تونل‌ها و پورت‌فوروارد را یک‌جا ببینید. همراه با راه‌اندازی، تصاویر پنل و نقشهٔ نمونه.">
+  <meta property="og:url" content="https://soheil819.github.io/avameshsystem/fa/">
+  <meta property="og:image" content="https://soheil819.github.io/avameshsystem/media/panel-overview.jpg">
+  <meta property="og:image:alt" content="داشبورد آوامش‌سیستم با نقشه و داده‌های نمونه">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="./guide.css">
+</head>
+<body>
+<a class="skip" href="#main">رفتن به محتوای اصلی</a>
+<header><a class="brand" href="./" lang="en" dir="ltr">AvaMeshSystem</a><nav aria-label="زبان و کد منبع"><a href="https://github.com/soheil819/avameshsystem">گیت‌هاب</a><a href="../" lang="en" hreflang="en">English</a></nav></header>
+<main id="main">
+  <section class="hero">
+    <div>
+      <p class="kicker">پنل متن‌باز و خودمیزبان شبکه</p>
+      <h1>شبکهٔ بین سرورها، در یک پنل</h1>
+      <p class="lead">آوامش‌سیستم روی سرور لینوکسی خودتان اجرا می‌شود. از یک پنل مرکزی سرورها و تونل‌هایشان را مدیریت می‌کنید، مسیرهای مش WireGuard را می‌سنجید و در صورت نیاز سرویس مشخصی را با پورت‌فوروارد در دسترس می‌گذارید.</p>
+      <div class="actions"><a class="button primary" href="#install">راهنمای نصب</a><a class="button" href="#mesh-map">دیدن نقشهٔ مش</a></div>
+      <p class="subtle note">پنل مدیریت شبکه است، نه سرویس فروش VPN یا برنامهٔ اتصال کاربران.</p>
+    </div>
+    <figure class="chart hero-map">
+      <a href="../media/mesh-map.svg"><img src="../media/mesh-map.svg" width="1280" height="640" alt="نقشهٔ فرضی چند سرور متصل با لینک‌های مستقیم و مسیر جایگزین"></a>
+      <figcaption>نقشهٔ شماتیک؛ موقعیت و وضعیت هیچ سرور واقعی را نشان نمی‌دهد.</figcaption>
+    </figure>
+  </section>
+
+  <nav class="section-nav" aria-label="در این صفحه">
+    <a href="#capabilities">امکانات</a><a href="#mesh-map">نقشه و معماری</a><a href="#screenshots">تصاویر پنل</a><a href="#install">نصب و ارتقا</a><a href="#troubleshooting">عیب‌یابی</a><a href="#faq">سؤالات رایج</a>
+  </nav>
+
+  <section class="guide-section" aria-labelledby="capabilities">
+    <p class="kicker">۰۱ / امکانات</p><h2 id="capabilities">چه چیزهایی را مدیریت می‌کنید؟</h2>
+    <div class="cards">
+      <article class="card"><h3>سرورها و منابع</h3><p>نودهای لینوکسی را با SSH به پنل مرکزی اضافه کنید. دسترسی، نسخهٔ پنل نود، وضعیت سرویس‌ها و مصرف CPU، حافظه، دیسک و شبکه را یک‌جا ببینید.</p></article>
+      <article class="card"><h3>تونل‌های دوطرفه</h3><p>دو سر تونل را مدیریت کنید، آدرس همتا و MTU را ببینید، اتصال را بررسی کنید و برای لینک‌های واجد شرایط تست سرعت بگیرید. WireGuard، OpenVPN، GRE، IPIP، Geneve، VXLAN و خانوادهٔ IPsec از گزینه‌های پروژه‌اند.</p></article>
+      <article class="card"><h3>مش WireGuard</h3><p>روی تونل‌های لایهٔ ۳ مناسب و فعال، مسیرهای بین نودها را پیش‌نمایش، اعمال و بررسی کنید. وجود لینک و تأیید مسیر دو وضعیت جدا هستند. اگر مسیر سالم دیگری وجود داشته باشد، مش می‌تواند از آن استفاده کند.</p></article>
+      <article class="card"><h3>پورت‌فوروارد HAProxy</h3><p>برای سرویس‌های TCP، یک پورت ورودی و مقصد روی آدرس همتای تونل یا مش تعیین کنید. وزن، پایش سلامت مقصد و شمارندهٔ ترافیک برای بررسی رفتار فوروارد به کار می‌آیند.</p></article>
+      <article class="card"><h3>خطوط خروجی Xray</h3><p>برای سناریوهای مشخص، خطوط خروجی سازگار مانند VLESS، VMess و Trojan را به‌صورت جدا از HAProxy مدیریت کنید. فوروارد TCP یا UDP از مسیر Xray با فوروارد TCP در HAProxy یکی نیست.</p></article>
+      <article class="card"><h3>دسترسی و اعلان‌ها</h3><p>دسترسی مشاهده‌گر، اپراتور و مدیر را جدا کنید. ربات تلگرام اختیاری است و برای دیدن وضعیت، گزارش‌ها و اعلان قطعی و بازیابی کاربرد دارد.</p></article>
+    </div>
+    <p class="subtle note">حالت‌های قابل انتخاب به نسخه، کرنل و معماری سرور بستگی دارند. کپسوله‌سازی GRE و IPIP به‌خودی‌خود رمزنگاری نیست.</p>
+  </section>
+
+  <section class="guide-section" aria-labelledby="mesh-map">
+    <p class="kicker">۰۲ / نقشه و معماری</p><h2 id="mesh-map">لینک مستقیم با مسیر چندمرحله‌ای فرق دارد</h2>
+    <p class="section-intro">در نقشهٔ نمونه، نودی که به مقصد لینک مستقیم ندارد می‌تواند از یک نود میانی برسد، به شرطی که لینک‌های پایه و مسیر رفت‌وبرگشت تأیید شوند. مسیر جایگزین هم فقط وقتی به کار می‌آید که واقعاً برقرار و قابل استفاده باشد.</p>
+    <ol class="steps">
+      <li><div><h3>مرکز، نودها را مدیریت می‌کند</h3><p>پنل مرکزی یا <bdi>Core</bdi> از مسیر SSH مجاز وضعیت نودها را می‌خواند. مسیر مدیریتی SSH الزاماً همان مسیری نیست که ترافیک سرویس از آن عبور می‌کند.</p></div></li>
+      <li><div><h3>تونل پایه، دو سرور را به هم وصل می‌کند</h3><p>اول آدرس هر دو سمت، وضعیت رابط و دسترسی همتا را بررسی کنید. تونل لایهٔ ۴ که فقط یک پورت را عبور می‌دهد، جای لینک لایهٔ ۳ برای مش را نمی‌گیرد.</p></div></li>
+      <li><div><h3>مش، مسیر بین نودها را می‌سازد</h3><p>در پنل پیش‌نمایش را ببینید و بعد از اعمال، تأیید مسیرها را بررسی کنید. اگر وضعیت «نامشخص» یا «تأیید نشده» است، آن را با «قطع قطعی» یکی نگیرید.</p></div></li>
+      <li><div><h3>فوروارد، سرویس مشخصی را در دسترس می‌گذارد</h3><p>فعال بودن مش به‌تنهایی پورتی را باز نمی‌کند. اگر فوروارد لازم است، فقط شنوندهٔ موردنیاز را باز کنید و اتصال به سرویس مقصد را جدا از پینگ مش امتحان کنید.</p></div></li>
+    </ol>
+    <aside class="callout"><strong>مثال:</strong> برای دسترسی به یک سرویس TCP روی سرور «ج» از درگاه «الف»، ابتدا مسیر مش تا «ج» را تأیید کنید. بعد، در HAProxy روی «الف» فقط همان پورت را به آدرس مش و پورت سرویس روی «ج» وصل کنید. از مبدأ مجاز تست کنید.</aside>
+    <figure class="chart mesh-panel">
+      <a href="../media/panel-mesh.jpg"><img src="../media/panel-mesh.jpg" width="1440" height="900" alt="نمای نقشهٔ مش در پنل آوامش‌سیستم با سرورها و لینک‌های آزمایشی" loading="lazy" decoding="async"></a>
+      <figcaption><strong>نمای مش در پنل:</strong> توپولوژی و وضعیت اتصال با داده‌های نمونه.</figcaption>
+    </figure>
+  </section>
+
+  <section class="guide-section" aria-labelledby="screenshots">
+    <p class="kicker">۰۳ / گالری</p><h2 id="screenshots">داخل پنل چه می‌بینید؟</h2>
+    <p class="section-intro">تصاویر با داده‌های نمونه‌اند؛ ظاهر پنل می‌تواند با نسخه یا پوستهٔ انتخابی فرق کند. برای دیدن اندازهٔ کامل روی هر تصویر بزنید.</p>
+    <div class="gallery">
+      <figure class="chart">
+        <a href="../media/panel-overview.jpg"><img src="../media/panel-overview.jpg" width="1440" height="900" alt="نمای داشبورد آوامش‌سیستم با وضعیت نمونهٔ سرورها و منابع" loading="lazy" decoding="async"></a>
+        <figcaption><strong>نمای کلی:</strong> خلاصهٔ وضعیت شبکه، منابع و نقشهٔ نودها.</figcaption>
+      </figure>
+      <figure class="chart">
+        <a href="../media/panel-tunnels.jpg"><img src="../media/panel-tunnels.jpg" width="1440" height="900" alt="صفحهٔ نمونهٔ تونل‌ها با نوع تونل، وضعیت و تأخیر" loading="lazy" decoding="async"></a>
+        <figcaption><strong>تونل‌ها:</strong> نوع لینک، وضعیت، تأخیر و اطلاعات دو سمت.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="guide-section" aria-labelledby="install">
+    <p class="kicker">۰۴ / راه‌اندازی</p><h2 id="install">نصب و ارتقای امن</h2>
+    <p class="section-intro">برای شروع یک سرور جدا از محیط عملیاتی انتخاب کنید. پیش‌نیازهای معمول پروژه: Debian 12 یا Ubuntu 24.04 به بعد، systemd،‏ Python 3.11 یا جدیدتر، دسترسی sudo یا root و ماژول‌های کرنل موردنیاز پروتکل. هسته‌های همراه Backhaul و Pango برای amd64 هستند.</p>
+    <ol class="steps">
+      <li><div><h3>بستهٔ یک نسخهٔ مشخص را بگیرید</h3><p>برای استفادهٔ روزمره کانال پایدار را انتخاب کنید. فایل انتشار و امضای همان تگ را بگیرید و قبل از اجرای نصب‌کننده، اصالت بسته را با کلید عمومی مورداعتمادتان بررسی کنید. اسکریپت شاخهٔ متغیر <bdi>main</bdi> را مستقیم به شل با دسترسی ریشه ندهید.</p><a href="https://github.com/soheil819/avameshsystem/blob/bfb080e/README.md#easy-install-with-curl-no-git-clone">دستورهای نصب و بررسی بسته</a></div></li>
+      <li><div><h3>اول مرکز، بعد نودها</h3><p>سلامت پنل مرکزی را تأیید کنید، رمز اولیهٔ مدیر را امن نگه دارید و دسترسی مدیریتی را محدود کنید. نود اول را با SSH ثبت و تست کنید. پیش از اضافه‌کردن نودهای دیگر، یک جفت تونل سالم بسازید.</p></div></li>
+      <li><div><h3>پنل را برای کاربران مجاز باز کنید</h3><p>برای ورود از راه شبکه، HTTPS معتبر و فایروال محدود داشته باشید. ورود دومرحله‌ای مدیر را فعال کنید. کلید SSH و توکن‌ها را در گیت، تصویر پنل یا پیام عمومی قرار ندهید.</p></div></li>
+      <li><div><h3>به‌روزرسانی را مرحله‌ای انجام دهید</h3><p>قبل از ارتقا از داده و تنظیمات پشتیبان بگیرید. نسخهٔ جدید را اول در محیط آزمایشی بررسی کنید. روی شبکهٔ عملیاتی ابتدا مرکز و بعد نودها را به‌ترتیب ارتقا دهید و بعد از هر مرحله مسیر و سرویس مقصد را تست کنید.</p></div></li>
+    </ol>
+    <div class="actions"><a class="button primary" href="https://github.com/soheil819/avameshsystem/releases/latest">آخرین نسخهٔ پایدار</a><a class="button" href="https://github.com/soheil819/avameshsystem/releases/tag/epsilon.22">یادداشت‌های نسخهٔ بتا: <bdi>epsilon.22</bdi></a><a class="button" href="https://github.com/soheil819/avameshsystem/releases">همهٔ نسخه‌ها</a></div>
+    <p class="subtle note">بتا در گیت‌هاب با برچسب <bdi>Pre-release</bdi> منتشر می‌شود. انتخاب کانال به‌تنهایی نسخهٔ نصب‌شده را به نسخهٔ پایین‌تر برنمی‌گرداند.</p>
+  </section>
+
+  <section class="guide-section" aria-labelledby="troubleshooting">
+    <p class="kicker">۰۵ / عیب‌یابی</p><h2 id="troubleshooting">مشکل را از همان لایه دنبال کنید</h2>
+    <dl class="diagnostics">
+      <div><dt>پنل باز نمی‌شود</dt><dd>اول وضعیت دو سرویس و پاسخ محلی سلامت را بررسی کنید. اگر محلی جواب می‌دهد ولی از شبکه نه، مسیر دسترسی، TLS و فایروال را بررسی کنید.</dd></div>
+      <div><dt>SSH قطع است ولی تونل‌ها هنوز فعال‌اند</dt><dd>مسیر مدیریت ممکن است جداگانه قطع شده باشد. احراز هویت و دسترسی SSH را بررسی کنید؛ بدون تأیید وضعیت تونل، آن را حذف یا بازسازی نکنید.</dd></div>
+      <div><dt>لینک مش هست، اما مسیر تأیید نشده</dt><dd>دسترسی روی تونل پایه و مسیر برگشت را در هر دو سمت بررسی کنید. تأیید یک لینک مستقیم به معنی تأیید همهٔ مقصدهای مش نیست.</dd></div>
+      <div><dt>پورت باز است، اما سرویس جواب نمی‌دهد</dt><dd>از میزبان فوروارد بررسی کنید که سرویس روی همان آدرس و پورت مقصد گوش می‌دهد. پینگ موفق به‌تنهایی سالم بودن سرویس TCP را ثابت نمی‌کند.</dd></div>
+    </dl>
+    <pre aria-label="فرمان‌های بررسی سلامت محلی" dir="ltr"><code>systemctl is-active tunnelmgr.service tunnelmgr-privd.service
+curl -fsS http://127.0.0.1:8765/health
+sudo journalctl -u tunnelmgr.service -n 50 --no-pager</code></pre>
+  </section>
+
+  <section class="guide-section" aria-labelledby="faq">
+    <p class="kicker">۰۶ / سؤالات رایج</p><h2 id="faq">قبل از شروع بدانید</h2>
+    <details><summary>آیا برای هر سرور باید پنل جدا باز کنم؟</summary><p>مرکز نودهایی را که ثبت و به‌درستی متصل کرده‌اید یک‌جا مدیریت می‌کند. سرویس مدیریت روی نود نصب می‌شود، اما برای عملیات معمول لازم نیست پنل هر نود را جدا باز کنید.</p></details>
+    <details><summary>آیا می‌شود با هر تونلی مش ساخت؟</summary><p>خیر. مش به مسیرهای قابل‌استفادهٔ لایهٔ ۳ بین سرورها نیاز دارد. قبل از اعمال، تونل پایه و مسیر برگشت را بررسی کنید.</p></details>
+    <details><summary>تفاوت AvaMeshSystem با AvaRoute چیست؟</summary><p>آوامش‌سیستم سمت سرور و برای مدیر شبکه است. <a href="https://soheil819.github.io/avaroute/fa/">آواروت</a> کلاینت VPN و پراکسی اندروید است و با کانفیگی که کاربر خودش دارد کار می‌کند.</p></details>
+    <details><summary>برای دیدن جزئیات فنی یا گزارش ایراد کجا بروم؟</summary><p><a href="https://github.com/soheil819/avameshsystem/blob/epsilon.22/docs/github-updates.md">راهنمای به‌روزرسانی</a>، <a href="https://github.com/soheil819/avameshsystem/blob/epsilon.22/CHANGELOG.md">تاریخچهٔ تغییرات</a> و <a href="https://github.com/soheil819/avameshsystem/issues">گزارش ایراد در GitHub</a>. نسخه، توزیع لینوکس و خلاصهٔ خطا را بنویسید و نشانی و اطلاعات ورود خصوصی را حذف کنید.</p></details>
+  </section>
+</main>
+<footer><a href="https://github.com/soheil819/avameshsystem">کد منبع</a> · <a href="https://github.com/soheil819/avameshsystem/releases">نسخه‌ها</a> · <a href="https://soheil819.github.io/avaroute/fa/">پروژهٔ مرتبط: آواروت</a></footer>
+</body>
+</html>
