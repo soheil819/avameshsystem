@@ -553,6 +553,51 @@ def execute(p, credential, body):
     return {"request_id": request_id, "operation": op, "state": state}
 
 
+def approve_mcp_tunnel(p, ident, owner):
+    # This entry point is called only after same-origin HTTPS web-admin auth.
+    # The request carries no mutable action fields: approve the stored proposal.
+    aliases, servers = inventory(p)
+    now = int(time.time())
+    with p.db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row = c.execute(
+            "SELECT p.*, t.binding FROM ai_access_proposals p "
+            "JOIN ai_access_tokens t ON t.id=p.token_id JOIN accounts a ON a.name=t.owner "
+            "WHERE p.id=? AND t.owner=? AND p.expires>? AND t.expires>? "
+            "AND t.plan=1 AND a.role='admin'", (ident, owner, now, now)).fetchone()
+        require(row, "plan_not_found", 404)
+        stored = json.loads(row["body"])
+        require(stored.get("operation") == "tunnel.create", "approval_not_supported", 409)
+        allowed = visible_nodes(aliases, row["binding"])
+        action = validate({key: stored[key] for key in ("operation", "parameters")}, allowed, aliases)
+        require(set(action["nodes"]) <= set(servers), "registered_endpoints_required", 409)
+        token_id = row["token_id"]
+        # Keep the approval separate from bearer request IDs so a client
+        # cannot reserve or collide with the web approval's execution record.
+        request_id = "web:" + ident
+        prior = c.execute("SELECT state FROM ai_access_actions WHERE token_id=? AND request_id=?",
+                          (token_id, request_id)).fetchone()
+        if prior:
+            return {"id": ident, "state": prior["state"]}
+        fingerprint = digest(json.dumps(action, sort_keys=True, separators=(",", ":")))
+        c.execute("INSERT INTO ai_access_actions VALUES (?,?,?,?,?,?)",
+                  (token_id, request_id, fingerprint, "tunnel.create", "running", now))
+    rejection = None
+    try:
+        run_action(p, action, servers, aliases, allowed)
+        state = "applied"
+    except Invalid as error:
+        state, rejection = "rejected", error
+    except Exception:
+        state = "needs_verification"
+    with p.db() as c:
+        c.execute("UPDATE ai_access_actions SET state=? WHERE token_id=? AND request_id=?",
+                  (state, token_id, request_id))
+    if rejection:
+        raise rejection
+    return {"id": ident, "state": state}
+
+
 def visible_nodes(registry, stored):
     return sorted(n for n, pin in json.loads(stored).items() if registry.get(n) == pin)
 
@@ -608,14 +653,14 @@ def _handle(handler, panel, route, post, rate, admin):
         if post:
             h.connection.settimeout(5)
             body = bounded_json(h.headers, h.rfile, limit=20000 if route == "/api/v1/ai/actions" else 4096)
-        aliases, _ = inventory(p)
+        aliases, servers = inventory(p)
         now = int(time.time())
         if admin:
             require(not h.headers.get_all("Authorization") and h.secure_web_admin(h.role()), "web_admin_required", 403)
             require(not post or h.same_origin_https(), "same_origin_required", 403)
             if not post and route == "/ai-integrations":
                 h.send_response(302)
-                h.send_header("Location", "/#settings")
+                h.send_header("Location", "/#mcp")
                 h.send_header("Cache-Control", "no-store")
                 h.send_header("Content-Length", "0")
                 h.send_hsts()
@@ -634,16 +679,33 @@ def _handle(handler, panel, route, post, rate, admin):
                 return h.send(201, answer)
             if route == "/api/v1/admin/ai/proposals" and not post:
                 with p.db() as c:
-                    candidates = c.execute("SELECT p.*, t.binding FROM ai_access_proposals p "
+                    candidates = c.execute("SELECT p.*, t.binding, t.owner, ac.state AS approval_state FROM ai_access_proposals p "
                                            "JOIN ai_access_tokens t ON t.id=p.token_id JOIN accounts a ON a.name=t.owner "
+                                           "LEFT JOIN ai_access_actions ac ON ac.token_id=p.token_id "
+                                           "AND ac.request_id='web:' || p.id "
                                            "WHERE p.expires>? AND t.expires>? AND a.role='admin' ORDER BY p.expires DESC LIMIT 100",
                                            (now, now))
                     items = []
                     for row in candidates:
                         proposal = describe(row)
                         if set(proposal["nodes"]) <= set(visible_nodes(aliases, row["binding"])):
+                            proposal["can_approve"] = (row["owner"] == h.session()["name"]
+                                                       and proposal["operation"] == "tunnel.create"
+                                                       and set(proposal["nodes"]) <= set(servers)
+                                                       and row["approval_state"] is None)
+                            if row["approval_state"]:
+                                proposal["state"] = row["approval_state"]
                             items.append(proposal)
                 return h.send(200, {"items": items})
+            match = re.fullmatch(r"/api/v1/admin/ai/proposals/([a-f0-9]{24})/approve", route)
+            if post and match:
+                require(not body, "expected_empty_object")
+                require(_EXEC_LOCK.acquire(blocking=False), "execution_busy", 409)
+                try:
+                    result = approve_mcp_tunnel(p, match[1], h.session()["name"])
+                finally:
+                    _EXEC_LOCK.release()
+                return h.send(200 if result["state"] == "applied" else 409, result)
             match = re.fullmatch(r"/api/v1/admin/ai/tokens/([a-f0-9]{24})/revoke", route)
             if post and match:
                 require(not body, "expected_empty_object")
@@ -701,10 +763,15 @@ def _handle(handler, panel, route, post, rate, admin):
         match = re.fullmatch(r"/api/v1/ai/plans/([a-f0-9]{24})", route)
         if not post and match:
             with p.db() as c:
-                row = c.execute("SELECT * FROM ai_access_proposals WHERE id=? AND token_id=? AND expires>?",
+                row = c.execute("SELECT p.*, ac.state AS approval_state FROM ai_access_proposals p "
+                                "LEFT JOIN ai_access_actions ac ON ac.token_id=p.token_id "
+                                "AND ac.request_id='web:' || p.id "
+                                "WHERE p.id=? AND p.token_id=? AND p.expires>?",
                                 (match[1], actor["id"], now)).fetchone()
             require(bool(row), "plan_not_found", 404)
             answer = describe(row)
+            if row["approval_state"]:
+                answer["state"] = row["approval_state"]
             require(set(answer["nodes"]) <= set(actor["nodes"]), "plan_not_found", 404)
             return h.send(200, answer)
         raise Invalid(404, "route_not_found")

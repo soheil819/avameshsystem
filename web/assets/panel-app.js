@@ -12,6 +12,21 @@ function escapeHtml(value) {
 
 // web/src/shared/language/locales/panel-fa.ts
 var panelFa = {
+  "panel.mcpTitle": "\u0627\u062A\u0635\u0627\u0644 Codex \u0628\u0647 \u0622\u0648\u0627 \u0645\u0634",
+  "panel.mcpIntro": "\u0648\u0636\u0639\u06CC\u062A \u0646\u0648\u062F\u0647\u0627\u060C \u062A\u0648\u0646\u0644\u200C\u0647\u0627 \u0648 \u0645\u0634 \u0631\u0627 \u0628\u062E\u0648\u0627\u0646 \u06CC\u0627 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0633\u0627\u062E\u062A \u062A\u0648\u0646\u0644 \u062B\u0628\u062A \u06A9\u0646. \u062B\u0628\u062A \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0647\u06CC\u0686 \u062A\u0646\u0638\u06CC\u0645\u06CC \u0631\u0627 \u062A\u063A\u06CC\u06CC\u0631 \u0646\u0645\u06CC\u200C\u062F\u0647\u062F.",
+  "panel.mcpTokenStep": "\u06CC\u06A9 \u062A\u0648\u06A9\u0646 \u0628\u0627 \u0632\u0645\u0627\u0646 \u0627\u0639\u062A\u0628\u0627\u0631 \u06A9\u0648\u062A\u0627\u0647 \u0648 \u0641\u0642\u0637 \u0628\u0631\u0627\u06CC \u0646\u0648\u062F\u0647\u0627\u06CC \u0644\u0627\u0632\u0645 \u0628\u0633\u0627\u0632. \u0628\u0631\u0627\u06CC \u062B\u0628\u062A \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u060C \xAB\u062B\u0628\u062A \u067E\u06CC\u0634\u0646\u0647\u0627\u062F \u0628\u062F\u0648\u0646 \u0627\u062C\u0631\u0627\xBB \u0631\u0627 \u0631\u0648\u0634\u0646 \u0648 \u0645\u062C\u0648\u0632\u0647\u0627\u06CC \u0627\u062C\u0631\u0627\u06CC \u0645\u0633\u062A\u0642\u06CC\u0645 \u0631\u0627 \u062E\u0627\u0645\u0648\u0634 \u0628\u06AF\u0630\u0627\u0631.",
+  "panel.mcpDownload": "\u062F\u0627\u0646\u0644\u0648\u062F \u0631\u0627\u0628\u0637 MCP \u0628\u0631\u0627\u06CC \u0645\u06A9",
+  "panel.mcpSetupStep": "\u0631\u0648\u06CC \u0645\u06A9 \u0628\u0627 Codex CLI \u0648 uv\u060C \u0641\u0627\u06CC\u0644 \u062F\u0627\u0646\u0644\u0648\u062F\u0634\u062F\u0647 \u0631\u0627 \u062F\u0631 Downloads \u0646\u06AF\u0647 \u062F\u0627\u0631 \u0648 \u0641\u0631\u0645\u0627\u0646\u200C\u0647\u0627\u06CC \u0632\u06CC\u0631 \u0631\u0627 \u0627\u062C\u0631\u0627 \u06A9\u0646. \u0631\u0648\u06CC Apple Silicon \u0627\u0632 uv \u0646\u0633\u062E\u0647\u0654 ARM64 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646.",
+  "panel.mcpSecretStep": "\u0622\u062F\u0631\u0633 HTTPS \u0647\u0645\u06CC\u0646 \u067E\u0646\u0644 \u0648 \u062A\u0648\u06A9\u0646 \u0631\u0627 \u062F\u0631 \u062A\u0631\u0645\u06CC\u0646\u0627\u0644 \u0648\u0627\u0631\u062F \u06A9\u0646. \u0648\u0631\u0648\u062F\u06CC \u062A\u0648\u06A9\u0646 \u0645\u062E\u0641\u06CC \u0627\u0633\u062A\u061B \u0628\u0639\u062F \u0627\u0632 \u0628\u0631\u0631\u0633\u06CC \u0627\u062A\u0635\u0627\u0644 \u062F\u0631 Keychain \u0630\u062E\u06CC\u0631\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F. \u062A\u0648\u06A9\u0646 \u0631\u0627 \u062F\u0631 \u0686\u062A \u0646\u0641\u0631\u0633\u062A.",
+  "panel.mcpReviewStep": "\u062F\u0631 \u06CC\u06A9 \u0686\u062A \u062C\u062F\u06CC\u062F Codex \u0627\u0632 MCP \u0622\u0648\u0627 \u0645\u0634 \u0648\u0636\u0639\u06CC\u062A \u0646\u0648\u062F\u0647\u0627 \u0631\u0627 \u0628\u062E\u0648\u0627\u0647. \u0628\u0631\u0627\u06CC \u0633\u0627\u062E\u062A \u062A\u0648\u0646\u0644\u060C Codex \u0641\u0642\u0637 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062B\u0628\u062A \u0645\u06CC\u200C\u06A9\u0646\u062F. \u0635\u0627\u062F\u0631\u06A9\u0646\u0646\u062F\u0647\u0654 \u062A\u0648\u06A9\u0646 \u0628\u0627\u06CC\u062F \u062C\u0632\u0626\u06CC\u0627\u062A \u0631\u0627 \u062F\u0631 \u0647\u0645\u06CC\u0646 \u0635\u0641\u062D\u0647 \u0628\u0628\u06CC\u0646\u062F \u0648 \u0627\u062C\u0631\u0627 \u0631\u0627 \u062A\u0623\u06CC\u06CC\u062F \u06A9\u0646\u062F. \u0645\u0647\u0644\u062A \u062A\u0623\u06CC\u06CC\u062F \u062D\u062F\u0627\u06A9\u062B\u0631 \u06F1\u06F5 \u062F\u0642\u06CC\u0642\u0647 \u0627\u0633\u062A.",
+  "panel.mcpApproveTunnel": "\u062A\u0623\u06CC\u06CC\u062F \u0648 \u0633\u0627\u062E\u062A \u062A\u0648\u0646\u0644",
+  "panel.mcpConfirmTunnel": "\u062A\u0648\u0646\u0644 \u0628\u0627 \u0647\u0645\u06CC\u0646 \u0645\u0634\u062E\u0635\u0627\u062A \u0648\u0627\u0642\u0639\u0627\u064B \u0633\u0627\u062E\u062A\u0647 \u0634\u0648\u062F\u061F",
+  "panel.mcpApprovalUnconfirmed": "\u0627\u062C\u0631\u0627 \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F. \u0648\u0636\u0639\u06CC\u062A \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0648 \u062A\u0648\u0646\u0644 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u061B \u0628\u062F\u0648\u0646 \u0628\u0631\u0631\u0633\u06CC \u062F\u0648\u0628\u0627\u0631\u0647 \u0627\u062C\u0631\u0627 \u0646\u06A9\u0646.",
+  "panel.mcpApplied": "\u0627\u062C\u0631\u0627 \u0634\u062F",
+  "panel.mcpRunning": "\u062F\u0631 \u062D\u0627\u0644 \u0627\u062C\u0631\u0627",
+  "panel.mcpRejected": "\u0631\u062F \u0634\u062F",
+  "panel.mcpNeedsVerification": "\u0646\u06CC\u0627\u0632 \u0628\u0647 \u0628\u0631\u0631\u0633\u06CC \u062F\u0633\u062A\u06CC",
+  "panel.mcpProposalOnly": "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u0628\u0631\u0631\u0633\u06CC",
   // Server dialogs
   "panel.editServerConnection": "\u0648\u06CC\u0631\u0627\u06CC\u0634 \u0627\u062A\u0635\u0627\u0644 \u0633\u0631\u0648\u0631",
   "panel.changeTheIpAddressSshUser": "IP\u060C \u06A9\u0627\u0631\u0628\u0631 SSH\u060C \u0645\u0648\u0642\u0639\u06CC\u062A \u0648 \u0645\u0633\u06CC\u0631 \u067E\u0631\u0648\u06A9\u0633\u06CC \u0631\u0627 \u062A\u063A\u06CC\u06CC\u0631 \u0628\u062F\u0647.",
@@ -1430,6 +1445,7 @@ var labels = {
   servers: "\u0633\u0631\u0648\u0631\u0647\u0627",
   accounts: "\u0645\u062F\u06CC\u0631\u0627\u0646 \u067E\u0646\u0644",
   assistant: "\u062F\u0633\u062A\u06CC\u0627\u0631 \u0622\u0648\u0627\u0645\u0634",
+  mcp: "\u0627\u062A\u0635\u0627\u0644 MCP",
   settings: "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A",
   security: "\u0627\u0645\u0646\u06CC\u062A \u062D\u0633\u0627\u0628"
 };
@@ -1443,6 +1459,7 @@ var subtitles = {
   forwards: "\u0641\u0648\u0631\u0648\u0627\u0631\u062F \u0648 \u062A\u0648\u0632\u06CC\u0639 TCP \u0631\u0648\u06CC \u0645\u0633\u06CC\u0631\u0647\u0627\u06CC \u062A\u0648\u0646\u0644\u06CC",
   "proxy-lines": "\u0645\u062F\u06CC\u0631\u06CC\u062A \u062E\u0637\u0648\u0637 \u067E\u0631\u0648\u06A9\u0633\u06CC \u0648 \u0641\u0648\u0631\u0648\u0627\u0631\u062F\u0647\u0627\u06CC \u0622\u0646\u200C\u0647\u0627",
   assistant: "\u06AF\u0641\u062A\u06AF\u0648 \u0648 \u0628\u0631\u0631\u0633\u06CC \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A \u067E\u06CC\u0634\u0646\u0647\u0627\u062F\u06CC",
+  mcp: "\u0631\u0627\u0647\u0646\u0645\u0627\u06CC \u0627\u062A\u0635\u0627\u0644 Codex \u0648 \u062A\u0623\u06CC\u06CC\u062F \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627",
   settings: "\u062F\u0627\u0645\u0646\u0647\u060C \u06AF\u0648\u0627\u0647\u06CC TLS\u060C \u0631\u0628\u0627\u062A\u060C \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0648 \u0627\u0645\u0646\u06CC\u062A \u062D\u0633\u0627\u0628"
 };
 function createPageNavigator(state2, actions) {
@@ -1453,7 +1470,7 @@ function createPageNavigator(state2, actions) {
     if (name === "security") name = "settings";
     if (!labels[name]) name = "overview";
     if (["mfa_setup", "mfa_verify"].includes(state2.role) && name !== "settings") name = "settings";
-    const adminOnly = ["accounts", "assistant"];
+    const adminOnly = ["accounts", "assistant", "mcp"];
     if (adminOnly.includes(name) && state2.role !== "admin") name = "overview";
     state2.page = name;
     document.querySelectorAll("[data-page]").forEach((button) => {
@@ -1799,6 +1816,36 @@ function createAiTokens(element14, canUse) {
         const details = text("pre", JSON.stringify(item.parameters, null, 2));
         details.dir = "ltr";
         line.append(details);
+        const statuses2 = {
+          proposal_only: "panel.mcpProposalOnly",
+          applied: "panel.mcpApplied",
+          running: "panel.mcpRunning",
+          rejected: "panel.mcpRejected",
+          needs_verification: "panel.mcpNeedsVerification"
+        };
+        line.append(text("p", panelText(Object.prototype.hasOwnProperty.call(statuses2, item.state) && statuses2[item.state] || "panel.mcpProposalOnly")));
+        if (item.can_approve && item.operation === "tunnel.create" && /^[a-f0-9]{24}$/.test(item.id)) {
+          const apply = text("button", panelText("panel.mcpApproveTunnel"));
+          apply.type = "button";
+          apply.addEventListener("click", async () => {
+            if (apply.disabled || !canUse() || !window.confirm(panelText("panel.mcpConfirmTunnel") + "\n" + JSON.stringify(item.parameters, null, 2))) return;
+            apply.disabled = true;
+            const current = generation;
+            try {
+              await api2("proposals/" + encodeURIComponent(item.id) + "/approve", {});
+              if (generation === current && canUse()) {
+                message.textContent = panelText("panel.mcpApplied");
+                await load();
+              }
+            } catch {
+              if (generation === current && canUse()) {
+                message.textContent = panelText("panel.mcpApprovalUnconfirmed");
+                await load();
+              }
+            }
+          });
+          line.append(apply);
+        }
         el("proposals").append(line);
       }
       if (!proposals.items.length) el("proposals").append(text("li", panelText("panel.noActiveProposals")));
@@ -6053,7 +6100,7 @@ function saveCachedRoutedMeshStatus(status) {
 var $ = (s) => document.querySelector(s);
 var $$ = (s) => [...document.querySelectorAll(s)];
 var state = { tunnels: [], servers: [], serverStatus: [], serverUpdateProgress: {}, sharedMeshView: null, meshLayout: {}, localGeo: null, localGeoBusy: false, localGeoCheckedAt: 0, forwards: [], proxyLines: [], proxyForwards: [], meshProxyForwards: [], routedMesh: loadCachedRoutedMeshStatus(), routedMeshBusy: false, xrayStatus: null, proxyXrayStatus: null, haproxy: null, panelUpdateStatus: null, role: "viewer", page: "overview", busy: false, mfaChallenge: null, mfaStatus: null, username: null };
-var aiTokens = createAiTokens(document.querySelector("#aiTokensCard"), () => !$("#app").hidden && state.role === "admin" && state.page === "settings");
+var aiTokens = createAiTokens(document.querySelector("#aiTokensCard"), () => !$("#app").hidden && state.role === "admin" && state.page === "mcp");
 var assistant = createPanelAssistant(() => !$("#app").hidden && state.role === "admin" && (state.page === "settings" || state.page === "assistant") ? state.page : null);
 var page = createPageNavigator(state, {
   onPageChange: () => {
@@ -7972,7 +8019,6 @@ var { loadAccounts } = createAccountsFeature(api, state);
 showLogin();
 void loadPanelVersion();
 var hash = location.hash.slice(1);
-if (labels[hash]) page(hash);
 api("/api/v1/auth/session").then(async (d) => {
   if (!d.ok) return;
   state.role = d.role;

@@ -1,6 +1,21 @@
 import type { panelEn } from './panel-en';
 
 export const panelFa = {
+  'panel.mcpTitle': "اتصال Codex به آوا مش",
+  'panel.mcpIntro': "وضعیت نودها، تونل‌ها و مش را بخوان یا درخواست ساخت تونل ثبت کن. ثبت درخواست هیچ تنظیمی را تغییر نمی‌دهد.",
+  'panel.mcpTokenStep': "یک توکن با زمان اعتبار کوتاه و فقط برای نودهای لازم بساز. برای ثبت درخواست، «ثبت پیشنهاد بدون اجرا» را روشن و مجوزهای اجرای مستقیم را خاموش بگذار.",
+  'panel.mcpDownload': "دانلود رابط MCP برای مک",
+  'panel.mcpSetupStep': "روی مک با Codex CLI و uv، فایل دانلودشده را در Downloads نگه دار و فرمان‌های زیر را اجرا کن. روی Apple Silicon از uv نسخهٔ ARM64 استفاده کن.",
+  'panel.mcpSecretStep': "آدرس HTTPS همین پنل و توکن را در ترمینال وارد کن. ورودی توکن مخفی است؛ بعد از بررسی اتصال در Keychain ذخیره می‌شود. توکن را در چت نفرست.",
+  'panel.mcpReviewStep': "در یک چت جدید Codex از MCP آوا مش وضعیت نودها را بخواه. برای ساخت تونل، Codex فقط درخواست ثبت می‌کند. صادرکنندهٔ توکن باید جزئیات را در همین صفحه ببیند و اجرا را تأیید کند. مهلت تأیید حداکثر ۱۵ دقیقه است.",
+  'panel.mcpApproveTunnel': "تأیید و ساخت تونل",
+  'panel.mcpConfirmTunnel': "تونل با همین مشخصات واقعاً ساخته شود؟",
+  'panel.mcpApprovalUnconfirmed': "اجرا تأیید نشد. وضعیت درخواست و تونل را بررسی کن؛ بدون بررسی دوباره اجرا نکن.",
+  'panel.mcpApplied': "اجرا شد",
+  'panel.mcpRunning': "در حال اجرا",
+  'panel.mcpRejected': "رد شد",
+  'panel.mcpNeedsVerification': "نیاز به بررسی دستی",
+  'panel.mcpProposalOnly': "در انتظار بررسی",
   // Server dialogs
   'panel.editServerConnection': "ویرایش اتصال سرور",
   'panel.changeTheIpAddressSshUser': "IP، کاربر SSH، موقعیت و مسیر پروکسی را تغییر بده.",

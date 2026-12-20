@@ -7,6 +7,8 @@ const en: LocaleDefinition = {
   direction: 'ltr',
   messages: {
     ...panelEn,
+    'nav.mcp': 'MCP connection',
+    'subtitle.mcp': 'Codex setup and request approvals',
     'nav.overview': 'Overview',
     'nav.traffic': 'Traffic usage',
     'nav.tunnels': 'Tunnels',

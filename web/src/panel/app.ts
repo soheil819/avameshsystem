@@ -79,7 +79,7 @@ const routedMeshCacheKey='avatun.routed-mesh-status.v2';
 function loadCachedRoutedMeshStatus():RoutedMeshStatus|null{try{const value=JSON.parse(localStorage.getItem(routedMeshCacheKey)||'null');return value&&Array.isArray(value.nodes)?value:null}catch{return null}}
 function saveCachedRoutedMeshStatus(status:RoutedMeshStatus):void{try{localStorage.setItem(routedMeshCacheKey,JSON.stringify(status))}catch{}}
 const $=<T extends Element = any>(s:string):T=>document.querySelector(s) as T,$$=<T extends Element = any>(s:string):T[]=>[...document.querySelectorAll<T>(s)],state:RuntimeState={tunnels:[],servers:[],serverStatus:[],serverUpdateProgress:{},sharedMeshView:null,meshLayout:{},localGeo:null,localGeoBusy:false,localGeoCheckedAt:0,forwards:[],proxyLines:[],proxyForwards:[],meshProxyForwards:[],routedMesh:loadCachedRoutedMeshStatus(),routedMeshBusy:false,xrayStatus:null,proxyXrayStatus:null,haproxy:null,panelUpdateStatus:null,role:'viewer',page:'overview',busy:false,mfaChallenge:null,mfaStatus:null,username:null};
-const aiTokens = createAiTokens(document.querySelector<HTMLElement>('#aiTokensCard'), () => !$('#app').hidden && state.role === 'admin' && state.page === 'settings');
+const aiTokens = createAiTokens(document.querySelector<HTMLElement>('#aiTokensCard'), () => !$('#app').hidden && state.role === 'admin' && state.page === 'mcp');
 const assistant = createPanelAssistant(() => !$('#app').hidden && state.role === 'admin' && (state.page === 'settings' || state.page === 'assistant') ? state.page : null);
 const page = createPageNavigator(state, {
  onPageChange:()=>{
@@ -862,8 +862,8 @@ $('#tunnelForm').onsubmit=async (e:SubmitEvent)=>{
 const { loadAccounts } = createAccountsFeature(api,state);
 showLogin();
 void loadPanelVersion();
+// Preserve protected deep links until the session role is known.
 const hash=location.hash.slice(1);
-if(labels[hash])page(hash);
 api('/api/v1/auth/session').then(async d=>{
  if(!d.ok)return;
  state.role=d.role;

@@ -6664,6 +6664,12 @@ def server(host,port):
                 f=pathlib.Path(__file__).resolve().parents[1]/"web/index.html";return self.send_static(f.read_bytes(),"text/html; charset=utf-8",revalidate=False)
             if route=="/assets/Yekan.woff2":
                 f=pathlib.Path(__file__).resolve().parents[1]/"web/assets/Yekan.woff2";return self.send(200,f.read_bytes(),"font/woff2")
+            if route=="/assets/avamesh-mcp.py":
+                if not self.secure_web_admin(self.role()):
+                    return self.send(403,{"error":"HTTPS web administrator required"})
+                f=pathlib.Path(__file__).resolve().parents[1]/"web/assets/avamesh-mcp.py"
+                if not f.is_file():return self.send(404,{"error":"MCP connector is not installed"})
+                return self.send_static(f.read_bytes(),"text/plain; charset=utf-8",revalidate=False)
             if route=="/assets/ui-language.js":
                 f=pathlib.Path(__file__).resolve().parents[1]/"web/assets/ui-language.js"
                 if not f.is_file():return self.send(404,{"error":"Language asset is not installed"})

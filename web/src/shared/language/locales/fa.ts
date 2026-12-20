@@ -7,6 +7,8 @@ const fa: LocaleDefinition = {
   direction: 'rtl',
   messages: {
     ...panelFa,
+    'nav.mcp': 'اتصال MCP',
+    'subtitle.mcp': 'راهنمای اتصال Codex و تأیید درخواست‌ها',
     'nav.overview': 'نمای کلی',
     'nav.traffic': 'مصرف ترافیک',
     'nav.tunnels': 'تونل‌ها',

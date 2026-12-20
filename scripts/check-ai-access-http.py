@@ -268,11 +268,12 @@ class Access(unittest.TestCase):
                             "-subj", "/CN=panel.test", "-keyout", str(root/"privkey.pem"),
                             "-out", str(root/"fullchain.pem")], check=True, capture_output=True)
             with panel.db() as c:
-                for name, role in (("admin", "admin"), ("viewer", "viewer")):
+                for name, role in (("admin", "admin"), ("other", "admin"), ("viewer", "viewer")):
                     c.execute("INSERT INTO accounts(name,role,digest) VALUES(?,?,?)",
                               (name, role, panel.password_digest("fixture-password")))
             admin = panel._new_session("admin", "admin")
             viewer = panel._new_session("viewer", "viewer")
+            other = panel._new_session("other", "admin")
             others = stack.enter_context(patch.object(panel, "server_rows", return_value=[
                 {"id": "test-a", "host": "192.0.2.1"}, {"id": "test-b", "host": "192.0.2.2"}]))
             stack.enter_context(patch.object(panel, "MONITOR_SERVERS", [
@@ -306,7 +307,7 @@ class Access(unittest.TestCase):
                 self.assertEqual(send(prefix, session=viewer)[0], 403)
                 self.assertEqual(send(prefix, session=admin, origin="https://other.invalid", body={})[0], 403)
                 self.assertEqual(send("/ai-integrations", session=admin)[0], 302)
-                self.assertEqual(send("/ai-integrations", session=admin)[1]["Location"], "/#settings")
+                self.assertEqual(send("/ai-integrations", session=admin)[1]["Location"], "/#mcp")
                 self.assertEqual(send("/ai-integrations", session=admin)[1]["Cache-Control"], "no-store")
                 body = {"label": "fixture", "nodes": ["local", "test-a"], "can_plan": True, "hours": 1}
                 status, headers, raw = send(prefix, session=admin, body=body)
@@ -381,7 +382,50 @@ class Access(unittest.TestCase):
                                       session=admin, body={})[0], 200)
                 self.assertEqual(send(actions, token=writer, body=action)[0], 401)
 
+                # MCP can request creation, but only the issuer's HTTPS
+                # browser session may run the exact saved action.
+                status, _, raw = send(prefix, session=admin, body={
+                    "label": "mcp-fixture", "nodes": ["test-a", "test-b"],
+                    "can_plan": True, "hours": 1})
+                self.assertEqual(status, 201)
+                mcp_token = json.loads(raw)["token"]
+                mcp_plan = {"operation": "tunnel.create", "parameters": {
+                    "id": "mcp-new", "node_a": "test-a", "node_b": "test-b", "transport": "ipip"}}
+                status, _, raw = send(plans, token=mcp_token, body=mcp_plan)
+                self.assertEqual(status, 202)
+                mcp_id = json.loads(raw)["id"]
+                proposal_route = "/api/v1/admin/ai/proposals/" + mcp_id + "/approve"
+                mutate.reset_mock()
+                mutate.side_effect = lambda request, **_: {"ok": True, "id": request["id"]}
+                self.assertEqual(send(proposal_route, token=mcp_token, body={})[0], 403)
+                self.assertEqual(send(proposal_route, session=viewer, body={})[0], 403)
+                self.assertEqual(send(proposal_route, session=other, body={})[0], 404)
+                self.assertEqual(send(proposal_route, session=admin, origin="https://other.invalid", body={})[0], 403)
+                self.assertEqual(send(proposal_route, session=admin, body={"transport": "gre"})[0], 400)
+                mutate.assert_not_called()
+                listing = json.loads(send("/api/v1/admin/ai/proposals", session=admin)[2])
+                self.assertTrue(next(x for x in listing["items"] if x["id"] == mcp_id)["can_approve"])
+                self.assertEqual(send("/assets/avamesh-mcp.py", session=viewer)[0], 403)
+                asset = send("/assets/avamesh-mcp.py", session=admin)
+                self.assertEqual(asset[0], 200)
+                self.assertIn(b"avamesh_propose_tunnel", asset[2])
+                self.assertEqual(send(proposal_route, session=admin, body={})[0], 200)
+                self.assertEqual(send(proposal_route, session=admin, body={})[0], 200)
+                mutate.assert_called_once()
+                self.assertEqual(mutate.call_args.args[0]["id"], "mcp-new")
+                status, _, raw = send(plans + "/" + mcp_id, token=mcp_token)
+                self.assertEqual((status, json.loads(raw)["state"]), (200, "applied"))
+                self.assertEqual(send(actions, token=mcp_token,
+                                      body={**mcp_plan, "request_id": "d" * 24})[0], 403)
+                status, _, raw = send(plans, token=mcp_token, body={
+                    **mcp_plan, "parameters": {**mcp_plan["parameters"], "id": "mcp-rebind"}})
+                self.assertEqual(status, 202)
+                second_id = json.loads(raw)["id"]
+
                 others.return_value[0]["host"] = "192.0.2.3"
+                blocked = "/api/v1/admin/ai/proposals/" + second_id + "/approve"
+                self.assertEqual(send(blocked, session=admin, body={})[0], 403)
+                mutate.assert_called_once()
                 self.assertNotIn(b"test-a", send(top, token=token)[2])
                 self.assertEqual(send(plans + "/" + proposal["id"], token=token)[0], 404)
                 self.assertEqual(send(prefix + "/" + ident + "/revoke", session=admin, body={})[0], 200)
@@ -396,11 +440,21 @@ class Access(unittest.TestCase):
                         context.add_cookies([{"name":"tunnelmgr_session","value":admin,"url":host,"secure":True,
                                               "httpOnly":True,"sameSite":"Strict"}])
                         page = context.new_page()
-                        page.goto(host + "/ai-integrations")
-                        self.assertTrue(page.url.endswith("/#settings"))
-                        card = page.locator("#app [data-page-view=settings] #aiTokensCard")
+                        page.set_default_timeout(7000)
+                        page.goto(host + "/ai-integrations", wait_until="domcontentloaded")
+                        page.wait_for_url("**/#mcp")
+                        card = page.locator("#app [data-page-view=mcp] #aiTokensCard")
                         card.wait_for(state="visible")
                         self.assertTrue(page.locator("#nav").is_visible())
+                        self.assertEqual(page.locator('[data-page=mcp]').get_attribute("aria-current"), "page")
+                        self.assertTrue(page.locator('#mcpGuideTitle').is_visible())
+                        self.assertEqual(page.locator('a[download="avamesh-mcp.py"]').count(), 1)
+                        page.evaluate("window.avatunLanguage.set('en')")
+                        self.assertIn("Connect Codex", page.locator("#mcpGuideTitle").inner_text())
+                        page.set_viewport_size({"width": 390, "height": 844})
+                        self.assertTrue(page.locator("#mcpGuideTitle").is_visible())
+                        page.evaluate("window.avatunLanguage.set('fa')")
+                        page.set_viewport_size({"width": 1280, "height": 800})
                         self.assertNotEqual(card.evaluate("node => getComputedStyle(node).backgroundColor"), "rgba(0, 0, 0, 0)")
                         card.locator('[name=nodes][value="local"]').check()
                         tunnel_opts = card.locator('[data-ai="tunnels"] input')
@@ -417,7 +471,7 @@ class Access(unittest.TestCase):
                         self.assertTrue(ai_access.TOKEN.fullmatch(once))
                         page.locator('#nav [data-page="overview"]').click()
                         self.assertEqual(card.locator('[data-ai="token"]').input_value(), "")
-                        page.locator('#nav [data-page="settings"]').click()
+                        page.locator('#nav [data-page="mcp"]').click()
                         card.locator('[data-ai="tokens"] li').filter(has_text="browser-fixture").wait_for()
                         self.assertEqual(card.locator('[data-ai="token"]').input_value(), "")
                         self.assertFalse(page.evaluate("(token) => JSON.stringify(localStorage).includes(token)", once))
@@ -425,6 +479,29 @@ class Access(unittest.TestCase):
                         card.locator('[data-ai="tokens"] li').filter(has_text="browser-fixture").get_by_role("button").click()
                         card.locator('[data-ai="tokens"] li').filter(has_text="browser-fixture").wait_for(state="detached")
                         self.assertEqual(send(top, token=once)[0], 401)
+                        # A real click in the browser must run only after the
+                        # modal is accepted, with the original stored action.
+                        status, _, raw = send(prefix, session=admin, body={
+                            "label": "mcp-browser", "nodes": ["test-a", "test-b"],
+                            "can_plan": True, "hours": 1})
+                        self.assertEqual(status, 201)
+                        browser_token = json.loads(raw)["token"]
+                        status, _, raw = send(plans, token=browser_token, body={
+                            **mcp_plan, "parameters": {**mcp_plan["parameters"], "id": "mcp-browser-pair"}})
+                        self.assertEqual(status, 202)
+                        browser_plan = json.loads(raw)["id"]
+                        card.locator('[data-ai="reload"]').click()
+                        entry = card.locator('[data-ai="proposals"] li').filter(has_text="mcp-browser-pair")
+                        apply = entry.get_by_role("button")
+                        mutate.reset_mock()
+                        page.once("dialog", lambda dialog: dialog.dismiss())
+                        apply.click()
+                        mutate.assert_not_called()
+                        page.once("dialog", lambda dialog: dialog.accept())
+                        apply.click()
+                        apply.wait_for(state="detached")
+                        mutate.assert_called_once()
+                        self.assertEqual(json.loads(send(plans + "/" + browser_plan, token=browser_token)[2])["state"], "applied")
                         browser.close()
 
     def test_forward_mutation_only_for_bound_mesh_nodes(self):

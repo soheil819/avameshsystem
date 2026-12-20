@@ -55,11 +55,15 @@ try {
   }
   assert(traffic().includes('لبهٔ آزمایشی'), 'A server name was translated or removed');
   assert(!arabic.test(traffic().replaceAll('لبهٔ آزمایشی','')), 'Traffic still has Persian panel copy');
-  for(const page of ['overview','mesh','servers','tunnels','forwards','proxy-lines','accounts','assistant','settings']){
+  for(const page of ['overview','mesh','servers','tunnels','forwards','proxy-lines','accounts','assistant','mcp','settings']){
     click(page);
     const section = document.querySelector('[data-page-view="'+page+'"]');
     assert(section && !section.hidden && !arabic.test(read('#pageTitle')), 'English navigation: '+page);
   }
+  click('mcp');
+  assert(read('#mcpGuideTitle').includes('Connect Codex'), 'MCP guide title did not localize');
+  assert(read('[data-page-view=mcp]').includes('Approve') || read('[data-page-view=mcp]').includes('approve'), 'Missing MCP approval guidance');
+  click('settings');
   const uiLanguage = document.querySelector('#uiLanguage');
   uiLanguage.value = 'fa';
   uiLanguage.dispatchEvent(new Event('change'));

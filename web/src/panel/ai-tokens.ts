@@ -1,7 +1,7 @@
 import { panelLocale, panelText } from '../shared/language/panel';
 type Token = { id: string; label: string; nodes: string[]; execute: string[]; outbound_refs?: string[]; outbound_targets?: string[]; expires_at: number };
 type Inventory = { nodes: string[]; execute: string[]; outbound_refs?: string[]; items: Token[] };
-type Proposal = { operation: string; nodes: string[]; parameters: Record<string, unknown>; expires_at: number };
+type Proposal = { id: string; state: string; can_approve?: boolean; operation: string; nodes: string[]; parameters: Record<string, unknown>; expires_at: number };
 const names: Record<string, string> = {
   'tunnel.create': panelText('panel.ipipAndGreLegacyPermission'),
   'haproxy.forward.set': panelText('panel.createHaproxyPortForwardsToInternal'),
@@ -132,7 +132,33 @@ export function createAiTokens(element: HTMLElement | null, canUse: () => boolea
       for (const item of proposals.items) {
         const line = text('li', item.operation + ' · ' + item.nodes.join(`${panelText('panel.listSeparator')} `) + ` ${panelText('panel.until')} ` + stamp(item.expires_at));
         const details = text('pre', JSON.stringify(item.parameters, null, 2));
-        details.dir = 'ltr'; line.append(details); el('proposals').append(line);
+        details.dir = 'ltr'; line.append(details);
+        const statuses = {
+          proposal_only: 'panel.mcpProposalOnly', applied: 'panel.mcpApplied', running: 'panel.mcpRunning',
+          rejected: 'panel.mcpRejected', needs_verification: 'panel.mcpNeedsVerification',
+        } as const;
+        line.append(text('p', panelText((Object.prototype.hasOwnProperty.call(statuses, item.state) && statuses[item.state as keyof typeof statuses]) || 'panel.mcpProposalOnly')));
+        if (item.can_approve && item.operation === 'tunnel.create' && /^[a-f0-9]{24}$/.test(item.id)) {
+          const apply = text('button', panelText('panel.mcpApproveTunnel'));
+          apply.type = 'button';
+          apply.addEventListener('click', async () => {
+            if (apply.disabled || !canUse() || !window.confirm(panelText('panel.mcpConfirmTunnel') +
+                '\n' + JSON.stringify(item.parameters, null, 2))) return;
+            apply.disabled = true;
+            const current = generation;
+            try {
+              await api('proposals/' + encodeURIComponent(item.id) + '/approve', {});
+              if (generation === current && canUse()) { message.textContent = panelText('panel.mcpApplied'); await load(); }
+            } catch {
+              if (generation === current && canUse()) {
+                message.textContent = panelText('panel.mcpApprovalUnconfirmed');
+                await load();
+              }
+            }
+          });
+          line.append(apply);
+        }
+        el('proposals').append(line);
       }
       if (!proposals.items.length) el('proposals').append(text('li', panelText('panel.noActiveProposals')));
     } catch { if (turn === request && canUse()) fail(); }
