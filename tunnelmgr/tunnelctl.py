@@ -1094,15 +1094,69 @@ def probe_tunnel_links(local_items,remote_statuses,servers):
                 item['health']={'state':'monitor-only','reachable':None,'checked_at':int(time.time()),'probe_error':reason,**base};continue
             payload={'op':'probe','id':ident,'peer':peer,'interface':interface,'local':own if ipsec else None}
             jobs.append((item,sid,payload,base))
-    def run_probe(job):
-        item,sid,payload,base=job
-        try:
-            result=privileged(payload) if sid=='local' else server_remote(servers[sid],payload)
-            return item,{**result,**base}
-        except Exception as error:
-            return item,{'state':'error','reachable':False,'checked_at':int(time.time()),'probe_error':str(error)[-500:],**base}
-    with ThreadPoolExecutor(max_workers=min(8,max(1,len(jobs)))) as pool:
-        for item,health in pool.map(run_probe,jobs):item['health']=health
+    # The SSH transport and the remote privileged daemon already serialize
+    # requests per host. Batch only the read-only tunnel probes, not inventory
+    # or configuration. Keep each batch below the jump-transport deadline.
+    work=[]
+    remote_jobs={}
+    for job in jobs:
+        _,sid,_,_=job
+        if sid=='local':work.append([job])
+        else:remote_jobs.setdefault(sid,[]).append(job)
+    for group in remote_jobs.values():
+        work.extend(group[i:i+TUNNEL_PROBE_BATCH_LIMIT]
+                    for i in range(0,len(group),TUNNEL_PROBE_BATCH_LIMIT))
+
+    def error_health(reason):
+        return {'state':'monitor-only','reachable':None,'checked_at':int(time.time()),'probe_error':reason}
+
+    def run_batch(group):
+        sid=group[0][1]
+        if len(group)==1:
+            _,_,payload,_=group[0]
+            try:
+                result=privileged(payload) if sid=='local' else server_remote(servers[sid],payload)
+                if sid!='local' and not _valid_tunnel_probe_result(result):
+                    result=error_health('Tunnel probe result could not be verified')
+                elif not isinstance(result,dict):
+                    raise ValueError('invalid tunnel probe response')
+            except Exception as error:
+                result=({'state':'error','reachable':False,'checked_at':int(time.time()),'probe_error':str(error)[-500:]}
+                        if sid=='local' else error_health('Tunnel probe request unavailable'))
+            results=[result]
+        else:
+            # Outer failures are not retried per item: a slow or unreachable
+            # host must not amplify into a burst of singleton SSH requests.
+            try:
+                reply=server_remote(servers[sid],{'op':'probe-batch',
+                    'checks':[payload for _,_,payload,_ in group]})
+                items=reply.get('items') if isinstance(reply,dict) else None
+                if isinstance(items,list) and len(items)==len(group):
+                    results=[]
+                    for entry,(_,_,request,_) in zip(items,group):
+                        result=entry.get('health') if isinstance(entry,dict) and entry.get('id')==request['id'] else None
+                        results.append(result if _valid_tunnel_probe_result(result)
+                                       else error_health('Tunnel probe result could not be verified'))
+                else:
+                    results=[error_health('Tunnel probe batch could not be verified')]*len(group)
+            except Exception:
+                results=[error_health('Tunnel probe batch unavailable')]*len(group)
+        return [(item,{**result,**base}) for (item,_,_,base),result in zip(group,results)]
+
+    if work:
+        with ThreadPoolExecutor(max_workers=min(8,len(work))) as pool:
+            for batch in pool.map(run_batch,work):
+                for item,health in batch:item['health']=health
+
+
+TUNNEL_PROBE_BATCH_LIMIT=8
+
+
+def _valid_tunnel_probe_result(result):
+    return (isinstance(result,dict) and not result.get('error')
+            and type(result.get('checked_at')) is int
+            and ((result.get('state')=='up' and result.get('reachable') is True)
+                 or (result.get('state')=='down' and result.get('reachable') is False)))
 
 def recommended_tunnel_mtu(server_a,server_b,host_a,host_b,transport):
     overhead={"backhaul":80,"gre":24,"gretap":38,"geneve":50,"vxlan":50,"ipip":20,"sit-6to4":20,"sit-isatap":20,"gre-fou":52,"ipip-fou":48,"sit-fou":48,"l2tpv3":36,"ipsec-ikev2":56,"ipsec-esp-udp":82,"esp":60,"wireguard":60,"openvpn":60,"openconnect":60}
@@ -1617,9 +1671,34 @@ def resource_monitor_loop():
         except Exception as e:print(f"resource monitor: {e}",file=sys.stderr,flush=True)
         wait_resource_poll(started)
 
+def _tunnel_probe_batch_code():
+    # The controller sends this fixed dispatcher over SSH, so slaves need no
+    # new API/version. Every item uses the original, validated privd probe.
+    return """import json,sys,time
+sys.path.insert(0,'/opt/tunnelmgr/tunnelmgr')
+import tunnelctl as t
+d=json.load(sys.stdin)
+checks=d.get('checks')
+if type(checks) is not list or not 1<=len(checks)<=BATCH_LIMIT:raise ValueError('invalid probe batch size')
+if any(type(x) is not dict or x.get('op')!='probe' or set(x)!={'op','id','peer','interface','local'} for x in checks):
+ raise ValueError('invalid probe batch entry')
+items=[]
+deadline=time.monotonic()+32
+for request in checks:
+ remaining=deadline-time.monotonic()
+ health=None
+ if remaining>0:
+  try:health=t.privileged(request,timeout=min(6,remaining))
+  except Exception:pass
+ items.append({'id':request['id'],'health':health})
+print(json.dumps({'items':items},ensure_ascii=False))
+""".replace('BATCH_LIMIT',str(TUNNEL_PROBE_BATCH_LIMIT))
+
 def server_remote(server,payload):
     if payload.get('op')=='resources' and not server.get('_wg_pinned'):
         return _run_server_remote(server,payload,_resource_remote_command())
+    if payload.get('op')=='probe-batch':
+        return _dispatch_server_remote(server,payload,_tunnel_probe_batch_code())
     code="import sys,json,subprocess,os,pathlib,shutil,time,ipaddress;sys.path.insert(0,'/opt/tunnelmgr/tunnelmgr');import tunnelctl as t;d=json.load(sys.stdin);op=d.get('op');out=None\nif op=='list':\n out=[]\n for x in t.rows():\n  try:\n   m=x['metadata'];native=m.get('native_profile');r=t.privileged({'op':'profile','group':'network','id':native,'action':'status'} if native else {'op':'status','id':x['id']});x['live']={'active':'ActiveState=active' in r.get('output','')} if native else r.get('status',{});ipsec=m.get('transport') in ('ipsec-ikev2','ipsec-esp-udp','esp');interface=m.get('tun_name') if m.get('manager')=='Backhaul' else (None if ipsec else t.tunnel_interface(x));x['interface_addresses']=t.interface_ip_addresses(interface) if interface else [];x['tun_addresses']=x['interface_addresses'];x['health']={'state':'monitor-only','reachable':None,'checked_at':int(time.time()),'probe_error':'waiting for central TUN peer probe'} if m.get('carrier')=='tun' and m.get('encapsulation')=='ipx' else t.tunnel_health(x)\n  except Exception as e:x['live']={'active':False};x['health']={'state':'error','error':str(e)}\n  x['server_id']="+repr(server['id'])+";out.append(x)\n services=[subprocess.run(['/usr/bin/systemctl','is-active',u],capture_output=True,text=True).stdout.strip() for u in ('tunnelmgr.service','tunnelmgr-privd.service')];out={'items':out,'services':services}\nelif op=='probe':\n out=t.privileged({'op':'probe','id':d['id'],'peer':d['peer'],'interface':d.get('interface'),'local':d.get('local')})\nelif op=='resources':\n out=t.resource_snapshot()\nelif op=='network-info':\n out=t.network_snapshot()\nelif op=='allocation-snapshot':\n out={'items':t.rows(),'network':t.network_snapshot()}\n if d.get('include_network_profiles'):\n  out['network_profiles']=[]\n  listed=t.privileged({'op':'profile','group':'network','id':'inventory','action':'list'})\n  if listed.get('error') or not isinstance(listed.get('items'),list):raise RuntimeError('Could not safely inspect saved network profiles.')\n  for profile_id in listed.get('items',[]):\n   result=t.privileged({'op':'profile','group':'network','id':profile_id,'action':'read'})\n   if result.get('error'):raise RuntimeError('Could not safely inspect saved network profiles.')\n   config=result.get('config')\n   if not config:raise RuntimeError('A network profile changed during allocation; retry after it finishes.')\n   out['network_profiles'].append({'profile_id':profile_id,**{key:config[key] for key in ('kind','interface','vni','port','inner_local','inner_peer') if key in config}})\n if d.get('include_l2tp'):\n  out['l2tp_profiles']=[]\n  for item in out['items']:\n   meta=item.get('metadata') or {};profile=meta.get('native_profile')\n   if meta.get('transport')!='l2tpv3' or not profile:continue\n   result=t.privileged({'op':'profile','group':'network','id':profile,'action':'read'})\n   if not result.get('config'):raise RuntimeError(result.get('error','could not read managed L2TPv3 profile'))\n   out['l2tp_profiles'].append(result['config'])\nelif op=='native-config':\n x=t.find(d['id']);n=x['metadata'].get('native_profile') if x else None\n out=t.privileged({'op':'profile','group':'network','id':n,'action':'read'}) if n else {'error':'native tunnel is missing'}\nelif op=='interface-stats':\n out=t.privileged({'op':'interface-stats','id':d['id'],'interface':d['interface']})\nelif op=='mtu-probe':\n out=t.path_mtu_probe(d['host'])\nelif op=='create':\n out=t.create_instance(d['data']) if d['data'].get('transport')=='backhaul' else t.create_native(d['data'])\nelif op=='config':\n out=t.tunnel_config(d['id'])\nelif op=='validate':\n out=t.validate_tunnel_config(d['data'])\nelif op=='update':\n out=t.update_tunnel(d['data'])\nelif op=='forward-apply':\n out=t.privileged({'op':'haproxy','id':'forwards','action':'apply','rules':d['rules']})\nelif op=='xray-config':\n out=t.privileged({'op':'xray-config','id':'xray','action':d.get('action','apply'),'config':d.get('config')})\nelif op=='forward-status':\n out=t.privileged({'op':'haproxy','id':'forwards','action':'status'})\nelif op=='secret':\n out=t.privileged({'op':'secret','id':d['id'],'action':d['action'],'kind':d.get('kind','token'),'value':d.get('value')})\nelif op=='operate':\n x=t.find(d['id'])\n if not x:raise ValueError('unknown tunnel')\n if d['action']=='delete':\n  out=t.remove_tunnel_endpoint(d['id'],delete_secret=not d.get('for_rebuild',False),for_rebuild=d.get('for_rebuild',False))\n else:\n  n=x['metadata'].get('native_profile');out=t.privileged({'op':'profile','group':'network','id':n,'action':d['action']} if n else {'op':d['action'],'id':d['id']})\nprint(json.dumps(out,ensure_ascii=False))"
     code=code.replace("('kind','interface','vni','port','inner_local','inner_peer')","('kind','interface','vni','port','fou_port','inner_local','inner_peer','mesh_pool','ike_udp_port')",1)
     code=code.replace("m=x['metadata'];native=m.get('native_profile');r=t.privileged(","m=x['metadata'];pango=m.get('manager')=='Pango';native=m.get('native_profile');r=t.privileged({'op':'pango','id':x['id'],'action':'status'} if pango else ",1)
@@ -1711,6 +1790,9 @@ def server_remote(server,payload):
         "elif op=='network-info':",1)
     code=code.replace("out=t.network_snapshot()", "out=t.network_snapshot()"+nl+
         " if d.get('mesh_base_inventory') is True:out['base_tunnels']=[{'id':x['id'],'device':t.tunnel_interface(x)} for x in t.rows()]",1)
+    return _dispatch_server_remote(server,payload,code)
+
+def _dispatch_server_remote(server,payload,code):
     guarded_code="import json\ntry:\n exec(compile("+repr(code)+", '<tunnelmgr-remote>', 'exec'))\nexcept Exception as exc:\n print(json.dumps({'error':str(exc)},ensure_ascii=False))"
     if server.get('_wg_pinned'):
         registry={s['id']:s for s in server_rows()} if server.get('proxy_server_id') else None
