@@ -1,5 +1,7 @@
 # avameshsystem Telegram management
 
+> These instructions are for the panel bot and Mini App. The new Russian and Simplified Chinese selections in epsilon.24 apply to the web panel, not the Telegram bot or Mini App.
+
 The optional bot uses the panel's password-authenticated API and receives
 updates through Telegram's HTTPS webhook when a panel domain and valid TLS
 certificate are configured. It uses port 8443 for webhook delivery. Before TLS

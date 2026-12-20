@@ -1,5 +1,7 @@
 # avaclient: remembered administrator and Android outage alerts
 
+> Historical rollout notes for AvaClient (now [AvaRoute](https://github.com/soheil819/avaroute)). Check the matching public app and panel release before relying on these features.
+
 Install the matching panel and Android builds together. On the existing production
 fleet the update is not applied until explicitly rolled out. The app can still sign
 in to an older panel, but device-session renewal and the outage inbox will not be

@@ -1,5 +1,7 @@
 # Panel performance review
 
+> Earlier performance review. [epsilon.22](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.22) added reused workers, grouped health checks and a lightweight node-side monitoring path; these are also in epsilon.23 and epsilon.24. They do not change tunnel forwarding settings.
+
 ## Changes
 - SQLite schema setup and legacy data migrations run once per on-disk database version,
   not on each request. Reads of report preferences no longer write default values.

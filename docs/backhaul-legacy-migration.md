@@ -1,5 +1,7 @@
 # Updating the panel on a server with legacy Backhaul
 
+> Historical migration detail for delta.18–delta.19. For current signed builds and the two update channels, see [GitHub updates](github-updates.md).
+
 The panel installer verifies the release bundle and checks Backhaul ownership
 under the manager lock. When an existing Backhaul unit, config, core, or
 manager executable is outside the manager's ownership, it reports

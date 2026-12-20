@@ -1,5 +1,7 @@
 # Tunnel rebuild lifecycle
 
+> These notes describe managed tunnel lifecycle operations. Use the [current operator guide](guides/en.md) for deployment and version selection.
+
 Edits and restarts use one controller transaction for exactly two managed
 endpoints. Restart keeps the saved configuration; edits use the submitted
 configuration while preserving credentials when appropriate.

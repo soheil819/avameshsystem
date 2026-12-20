@@ -1,5 +1,7 @@
 # Backhaul IP carriers
 
+> For current install and update commands, start with the [operator guide](guides/en.md). Preserve existing legacy Backhaul services during upgrades; see [migration notes](backhaul-legacy-migration.md).
+
 New web-created Backhaul tunnels use a real Linux TUN link for TCP, TCPMux,
 X-TCPMux, WS, WSS, WSMux, WSSMux, X-WSMux and AnyTLS. The selected carrier
 is retained in `tun_carrier`; `carrier=tun` identifies the layer-3 link.

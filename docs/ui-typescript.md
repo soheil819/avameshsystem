@@ -1,5 +1,7 @@
 # UI TypeScript migration
 
+> The production web panel offers Persian and English in epsilon.23; epsilon.24 Beta adds Russian (`ru`) and Simplified Chinese (`zh-Hans`). The language catalog and runtime are under `web/src/shared/language/`; keep placeholders intact and run the Chromium localization checks when changing catalogs.
+
 The UI is being migrated in small slices. Existing HTML and CSS remain in place while browser logic moves into typed modules under `web/src/`. Bundled browser assets are written to `web/assets/` because the panel serves only explicitly allowed asset routes and the installer copies that directory to the server.
 
 ## Development commands

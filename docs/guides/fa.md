@@ -4,9 +4,9 @@
 
 [صفحهٔ پروژه](../../README.md) · [English](en.md) · [فارسی](fa.md) · [Русский](ru.md) · [简体中文](zh-CN.md)
 
-این راهنما برای avameshsystem **gamma.32** است. دسترسی به مخزن خصوصی و فایل‌های انتشار به حساب مجاز گیت‌هاب نیاز دارد. [نسخه و فایل‌های امضاشده](https://github.com/soheil819/avameshsystem/releases/tag/gamma.32)
+نسخهٔ فعلی پایدار [`epsilon.23`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.23) و نسخهٔ آزمایشی [`epsilon.24`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.24) است. بتا زبان روسی و چینی ساده‌شده را کنار فارسی و انگلیسی به خود پنل اضافه می‌کند. زبان از **تنظیمات ← زبان پنل** عوض می‌شود.
 
-![نمای کلی پنل avameshsystem gamma.33 با داده‌های نمونهٔ سرورها](../screenshots/overview.jpg)
+![داشبورد آوا مش با داده‌های نمونهٔ سرورها](../media/panel-overview.jpg)
 
 ## امکانات پنل
 
@@ -15,14 +15,14 @@
 | نمای کلی | وضعیت سرورها و تونل‌ها، توپولوژی و نقشهٔ جهان، مصرف لحظه‌ای CPU، RAM، Swap و دیسک، سرعت ارسال و دریافت رابط شبکه، زمان روشن‌بودن و وضعیت آخرین نمونه. |
 | سرورها | ثبت و آزمون اتصال SSH، نصب و ارتقای مدیریت‌کنندهٔ نود، همگام‌سازی وابستگی‌ها، مشاهدهٔ وضعیت سرویس‌ها و نسخه، تعیین موقعیت و گزارش منابع تلگرام برای هر سرور. مسیر SSH می‌تواند مستقیم، از سرور واسط یا از خط Xray باشد. نود مدیریت‌شده فهرست مشترک را می‌بیند و می‌تواند تغییر مسیر SSH خودش را درخواست کند. مسیر پیش از ذخیره آزمایش می‌شود. |
 | تونل‌ها | ساخت دو سر، ویرایش پیکربندی و MTU، بررسی سلامت و تأخیر، وضعیت سرویس و حجم دریافت و ارسال، تست iperf3 برای لینک‌های واجد شرایط و عملیات شروع، توقف، راه‌اندازی مجدد و حذف. بازسازی ابتدا هر دو پیکربندی را اعتبارسنجی می‌کند، وضعیت قبلی را ثبت می‌کند و در صورت شکست برای بازگرداندن آن تلاش می‌کند. |
-| نقشهٔ Mesh | توپولوژی، پیش‌نمایش، اعمال، بررسی، ترمیم و حذف مسیریابی. تونل‌های فعال و مناسب لایهٔ ۳ زیربنا هستند. IPsec مسیریابی‌شده با XFRM و سرویس اختصاصی BIRD 2 با BGP و BFD مسیرهای جایگزین را در صورت وجود مدیریت می‌کنند. با حذف Mesh، تونل‌های پایه حفظ می‌شوند. |
+| نقشهٔ Mesh | نمایش توپولوژی، پیش‌نمایش، اعمال، تأیید و ترمیم مسیرها. Mesh جدید، WireGuard را روی تونل‌های فعال و مناسب لایهٔ ۳ به‌کار می‌گیرد. حذف مسیرهای Mesh، تونل‌های پایه را حذف نمی‌کند. |
 | پورت‌فوروارد | شنوندهٔ TCP با HAProxy در مرکز یا نود، مقصد از همتای تونل یا آدرس Mesh، وزن، PROXY protocol v2 اختیاری، پایش سلامت و شمارندهٔ ترافیک. |
 | خطوط پروکسی | واردکردن خروجی Xray، استفاده از آن برای SSH و ساخت فوروارد TCP یا UDP در مرکز یا نود. |
 | کاربران و تنظیمات | نقش‌های مشاهده‌گر، اپراتور و مدیر، گذرواژه، تم، گواهی TLS، TOTP اختیاری و اتصال تلگرام و گیت‌هاب. مشاهده‌گر به وضعیت مجاز دسترسی دارد، اپراتور می‌تواند تونل بسازد و اداره کند و تنظیمات مدیریتی و استقرار با نقش مدیر انجام می‌شود. |
 
 در نودهای مدیریت‌شده، قوانین HAProxy و Xray اعمال‌شده از مرکز فقط برای مشاهده هستند. در صورت دسترسی، وضعیت محلی هم نمایش داده می‌شود. شنود Xray اتصال به مقصد را تأیید نمی‌کند. اتصال مقصد را جداگانه آزمایش کنید.
 
-![فهرست تونل‌ها در پنل avameshsystem gamma.33 با تونل‌های نمونه](../screenshots/tunnels.jpg)
+![فهرست تونل‌های آوا مش با لینک‌های نمونه](../media/panel-tunnels.jpg)
 
 ## پروتکل‌ها و حالت‌های پشتیبانی‌شده
 
@@ -30,7 +30,7 @@
 | --- | --- |
 | Backhaul | لینک Linux TUN با حامل TCP، TCPMux، X-TCPMux، WS، WSS، WSMux، WSSMux، X-WSMux و AnyTLS. IPX خام کپسوله‌سازی جداگانه دارد. مرکز دو سر لینک را هماهنگ می‌سازد. |
 | Pango Core | حالت TUN لایهٔ ۳ روی TCP، UDP، DNS/UDP، SSH/TCP و PGprotocol-NUM1، NUM2 و NUM3، به‌علاوهٔ IPX خام با پروفایل ICMP، IPIP، OSPF، GRE، AH و ESP. حالت No-TUN لایهٔ ۴ از TCP forward، TLS، WS، WSS، XHTTP و XHTTPS پشتیبانی می‌کند. Direct و Reverse به نوع لینک بستگی دارند. Dualway فقط برای TUN روی TCP یا UDP است. |
-| پروتکل‌های بومی لینوکس | GRE، IPIP، GRETAP، Geneve، VXLAN، 6to4، ISATAP، GRE FoU، IPIP FoU، SIT FoU و L2TPv3. بک‌اند از ERSPAN فقط برای آینه‌کردن ترافیک پشتیبانی می‌کند. این گزینه در فرم ساخت gamma.32 وجود ندارد. |
+| پروتکل‌های بومی لینوکس | GRE، IPIP، GRETAP، Geneve، VXLAN، 6to4، ISATAP، GRE FoU، IPIP FoU، SIT FoU و L2TPv3. بک‌اند از ERSPAN فقط برای آینه‌کردن ترافیک پشتیبانی می‌کند. این گزینه در فرم ساخت فعلی وجود ندارد. |
 | VPN و IPsec | WireGuard، OpenVPN، IPsec کامل با IKEv2، ESP روی UDP با NAT-T و ESP خام. کد اجرای قدیمی OpenConnect/ocserv در پروژه هست، اما از فرم ساخت حذف شده و مسیر ساخت جفت آن در API پاسخ HTTP 410 می‌دهد. |
 | Xray مدیریت‌شده | لینک‌های VLESS، VMess و Trojan. برای SSH یک نقطهٔ SOCKS محلی و برای فوروارد به مقصد مشخص، شنوندهٔ TCP یا UDP دارد. |
 | HAProxy | فوروارد TCP با کمترین اتصال، چرخشی، IP مبدأ، هش پایدار IP مبدأ، تصادفی یا اولین مقصد سالم برای مسیر جایگزین. |
@@ -43,43 +43,29 @@ Xray مدیریت‌شده حامل‌های TCP/RAW، WebSocket، gRPC، HTTPUp
 
 **Debian 12 به بعد یا Ubuntu 24.04 به بعد** با APT، **Python 3.11 یا جدیدتر**، systemd، ماژول‌های کرنل موردنیاز پروتکل و دسترسی root یا sudo را در نظر بگیرید. هسته‌های همراه Backhaul و Pango برای **amd64** هستند. Xray مدیریت‌شده از amd64 و arm64 پشتیبانی می‌کند. سرور به مخازن APT و برای نصب مستقل Xray به انتشار رسمی آن نیاز دارد.
 
-نصب‌کننده بسته‌های APT را ارتقا می‌دهد و وابستگی‌ها، از جمله HAProxy، WireGuard، OpenVPN، strongSwan، BIRD 2، iperf3 و Certbot را نصب می‌کند. اگر Swap فعال نباشد، ممکن است یک فایل دائمی **۵۱۲ مگابایتی** بسازد. UFW فعال قاعدهٔ TCP 8765 می‌گیرد. فایروال ارائه‌دهنده را جداگانه تنظیم کنید. HAProxy برای آمار و Prometheus روی TCP 18404 شنونده دارد. این پورت را به سامانهٔ پایش محدود کنید، چون `/metrics` احراز هویت ندارد.
+نصب‌کننده فهرست بسته‌های APT را تازه می‌کند و وابستگی‌ها، از جمله HAProxy، WireGuard، OpenVPN، strongSwan، BIRD 2 و iperf3 را نصب می‌کند. اگر Swap فعال نباشد، ممکن است یک فایل دائمی **۵۱۲ مگابایتی** بسازد. UFW فعال قاعدهٔ TCP 8765 می‌گیرد. فایروال ارائه‌دهنده را جداگانه تنظیم کنید. HAProxy برای آمار و Prometheus روی TCP 18404 شنونده دارد. این پورت را به سامانهٔ پایش محدود کنید، چون `/metrics` احراز هویت ندارد.
 
-### نصب سورس همان نسخه
+### نصب تک‌خطی از بستهٔ تأییدشده
 
-پیش از clone، احراز هویت Git را برای مخزن خصوصی با GitHub CLI و `gh auth setup-git` یا کلید SSH ثبت‌شدهٔ گیت‌هاب انجام دهید. نشانی SSH برابر `git@github.com:soheil819/avameshsystem.git` است.
+روی سرور مقصد با کاربر عادیِ دارای sudo اجرا کنید. به `curl`، نسخهٔ GNU از `tar` و `ssh-keygen` دارای امکان تأیید امضا نیاز دارید. فایل `avaTUN-release-allowed-signers` را از منبعی مستقل و مورداعتماد تهیه کنید و در پوشهٔ خانگی بگذارید یا مسیرش را در `AVAMESH_ALLOWED_SIGNERS` بدهید. کلید را از همان بسته‌ای که قرار است بررسی شود نگیرید. دریافت فایل عمومی به ورود گیت‌هاب نیاز ندارد. بسته قبل از استخراج و اجرای نصب با sudo تأیید می‌شود.
 
-```bash
-git clone --branch gamma.32 --depth 1 https://github.com/soheil819/avameshsystem.git
-cd avameshsystem
-sudo ./install.sh
-```
-
-### نصب بستهٔ امضاشده
-
-از ریشهٔ یک checkout معتبر که کلید عمومی امضاکننده را دارد و با GitHub CLI احرازهویت‌شده اجرا کنید. استخراج و نصب تنها پس از دریافت کامل و تأیید امضا اجرا می‌شوند.
+**پایدار `epsilon.23`**
 
 ```bash
-(
-  set -e
-  tag=gamma.32
-  work_dir=$(mktemp -d)
-  trap 'rm -rf "$work_dir"' EXIT
-  archive="avameshsystem-$tag.tar.gz"
-  if ! gh release download "$tag" --repo soheil819/avameshsystem --pattern "$archive" --pattern "$archive.sig" --dir "$work_dir"; then
-    archive="avaTUN-$tag.tar.gz"
-    gh release download "$tag" --repo soheil819/avameshsystem --pattern "$archive" --pattern "$archive.sig" --dir "$work_dir"
-  fi
-  ssh-keygen -Y verify -f packaging/avaTUN-release-allowed-signers \
-    -I release@avameshsystem -n avaTUN-release@avameshsystem \
-    -s "$work_dir/$archive.sig" < "$work_dir/$archive"
-  mkdir "$work_dir/source"
-  tar -xzf "$work_dir/$archive" --strip-components=1 -C "$work_dir/source"
-  sudo "$work_dir/source/install.sh"
-)
+( set -eu; umask 077; tag=epsilon.23; signers="${AVAMESH_ALLOWED_SIGNERS:-$HOME/avaTUN-release-allowed-signers}"; test -r "$signers" || { echo "Set AVAMESH_ALLOWED_SIGNERS to your independently trusted allowed-signers file." >&2; exit 1; }; work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT; archive="avameshsystem-$tag.tar.gz"; url="https://github.com/soheil819/avameshsystem/releases/download/$tag/$archive"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive" "$url"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive.sig" "$url.sig"; ssh-keygen -Y verify -f "$signers" -I release@avameshsystem -n avaTUN-release@avameshsystem -s "$work/$archive.sig" < "$work/$archive"; tar -xzf "$work/$archive" --no-same-owner --no-same-permissions -C "$work"; sudo bash "$work/avameshsystem-$tag/install.sh" )
 ```
+
+**بتا (اختیاری) `epsilon.24`**
+
+```bash
+( set -eu; umask 077; tag=epsilon.24; signers="${AVAMESH_ALLOWED_SIGNERS:-$HOME/avaTUN-release-allowed-signers}"; test -r "$signers" || { echo "Set AVAMESH_ALLOWED_SIGNERS to your independently trusted allowed-signers file." >&2; exit 1; }; work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT; archive="avameshsystem-$tag.tar.gz"; url="https://github.com/soheil819/avameshsystem/releases/download/$tag/$archive"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive" "$url"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive.sig" "$url.sig"; ssh-keygen -Y verify -f "$signers" -I release@avameshsystem -n avaTUN-release@avameshsystem -s "$work/$archive.sig" < "$work/$archive"; tar -xzf "$work/$archive" --no-same-owner --no-same-permissions -C "$work"; sudo bash "$work/avameshsystem-$tag/install.sh" )
+```
+
+پس از نصب، از بخش **تنظیمات ← به‌روزرسانی پنل** کانال پایدار یا بتا را انتخاب کنید. تغییر کانال خودکار نصب یا بازگشت انجام نمی‌دهد. اسکریپت شاخهٔ متغیر `main` را مستقیم با دسترسی روت اجرا نکنید.
 
 ### ورود اولیه و HTTPS
+
+اگر صدور گواهی را تنظیم کرده‌اید، طبق راهنمای HTTPS همان نصب پیش بروید؛ Certbot وابستگی الزامی نیست.
 
 ۱. گذرواژهٔ تصادفی `admin` را از ترمینال نصب تازه بردارید و در جای امن نگه دارید. حساب‌های قبلی گذرواژهٔ فعلی‌شان را حفظ می‌کنند.
 
@@ -105,11 +91,11 @@ sudo -u tunnelmgr env TUNNELMGR_HOME=/var/lib/tunnelmgr \
 
 ۱. در **سرورها** آدرس، پورت و حساب SSH و مسیر مدیریت را وارد کنید. فایروال نود باید مسیر SSH مرکز یا واسط را بپذیرد. نصب به root یا sudo غیرتعاملی نیاز دارد. می‌توانید کلید مدیریت بدهید یا با واردکردن گذرواژهٔ SSH فقط در زمان ثبت، نصب کلید را انجام دهید. پنل گذرواژهٔ SSH را نگه نمی‌دارد و کلید خصوصی را با مجوز `0600` ذخیره می‌کند.
 
-۲. نصب نود را اجرا و نسخهٔ **gamma.32** را در هر دو سمت بررسی کنید. ورودی پروتکل یا پورت شنوندهٔ انتخابی را میان دو همتا در فایروال سرورها و ارائه‌دهنده مجاز کنید.
+۲. نصب نود را اجرا و نسخهٔ انتخاب‌شده را در هر دو سمت بررسی کنید. ورودی پروتکل یا پورت شنوندهٔ انتخابی را میان دو همتا در فایروال سرورها و ارائه‌دهنده مجاز کنید.
 
 ۳. در **تونل‌ها** دو سر، نوع، نقش و شنونده را تعیین کنید. بعضی جفت‌ها رابط و آدرس خصوصی آزاد را خودکار انتخاب می‌کنند. اگر فرم آدرس می‌خواهد، آدرس و subnet را با هر دو میزبان تطبیق دهید. وضعیت، IP همتا و تأخیر را پیش از فوروارد یا Mesh بررسی کنید.
 
-۴. در **نقشهٔ Mesh** مسیرها را پیش‌نمایش و اعمال کنید و سلامت BGP/BFD و جدول مسیر را بررسی کنید. در HAProxy، شنود سرویس مقصد روی آدرس همتا یا Mesh و سلامت مقصد را بررسی کنید. در Xray، یک لینک وارد کنید، شنونده، نوع شبکه و مقصد را تعیین و اتصال را آزمایش کنید.
+۴. در **نقشهٔ Mesh** مسیرها را پیش‌نمایش و اعمال کنید. سپس شمار مسیرهای تأییدشده و عبور واقعی ترافیک را بررسی کنید. در HAProxy، شنود سرویس مقصد روی آدرس همتا یا Mesh و سلامت مقصد را بررسی کنید. در Xray، یک لینک وارد کنید، شنونده، نوع شبکه و مقصد را تعیین و اتصال را آزمایش کنید.
 
 ## تلگرام
 
@@ -117,9 +103,11 @@ sudo -u tunnelmgr env TUNNELMGR_HOME=/var/lib/tunnelmgr \
 
 ربات و Mini App وضعیت سرورها، تونل‌ها، منابع زنده و فعالیت را نشان می‌دهند. اعلان قطعی و بازیابی و گزارش روزانه هم از ربات می‌آید. مدیر می‌تواند عملیات تأییدشدهٔ تونل، فوروارد HAProxy، گزارش عملیات و ارتقا را مدیریت کند. [فرمان‌ها و نحوهٔ دسترسی](../telegram.md)
 
-## ارتقا و حذف
+## اتصال MCP، ارتقا و حذف
 
-در **تنظیمات ← GitHub** توکن Fine-grained محدود به همین مخزن را با **Metadata**، **Contents** و **Issues** فقط‌خواندنی وصل کنید. از بخش به‌روزرسانی پنل در **تنظیمات** نسخه را بررسی و نصب کنید. به‌روزرسان امضای بسته را بررسی می‌کند و امکان بازگردانی فایل‌های برنامه و سرویس را دارد. نودها از پنل مرکزی به‌روزرسانی می‌شوند. [جزئیات به‌روزرسانی](../github-updates.md)
+مدیر از تب **اتصال MCP** راهنمای macOS، Linux یا Windows را می‌بیند و توکن کوتاه‌مدتِ محدود به نودهای لازم ایجاد می‌کند. Codex وضعیت را می‌خواند و درخواست ساخت تونل ثبت می‌کند. اجرا فقط با تأیید صادرکنندهٔ توکن در پنل HTTPS انجام می‌شود و اجرای خودکار دسترسی ندارد.
+
+برای به‌روزرسانی از داخل پنل، توکن Fine-grained محدود به همین مخزن را با **Metadata**، **Contents** و **Issues** فقط‌خواندنی وصل کنید. دریافت دستی بستهٔ عمومی حساب نمی‌خواهد، اما خود به‌روزرسان پنل به توکن نیاز دارد. کانال را در تنظیمات انتخاب کنید و قبل از ارتقا از داده‌ها بکاپ بگیرید. [GitHub Updates](../github-updates.md)
 
 برای حذف، `sudo ./uninstall.sh` را از checkout روی همان سرور اجرا کنید. برای تأیید `REMOVE AVAMESHSYSTEM` را وارد کنید. این کار سرویس‌های مدیریت‌شدهٔ محلی را متوقف و برنامه و دادهٔ محلی را حذف می‌کند. پیش از اجرا از داده‌های لازم نسخهٔ پشتیبان بگیرید.
 

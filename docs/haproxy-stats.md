@@ -1,5 +1,7 @@
 # HAProxy statistics and Prometheus
 
+> These are listener statistics, not a proof of end-to-end connectivity. Keep the unauthenticated metrics endpoint limited to your monitoring clients.
+
 Every panel-generated HAProxy configuration includes a managed `haproxy_stats`
 frontend on `0.0.0.0:18404`:
 

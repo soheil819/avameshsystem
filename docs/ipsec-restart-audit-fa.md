@@ -1,5 +1,7 @@
 # گزارش بررسی restart تونل‌های XFRM/IPsec
 
+> گزارش تاریخی آزمون IPsec/XFRM؛ نتیجه‌ها را به WireGuard Mesh فعلی یا سرور تولید تعمیم ندهید.
+
 ## دامنه
 
 مسیر restart پروفایل‌های Mesh از API پنل تا `tunnelmgr-network@…service`، helper سطح‌بالا و cleanup رابط XFRM بررسی شد. هیچ سرور زنده یا secret استفاده نشد.

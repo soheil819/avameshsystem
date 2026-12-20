@@ -1,5 +1,7 @@
 # اجرای پیش‌نمایش محلی
 
+> این راهنما برای پیش‌نمایش لوکال است. برای نصب روی سرور و انتخاب نسخهٔ پایدار یا بتا، [دستور نصب تک‌خطی](../README.md#easy-install-with-curl-no-git-clone) را ببینید.
+
 نیازمندی این مرحله Python 3.11+. ابتدا `python3 tunnelmgr/tunnelctl.py init` را اجرا کنید؛ سپس مدیر را با `python3 tunnelmgr/tunnelctl.py account create admin --role admin` بسازید. گذرواژه به‌صورت salted scrypt ذخیره می‌شود و ورود وب از نشست HttpOnly استفاده می‌کند. API را با `./scripts/run-local.sh` اجرا کنید. عملیات privileged محلی از helper محدود روی Unix socket عبور می‌کند. برای ثبت سرور راه‌دور، SSH و کلید خصوصی را به پنل معرفی کنید؛ نصب راه‌دور به دسترسی root یا sudo غیرتعاملی نیاز دارد.
 
 ```sh

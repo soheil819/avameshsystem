@@ -1,5 +1,7 @@
 # strongSwan: MMD and AvaMesh on one machine
 
+> This is a coexistence guide for standalone IKEv2/IPsec tunnels beside another VPN deployment. New WireGuard Mesh deployments are covered by the [Mesh readiness guide](docs/mesh-wireguard-readiness-fa.md).
+
 ## Supported today
 The preflight is always on. Central → Servers → **بررسی IPsec** is read-only.
 A remote install and the local release updater also check before mutating

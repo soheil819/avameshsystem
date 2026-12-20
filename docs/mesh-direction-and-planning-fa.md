@@ -1,5 +1,7 @@
 # مدل direct/reverse و mesh
 
+> این سند پیشینهٔ طراحی مسیرهاست. برای استقرار فعلی از [راهنمای آمادگی WireGuard Mesh](mesh-wireguard-readiness-fa.md) استفاده کنید.
+
 ## جهت اتصال
 
 در این نسخه، `direct` یعنی در هر لینک node A اتصال را به listener روی node B آغاز کند؛ پس B نقش Backhaul server و A نقش client می‌گیرد. `reverse` جهت dial/listen را برعکس می‌کند. خود TUN دوطرفه است؛ تفاوت این گزینه فقط سمت شروع اتصال و نیاز به listener قابل‌دسترسی را مشخص می‌کند.
