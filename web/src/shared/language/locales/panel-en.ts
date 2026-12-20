@@ -1,4 +1,5 @@
 export const panelEn = {
+  'panel.cpuLoad': "Load",
   'panel.githubFineGrainedToken': "Fine-grained personal access token",
   'panel.tlsCertificateReady': "Certificate installed. HTTPS is ready.",
   'panel.mcpWindowsNote': "On Windows, run these commands in PowerShell. The token is stored in Credential Manager for the current Windows account.",

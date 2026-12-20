@@ -121,9 +121,19 @@ test('registers independent UI locales and formats translated labels', () => {
   for (const [key, value] of Object.entries(english.messages)) {
     assert.deepEqual(placeholders(russian.messages[key]), placeholders(value), key);
   }
+  const chinese = getLocale('zh-Hans');
+  assert.ok(chinese);
+  assert.equal(chinese.direction, 'ltr');
+  assert.equal(translate(chinese, 'nav.overview'), '概览');
+  assert.equal(translate(chinese, 'theme.count', { count: 8 }), '8 种配色');
+  assert.match(chinese.messages['panel.vlessOrVmessOrTrojan'], /vless:\/\/.*vmess:\/\/.*trojan:\/\//);
+  assert.deepEqual(Object.keys(chinese.messages).sort(), Object.keys(english.messages).sort());
+  for (const [key, value] of Object.entries(english.messages)) {
+    assert.deepEqual(placeholders(chinese.messages[key]), placeholders(value), key);
+  }
   registerLocale({ code: 'fr', name: 'Français', direction: 'ltr', messages: { 'nav.overview': 'Aperçu' } });
   assert.equal(getLocale('fr')?.messages['nav.overview'], 'Aperçu');
-  assert.deepEqual(listLocales().map((locale) => locale.code), ['fa', 'en', 'ru', 'fr']);
+  assert.deepEqual(listLocales().map((locale) => locale.code), ['fa', 'en', 'ru', 'zh-Hans', 'fr']);
 });
 
 test('keeps palette data separate and validates its ids and aliases', () => {

@@ -56,7 +56,12 @@ const click = page => document.querySelector('#nav [data-page="'+page+'"]').clic
 const traffic = () => read('#trafficDashboard');
 const arabic = /[\\u0600-\\u06ff]/u;
 try {
-  if(new URLSearchParams(location.search).get('check')==='russian-boot') {
+  if(new URLSearchParams(location.search).get('check')==='chinese-boot') {
+    await waitFor(()=>traffic().includes('fixture-forward') && /[\u4e00-\u9fff]/u.test(read('#githubSidebarStatus')));
+    assert(document.documentElement.lang==='zh-Hans' && document.documentElement.dir==='ltr', 'Stored Chinese locale did not load at startup');
+    assert(read('#pageTitle').includes('流量统计') && traffic().includes('实时速率'), 'Chinese heading or traffic did not render on startup');
+    result.textContent='PASS';
+  } else if(new URLSearchParams(location.search).get('check')==='russian-boot') {
     await waitFor(()=>traffic().includes('fixture-forward') && read('#githubSidebarStatus').includes('Открытые этапы'));
     assert(document.documentElement.lang==='ru' && document.documentElement.dir==='ltr', 'Stored Russian locale did not load at startup');
     assert(read('#pageTitle').includes('Трафик') && traffic().includes('Текущая скорость'), 'Russian heading or traffic did not render on startup');
@@ -137,6 +142,20 @@ try {
   assert(window.avatunLanguage.t('panel.deleteBothEndsOfTunnel',{id:'demo-1'}).includes('demo-1'), 'Missing Russian interpolated value');
   assert(window.avatunLanguage.t('panel.defaultZoom')==='100%', 'Untranslated technical value should remain unchanged');
   click('settings');
+  assert([...uiLanguage.options].some(o=>o.value==='zh-Hans'&&o.textContent==='简体中文'), 'Chinese language option missing');
+  uiLanguage.value='zh-Hans';
+  uiLanguage.dispatchEvent(new Event('change'));
+  assert(document.documentElement.lang==='zh-Hans' && document.documentElement.dir==='ltr' && localStorage.getItem('avatun.locale')==='zh-Hans', 'Chinese selector state not persisted');
+  assert(read('#pageTitle')==='设置' && read('.language-card').includes('面板语言'), 'Chinese settings labels missing');
+  assert(read('#githubSettingsState').includes('已连接') && read('#panelTlsMessage').includes('证书已安装'), 'Cached status did not relocalize to Chinese');
+  for(const [page,label] of [['overview','概览'],['mesh','Mesh 拓扑图'],['traffic','流量统计'],['servers','服务器'],['tunnels','隧道'],['forwards','端口转发'],['proxy-lines','代理线路'],['accounts','面板管理员'],['assistant','AvaMesh 助手'],['mcp','MCP 连接']]){
+    click(page);
+    assert(read('#pageTitle')===label,'Missing Chinese navigation title: '+page);
+  }
+  assert(read('#mcpGuideTitle').includes('Codex'), 'Chinese MCP guide missing');
+  click('traffic');
+  assert(traffic().includes('实时速率')&&traffic().includes('接收量')&&traffic().includes('لبهٔ آزمایشی'), 'Chinese traffic counters or source names changed');
+  click('settings');
   uiLanguage.value='fa';
   uiLanguage.dispatchEvent(new Event('change'));
   assert(document.documentElement.dir==='rtl' && read('#pageTitle').includes('تنظیمات'), 'Could not switch from Russian to Persian');
@@ -172,8 +191,8 @@ export function createPanelLocaleFixture() {
   });
 }
 
-for (const [viewport, scenario] of [['1440,900','switch'], ['390,844','switch'], ['390,844','russian-boot']])
-test('Persian, English and Russian panel locales at '+viewport+' ('+scenario+')', {skip:!chrome,timeout:40000}, async()=>{
+for (const [viewport, scenario] of [['1440,900','switch'], ['390,844','switch'], ['390,844','russian-boot'], ['390,844','chinese-boot']])
+test('Persian, English, Russian and Chinese panel locales at '+viewport+' ('+scenario+')', {skip:!chrome,timeout:40000}, async()=>{
   const directory=mkdtempSync('/tmp/ava-locale-ui-');
   const server=createPanelLocaleFixture();
   try {
@@ -182,7 +201,7 @@ test('Persian, English and Russian panel locales at '+viewport+' ('+scenario+')'
       '--headless=new','--no-sandbox','--disable-background-networking',
       '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
       '--user-data-dir='+directory,'--window-size='+viewport,'--virtual-time-budget=9000','--dump-dom',
-      'http://127.0.0.1:'+server.address().port+'/?locale='+(scenario==='russian-boot'?'ru':'en')+'&check='+scenario+'#traffic',
+      'http://127.0.0.1:'+server.address().port+'/?locale='+(scenario==='chinese-boot'?'zh-Hans':scenario==='russian-boot'?'ru':'en')+'&check='+scenario+'#traffic',
     ],{maxBuffer:8_000_000,timeout:25000});
     assert.equal(result.stdout.match(/<output id="locale-smoke-result">([^<]*)<\/output>/)?.[1],'PASS');
   } finally {

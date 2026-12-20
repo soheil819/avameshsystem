@@ -1,6 +1,7 @@
 import type { panelEn } from './panel-en';
 
 export const panelRu = {
+  'panel.cpuLoad': "Нагрузка",
   'panel.githubFineGrainedToken': "Персональный токен доступа с ограниченными правами",
   'panel.tlsCertificateReady': "Сертификат установлен. HTTPS готов к работе.",
   'panel.mcpWindowsNote': "В Windows выполните команды в PowerShell. Токен хранится в диспетчере учётных данных текущего пользователя.",

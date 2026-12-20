@@ -12,6 +12,7 @@ function escapeHtml(value) {
 
 // web/src/shared/language/locales/panel-fa.ts
 var panelFa = {
+  "panel.cpuLoad": "\u0628\u0627\u0631 \u067E\u0631\u062F\u0627\u0632\u0646\u062F\u0647",
   "panel.githubFineGrainedToken": "\u062A\u0648\u06A9\u0646 \u062F\u0633\u062A\u0631\u0633\u06CC \u0634\u062E\u0635\u06CC \u0628\u0627 \u0645\u062C\u0648\u0632 \u0645\u062D\u062F\u0648\u062F",
   "panel.tlsCertificateReady": "\u06AF\u0648\u0627\u0647\u06CC \u0646\u0635\u0628 \u0634\u062F\u0647 \u0648 HTTPS \u0622\u0645\u0627\u062F\u0647 \u0627\u0633\u062A.",
   "panel.mcpWindowsNote": "\u062F\u0631 Windows\u060C \u062F\u0633\u062A\u0648\u0631\u0647\u0627 \u0631\u0627 \u062F\u0631 PowerShell \u0627\u062C\u0631\u0627 \u06A9\u0646. \u062A\u0648\u06A9\u0646 \u062F\u0631 Credential Manager \u0647\u0645\u0627\u0646 \u062D\u0633\u0627\u0628 Windows \u0630\u062E\u06CC\u0631\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.",
@@ -1328,7 +1329,7 @@ function interpolate(template, values = {}) {
 // web/src/shared/language/panel.ts
 function panelLocale() {
   const locale = typeof window !== "undefined" ? window.avatunLanguage?.current?.() : void 0;
-  return locale === "ru" ? "ru-RU" : locale === "en" ? "en-US" : "fa-IR";
+  return locale === "zh-Hans" ? "zh-CN" : locale === "ru" ? "ru-RU" : locale === "en" ? "en-US" : "fa-IR";
 }
 function panelText(key, ...args) {
   const language = typeof window !== "undefined" ? window.avatunLanguage : void 0;
@@ -5279,7 +5280,7 @@ function createOverviewResources({ state: state2, getPositions }) {
       const swap = resource.swap_total_bytes ? resourceMeter("\u21C5", "Swap", resource.swap_percent, `<bdi dir="ltr">${formatBytes(resource.swap_used_bytes)}</bdi> ${panelHtml("panel.ofTotal")} <bdi dir="ltr">${formatBytes(resource.swap_total_bytes)}</bdi>`) : resourceMeter("\u21C5", "Swap", 0, panelText("panel.inactiveOnThisServer"));
       const interfaces = (resource.net_interfaces || []).join(", ") || panelText("panel.noPhysicalNetworkInterfaceFound");
       const checkedAt = resource.checked_at ? new Date(resource.checked_at * 1e3).toLocaleTimeString(panelLocale(), { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
-      return `${head}<div class="resource-metrics">${resourceMeter("\u25C9", "CPU", resource.cpu_percent, `Load \xB7 <bdi dir="ltr">${Number(resource.load_1m || 0).toFixed(2)}</bdi>`)}${resourceMeter("\u25A4", "RAM", resource.memory_percent, `<bdi dir="ltr">${formatBytes(resource.memory_used_bytes)}</bdi> ${panelHtml("panel.ofTotal")} <bdi dir="ltr">${formatBytes(resource.memory_total_bytes)}</bdi>`)}${swap}${resourceMeter("\u25A7", `${panelHtml("panel.disk")} <bdi dir="ltr">${escapeHtml(resource.disk_mount || "/")}</bdi>`, resource.disk_percent, `<bdi dir="ltr">${formatBytes(resource.disk_used_bytes)}</bdi> ${panelHtml("panel.ofTotal")} <bdi dir="ltr">${formatBytes(resource.disk_total_bytes)}</bdi>`)}<div class="resource-network"><span class="resource-network-title">${panelHtml("panel.networkInterfaceTraffic")} <bdi dir="ltr">${escapeHtml(interfaces)}</bdi></span><span class="resource-network-item download"><span><i>\u2193</i> ${panelHtml("panel.download")}</span><b dir="ltr">${formatRate(resource.download_bytes_per_sec)}</b></span><span class="resource-network-item"><span><i>\u2191</i> ${panelHtml("panel.upload")}</span><b dir="ltr">${formatRate(resource.upload_bytes_per_sec)}</b></span></div></div><div class="resource-server-foot"><span>${panelHtml("panel.uptime", { uptime: formatUptime(resource.uptime_seconds) })}</span><span>${checkedAt}</span></div></article>`;
+      return `${head}<div class="resource-metrics">${resourceMeter("\u25C9", "CPU", resource.cpu_percent, `${panelHtml("panel.cpuLoad")} \xB7 <bdi dir="ltr">${Number(resource.load_1m || 0).toFixed(2)}</bdi>`)}${resourceMeter("\u25A4", "RAM", resource.memory_percent, `<bdi dir="ltr">${formatBytes(resource.memory_used_bytes)}</bdi> ${panelHtml("panel.ofTotal")} <bdi dir="ltr">${formatBytes(resource.memory_total_bytes)}</bdi>`)}${swap}${resourceMeter("\u25A7", `${panelHtml("panel.disk")} <bdi dir="ltr">${escapeHtml(resource.disk_mount || "/")}</bdi>`, resource.disk_percent, `<bdi dir="ltr">${formatBytes(resource.disk_used_bytes)}</bdi> ${panelHtml("panel.ofTotal")} <bdi dir="ltr">${formatBytes(resource.disk_total_bytes)}</bdi>`)}<div class="resource-network"><span class="resource-network-title">${panelHtml("panel.networkInterfaceTraffic")} <bdi dir="ltr">${escapeHtml(interfaces)}</bdi></span><span class="resource-network-item download"><span><i>\u2193</i> ${panelHtml("panel.download")}</span><b dir="ltr">${formatRate(resource.download_bytes_per_sec)}</b></span><span class="resource-network-item"><span><i>\u2191</i> ${panelHtml("panel.upload")}</span><b dir="ltr">${formatRate(resource.upload_bytes_per_sec)}</b></span></div></div><div class="resource-server-foot"><span>${panelHtml("panel.uptime", { uptime: formatUptime(resource.uptime_seconds) })}</span><span>${checkedAt}</span></div></article>`;
     }).join("");
   }
   return { renderOverviewResources: renderOverviewResources2 };

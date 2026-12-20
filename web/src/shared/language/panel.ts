@@ -10,7 +10,7 @@ type ArgumentsFor<K extends PanelKey> = Fields<typeof panelEn[K]> extends never
 
 export function panelLocale(): string {
   const locale = typeof window !== 'undefined' ? window.avatunLanguage?.current?.() : undefined;
-  return locale === 'ru' ? 'ru-RU' : locale === 'en' ? 'en-US' : 'fa-IR';
+  return locale === 'zh-Hans' ? 'zh-CN' : locale === 'ru' ? 'ru-RU' : locale === 'en' ? 'en-US' : 'fa-IR';
 }
 
 /** Plain text for textContent, native dialogs, and DOM properties. */

@@ -1,6 +1,7 @@
 import type { panelEn } from './panel-en';
 
 export const panelFa = {
+  'panel.cpuLoad': "بار پردازنده",
   'panel.githubFineGrainedToken': "توکن دسترسی شخصی با مجوز محدود",
   'panel.tlsCertificateReady': "گواهی نصب شده و HTTPS آماده است.",
   'panel.mcpWindowsNote': "در Windows، دستورها را در PowerShell اجرا کن. توکن در Credential Manager همان حساب Windows ذخیره می‌شود.",

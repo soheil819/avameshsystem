@@ -2443,6 +2443,12 @@ html[dir="ltr"] body {
   line-height: 1.5;
 }
 
+html[lang="zh-Hans"] body {
+  font-family: system-ui, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  line-height: 1.6;
+}
+
+html[lang="zh-Hans"] :is(h1, h2, h3, button, .section-kicker, .hero-eyebrow, .nav-group-label),
 html[dir="rtl"] :is(h1, h2, h3, button, .section-kicker, .hero-eyebrow, .nav-group-label) {
   letter-spacing: normal;
 }
