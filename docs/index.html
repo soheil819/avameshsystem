@@ -1,17 +1,124 @@
 <!doctype html>
 <html lang="en" dir="ltr">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AvaMeshSystem | Self-hosted WireGuard mesh and tunnel manager</title><meta name="description" content="Manage WireGuard mesh links, network tunnels, and HAProxy forwarding from one self-hosted dashboard. Read the setup guide and get the stable release.">
-<link rel="canonical" href="https://soheil819.github.io/avameshsystem/">
-<link rel="alternate" hreflang="en" href="https://soheil819.github.io/avameshsystem/">
-<link rel="alternate" hreflang="fa" href="https://soheil819.github.io/avameshsystem/fa/">
-<link rel="alternate" hreflang="x-default" href="https://soheil819.github.io/avameshsystem/">
-<meta property="og:type" content="website"><meta property="og:title" content="AvaMeshSystem | Self-hosted WireGuard mesh and tunnel manager">
-<meta property="og:description" content="Manage WireGuard mesh links, network tunnels, and HAProxy forwarding from one self-hosted dashboard. Read the setup guide and get the stable release."><meta property="og:url" content="https://soheil819.github.io/avameshsystem/">
-<link rel="stylesheet" href="style.css"></head>
-<body><a class="skip" href="#main">Skip to main content</a><header><a class="brand" href="https://soheil819.github.io/avameshsystem/" lang="en" dir="ltr">AvaMeshSystem</a><nav aria-label="Page language"><a href="fa/" lang="fa" hreflang="fa">فارسی</a></nav></header>
-<main id="main"><section class="hero"><div><p class="kicker">SELF-HOSTED NETWORK MANAGEMENT</p><h1>See how your servers connect.</h1><p class="lead">AvaMeshSystem is a self-hosted dashboard for managing server-to-server tunnels, checking WireGuard mesh paths, and setting up port forwarding.</p><div class="actions"><a class="button primary" href="https://github.com/soheil819/avameshsystem/releases/latest">Get the stable release</a><a class="button" href="https://github.com/soheil819/avameshsystem/blob/epsilon.20/docs/guides/en.md">Read the setup guide</a></div></div>
-<figure class="chart"><svg viewBox="0 0 480 290" role="img" aria-labelledby="mesh-title"><title id="mesh-title">Illustration of four servers connected through mesh paths</title><g fill="none" stroke="#719d99" stroke-width="2"><path d="M75 143 241 55 404 126 245 235Z"/><path d="m75 143 329-17M241 55l4 180" stroke-dasharray="6 7"/></g><g fill="#153e39" stroke="#8ef5ce" stroke-width="2"><circle cx="75" cy="143" r="20"/><circle cx="241" cy="55" r="20"/><circle cx="404" cy="126" r="20"/><circle cx="245" cy="235" r="20"/></g><g fill="#8ef5ce"><circle cx="75" cy="143" r="5"/><circle cx="241" cy="55" r="5"/><circle cx="404" cy="126" r="5"/><circle cx="245" cy="235" r="5"/></g></svg><figcaption>Concept diagram, not live status.</figcaption></figure></section>
-<section aria-labelledby="capabilities"><h2 id="capabilities">What you can manage</h2><div class="cards"><article class="card"><h3>WireGuard mesh</h3><p>See which links and routes the panel has verified between servers.</p></article><article class="card"><h3>Server tunnels</h3><p>Set up and check supported tunnels, including GRE, IPIP and WireGuard.</p></article><article class="card"><h3>Port forwarding</h3><p>Configure HAProxy forwarding rules from the dashboard.</p></article></div></section>
-<section class="release"><h2>Stable and beta releases</h2><p class="subtle">Use the latest stable release for day-to-day deployment. The GitHub Releases page lists beta builds separately as pre-releases.</p><a href="https://github.com/soheil819/avameshsystem/releases">See all releases</a></section></main>
-<footer><a href="https://github.com/soheil819/avameshsystem">Source code</a> · <bdi>AvaMeshSystem</bdi> · <a href="https://soheil819.github.io/avaroute/">Related project: AvaRoute</a></footer></body></html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AvaMeshSystem | Guide to WireGuard Mesh, Tunnels and Port Forwarding</title>
+  <meta name="description" content="Explore the open-source AvaMeshSystem dashboard, with a sample WireGuard mesh map, screenshots, secure Linux setup, tunnel management and HAProxy port forwarding.">
+  <link rel="canonical" href="https://soheil819.github.io/avameshsystem/">
+  <link rel="alternate" hreflang="en" href="https://soheil819.github.io/avameshsystem/">
+  <link rel="alternate" hreflang="fa" href="https://soheil819.github.io/avameshsystem/fa/">
+  <link rel="alternate" hreflang="x-default" href="https://soheil819.github.io/avameshsystem/">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:title" content="AvaMeshSystem | Manage the network between your Linux servers">
+  <meta property="og:description" content="Manage WireGuard mesh, tunnels and port forwarding in one place. Includes setup, dashboard screenshots and a sample map.">
+  <meta property="og:url" content="https://soheil819.github.io/avameshsystem/">
+  <meta property="og:image" content="https://soheil819.github.io/avameshsystem/media/panel-overview-en.jpg">
+  <meta property="og:image:alt" content="AvaMeshSystem dashboard with a map and sample data">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="fa/guide.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to main content</a>
+<header><a class="brand" href="./" lang="en" dir="ltr">AvaMeshSystem</a><nav aria-label="Language and source code"><a href="https://github.com/soheil819/avameshsystem">GitHub</a><a href="fa/" lang="fa" hreflang="fa">فارسی</a></nav></header>
+<main id="main">
+  <section class="hero">
+    <div>
+      <p class="kicker">Open-source, self-hosted network management</p>
+      <h1>One dashboard for the network between your servers</h1>
+      <p class="lead">AvaMeshSystem runs on your own Linux server. Manage servers and their tunnels from a central dashboard, verify WireGuard mesh routes, and use port forwarding to make a specific service reachable when needed.</p>
+      <div class="actions"><a class="button primary" href="#install">Installation guide</a><a class="button" href="#mesh-map">Explore the mesh map</a></div>
+      <p class="subtle note">A network management dashboard, not a VPN subscription service or a client app.</p>
+    </div>
+    <figure class="chart hero-map">
+      <a href="media/mesh-map-en.svg"><img src="media/mesh-map-en.svg" width="1280" height="640" alt="Sample map of four servers with verified links and one link awaiting verification"></a>
+      <figcaption>Illustration only. It does not show real server locations or live status.</figcaption>
+    </figure>
+  </section>
+
+  <nav class="section-nav" aria-label="On this page">
+    <a href="#capabilities">Features</a><a href="#mesh-map">Map and architecture</a><a href="#screenshots">Screenshots</a><a href="#install">Install and update</a><a href="#troubleshooting">Troubleshooting</a><a href="#faq">FAQ</a>
+  </nav>
+
+  <section class="guide-section" aria-labelledby="capabilities">
+    <p class="kicker">01 / Features</p><h2 id="capabilities">What can you manage?</h2>
+    <div class="cards">
+      <article class="card"><h3>Servers and resources</h3><p>Register Linux nodes over SSH. See reachability, node software versions, service status, and CPU, memory, disk and network usage in one place.</p></article>
+      <article class="card"><h3>Paired tunnels</h3><p>Manage both tunnel endpoints, inspect peer addresses and MTU, check connectivity, and run speed tests on eligible links. Supported options include WireGuard, OpenVPN, GRE, IPIP, Geneve, VXLAN and IPsec variants.</p></article>
+      <article class="card"><h3>WireGuard mesh</h3><p>Preview, apply and verify routes between nodes over eligible active Layer 3 tunnels. A link can exist without a verified route. Where another healthy path exists, the mesh can use it.</p></article>
+      <article class="card"><h3>HAProxy port forwarding</h3><p>For TCP services, choose a listening port and a destination at a tunnel peer or mesh address. Weights, health checks and traffic counters help you see how the forward is behaving.</p></article>
+      <article class="card"><h3>Xray outbound lines</h3><p>Manage compatible outbounds such as VLESS, VMess and Trojan separately from HAProxy. TCP or UDP forwarding through Xray is not the same as TCP forwarding through HAProxy.</p></article>
+      <article class="card"><h3>Access and alerts</h3><p>Separate viewer, operator and administrator access. The optional Telegram bot can show status and reports and deliver outage and recovery alerts.</p></article>
+    </div>
+    <p class="subtle note">Available modes depend on the release, kernel and server architecture. GRE and IPIP encapsulation are not encryption on their own.</p>
+  </section>
+
+  <section class="guide-section" aria-labelledby="mesh-map">
+    <p class="kicker">02 / Map and architecture</p><h2 id="mesh-map">A direct link is not the same as a multi-hop route</h2>
+    <p class="section-intro">In the sample map, a node without a direct link to its destination can reach it through an intermediate node, provided the underlying links and both directions of the route are verified. An alternate route is useful only when it is actually reachable.</p>
+    <ol class="steps">
+      <li><div><h3>The Core manages your nodes</h3><p>The central dashboard reads node status over authorized SSH connections. The SSH management path is not necessarily the path your service traffic takes.</p></div></li>
+      <li><div><h3>The underlying tunnel connects two servers</h3><p>Check addresses at both ends, interface status and peer reachability first. A Layer 4 tunnel that only forwards a port does not replace a Layer 3 link for mesh routing.</p></div></li>
+      <li><div><h3>The mesh routes traffic between nodes</h3><p>Preview the paths in the dashboard and check route verification after applying the configuration. An unknown or unverified route is not the same as a confirmed outage.</p></div></li>
+      <li><div><h3>A port forward exposes a specific service</h3><p>Enabling the mesh does not open a port by itself. If forwarding is needed, open only the necessary listener and test the destination service separately from mesh ping.</p></div></li>
+    </ol>
+    <aside class="callout"><strong>Example:</strong> To reach a TCP service on server C through server A, first verify the mesh route to C. Then set up HAProxy on A to send only the required listening port to C’s mesh address and service port. Test the connection from an authorized source.</aside>
+    <figure class="chart mesh-panel">
+      <a href="media/panel-mesh-en.jpg"><img src="media/panel-mesh-en.jpg" width="1440" height="900" alt="AvaMeshSystem mesh dashboard with sample servers and links" loading="lazy" decoding="async"></a>
+      <figcaption><strong>Mesh dashboard:</strong> Topology and connectivity status with sample data.</figcaption>
+    </figure>
+  </section>
+
+  <section class="guide-section" aria-labelledby="screenshots">
+    <p class="kicker">03 / Gallery</p><h2 id="screenshots">What does the dashboard look like?</h2>
+    <p class="section-intro">These screenshots use sample data. The dashboard may look different depending on the release or theme. Select an image to see it full size.</p>
+    <div class="gallery">
+      <figure class="chart">
+        <a href="media/panel-overview-en.jpg"><img src="media/panel-overview-en.jpg" width="1440" height="900" alt="AvaMeshSystem overview with sample server status and resource usage" loading="lazy" decoding="async"></a>
+        <figcaption><strong>Overview:</strong> Network status, resources and a map of nodes.</figcaption>
+      </figure>
+      <figure class="chart">
+        <a href="media/panel-tunnels-en.jpg"><img src="media/panel-tunnels-en.jpg" width="1440" height="900" alt="Sample tunnel inventory showing tunnel type, status and latency" loading="lazy" decoding="async"></a>
+        <figcaption><strong>Tunnels:</strong> Link type, status, latency and details for both endpoints.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="guide-section" aria-labelledby="install">
+    <p class="kicker">04 / Getting started</p><h2 id="install">Install and update safely</h2>
+    <p class="section-intro">Start on a separate test server, not in production. Typical requirements include Debian 12 or later or Ubuntu 24.04 or later, systemd, Python 3.11 or later, sudo or root access, and kernel modules for the protocols you plan to use. The bundled Backhaul and Pango cores are built for amd64.</p>
+    <ol class="steps">
+      <li><div><h3>Download a specific release</h3><p>Use the Stable channel for day-to-day deployment. Download the archive and signature for the same tag, then verify the archive with a public key you already trust before running the installer. Do not pipe a script from the mutable <bdi>main</bdi> branch into a privileged shell.</p><a href="https://github.com/soheil819/avameshsystem/blob/bfb080e/README.md#easy-install-with-curl-no-git-clone">Installation and archive verification commands</a></div></li>
+      <li><div><h3>Set up the Core first, then the nodes</h3><p>Verify the Core is healthy, store the initial administrator password securely, and restrict management access. Register the first node over SSH and check that it is reachable. Establish a healthy tunnel pair before adding more nodes.</p></div></li>
+      <li><div><h3>Limit dashboard access to authorized users</h3><p>Use valid HTTPS and a restrictive firewall for network access. Enable two-factor authentication for administrators. Keep SSH keys and tokens out of Git, screenshots and public messages.</p></div></li>
+      <li><div><h3>Roll out updates in stages</h3><p>Back up your data and configuration before upgrading. Test the release outside production first. In production, update the Core before the nodes, and check routes and destination services after each stage.</p></div></li>
+    </ol>
+    <div class="actions"><a class="button primary" href="https://github.com/soheil819/avameshsystem/releases/latest">Latest stable release</a><a class="button" href="https://github.com/soheil819/avameshsystem/releases/tag/epsilon.22">Beta release notes: <bdi>epsilon.22</bdi></a><a class="button" href="https://github.com/soheil819/avameshsystem/releases">All releases</a></div>
+    <p class="subtle note">GitHub marks beta builds as <bdi>Pre-release</bdi>. Switching channels alone does not downgrade an installed version.</p>
+  </section>
+
+  <section class="guide-section" aria-labelledby="troubleshooting">
+    <p class="kicker">05 / Troubleshooting</p><h2 id="troubleshooting">Start with the layer that is failing</h2>
+    <dl class="diagnostics">
+      <div><dt>The dashboard will not open</dt><dd>Check both services and the local health endpoint first. If the panel responds locally but not over the network, check the access path, TLS and firewall.</dd></div>
+      <div><dt>SSH is unreachable, but tunnels are still up</dt><dd>The management path may be down independently. Check SSH access and authentication. Do not delete or rebuild a tunnel without confirming its state.</dd></div>
+      <div><dt>The mesh link exists, but the route is unverified</dt><dd>Check reachability over the underlying tunnel and the return route on both ends. One verified direct link does not mean all mesh destinations are reachable.</dd></div>
+      <div><dt>The port is open, but the service does not respond</dt><dd>From the forwarding host, check that the service is listening on the requested destination address and port. A successful ping does not prove that the TCP service is healthy.</dd></div>
+    </dl>
+    <pre aria-label="Local health check commands" dir="ltr"><code>systemctl is-active tunnelmgr.service tunnelmgr-privd.service
+curl -fsS http://127.0.0.1:8765/health
+sudo journalctl -u tunnelmgr.service -n 50 --no-pager</code></pre>
+  </section>
+
+  <section class="guide-section" aria-labelledby="faq">
+    <p class="kicker">06 / FAQ</p><h2 id="faq">What to know before you start</h2>
+    <details><summary>Do I need to open a separate dashboard for every server?</summary><p>The Core manages nodes you have successfully registered and connected. The node manager runs on each node, but you generally do not need to open each node’s dashboard for routine operations.</p></details>
+    <details><summary>Can I build a mesh over any tunnel?</summary><p>No. The mesh needs usable Layer 3 paths between servers. Check the underlying tunnel and the return path before applying the mesh.</p></details>
+    <details><summary>How is AvaMeshSystem different from AvaRoute?</summary><p>AvaMeshSystem is a server-side tool for network administrators. <a href="https://soheil819.github.io/avaroute/">AvaRoute</a> is an Android VPN and proxy client that uses the connection profiles you bring.</p></details>
+    <details><summary>Where can I find technical details or report a bug?</summary><p>See the <a href="https://github.com/soheil819/avameshsystem/blob/epsilon.22/docs/github-updates.md">update guide</a>, <a href="https://github.com/soheil819/avameshsystem/blob/epsilon.22/CHANGELOG.md">changelog</a> or <a href="https://github.com/soheil819/avameshsystem/issues">GitHub Issues</a>. Include the release, Linux distribution and a short description of the error. Remove private addresses and credentials before posting.</p></details>
+  </section>
+</main>
+<footer><a href="https://github.com/soheil819/avameshsystem">Source code</a> · <a href="https://github.com/soheil819/avameshsystem/releases">Releases</a> · <a href="https://soheil819.github.io/avaroute/">Related project: AvaRoute</a></footer>
+</body>
+</html>

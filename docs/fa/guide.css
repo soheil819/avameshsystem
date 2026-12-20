@@ -37,3 +37,4 @@ footer{border-block-start:0}
 
 .mesh-panel{margin-block:1.2rem 0;max-width:60rem;margin-inline:auto}
 .mesh-panel a,.hero-map a{display:block}
+html[lang=en] .steps>li::before{content:counter(guide-step)}
