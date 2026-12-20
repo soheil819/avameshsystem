@@ -1,3 +1,18 @@
+## epsilon.24
+
+### Panel languages (Beta)
+
+- Added Russian (Русский) and Simplified Chinese (简体中文) to the panel language selector. Change languages in Settings; the choice is stored per browser.
+- Localized navigation, forms, monitoring, status messages, and the MCP setup guide. Cached Mesh and settings statuses relocalize without resetting input fields.
+- Verified language switching and startup on desktop and mobile layouts, and checked all ten Core panel tabs and eighteen tunnel form variants without applying network changes.
+- This is a prerelease. epsilon.23 remains the latest stable version.
+
+### فارسی
+
+- روسی (Русский) و چینی ساده‌شده (简体中文) به زبان‌های پنل اضافه شدند. انتخاب زبان از تنظیمات انجام می‌شود و در همان مرورگر ذخیره می‌شود.
+- منوها، فرم‌ها، وضعیت‌های پایش و راهنمای MCP ترجمه شدند. با تغییر زبان، وضعیت‌های ذخیره‌شدهٔ مش و تنظیمات هم تازه می‌شوند، بدون اینکه فرم‌ها پاک شوند.
+- تعویض زبان در دسکتاپ و موبایل و هر ده تب و هجده حالت فرم تونل روی Core بررسی شدند. این انتشار بتاست و epsilon.23 همچنان نسخهٔ پایدار است.
+
 ## epsilon.23
 
 ### MCP connection
