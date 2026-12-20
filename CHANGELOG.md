@@ -1,3 +1,20 @@
+## epsilon.23
+
+### MCP connection
+
+- Add a dedicated MCP tab for administrators, with Persian and English connection guides and one Codex connector for macOS, Linux and Windows.
+- Read node, tunnel and Mesh status with scoped tokens. Codex can request a new tunnel between registered nodes; only the token issuer can run the exact saved request by approving it in the HTTPS web panel. This connector does not execute proposals directly.
+- Keep credentials in the operating system's credential store: Keychain, Secret Service or Windows Credential Manager. Linux needs an active, unlocked Secret Service session; no plaintext credential fallback is provided.
+
+This stable release also includes the Mesh reliability fixes from epsilon.21 and the monitoring improvements from epsilon.22.
+
+### فارسی
+
+- تب «اتصال MCP» با راهنمای فارسی و انگلیسی برای macOS، Linux و Windows اضافه شد.
+- Codex وضعیت نودها، تونل‌ها و مش را می‌خواند و می‌تواند درخواست ساخت تونل ثبت کند. ساخت تونل فقط با تأیید صادرکنندهٔ توکن در پنل انجام می‌شود.
+- توکن در مخزن امن سیستم ذخیره می‌شود. در لینوکس سرویس Secret Service باید فعال و باز باشد.
+- اصلاحات پایداری مش و بهبودهای پایش نسخه‌های epsilon.21 و epsilon.22 در این انتشار رسمی گنجانده شده‌اند.
+
 ## epsilon.22
 
 - Reuse the bounded worker pool between remote inventory refreshes instead of recreating workers each round.

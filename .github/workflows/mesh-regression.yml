@@ -70,6 +70,8 @@ jobs:
           AVAMESH_BROWSER=1 "$RUNNER_TEMP/mesh-browser/bin/python" -B scripts/check-mesh-wg-enrollment.py
           AVAMESH_BROWSER=1 "$RUNNER_TEMP/mesh-browser/bin/python" -B scripts/check-mesh-wg-readiness.py
           AVAMESH_AI_BROWSER=1 "$RUNNER_TEMP/mesh-browser/bin/python" -B scripts/check-ai-access-http.py
+          "$RUNNER_TEMP/mesh-browser/bin/python" -m pip install mcp==1.26.0
+          "$RUNNER_TEMP/mesh-browser/bin/python" -B scripts/check-mcp-connector.py
           npm ci
           export AVA_CHROME_BIN="$("$RUNNER_TEMP/mesh-browser/bin/python" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path)')"
           test -x "$AVA_CHROME_BIN"
