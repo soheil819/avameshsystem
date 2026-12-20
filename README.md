@@ -38,7 +38,7 @@ On Debian or Ubuntu with systemd, use Bash as a regular user with sudo access. Y
 (
   set -e
   umask 077
-  tag=epsilon.02
+  tag=epsilon.20
   signers=/path/to/trusted/avaTUN-release-allowed-signers
   if [[ ! -f "$signers" || ! -r "$signers" ]]; then
     printf 'Set signers to your independently trusted allowed-signers file.\n' >&2
@@ -58,7 +58,7 @@ On Debian or Ubuntu with systemd, use Bash as a regular user with sudo access. Y
 )
 ```
 
-3. Review the extracted files, then run the printed `sudo bash` command. To install a different version, replace `epsilon.02` with its exact tag from [GitHub Releases](https://github.com/soheil819/avameshsystem/releases). Never pipe a script from the mutable `main` branch into a privileged shell.
+3. Review the extracted files, then run the printed `sudo bash` command. The example pins the [stable release `epsilon.20`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.20). For a different release, including a Beta, replace the `tag` value with its exact tag from [GitHub Releases](https://github.com/soheil819/avameshsystem/releases). To receive beta updates after installation, select **Beta** in Settings → Panel update. Never pipe a script from the mutable `main` branch into a privileged shell.
 
 The installer upgrades APT packages, installs runtime dependencies, and starts the panel on TCP 8765. Save the randomly generated initial `admin` password shown in the terminal. Linux amd64 builds include the Backhaul and Pango cores.
 
