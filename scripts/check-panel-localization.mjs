@@ -48,6 +48,12 @@ const click = page => document.querySelector('#nav [data-page="'+page+'"]').clic
 const traffic = () => read('#trafficDashboard');
 const arabic = /[\\u0600-\\u06ff]/u;
 try {
+  if(new URLSearchParams(location.search).get('check')==='russian-boot') {
+    await waitFor(()=>traffic().includes('fixture-forward') && read('#githubSidebarStatus').includes('Открытые этапы'));
+    assert(document.documentElement.lang==='ru' && document.documentElement.dir==='ltr', 'Stored Russian locale did not load at startup');
+    assert(read('#pageTitle').includes('Трафик') && traffic().includes('Текущая скорость'), 'Russian heading or traffic did not render on startup');
+    result.textContent='PASS';
+  } else {
   await waitFor(()=>traffic().includes('fixture-forward') && read('#githubSidebarStatus').includes('milestone'));
   assert(document.documentElement.dir==='ltr', 'English did not set LTR');
   for(const copy of ['Received','Sent','Live rate','Tunnels','Port forwards']) {
@@ -105,12 +111,13 @@ try {
   }
   assert(traffic().includes('لبهٔ آزمایشی') && read('#githubSidebarStatus').includes('Открытые этапы: 1'), 'Dynamic Russian resources or server-name preservation');
   assert(window.avatunLanguage.t('panel.deleteBothEndsOfTunnel',{id:'demo-1'}).includes('demo-1'), 'Missing Russian interpolated value');
-  assert(window.avatunLanguage.t('panel.defaultZoom')==='100%', 'English fallback does not resolve');
+  assert(window.avatunLanguage.t('panel.defaultZoom')==='100%', 'Untranslated technical value should remain unchanged');
   click('settings');
   uiLanguage.value='fa';
   uiLanguage.dispatchEvent(new Event('change'));
   assert(document.documentElement.dir==='rtl' && read('#pageTitle').includes('تنظیمات'), 'Could not switch from Russian to Persian');
   result.textContent='PASS';
+  }
 } catch(error) {result.textContent=error.message;}
 `;
 
@@ -141,7 +148,8 @@ export function createPanelLocaleFixture() {
   });
 }
 
-for (const viewport of ['1440,900', '390,844']) test('Persian, English and Russian panel locales at '+viewport, {skip:!chrome,timeout:40000}, async()=>{
+for (const [viewport, scenario] of [['1440,900','switch'], ['390,844','switch'], ['390,844','russian-boot']])
+test('Persian, English and Russian panel locales at '+viewport+' ('+scenario+')', {skip:!chrome,timeout:40000}, async()=>{
   const directory=mkdtempSync('/tmp/ava-locale-ui-');
   const server=createPanelLocaleFixture();
   try {
@@ -150,12 +158,12 @@ for (const viewport of ['1440,900', '390,844']) test('Persian, English and Russi
       '--headless=new','--no-sandbox','--disable-background-networking',
       '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
       '--user-data-dir='+directory,'--window-size='+viewport,'--virtual-time-budget=9000','--dump-dom',
-      'http://127.0.0.1:'+server.address().port+'/?locale=en&check=1#traffic',
+      'http://127.0.0.1:'+server.address().port+'/?locale='+(scenario==='russian-boot'?'ru':'en')+'&check='+scenario+'#traffic',
     ],{maxBuffer:8_000_000,timeout:25000});
     assert.equal(result.stdout.match(/<output id="locale-smoke-result">([^<]*)<\/output>/)?.[1],'PASS');
   } finally {
     server.closeAllConnections();
     await new Promise(resolve=>server.close(resolve));
-    rmSync(directory,{force:true,recursive:true});
+    rmSync(directory,{force:true,recursive:true,maxRetries:3});
   }
 });

@@ -107,6 +107,16 @@ test('registers independent UI locales and formats translated labels', () => {
   assert.equal(translate(russian, 'nav.overview'), 'Обзор');
   assert.equal(translate(russian, 'theme.count', { count: 8 }), 'Тем: 8');
   assert.deepEqual(Object.keys(russian.messages).sort(), Object.keys(english.messages).sort());
+  assert.match(russian.messages['panel.knownHostsFile'], /known_hosts/);
+  assert.match(russian.messages['panel.vlessOrVmessOrTrojan'], /vless:\/\/.*vmess:\/\/.*trojan:\/\//);
+  assert.match(russian.messages['panel.65109179222Or0'], /65\.109\.179\.222.*0\.0\.0\.0/);
+  const sharedTechnicalLabels = new Set([
+    'panel.id', 'panel.defaultZoom', 'panel.tlsSni', 'panel.listSeparator',
+    'panel.percent', 'panel.errorSeparator', 'theme.layout.classic', 'theme.layout.atlas',
+    'theme.layout.glass', 'language.option.fa', 'language.option.en',
+  ]);
+  assert.deepEqual(Object.keys(english.messages).filter(key => english.messages[key]===russian.messages[key]).sort(),
+    [...sharedTechnicalLabels].sort());
   const placeholders = (value) => [...value.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
   for (const [key, value] of Object.entries(english.messages)) {
     assert.deepEqual(placeholders(russian.messages[key]), placeholders(value), key);
