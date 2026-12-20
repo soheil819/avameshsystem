@@ -1325,7 +1325,8 @@ function interpolate(template, values = {}) {
 
 // web/src/shared/language/panel.ts
 function panelLocale() {
-  return typeof window !== "undefined" && window.avatunLanguage?.current?.() === "en" ? "en-US" : "fa-IR";
+  const locale = typeof window !== "undefined" ? window.avatunLanguage?.current?.() : void 0;
+  return locale === "ru" ? "ru-RU" : locale === "en" ? "en-US" : "fa-IR";
 }
 function panelText(key, ...args) {
   const language = typeof window !== "undefined" ? window.avatunLanguage : void 0;

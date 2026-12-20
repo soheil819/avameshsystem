@@ -17,7 +17,7 @@ function applyCatalog(root: ParentNode = document): void {
     const key = element.dataset.i18n;
     if (key) {
       const previous = rendered.get(element);
-      if (!previous || previous.key !== key || previous.node === element.firstChild) {
+      if (element.hasAttribute('data-i18n-live-key') || !previous || previous.key !== key || previous.node === element.firstChild) {
         const text = t(key);
         if (element.textContent !== text) element.textContent = text;
         rendered.set(element, { key, node: element.firstChild });

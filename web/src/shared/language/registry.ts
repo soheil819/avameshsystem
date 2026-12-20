@@ -1,6 +1,7 @@
 import { interpolate } from './interpolate';
 import en from './locales/en';
 import fa from './locales/fa';
+import ru from './locales/ru';
 import type { LocaleCode, LocaleDefinition } from './types';
 
 const locales = new Map<LocaleCode, LocaleDefinition>();
@@ -14,6 +15,7 @@ export function registerLocale(locale: LocaleDefinition): void {
 
 registerLocale(fa);
 registerLocale(en);
+registerLocale(ru);
 
 export function getLocale(code: LocaleCode): LocaleDefinition | undefined {
   return locales.get(code);

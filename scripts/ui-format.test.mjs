@@ -101,9 +101,19 @@ test('registers independent UI locales and formats translated labels', () => {
   assert.ok(english);
   assert.equal(translate(english, 'nav.overview'), 'Overview');
   assert.equal(translate(english, 'theme.count', { count: 8 }), '8 themes');
+  const russian = getLocale('ru');
+  assert.ok(russian);
+  assert.equal(russian.direction, 'ltr');
+  assert.equal(translate(russian, 'nav.overview'), 'Обзор');
+  assert.equal(translate(russian, 'theme.count', { count: 8 }), 'Тем: 8');
+  assert.deepEqual(Object.keys(russian.messages).sort(), Object.keys(english.messages).sort());
+  const placeholders = (value) => [...value.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
+  for (const [key, value] of Object.entries(english.messages)) {
+    assert.deepEqual(placeholders(russian.messages[key]), placeholders(value), key);
+  }
   registerLocale({ code: 'fr', name: 'Français', direction: 'ltr', messages: { 'nav.overview': 'Aperçu' } });
   assert.equal(getLocale('fr')?.messages['nav.overview'], 'Aperçu');
-  assert.deepEqual(listLocales().map((locale) => locale.code), ['fa', 'en', 'fr']);
+  assert.deepEqual(listLocales().map((locale) => locale.code), ['fa', 'en', 'ru', 'fr']);
 });
 
 test('keeps palette data separate and validates its ids and aliases', () => {

@@ -86,6 +86,30 @@ try {
   click('traffic');
   assert(!arabic.test(traffic().replaceAll('لبهٔ آزمایشی','')) &&
     !arabic.test(read('#githubSidebarStatus')), 'Dynamic copy stayed Persian after switching back');
+
+  click('settings');
+  assert([...uiLanguage.options].some(o=>o.value==='ru' && o.textContent==='Русский'), 'Russian language option missing');
+  uiLanguage.value='ru';
+  uiLanguage.dispatchEvent(new Event('change'));
+  assert(document.documentElement.lang==='ru' && document.documentElement.dir==='ltr', 'Russian document locale or direction');
+  assert(localStorage.getItem('avatun.locale')==='ru' && read('#pageTitle').includes('Настройки'), 'Russian selection not saved or translated');
+  assert(read('.language-card').includes('Язык панели'), 'Russian language card missing');
+  for(const [page,label] of [['overview','Обзор'],['tunnels','Туннели'],['forwards','Переадресация портов'],['servers','Серверы'],['traffic','Трафик'],['mcp','Подключение MCP']]) {
+    click(page);
+    assert(read('#pageTitle').includes(label), 'Missing Russian page title: '+page);
+  }
+  assert(read('#mcpGuideTitle').includes('Подключение Codex'), 'Missing Russian MCP copy');
+  click('traffic');
+  for(const label of ['Получено','Отправлено','Текущая скорость','Переадресация портов']) {
+    assert(traffic().includes(label), 'Missing live Russian traffic copy: '+label);
+  }
+  assert(traffic().includes('لبهٔ آزمایشی') && read('#githubSidebarStatus').includes('Открытые этапы: 1'), 'Dynamic Russian resources or server-name preservation');
+  assert(window.avatunLanguage.t('panel.deleteBothEndsOfTunnel',{id:'demo-1'}).includes('demo-1'), 'Missing Russian interpolated value');
+  assert(window.avatunLanguage.t('panel.defaultZoom')==='100%', 'English fallback does not resolve');
+  click('settings');
+  uiLanguage.value='fa';
+  uiLanguage.dispatchEvent(new Event('change'));
+  assert(document.documentElement.dir==='rtl' && read('#pageTitle').includes('تنظیمات'), 'Could not switch from Russian to Persian');
   result.textContent='PASS';
 } catch(error) {result.textContent=error.message;}
 `;
@@ -117,7 +141,7 @@ export function createPanelLocaleFixture() {
   });
 }
 
-test('English panel labels and counters render and switch back from Persian', {skip:!chrome,timeout:40000}, async()=>{
+for (const viewport of ['1440,900', '390,844']) test('Persian, English and Russian panel locales at '+viewport, {skip:!chrome,timeout:40000}, async()=>{
   const directory=mkdtempSync('/tmp/ava-locale-ui-');
   const server=createPanelLocaleFixture();
   try {
@@ -125,7 +149,7 @@ test('English panel labels and counters render and switch back from Persian', {s
     const result=await exec(chrome,[
       '--headless=new','--no-sandbox','--disable-background-networking',
       '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
-      '--user-data-dir='+directory,'--virtual-time-budget=9000','--dump-dom',
+      '--user-data-dir='+directory,'--window-size='+viewport,'--virtual-time-budget=9000','--dump-dom',
       'http://127.0.0.1:'+server.address().port+'/?locale=en&check=1#traffic',
     ],{maxBuffer:8_000_000,timeout:25000});
     assert.equal(result.stdout.match(/<output id="locale-smoke-result">([^<]*)<\/output>/)?.[1],'PASS');

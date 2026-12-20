@@ -2438,7 +2438,7 @@ body {
   line-height: 1.6;
 }
 
-html[lang="en"] body {
+html[dir="ltr"] body {
   font-family: system-ui, "B Yekan", Tahoma, sans-serif;
   line-height: 1.5;
 }
