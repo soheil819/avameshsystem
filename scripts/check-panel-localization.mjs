@@ -62,6 +62,15 @@ try {
   }
   click('mcp');
   assert(read('#mcpGuideTitle').includes('Connect Codex'), 'MCP guide title did not localize');
+  const platforms = [...document.querySelectorAll('[data-mcp-platform]')];
+  assert(platforms.map(e=>e.dataset.mcpPlatform).join(',')==='macos,linux,windows', 'Missing platform guide');
+  for(const [name, detail] of [['macos','Keychain'], ['linux','Secret Service'], ['windows','Credential Manager']]) {
+    const guide = document.querySelector('[data-mcp-platform="'+name+'"]');
+    guide.open = true;
+    assert(guide.innerText.includes(detail) && guide.innerText.includes('codex mcp add'), 'Missing secure setup for '+name);
+    guide.open = false;
+  }
+
   assert(read('[data-page-view=mcp]').includes('Approve') || read('[data-page-view=mcp]').includes('approve'), 'Missing MCP approval guidance');
   click('settings');
   const uiLanguage = document.querySelector('#uiLanguage');

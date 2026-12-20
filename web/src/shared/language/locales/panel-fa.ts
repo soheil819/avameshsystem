@@ -1,12 +1,15 @@
 import type { panelEn } from './panel-en';
 
 export const panelFa = {
+  'panel.mcpWindowsNote': "در Windows، دستورها را در PowerShell اجرا کن. توکن در Credential Manager همان حساب Windows ذخیره می‌شود.",
+  'panel.mcpLinuxNote': "لینوکس به سرویس Secret Service فعال و باز در نشست کاربر نیاز دارد، مثلاً GNOME Keyring. روی سرور بدون این سرویس، اتصال توکن را در فایل ذخیره نمی‌کند.",
+  'panel.mcpMacNote': "در macOS توکن در Keychain ذخیره می‌شود. برای Apple Silicon از uv نسخهٔ ARM64 استفاده کن.",
   'panel.mcpTitle': "اتصال Codex به آوا مش",
   'panel.mcpIntro': "وضعیت نودها، تونل‌ها و مش را بخوان یا درخواست ساخت تونل ثبت کن. ثبت درخواست هیچ تنظیمی را تغییر نمی‌دهد.",
   'panel.mcpTokenStep': "یک توکن با زمان اعتبار کوتاه و فقط برای نودهای لازم بساز. برای ثبت درخواست، «ثبت پیشنهاد بدون اجرا» را روشن و مجوزهای اجرای مستقیم را خاموش بگذار.",
-  'panel.mcpDownload': "دانلود رابط MCP برای مک",
-  'panel.mcpSetupStep': "روی مک با Codex CLI و uv، فایل دانلودشده را در Downloads نگه دار و فرمان‌های زیر را اجرا کن. روی Apple Silicon از uv نسخهٔ ARM64 استفاده کن.",
-  'panel.mcpSecretStep': "آدرس HTTPS همین پنل و توکن را در ترمینال وارد کن. ورودی توکن مخفی است؛ بعد از بررسی اتصال در Keychain ذخیره می‌شود. توکن را در چت نفرست.",
+  'panel.mcpDownload': "دانلود رابط مشترک MCP",
+  'panel.mcpSetupStep': "ابتدا Codex CLI و uv را نصب کن. فایل دانلودشده را در Downloads نگه دار، یا مسیر فایل را در دستورها عوض کن. بعد راهنمای سیستم خودت را باز کن.",
+  'panel.mcpSecretStep': "آدرس HTTPS همین پنل و توکن را در ترمینال وارد کن. ورودی توکن مخفی است و بعد از بررسی اتصال در مخزن امن سیستم ذخیره می‌شود. توکن را در چت نفرست.",
   'panel.mcpReviewStep': "در یک چت جدید Codex از MCP آوا مش وضعیت نودها را بخواه. برای ساخت تونل، Codex فقط درخواست ثبت می‌کند. صادرکنندهٔ توکن باید جزئیات را در همین صفحه ببیند و اجرا را تأیید کند. مهلت تأیید حداکثر ۱۵ دقیقه است.",
   'panel.mcpApproveTunnel': "تأیید و ساخت تونل",
   'panel.mcpConfirmTunnel': "تونل با همین مشخصات واقعاً ساخته شود؟",

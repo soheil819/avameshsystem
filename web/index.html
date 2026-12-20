@@ -438,6 +438,9 @@ th{background:var(--palette-panel-raised);color:var(--palette-highlight);border-
 </style>
 <link rel="stylesheet" href="/assets/visual-theme.css">
 <style>
+.mcp-platform { margin-block: 0.6rem; padding: 0.6rem 0.9rem; border: 1px solid var(--line); border-radius: 12px; }
+.mcp-platform summary { cursor: pointer; font-weight: 700; }
+.mcp-platform pre { max-width: 100%; overflow: auto; text-align: left; }
 .ai-tokens-card .ai-token-fieldset { min-width: 0; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
 .ai-tokens-card legend { color: var(--muted); padding-inline: 5px; }
 .ai-token-options { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -535,10 +538,19 @@ html[data-layout-theme="atlas"] .ava-user-list{--user-bg:#f5f4ed;--user-line:#c9
 <div class="wide actions"><button data-i18n="panel.sendMessage" type="submit" disabled>ارسال</button></div></form>
 
 </div></div></section>
-<section data-page-view="mcp" hidden><section class="card" aria-labelledby="mcpGuideTitle"><h2 id="mcpGuideTitle" data-i18n="panel.mcpTitle">اتصال Codex به آوا مش</h2><p class="help" data-i18n="panel.mcpIntro">وضعیت نودها، تونل‌ها و مش را بخوان یا درخواست ساخت تونل ثبت کن. ثبت درخواست هیچ تنظیمی را تغییر نمی‌دهد.</p><p class="help" data-i18n="panel.mcpTokenStep">یک توکن با زمان اعتبار کوتاه و فقط برای نودهای لازم بساز. برای ثبت درخواست، «ثبت پیشنهاد بدون اجرا» را روشن و مجوزهای اجرای مستقیم را خاموش بگذار.</p><a href="/assets/avamesh-mcp.py" download="avamesh-mcp.py" data-i18n="panel.mcpDownload">دانلود رابط MCP برای مک</a><p class="help" data-i18n="panel.mcpSetupStep">روی مک با Codex CLI و uv، فایل دانلودشده را در Downloads نگه دار و فرمان‌های زیر را اجرا کن. روی Apple Silicon از uv نسخهٔ ARM64 استفاده کن.</p><pre dir="ltr" style="overflow:auto"><code>mkdir -p -m 700 ~/.local/share/avamesh-mcp
+<section data-page-view="mcp" hidden><section class="card" aria-labelledby="mcpGuideTitle"><h2 id="mcpGuideTitle" data-i18n="panel.mcpTitle">اتصال Codex به آوا مش</h2><p class="help" data-i18n="panel.mcpIntro">وضعیت نودها، تونل‌ها و مش را بخوان یا درخواست ساخت تونل ثبت کن. ثبت درخواست هیچ تنظیمی را تغییر نمی‌دهد.</p><p class="help" data-i18n="panel.mcpTokenStep">یک توکن با زمان اعتبار کوتاه و فقط برای نودهای لازم بساز. برای ثبت درخواست، «ثبت پیشنهاد بدون اجرا» را روشن و مجوزهای اجرای مستقیم را خاموش بگذار.</p><a href="/assets/avamesh-mcp.py" download="avamesh-mcp.py" data-i18n="panel.mcpDownload">دانلود رابط مشترک MCP</a><p class="help" data-i18n="panel.mcpSetupStep">ابتدا Codex CLI و uv را نصب کن. فایل دانلودشده را در Downloads نگه دار، یا مسیر فایل را در دستورها عوض کن. بعد راهنمای سیستم خودت را باز کن.</p><details class="mcp-platform" data-mcp-platform="macos"><summary>macOS</summary><p class="help" data-i18n="panel.mcpMacNote">در macOS توکن در Keychain ذخیره می‌شود. برای Apple Silicon از uv نسخهٔ ARM64 استفاده کن.</p><pre dir="ltr"><code>mkdir -p -m 700 ~/.local/share/avamesh-mcp
 install -m 600 ~/Downloads/avamesh-mcp.py ~/.local/share/avamesh-mcp/avamesh-mcp.py
 uv run --script ~/.local/share/avamesh-mcp/avamesh-mcp.py setup
-codex mcp add avamesh -- &quot;$(command -v uv)&quot; run --script &quot;$HOME/.local/share/avamesh-mcp/avamesh-mcp.py&quot;</code></pre><p class="help" data-i18n="panel.mcpSecretStep">آدرس HTTPS همین پنل و توکن را در ترمینال وارد کن. ورودی توکن مخفی است؛ بعد از بررسی اتصال در Keychain ذخیره می‌شود. توکن را در چت نفرست.</p><p class="help" data-i18n="panel.mcpReviewStep">در یک چت جدید Codex از MCP آوا مش وضعیت نودها را بخواه. برای ساخت تونل، Codex فقط درخواست ثبت می‌کند. صادرکنندهٔ توکن باید جزئیات را در همین صفحه ببیند و اجرا را تأیید کند. مهلت تأیید حداکثر ۱۵ دقیقه است.</p></section><div class="card ai-tokens-card" id="aiTokensCard">
+codex mcp add avamesh -- &quot;$(command -v uv)&quot; run --script &quot;$HOME/.local/share/avamesh-mcp/avamesh-mcp.py&quot;</code></pre></details><details class="mcp-platform" data-mcp-platform="linux"><summary>Linux</summary><p class="help" data-i18n="panel.mcpLinuxNote">لینوکس به سرویس Secret Service فعال و باز در نشست کاربر نیاز دارد، مثلاً GNOME Keyring. روی سرور بدون این سرویس، اتصال توکن را در فایل ذخیره نمی‌کند.</p><pre dir="ltr"><code>mkdir -p -m 700 ~/.local/share/avamesh-mcp
+install -m 600 ~/Downloads/avamesh-mcp.py ~/.local/share/avamesh-mcp/avamesh-mcp.py
+uv run --script ~/.local/share/avamesh-mcp/avamesh-mcp.py setup
+codex mcp add avamesh -- &quot;$(command -v uv)&quot; run --script &quot;$HOME/.local/share/avamesh-mcp/avamesh-mcp.py&quot;</code></pre></details><details class="mcp-platform" data-mcp-platform="windows"><summary>Windows</summary><p class="help" data-i18n="panel.mcpWindowsNote">در Windows، دستورها را در PowerShell اجرا کن. توکن در Credential Manager همان حساب Windows ذخیره می‌شود.</p><pre dir="ltr"><code>$dir = Join-Path $env:LOCALAPPDATA &#x27;AvaMesh-MCP&#x27;
+$script = Join-Path $dir &#x27;avamesh-mcp.py&#x27;
+New-Item -ItemType Directory -Force $dir | Out-Null
+Copy-Item (Join-Path $HOME &#x27;Downloads\avamesh-mcp.py&#x27;) $script
+$uv = (Get-Command uv -CommandType Application -ErrorAction Stop).Source
+&amp; $uv run --script $script setup
+codex mcp add avamesh -- $uv run --script $script</code></pre></details><p class="help" data-i18n="panel.mcpSecretStep">آدرس HTTPS همین پنل و توکن را در ترمینال وارد کن. ورودی توکن مخفی است و بعد از بررسی اتصال در مخزن امن سیستم ذخیره می‌شود. توکن را در چت نفرست.</p><p class="help" data-i18n="panel.mcpReviewStep">در یک چت جدید Codex از MCP آوا مش وضعیت نودها را بخواه. برای ساخت تونل، Codex فقط درخواست ثبت می‌کند. صادرکنندهٔ توکن باید جزئیات را در همین صفحه ببیند و اجرا را تأیید کند. مهلت تأیید حداکثر ۱۵ دقیقه است.</p></section><div class="card ai-tokens-card" id="aiTokensCard">
 <div class="row"><div><h2 data-i18n="panel.manageAiTokens">مدیریت توکن‌های AI</h2><p data-i18n="panel.tokensAreReadOnlyByDefault" class="help">توکن به‌صورت پیش‌فرض فقط خواندنی است. دسترسی اجرا را فقط برای اتصال مورد اعتماد فعال کن.</p></div><button data-i18n="panel.refresh2" class="ghost" type="button" data-ai="reload">تازه‌سازی</button></div>
 <form data-ai="issue" class="form">
 <label class="field"><span data-i18n="panel.connectionName">نام اتصال</span><input name="label" required maxlength="60" autocomplete="off"></label>
