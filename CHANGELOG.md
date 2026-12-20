@@ -1,3 +1,9 @@
+## epsilon.22
+
+- Reuse the bounded worker pool between remote inventory refreshes instead of recreating workers each round.
+- Group read-only tunnel health checks into bounded requests per remote node. Preserve the existing probe behavior and treat missing or unverified replies as unknown rather than confirmed link failures.
+- Use the existing node-side monitoring service for grouped checks without loading the complete panel on every request. No changes to tunnel or HAProxy configuration.
+
 ## epsilon.21
 
 - Treat missing SSH inventory from a Mesh participant as unknown, not as tunnel removal. Keep the last measured link and route counts marked stale until they can be checked again, and still report confirmed tunnel removals and failures.
