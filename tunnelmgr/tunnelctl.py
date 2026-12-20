@@ -1672,24 +1672,47 @@ def resource_monitor_loop():
         wait_resource_poll(started)
 
 def _tunnel_probe_batch_code():
-    # The controller sends this fixed dispatcher over SSH, so slaves need no
-    # new API/version. Every item uses the original, validated privd probe.
-    return """import json,sys,time
-sys.path.insert(0,'/opt/tunnelmgr/tunnelmgr')
-import tunnelctl as t
-d=json.load(sys.stdin)
-checks=d.get('checks')
+    # Send a fixed, stdlib-only client. It runs under the same service user
+    # and talks to the same privd socket, without loading the remote panel.
+    return """import json,socket,sys,time
+
+def read_probe(request,deadline):
+ def arm(client):
+  remaining=deadline-time.monotonic()
+  if remaining<=0:raise TimeoutError('probe deadline exceeded')
+  client.settimeout(remaining)
+ with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as client:
+  arm(client)
+  client.connect('/run/tunnelmgr/privd.sock')
+  arm(client)
+  client.sendall(json.dumps(request).encode()+b"\\n")
+  data=bytearray()
+  while len(data)<131072:
+   arm(client)
+   chunk=client.recv(min(4096,131072-len(data)))
+   if not chunk:break
+   newline=chunk.find(b"\\n")
+   if newline>=0:
+    data.extend(chunk[:newline])
+    return json.loads(data)
+   data.extend(chunk)
+  raise ValueError('incomplete or oversized probe response')
+
+raw=sys.stdin.buffer.read(16385)
+if len(raw)>16384:raise ValueError('probe batch request is too large')
+d=json.loads(raw)
+checks=d.get('checks') if type(d) is dict and d.get('op')=='probe-batch' else None
 if type(checks) is not list or not 1<=len(checks)<=BATCH_LIMIT:raise ValueError('invalid probe batch size')
 if any(type(x) is not dict or x.get('op')!='probe' or set(x)!={'op','id','peer','interface','local'} for x in checks):
  raise ValueError('invalid probe batch entry')
 items=[]
 deadline=time.monotonic()+32
 for request in checks:
- remaining=deadline-time.monotonic()
+ now=time.monotonic()
  health=None
- if remaining>0:
-  try:health=t.privileged(request,timeout=min(6,remaining))
-  except Exception:pass
+ if now<deadline:
+  try:health=read_probe(request,min(now+6,deadline))
+  except (OSError,ValueError,RecursionError):pass
  items.append({'id':request['id'],'health':health})
 print(json.dumps({'items':items},ensure_ascii=False))
 """.replace('BATCH_LIMIT',str(TUNNEL_PROBE_BATCH_LIMIT))

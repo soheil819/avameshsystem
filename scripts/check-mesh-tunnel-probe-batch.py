@@ -1,11 +1,12 @@
 """Offline central tunnel-probe batching and mixed-version dispatcher regression."""
-import contextlib
-import io
 import json
 from pathlib import Path
 import shlex
 import sys
-import types
+import socket
+import subprocess
+import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -31,38 +32,73 @@ class TunnelProbeBatch(unittest.TestCase):
         self.calls=[]
         self.real_remote=panel.server_remote
 
-    def fake_transport(self,server,payload,remote):
-        self.calls.append((server['id'],payload))
-        command=shlex.split(remote)[-1]
-        # An old receiver has the existing single-probe method only.
-        def legacy_privileged(request,timeout=75):
-            assert request['op']=='probe'
-            if request['id']=='link-2' and server['id']=='a':
-                raise TimeoutError('no privd result')
-            if request['id']=='link-1':
-                self.assertIsNone(request['interface'])
-                self.assertTrue(request['local'].startswith('10.16.1.'))
-            else:
-                self.assertIsNone(request['local'])
-            self.assertLessEqual(timeout,6 if payload['op']=='probe-batch' else 75)
-            return health(request['id']!='link-3')
-        old=types.SimpleNamespace(privileged=legacy_privileged)
-        stdout=io.StringIO()
-        with patch.dict(sys.modules,{'tunnelctl':old}),patch.object(sys,'stdin',io.StringIO(json.dumps(payload))),contextlib.redirect_stdout(stdout):
-            exec(compile(command,'<offline ssh dispatcher>','exec'),{})
-        return json.loads(stdout.getvalue())
+    def _emit(self,server,payload,socket_path):
+        commands=[]
+        def intercept(_server,_payload,remote):
+            commands.append(shlex.split(remote)[-1])
+        with patch.object(panel,'_run_server_remote',side_effect=intercept):
+            self.real_remote(server,payload)
+        self.assertEqual(len(commands),1)
+        return commands[0].replace('/run/tunnelmgr/privd.sock',socket_path)
 
     def test_existing_receiver_and_bounded_dispatcher(self):
         checks=[{'op':'probe','id':f'link-{i}','peer':f'10.16.{i}.2',
-                 'local':'10.16.1.1' if i==1 else None,'interface':None if i==1 else f'wg{i}'} for i in range(1,5)]
-        with patch.object(panel,'_run_server_remote',side_effect=self.fake_transport):
-            result=self.real_remote(self.ans['a'],{'op':'probe-batch','checks':checks})
+                 'local':'10.16.1.1' if i==1 else None,'interface':None if i==1 else f'wg{i}'} for i in range(1,7)]
+        with tempfile.TemporaryDirectory() as tmp:
+            path=str(Path(tmp)/'privd.sock')
+            bad_frames={
+                'link-2':b'not-json\n',
+                'link-4':b'x'*131072,
+                'link-5':b'{"state":"up"}',
+            }
+            seen=[]
+            errors=[]
+            with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as listener:
+                listener.bind(path)
+                listener.listen(1)
+                listener.settimeout(3)
+                def receive():
+                    try:
+                        for request in checks:
+                            connection,_=listener.accept()
+                            with connection, connection.makefile('rb') as wire:
+                                connection.settimeout(3)
+                                got=json.loads(wire.readline())
+                                self.assertEqual(got,request)
+                                seen.append(got)
+                                reply=bad_frames.get(got['id'])
+                                if reply is None:
+                                    reply=json.dumps(health(got['id']!='link-3')).encode()+b'\n'
+                                connection.sendall(reply)
+                    except (OSError,AssertionError,ValueError) as error:
+                        errors.append(error)
+                receiver=threading.Thread(target=receive,daemon=True)
+                payload={'op':'probe-batch','checks':checks}
+                code=self._emit(self.ans['a'],payload,path)
+                self.assertNotIn('import tunnelctl',code)
+                receiver.start()
+                result=json.loads(subprocess.run([sys.executable,'-I','-c',code],
+                    input=json.dumps(payload),text=True,capture_output=True,check=True,timeout=8).stdout)
+                receiver.join(4)
+                self.assertFalse(receiver.is_alive())
+                self.assertFalse(errors,errors)
+            self.assertEqual(seen,checks)
             self.assertEqual(result['items'],[
                 {'id':'link-1','health':health()}, {'id':'link-2','health':None},
-                {'id':'link-3','health':health(False)}, {'id':'link-4','health':health()}])
-            self.assertEqual(self.real_remote(self.ans['a'],checks[0]),health())
-            for wrong in ([], checks*3, [dict(checks[0],op='delete')],[dict(checks[0],command='ignored')]):
-                self.assertIn('error',self.real_remote(self.ans['a'],{'op':'probe-batch','checks':wrong}))
+                {'id':'link-3','health':health(False)}, {'id':'link-4','health':None},
+                {'id':'link-5','health':None}, {'id':'link-6','health':health()}])
+            for wrong in ([], checks*2, [dict(checks[0],op='delete')],[dict(checks[0],command='ignored')]):
+                bad={'op':'probe-batch','checks':wrong}
+                reply=subprocess.run([sys.executable,'-I','-c',code],input=json.dumps(bad),
+                                     text=True,capture_output=True,check=True,timeout=3)
+                self.assertIn('error',json.loads(reply.stdout))
+            too_large=dict(payload,padding='x'*17000)
+            output=subprocess.run([sys.executable,'-I','-c',code],input=json.dumps(too_large),
+                                  text=True,capture_output=True,check=True,timeout=3)
+            self.assertIn('error',json.loads(output.stdout))
+            output=subprocess.run([sys.executable,'-I','-c',code],input=json.dumps(payload),
+                                  text=True,capture_output=True,check=True,timeout=3)
+            self.assertTrue(all(x['health'] is None for x in json.loads(output.stdout)['items']))
         self.assertTrue(panel.payload_is_read_only({'op':'probe-batch'}))
         self.assertFalse(panel.payload_is_read_only({'op':'delete'}))
 
