@@ -17,6 +17,35 @@ NODE_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
 IFACE = re.compile(r"^[A-Za-z0-9_]{1,15}$")
 
 
+def _backpack_endpoint(meta):
+    """Recognize only controller-managed IPv4 BackPack pairs.
+
+    IPv6 SIT, kernel ip6gre and AmneziaWG need separate underlay attestation.
+    Network and ping evidence are still required by the existing WireGuard
+    host check before any candidate is applied.
+    """
+    from backpack_catalog import MODES
+    mode=meta.get("backpack_carrier")
+    peer=meta.get("backpack_peer_server")
+    device=meta.get("tun_name")
+    if (meta.get("manager")!="BackPack" or not isinstance(mode,str) or mode not in MODES
+            or mode in {"sit","ip6gre","awg"} or not isinstance(peer,str) or not NODE_ID.fullmatch(peer)
+            or not isinstance(device,str) or not re.fullmatch(r"bpt[a-z0-9][a-z0-9-]{0,10}",device)
+            or meta.get("interface")!=device or meta.get("mode") not in {"client","server"}):
+        return None
+    try:
+        local,remote=(ipaddress.IPv4Interface(meta.get(key)) for key in ("tun_local","tun_remote"))
+    except (ValueError,TypeError):
+        return None
+    if (local.network.prefixlen!=30 or remote.network!=local.network or local.ip==remote.ip
+            or {local.ip,remote.ip}!=set(local.network.hosts()) or not any(
+                local.network.subnet_of(ipaddress.IPv4Network(pool))
+                for pool in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"))):
+        return None
+    return {"carrier":mode,"peer_node":peer,"role":meta["mode"],"device":device,
+            "local":str(local.ip),"peer":str(remote.ip)}
+
+
 def router_id(node_id: str) -> str:
     """Return a stable unicast IPv4 OSPF router ID from a node identifier."""
     digest = hashlib.sha256(node_id.encode("utf-8")).digest()
@@ -335,7 +364,8 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
             transport = meta.get("transport")
             if not transport and meta.get("manager") == "Backhaul" and meta.get("carrier") == "tun":
                 transport = "backhaul"
-            if transport not in included_transports:
+            backpack=transport=="backpack" and wireguard_only
+            if transport not in included_transports and not backpack:
                 continue
             if meta.get('manager')=='Pango' and meta.get('pango_type')!='tun':
                 continue
@@ -345,6 +375,14 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
                 continue
             local = (item.get("health") or {}).get("tun_local_ip") or meta.get("tun_local")
             peer = (item.get("health") or {}).get("tun_peer_ip") or meta.get("tun_remote")
+            bp=_backpack_endpoint(meta) if backpack else None
+            if backpack:
+                if not bp or bp["peer_node"]==sid:
+                    blockers.append({"server":sid,"tunnel":ident,
+                                     "reason":"BackPack requires a supported managed IPv4 underlay"})
+                    continue
+                # Pings certify health only. Never let a probe override the registered pair.
+                local,peer=bp["local"],bp["peer"]
             # IPsec has selectors but no Linux tunnel interface; use the
             # configured inner selector addresses, never its public endpoint.
             try:
@@ -363,6 +401,8 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
             endpoint = {"node": sid, "local": str(local_ip),
                 "peer": str(peer_ip), "transport": transport,
                 "up": active and reachable, "active": active, "reachable": reachable}
+            if bp:
+                endpoint["backpack"]=bp
             if not wireguard_only and transport in IPSEC_TUNNEL_TRANSPORTS:
                 # strongSwan excludes its own IKE UDP sockets from XFRM policy
                 # processing. A second IKE_SA addressed to the inner selectors
@@ -399,6 +439,13 @@ def routed_mesh_inventory_plan(statuses: object, snapshots: object,
             continue
         a, b = sorted(unique)
         left, right = unique[a], unique[b]
+        if "backpack" in left or "backpack" in right:
+            bp_left,bp_right=left.get("backpack"),right.get("backpack")
+            if (len(pair)!=2 or not bp_left or not bp_right or bp_left["carrier"]!=bp_right["carrier"]
+                    or bp_left["peer_node"]!=b or bp_right["peer_node"]!=a
+                    or bp_left["role"]==bp_right["role"]):
+                blockers.append({"tunnel":tunnel_id,"reason":"BackPack endpoints do not match one managed pair"})
+                continue
         if left["peer"] != right["local"] or right["peer"] != left["local"]:
             blockers.append({"tunnel": tunnel_id, "reason": "local/peer addresses do not reverse-match across endpoints"})
             continue

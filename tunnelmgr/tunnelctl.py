@@ -51,10 +51,11 @@ from forward_mesh import mesh_address_nodes
 from forward_algorithms import is_balancing_algorithm
 from server_cleanup import orphaned_server_ids, plan_forward_cleanup, server_proxy_forward_ids
 import pango_engine
+import backpack_pair
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="epsilon.24"
+APP_VERSION="epsilon.26"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -760,6 +761,11 @@ def tunnel_health(item):
     local=meta.get("tun_local")
     if meta.get("transport") in ("ipsec-ikev2","ipsec-esp-udp","esp"):iface=None
     try:
+        if meta.get('manager')=='BackPack':
+            if not iface:raise RuntimeError('BackPack interface is missing')
+            probe=privileged({"op":"probe","id":item["id"],"peer":peer,"interface":iface,"local":None})
+            if probe.get('error'):raise RuntimeError(probe['error'])
+            return probe
         result=privileged({"op":"probe","id":item["id"],"peer":peer,"interface":None,"local":local})
         if result.get("error"):raise RuntimeError(result["error"])
         if result.get("state")!="up" and iface and local:
@@ -1722,9 +1728,12 @@ def server_remote(server,payload):
         return _run_server_remote(server,payload,_resource_remote_command())
     if payload.get('op')=='probe-batch':
         return _dispatch_server_remote(server,payload,_tunnel_probe_batch_code())
+    if payload.get('op')=='backpack':
+        return _dispatch_server_remote(server,payload,"import sys,json;sys.path.insert(0,'/opt/tunnelmgr/tunnelmgr');import tunnelctl as t;print(json.dumps(t.backpack_endpoint_dispatch(json.load(sys.stdin))))")
+
     code="import sys,json,subprocess,os,pathlib,shutil,time,ipaddress;sys.path.insert(0,'/opt/tunnelmgr/tunnelmgr');import tunnelctl as t;d=json.load(sys.stdin);op=d.get('op');out=None\nif op=='list':\n out=[]\n for x in t.rows():\n  try:\n   m=x['metadata'];native=m.get('native_profile');r=t.privileged({'op':'profile','group':'network','id':native,'action':'status'} if native else {'op':'status','id':x['id']});x['live']={'active':'ActiveState=active' in r.get('output','')} if native else r.get('status',{});ipsec=m.get('transport') in ('ipsec-ikev2','ipsec-esp-udp','esp');interface=m.get('tun_name') if m.get('manager')=='Backhaul' else (None if ipsec else t.tunnel_interface(x));x['interface_addresses']=t.interface_ip_addresses(interface) if interface else [];x['tun_addresses']=x['interface_addresses'];x['health']={'state':'monitor-only','reachable':None,'checked_at':int(time.time()),'probe_error':'waiting for central TUN peer probe'} if m.get('carrier')=='tun' and m.get('encapsulation')=='ipx' else t.tunnel_health(x)\n  except Exception as e:x['live']={'active':False};x['health']={'state':'error','error':str(e)}\n  x['server_id']="+repr(server['id'])+";out.append(x)\n services=[subprocess.run(['/usr/bin/systemctl','is-active',u],capture_output=True,text=True).stdout.strip() for u in ('tunnelmgr.service','tunnelmgr-privd.service')];out={'items':out,'services':services}\nelif op=='probe':\n out=t.privileged({'op':'probe','id':d['id'],'peer':d['peer'],'interface':d.get('interface'),'local':d.get('local')})\nelif op=='resources':\n out=t.resource_snapshot()\nelif op=='network-info':\n out=t.network_snapshot()\nelif op=='allocation-snapshot':\n out={'items':t.rows(),'network':t.network_snapshot()}\n if d.get('include_network_profiles'):\n  out['network_profiles']=[]\n  listed=t.privileged({'op':'profile','group':'network','id':'inventory','action':'list'})\n  if listed.get('error') or not isinstance(listed.get('items'),list):raise RuntimeError('Could not safely inspect saved network profiles.')\n  for profile_id in listed.get('items',[]):\n   result=t.privileged({'op':'profile','group':'network','id':profile_id,'action':'read'})\n   if result.get('error'):raise RuntimeError('Could not safely inspect saved network profiles.')\n   config=result.get('config')\n   if not config:raise RuntimeError('A network profile changed during allocation; retry after it finishes.')\n   out['network_profiles'].append({'profile_id':profile_id,**{key:config[key] for key in ('kind','interface','vni','port','inner_local','inner_peer') if key in config}})\n if d.get('include_l2tp'):\n  out['l2tp_profiles']=[]\n  for item in out['items']:\n   meta=item.get('metadata') or {};profile=meta.get('native_profile')\n   if meta.get('transport')!='l2tpv3' or not profile:continue\n   result=t.privileged({'op':'profile','group':'network','id':profile,'action':'read'})\n   if not result.get('config'):raise RuntimeError(result.get('error','could not read managed L2TPv3 profile'))\n   out['l2tp_profiles'].append(result['config'])\nelif op=='native-config':\n x=t.find(d['id']);n=x['metadata'].get('native_profile') if x else None\n out=t.privileged({'op':'profile','group':'network','id':n,'action':'read'}) if n else {'error':'native tunnel is missing'}\nelif op=='interface-stats':\n out=t.privileged({'op':'interface-stats','id':d['id'],'interface':d['interface']})\nelif op=='mtu-probe':\n out=t.path_mtu_probe(d['host'])\nelif op=='create':\n out=t.create_instance(d['data']) if d['data'].get('transport')=='backhaul' else t.create_native(d['data'])\nelif op=='config':\n out=t.tunnel_config(d['id'])\nelif op=='validate':\n out=t.validate_tunnel_config(d['data'])\nelif op=='update':\n out=t.update_tunnel(d['data'])\nelif op=='forward-apply':\n out=t.privileged({'op':'haproxy','id':'forwards','action':'apply','rules':d['rules']})\nelif op=='xray-config':\n out=t.privileged({'op':'xray-config','id':'xray','action':d.get('action','apply'),'config':d.get('config')})\nelif op=='forward-status':\n out=t.privileged({'op':'haproxy','id':'forwards','action':'status'})\nelif op=='secret':\n out=t.privileged({'op':'secret','id':d['id'],'action':d['action'],'kind':d.get('kind','token'),'value':d.get('value')})\nelif op=='operate':\n x=t.find(d['id'])\n if not x:raise ValueError('unknown tunnel')\n if d['action']=='delete':\n  out=t.remove_tunnel_endpoint(d['id'],delete_secret=not d.get('for_rebuild',False),for_rebuild=d.get('for_rebuild',False))\n else:\n  n=x['metadata'].get('native_profile');out=t.privileged({'op':'profile','group':'network','id':n,'action':d['action']} if n else {'op':d['action'],'id':d['id']})\nprint(json.dumps(out,ensure_ascii=False))"
     code=code.replace("('kind','interface','vni','port','inner_local','inner_peer')","('kind','interface','vni','port','fou_port','inner_local','inner_peer','mesh_pool','ike_udp_port')",1)
-    code=code.replace("m=x['metadata'];native=m.get('native_profile');r=t.privileged(","m=x['metadata'];pango=m.get('manager')=='Pango';native=m.get('native_profile');r=t.privileged({'op':'pango','id':x['id'],'action':'status'} if pango else ",1)
+    code=code.replace("m=x['metadata'];native=m.get('native_profile');r=t.privileged(","m=x['metadata'];pango=m.get('manager') in ('Pango','BackPack');native=m.get('native_profile');r=t.privileged({'op':m['manager'].lower(),'id':x['id'],'action':'status'} if pango else ",1)
     code=code.replace("x['live']={'active':'ActiveState=active' in r.get('output','')} if native else r.get('status',{})","x['live']={'active':r.get('active',False)} if pango else {'active':'ActiveState=active' in r.get('output','')} if native else r.get('status',{})",1)
     code=code.replace("m.get('manager')=='Backhaul' else (None if ipsec else t.tunnel_interface(x))","m.get('manager') in ('Backhaul','Pango') else (None if ipsec else t.tunnel_interface(x))",1)
     code=code.replace("out=t.create_instance(d['data']) if d['data'].get('transport')=='backhaul' else t.create_native(d['data'])","out=t.create_instance(d['data']) if d['data'].get('transport') in ('backhaul','pango') else t.create_native(d['data'])",1)
@@ -1741,8 +1750,9 @@ def server_remote(server,payload):
     code=code.replace("elif op=='forward-status':"+nl+" out=t.privileged({'op':'haproxy','id':'forwards','action':'status'})",
         "elif op=='forward-route-get':"+nl+" out=t.privileged({'op':'forward-route-get','address':d.get('address','')})"+nl+"elif op=='forward-status':"+nl+" out=t.privileged({'op':'haproxy','id':'forwards','action':'status'})",1)
     code=code.replace("elif op=='probe':"+nl+" out=t.privileged(","elif op=='pango':"+nl+" action=d['action'];cfg=dict(d.get('config') or {});cfg.update(id=d['id'],transport='pango');out=t.create_pango_endpoint(cfg,replace=d.get('replace',False)) if action=='create' else t.remove_tunnel_endpoint(d['id']) if action=='delete' else t.validate_tunnel_config(cfg) if action=='validate' else t.privileged({'op':'pango','id':d['id'],'action':action})"+nl+"elif op=='probe':"+nl+" out=t.privileged(",1)
-    code=code.replace("n=x['metadata'].get('native_profile');out=t.privileged({'op':'profile','group':'network','id':n,'action':d['action']} if n else {'op':d['action'],'id':d['id']})","meta=x['metadata'];n=meta.get('native_profile');out=t.privileged({'op':'pango','id':d['id'],'action':d['action']} if meta.get('manager')=='Pango' else {'op':'profile','group':'network','id':n,'action':d['action']} if n else {'op':d['action'],'id':d['id']})",1)
-    code=code.replace("elif op=='config':","elif op=='logs':"+nl+" x=t.find(d['id']);meta=(x or {}).get('metadata',{});out=t.privileged({'op':'pango','id':d['id'],'action':'logs'} if meta.get('manager')=='Pango' else {'op':'logs','id':d['id']})"+nl+"elif op=='config':",1)
+    code=code.replace("n=x['metadata'].get('native_profile');out=t.privileged({'op':'profile','group':'network','id':n,'action':d['action']} if n else {'op':d['action'],'id':d['id']})","meta=x['metadata'];n=meta.get('native_profile');out=t.privileged({'op':meta['manager'].lower(),'id':d['id'],'action':d['action']} if meta.get('manager') in ('Pango','BackPack') else {'op':'profile','group':'network','id':n,'action':d['action']} if n else {'op':d['action'],'id':d['id']})",1)
+    code=code.replace("meta=x['metadata'];n=meta.get('native_profile');out=t.privileged({'op':meta['manager'].lower(),'id':d['id'],'action':d['action']}","meta=x['metadata'];n=meta.get('native_profile');out={'ok':True,'health':t.tunnel_health(x)} if meta.get('manager')=='BackPack' and d['action']=='health' else t.privileged({'op':meta['manager'].lower(),'id':d['id'],'action':d['action']}",1)
+    code=code.replace("elif op=='config':","elif op=='logs':"+nl+" x=t.find(d['id']);meta=(x or {}).get('metadata',{});out=t.privileged({'op':meta['manager'].lower(),'id':d['id'],'action':'logs'} if meta.get('manager') in ('Pango','BackPack') else {'op':'logs','id':d['id']})"+nl+"elif op=='config':",1)
     needle="  x['server_id']="+repr(server['id'])+";out.append(x)"
     replacement="  try:x['traffic_raw']=t.tunnel_counter(x)\n  except Exception:x['traffic_raw']=None\n  x['server_id']="+repr(server['id'])+";out.append(x)"
     code=code.replace(needle,replacement,1)
@@ -2300,7 +2310,19 @@ def mesh_wireguard_apply_process(inventory,automatic,progress, *, static=False,m
     return {**result,'excluded_nodes':plan.get('excluded_nodes',[])} if plan.get('excluded_nodes') else result
 
 
-def mesh_wireguard_reconcile_process(inventory,progress):
+def _mesh_link_admissions(plan, *, allow_backpack):
+    """Only explicit Mesh Apply may introduce a new BackPack carrier.
+
+    Automatic reconciles still see the full inventory and continue monitoring
+    already-enrolled BackPack links. The filter only affects new admissions.
+    """
+    if not plan or allow_backpack:
+        return plan
+    return {**plan,'links':[edge for edge in plan['links'] if not any(
+        side.get('transport')=='backpack' for side in edge.get('underlay',{}).values())]}
+
+
+def mesh_wireguard_reconcile_process(inventory,progress,*,allow_backpack_additions=False):
     from mesh_wg_profile import require_lab_opt_in, underlay, validate
     from mesh_wg_reconcile import (MeshLinkStageRejected,apply_verified_updates,compiled_addition,compute_updates,
         installed_generation,join_candidates,leaf_updates,leave_candidates,profile_id,proven_removed,
@@ -2414,7 +2436,8 @@ def mesh_wireguard_reconcile_process(inventory,progress):
 
     added=[]
     failed=[]
-    for edge in topology_additions(plan,present) if plan else []:
+    admission=_mesh_link_admissions(plan,allow_backpack=allow_backpack_additions)
+    for edge in topology_additions(admission,present) if admission else []:
         if edge['a'] not in configs or edge['b'] not in configs:
             continue
         ident=profile_id(edge['id'])
@@ -2510,7 +2533,7 @@ def mesh_wireguard_reconcile_process(inventory,progress):
     # Admit one verified attachment per new node. Once it is a member, the
     # ordinary reconcile path can add its other eligible links on later runs.
     if not left:
-        for sid,edge in join_candidates(plan,current,members):
+        for sid,edge in join_candidates(admission,current,members):
             if sid in current or snapshot(sid):
                 continue
             ident=profile_id(edge['id'])
@@ -3478,7 +3501,7 @@ def _mesh_apply_checked(inventory,automatic,progress):
     if (approval and approval[1]['mode']=='existing') or any(ident.startswith('rmesh-wg-') for ident in local):
         if _BUILD_APPROVAL.get() and _BUILD_APPROVAL.get()[1]['mode']!='existing':
             raise ValueError(enrollment.STALE)
-        result=mesh_wireguard_reconcile_process(inventory,progress)
+        result=mesh_wireguard_reconcile_process(inventory,progress,allow_backpack_additions=True)
         if result.get('skipped'):
             raise ValueError('The installed WireGuard Mesh is incomplete; no new generation was staged')
         status=_routed_mesh_static_status(progress=progress)
@@ -4090,7 +4113,7 @@ def install_remote(server):
     backhaul_bundle=root/"vendor/backhaul-release"
     if not backhaul_bundle.is_dir():
         backhaul_bundle=root/"vendor/backhaul"
-    remote_scripts=("install-preview.sh","install-xray-core.py","mesh-deploy.py","mesh-worker.py","github-update.py","sync-dependencies.py","check-strongswan-preflight.sh","update-release.sh","github-update-bootstrap.sh","tunnelmgr","retention.py","install-log-retention.sh")
+    remote_scripts=("install-preview.sh","install-backpack.sh","install-xray-core.py","mesh-deploy.py","mesh-worker.py","github-update.py","sync-dependencies.py","check-strongswan-preflight.sh","update-release.sh","github-update-bootstrap.sh","tunnelmgr","retention.py","install-log-retention.sh")
     missing=[name for name in remote_scripts if not (root/"scripts"/name).is_file()]
     if missing:raise RuntimeError("Central panel is missing remote installer files: "+", ".join(missing)+". Update the central panel, then retry.")
     allowed_signers=root/"packaging/avaTUN-release-allowed-signers"
@@ -4103,13 +4126,13 @@ def install_remote(server):
         package_config={'runtime/haproxy-stats.json':stats['config'],
                         'runtime/slave-package-lock.json':slave_package_lock()}
     with tempfile.NamedTemporaryFile(suffix=".tgz") as bundle:
-        with tarfile.open(bundle.name,"w:gz") as tf:
+        with tarfile.open(bundle.name,"w:gz",compresslevel=3) as tf:
             import io
             for name,data in package_config.items():
                 content=json.dumps(data,sort_keys=True).encode()
                 member=tarfile.TarInfo(name);member.size=len(content);member.mode=0o600
                 tf.addfile(member,io.BytesIO(content))
-            for folder in ("tunnelmgr","web","packaging/systemd","packaging/tmpfiles.d","vendor/pango"):
+            for folder in ("tunnelmgr","web","packaging/systemd","packaging/tmpfiles.d","vendor/pango","vendor/backpack"):
                 for p in remote_bundle_files(root/folder):
                     tf.add(p,arcname=str(p.relative_to(root)))
             for p in remote_bundle_files(backhaul_bundle):
@@ -4896,6 +4919,26 @@ def create_native(data):
         if not cleaned.get("ok"):raise RuntimeError("Failed endpoint cleanup requires attention: "+profile)
         raise
 
+def backpack_endpoint_dispatch(payload):
+    ident=payload['id'];action=payload['action']
+    if not isinstance(ident,str) or not ID.fullmatch(ident):raise ValueError('invalid BackPack tunnel ID')
+    current=find(ident)
+    if action in ('validate','create') and current:raise ValueError('tunnel ID already exists on this node')
+    request={key:payload[key] for key in ('op','id','action','config','owner') if key in payload}
+    result=privileged(request,timeout=100)
+    if not result.get('ok'):return result
+    if action=='create':
+        cfg=payload['config']
+        try:
+            with db() as c:c.execute('INSERT INTO tunnels(id,kind,mode,metadata) VALUES(?,?,?,?)',
+                (ident,'backpack',cfg['mode'],json.dumps(backpack_pair.metadata(cfg))))
+        except Exception:
+            privileged({'op':'backpack','id':ident,'action':'rollback','owner':cfg['owner']},timeout=100)
+            raise
+    if action=='rollback' and current and current.get('metadata',{}).get('manager')=='BackPack':
+        with db() as c:c.execute('DELETE FROM tunnels WHERE id=? AND kind=?',(ident,'backpack'))
+    return result
+
 def create_pango_endpoint(data,replace=False):
     if not isinstance(data,dict):raise ValueError('Pango endpoint config must be an object')
     ident=data.get('id')
@@ -5465,30 +5508,33 @@ def _available_pango_ports(server_id,ports,servers,udp):
         finally:probe.close()
     return available
 
-def _allocate_pango_listen_port(server_id,snapshot,servers,*,udp,requested=None,current=None,exclude=()):
+def _allocate_pair_listen_port(server_id,snapshot,servers,*,udp,requested=None,current=None,exclude=(),engine='Pango'):
     network=snapshot.get('network') or {}
     inventory_key='udp_inventory_ok' if udp else 'tcp_inventory_ok'
     ports_key='udp_ports' if udp else 'tcp_ports'
-    if not network.get(inventory_key):raise RuntimeError('Could not inspect '+('UDP' if udp else 'TCP')+' ports for safe Pango listener allocation on '+server_id+'.')
+    if not network.get(inventory_key):raise RuntimeError('Could not inspect '+('UDP' if udp else 'TCP')+f' ports for safe {engine} listener allocation on '+server_id+'.')
     used=set(int(port) for port in network.get(ports_key,[]))
     used.update(int(port) for port in exclude if port)
     if current:
-        current=_valid_port(current,'saved Pango listen port')
+        current=_valid_port(current,f'saved {engine} listen port')
     if requested:
-        requested=_valid_port(requested,'Pango listen port')
+        requested=_valid_port(requested,f'{engine} listen port')
         if requested==current:return requested
-        if requested in used:raise ValueError(f'Pango listen port {requested} is already in use on {server_id}.')
+        if requested in used:raise ValueError(f'{engine} listen port {requested} is already in use on {server_id}.')
         if requested not in _available_pango_ports(server_id,[requested],servers,udp):
-            raise ValueError(f'Pango listen port {requested} cannot be bound on {server_id}.')
+            raise ValueError(f'{engine} listen port {requested} cannot be bound on {server_id}.')
         return requested
     if current:
         return current
     candidates=[port for port in range(22000,32768) if port not in used]
-    if not candidates:raise RuntimeError('No free Pango listener port is available in the automatic allocation range on '+server_id+'.')
+    if not candidates:raise RuntimeError(f'No free {engine} listener port is available in the automatic allocation range on '+server_id+'.')
     for offset in range(0,len(candidates),256):
         available=_available_pango_ports(server_id,candidates[offset:offset+256],servers,udp)
         if available:return min(available)
-    raise RuntimeError('No bindable Pango listener port was found on '+server_id+'.')
+    raise RuntimeError(f'No bindable {engine} listener port was found on '+server_id+'.')
+
+def _allocate_pango_listen_port(server_id,snapshot,servers,*,udp,requested=None,current=None,exclude=()):
+    return _allocate_pair_listen_port(server_id,snapshot,servers,udp=udp,requested=requested,current=current,exclude=exclude)
 
 def create_native_pair(data, *, expected_servers=None, allocate_sit_fou=False):
     ident=data.get('id');kind=data.get('transport');a_id=data.get('server_a');b_id=data.get('server_b');action=data.get('action','create')
@@ -5962,6 +6008,8 @@ def tunnel_config(ident):
     item=find(ident)
     if not item:raise ValueError("unknown tunnel")
     meta=item["metadata"]
+    if meta.get('manager')=='BackPack':
+        return {'id':ident,'mode':item['mode'],**meta}
     if meta.get('manager')=='Pango':
         result=privileged({'op':'pango','id':ident,'action':'config'})
         if not result.get('ok') or not isinstance(result.get('config'),dict):raise RuntimeError(result.get('error','could not read Pango config'))
@@ -5982,6 +6030,7 @@ def tunnel_config(ident):
 def normalize_rebuild_config(ident,data,previous):
     if not isinstance(data,dict) or data.get('id',ident)!=ident:raise ValueError('Tunnel configuration ID does not match')
     transport=data.get('transport') or data.get('kind') or previous.get('transport')
+    if 'backpack' in (transport,previous.get('transport')):raise ValueError('BackPack pilot links must be recreated to change settings')
     if (transport=='backhaul')!=(previous.get('transport')=='backhaul'):
         raise ValueError('Changing between Backhaul and native tunnel types is not supported')
     if (transport=='pango')!=(previous.get('transport')=='pango'):
@@ -6029,7 +6078,7 @@ def validate_tunnel_config(data):
 def remove_tunnel_endpoint(ident,delete_secret=False,*,for_rebuild=False):
     item=find(ident)
     if not item:return {'ok':True,'already_removed':True}
-    metadata=item.get('metadata',{});profile=metadata.get('native_profile');request={'op':'pango','id':ident,'action':'delete'} if metadata.get('manager')=='Pango' else {'op':'profile','group':'network','id':profile,'action':'delete'} if profile else {'op':'delete','id':ident}
+    metadata=item.get('metadata',{});profile=metadata.get('native_profile');request={'op':metadata['manager'].lower(),'id':ident,'action':'delete'} if metadata.get('manager') in ('Pango','BackPack') else {'op':'profile','group':'network','id':profile,'action':'delete'} if profile else {'op':'delete','id':ident}
     if for_rebuild and metadata.get('manager')=='Backhaul':
         checked=privileged({'op':'reconcile-backhaul','id':ident})
         if not checked.get('ok'):raise RuntimeError(checked.get('error','Could not verify owned Backhaul config before removal'))
@@ -6961,8 +7010,8 @@ def server(host,port):
                 if not item:return self.send(404,{"error":"not found"})
                 try:
                     native=item["metadata"].get("native_profile")
-                    pango=item["metadata"].get("manager")=="Pango"
-                    response=privileged({"op":"pango","id":ident,"action":"status"} if pango else {"op":"profile","group":"network","id":native,"action":"status"} if native else {"op":"status","id":ident})
+                    pango=item["metadata"].get("manager") in ("Pango","BackPack")
+                    response=privileged({"op":item["metadata"]["manager"].lower(),"id":ident,"action":"status"} if pango else {"op":"profile","group":"network","id":native,"action":"status"} if native else {"op":"status","id":ident})
                     if "error" in response:return self.send(502,{"error":response["error"],"item":item})
                     item["live"]={"active":response.get("active",False)} if pango else {"active":"ActiveState=active" in response.get("output","")} if native else response["status"]
                     interface=tunnel_interface(item)
@@ -6983,7 +7032,7 @@ def server(host,port):
                 if not find(ident):return self.send(404,{"error":"not found"})
                 try:
                     item=find(ident)
-                    response=privileged({"op":"pango","id":ident,"action":"logs"} if item.get("metadata",{}).get("manager")=="Pango" else {"op":"logs","id":ident})
+                    response=privileged({"op":item["metadata"]["manager"].lower(),"id":ident,"action":"logs"} if item.get("metadata",{}).get("manager") in ("Pango","BackPack") else {"op":"logs","id":ident})
                     if "error" in response:return self.send(502,response)
                     return self.send(200,{"id":ident,"logs":response.get("logs","")})
                 except Exception as e:return self.send(502,{"error":str(e)})
@@ -7579,7 +7628,7 @@ def server(host,port):
                 except Exception as e:return self.send(502,{"error":str(e)})
             operator_action=re.fullmatch(r"/api/v1/tunnels/[a-z0-9_-]+/(start|stop|restart|health|delete)",self.path)
             speedtest_action=re.fullmatch(r"/api/v1/tunnels/([a-z0-9_-]+)/speedtest",self.path)
-            operator_create=self.path in ("/api/v1/tunnels/native","/api/v1/tunnels/native-pair","/api/v1/tunnels/backhaul-pair","/api/v1/tunnels/pango-pair","/api/v1/tunnels/rebuild","/api/v1/tunnels/backhaul","/api/v1/tunnels/secrets","/api/v1/tunnels/wireguard-pair","/api/v1/tunnels/openvpn-pair","/api/v1/tunnels/mtu-probe") or bool(speedtest_action) or bool(re.fullmatch(r"/api/v1/servers/[a-z0-9][a-z0-9_-]{0,47}/tunnels/(native|backhaul|pango)",self.path))
+            operator_create=self.path in ("/api/v1/tunnels/native","/api/v1/tunnels/native-pair","/api/v1/tunnels/backhaul-pair","/api/v1/tunnels/pango-pair","/api/v1/tunnels/backpack-pair","/api/v1/tunnels/rebuild","/api/v1/tunnels/backhaul","/api/v1/tunnels/secrets","/api/v1/tunnels/wireguard-pair","/api/v1/tunnels/openvpn-pair","/api/v1/tunnels/mtu-probe") or bool(speedtest_action) or bool(re.fullmatch(r"/api/v1/servers/[a-z0-9][a-z0-9_-]{0,47}/tunnels/(native|backhaul|pango)",self.path))
             if role!="admin" and (self.path not in ("/api/v1/mesh/plan", "/api/v1/mesh/routed-plan", "/api/v1/mesh/routed-inventory-plan", "/api/v1/mesh/routed-inventory-plan-operation", "/api/v1/mesh/routed-status", "/api/v1/mesh/routed-status-operation", "/api/v1/mesh/routed-delete-status") and not (role=="operator" and (operator_action or operator_create))):
                 return self.send(403,{"error":"insufficient permissions"})
             try:
@@ -7655,6 +7704,8 @@ def server(host,port):
                 if self.path=="/api/v1/tunnels/backhaul-pair":
                     result=create_backhaul_pair(self.body());queue_mesh_reconcile('tunnel-created:'+str(result.get('id','backhaul')))
                     return self.send(201,result)
+                if self.path=="/api/v1/tunnels/backpack-pair":
+                    return self.send(201,backpack_pair.create(sys.modules[__name__],self.body()))
                 if self.path=="/api/v1/tunnels/pango-pair":
                     data=self.body();result=create_pango_pair(data);queue_mesh_reconcile(('tunnel-changed:' if data.get('action')=='update' else 'tunnel-created:')+str(result.get('id','pango')))
                     return self.send(200 if data.get('action')=='update' else 201,result)
@@ -7691,8 +7742,10 @@ def server(host,port):
                         response=restart_ipsec_pair(ident)
                     elif op=="delete":
                         response=remove_tunnel_endpoint(ident,delete_secret=True)
-                    elif item["metadata"].get("manager")=="Pango":
-                        response=privileged({"op":"pango","id":ident,"action":op})
+                    elif item["metadata"].get("manager")=="BackPack" and op=="health":
+                        response={"ok":True,"health":tunnel_health(item)}
+                    elif item["metadata"].get("manager") in ("Pango","BackPack"):
+                        response=privileged({"op":item["metadata"]["manager"].lower(),"id":ident,"action":op})
                     else:
                         response=privileged({"op":"profile","group":"network","id":native,"action":{"status":"status"}.get(op,op)} if native else {"op":op,"id":ident})
                     if not response.get("ok",op=="status"):return self.send(400,response)

@@ -12,6 +12,18 @@ function escapeHtml(value) {
 
 // web/src/shared/language/locales/panel-fa.ts
 var panelFa = {
+  "panel.backpackUnencrypted": "\u0627\u06CC\u0646 \u062A\u0648\u0646\u0644 \u062E\u0648\u062F\u0634 \u0631\u0645\u0632\u0646\u06AF\u0627\u0631\u06CC \u0646\u062F\u0627\u0631\u062F. \u062A\u0623\u06CC\u06CC\u062F \u0645\u06CC\u200C\u06A9\u0646\u0645 \u0645\u0633\u06CC\u0631 \u0642\u0627\u0628\u0644 \u0627\u0639\u062A\u0645\u0627\u062F \u0627\u0633\u062A.",
+  "panel.backpackUnavailable": "\u06AF\u0632\u06CC\u0646\u0647\u200C\u0647\u0627\u06CC \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u0641\u0642\u0637 \u0628\u0631\u0627\u06CC \u0627\u0637\u0644\u0627\u0639 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0634\u062F\u0647\u200C\u0627\u0646\u062F.",
+  "panel.backpackSourceA": "\u0645\u0628\u062F\u0623 IPv4 \u062A\u062E\u0635\u06CC\u0635\u200C\u06CC\u0627\u0641\u062A\u0647 \u0628\u0647 \u0633\u0631\u0648\u0631 A",
+  "panel.backpackSourceB": "\u0645\u0628\u062F\u0623 IPv4 \u062A\u062E\u0635\u06CC\u0635\u200C\u06CC\u0627\u0641\u062A\u0647 \u0628\u0647 \u0633\u0631\u0648\u0631 B",
+  "panel.backpackCoverOwned": "\u0645\u0642\u0635\u062F TLS \u0628\u0631\u0627\u06CC Vision \u062A\u062D\u062A \u06A9\u0646\u062A\u0631\u0644 \u0645\u0646 \u0627\u0633\u062A.",
+  "panel.backpackHelpersRequired": "\u0627\u06CC\u0646 \u062D\u0627\u0644\u062A \u0628\u0647 \u0628\u0627\u06CC\u0646\u0631\u06CC \u0631\u0633\u0645\u06CC \u0633\u0627\u0632\u06AF\u0627\u0631 \u0631\u0648\u06CC \u0647\u0631 \u062F\u0648 \u0646\u0648\u062F \u0646\u06CC\u0627\u0632 \u062F\u0627\u0631\u062F.",
+  "panel.backpackCarrier": "\u062D\u0627\u0645\u0644 BackPack",
+  "panel.backpackListenPort": "\u067E\u0648\u0631\u062A \u0634\u0646\u0648\u0646\u062F\u0647 (\u0627\u062E\u062A\u06CC\u0627\u0631\u06CC)",
+  "panel.backpackPilotNote": "BackPack \u0622\u0632\u0645\u0627\u06CC\u0634\u06CC \u0627\u0633\u062A. \u0627\u0628\u062A\u062F\u0627 \u0628\u06CC\u0644\u062F \u0646\u06CC\u062A\u06CC\u0648 TUN \u0631\u0627 \u0631\u0648\u06CC \u0647\u0631 \u062F\u0648 \u0646\u0648\u062F \u0646\u0635\u0628 \u06A9\u0646\u06CC\u062F. \u067E\u0646\u0644 \u0631\u0627\u0628\u0637 \u0648 \u0622\u062F\u0631\u0633\u200C\u0647\u0627 \u0631\u0627 \u0627\u0646\u062A\u062E\u0627\u0628 \u0645\u06CC\u200C\u06A9\u0646\u062F\u061B \u0627\u062A\u0635\u0627\u0644 \u0631\u0627 \u067E\u0633 \u0627\u0632 \u0633\u0627\u062E\u062A \u0622\u0632\u0645\u0627\u06CC\u0634 \u06A9\u0646\u06CC\u062F.",
+  "panel.backpackCreateOnly": "\u0648\u06CC\u0631\u0627\u06CC\u0634 \u0645\u0633\u062A\u0642\u06CC\u0645 \u062A\u0648\u0646\u0644 \u0622\u0632\u0645\u0627\u06CC\u0634\u06CC BackPack \u0645\u0645\u06A9\u0646 \u0646\u06CC\u0633\u062A. \u0628\u0631\u0627\u06CC \u062A\u063A\u06CC\u06CC\u0631 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A\u060C \u062A\u0648\u0646\u0644 \u0631\u0627 \u062D\u0630\u0641 \u0648 \u062F\u0648\u0628\u0627\u0631\u0647 \u0628\u0633\u0627\u0632\u06CC\u062F.",
+  "panel.backpackCreating": "\u062F\u0631 \u062D\u0627\u0644 \u0633\u0627\u062E\u062A \u0647\u0631 \u062F\u0648 \u0633\u0631 BackPack\u2026",
+  "panel.backpackCreatedUnverified": "\u0633\u0631\u0648\u06CC\u0633\u200C\u0647\u0627\u06CC BackPack \u062F\u0631 \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A \u0634\u0631\u0648\u0639 \u0634\u062F\u0646\u062F. \u0627\u062A\u0635\u0627\u0644 \u0647\u0646\u0648\u0632 \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F\u0647\u061B \u0647\u0631 \u062F\u0648 \u0633\u0645\u062A \u0631\u0627 \u0622\u0632\u0645\u0627\u06CC\u0634 \u06A9\u0646\u06CC\u062F.",
   "panel.cpuLoad": "\u0628\u0627\u0631 \u067E\u0631\u062F\u0627\u0632\u0646\u062F\u0647",
   "panel.githubFineGrainedToken": "\u062A\u0648\u06A9\u0646 \u062F\u0633\u062A\u0631\u0633\u06CC \u0634\u062E\u0635\u06CC \u0628\u0627 \u0645\u062C\u0648\u0632 \u0645\u062D\u062F\u0648\u062F",
   "panel.tlsCertificateReady": "\u06AF\u0648\u0627\u0647\u06CC \u0646\u0635\u0628 \u0634\u062F\u0647 \u0648 HTTPS \u0622\u0645\u0627\u062F\u0647 \u0627\u0633\u062A.",
@@ -6065,6 +6077,7 @@ var tunnelNames = {
 };
 function tunnelType(tunnel) {
   const kind = String(tunnel.metadata?.transport || tunnel.kind || "");
+  if (kind === "backpack") return `BackPack TUN / ${String(tunnel.metadata?.backpack_carrier || "").toUpperCase() || "\u2014"}`;
   if (tunnel.metadata?.manager === "Pango") {
     const mode = tunnel.metadata?.pango_type === "no-tun" ? "No-TUN" : "TUN";
     const protocol = String(tunnel.metadata?.pango_transport || "");
@@ -7433,6 +7446,10 @@ async function openTunnelEdit(id, source, target) {
   try {
     const configs = await Promise.all(pair.map((server) => api(tunnelConfigUrl(server, id))));
     const primary = configs[0], transport = primary.transport;
+    if (transport === "backpack") {
+      window.alert(panelText("panel.backpackCreateOnly"));
+      return;
+    }
     const form = $("#tunnelForm");
     form.reset();
     editingTunnel = { id, transport, endpoints: pair, configs };
@@ -7658,6 +7675,47 @@ async function loadPangoCapabilities() {
     console.warn("Could not load bundled Pango capabilities", error);
   }
 }
+function updateBackpackFields() {
+  const selected = $("#backpackMode").selectedOptions[0], isBackpack = $("#transport").value === "backpack", plain = isBackpack && selected?.dataset.plain === "true", consent = $("#backpackPlainConsent");
+  $("#backpackPlainField").hidden = !plain;
+  consent.required = plain;
+  const sniField = $("#backpackSniField"), sniInput = sniField.querySelector("input");
+  const mode = selected?.value || "tcp";
+  const sni = isBackpack && ["direct-sni", "xhttp", "vision"].includes(mode);
+  const coverField = $("#backpackCoverField"), cover = $("#backpackCoverConsent"), vision = isBackpack && mode === "vision";
+  coverField.hidden = !vision;
+  cover.required = vision;
+  cover.disabled = !vision;
+  if (!vision) cover.checked = false;
+  $("#backpackHelpersNotice").hidden = !isBackpack || !["native", "xhttp", "vision"].includes(mode);
+  for (const id of ["#backpackSourceAField", "#backpackSourceBField"]) {
+    const field = $(id), input2 = field.querySelector("input"), raw = isBackpack && mode === "direct-spoof";
+    field.hidden = !raw;
+    input2.required = raw;
+    input2.disabled = !raw;
+  }
+  const mtu = $("#backpackFields [name=backpack_mtu]");
+  if (isBackpack && mode === "udp") {
+    mtu.max = 1120;
+    if (Number(mtu.value) > 1120) mtu.value = "1120";
+  } else {
+    if (Number(mtu.max) === 1120 && mtu.value === "1120") mtu.value = "1280";
+    mtu.max = 1400;
+  }
+  sniField.hidden = !sni;
+  sniInput.required = sni;
+  sniInput.disabled = !sni;
+  if (!plain) consent.checked = false;
+  const port = $("#backpackPortField");
+  port.hidden = selected?.dataset.net === "none";
+  const input = port.querySelector("input");
+  input.disabled = !isBackpack || port.hidden;
+  if (port.hidden) input.value = "";
+}
+$("#backpackMode").onchange = () => {
+  $("#backpackPlainConsent").checked = false;
+  updateBackpackFields();
+};
 $("#pangoType").onchange = updatePangoFields;
 $("#pangoTransport").onchange = updatePangoFields;
 $("#pango_reach_mode").onchange = updatePangoFields;
@@ -7670,7 +7728,7 @@ $("#transport").addEventListener("change", (e) => {
   if (e.target.value !== "backhaul") $("#auto_mtu").disabled = false;
 });
 $("#transport").onchange = (e) => {
-  const kind = e.target.value, native = kind !== "backhaul" && kind !== "pango", wireguardAuto = kind === "wireguard";
+  const kind = e.target.value, native = !["backhaul", "pango", "backpack"].includes(kind), wireguardAuto = kind === "wireguard";
   $("#nativeFields [name=interface]").readOnly = Boolean(editingTunnel) || wireguardAuto;
   const wgPeerInterface = $('#nativeFields .native-extra[data-for="wireguard"] input[name=peer_interface]');
   if (wgPeerInterface) {
@@ -7685,7 +7743,11 @@ $("#transport").onchange = (e) => {
   if (kind !== "openvpn" && $("#nativeFields [name=interface]").value === "ovpn0") $("#nativeFields [name=interface]").value = "tun1";
   if (kind !== "wireguard" && $("#nativeFields [name=interface]").value === "wg0") $("#nativeFields [name=interface]").value = "tun1";
   $("#nativeFields").hidden = !native;
-  $("#backhaulFields").hidden = native || kind === "pango";
+  $("#backhaulFields").hidden = kind !== "backhaul";
+  $("#backpackFields").hidden = kind !== "backpack";
+  updateBackpackFields();
+  const autoField = $("#auto_mtu")?.closest(".field");
+  if (autoField) autoField.hidden = kind === "backpack";
   $("#nativeFields").hidden = !native || kind === "pango";
   $("#pangoFields").hidden = kind !== "pango";
   updatePangoFields();
@@ -7739,7 +7801,7 @@ $("#tunnelForm").onsubmit = async (e) => {
     return;
   }
   let autoMtu = null;
-  const mtuApplicable = native || (f.get("carrier") !== "tun" || f.get("encapsulation") !== "ipx"), autoMtuEnabled = !editing && transport !== "pango" && mtuApplicable && f.get("auto_mtu") === "on";
+  const mtuApplicable = native || (f.get("carrier") !== "tun" || f.get("encapsulation") !== "ipx"), autoMtuEnabled = !editing && !["pango", "backpack"].includes(transport) && mtuApplicable && f.get("auto_mtu") === "on";
   if (autoMtuEnabled) {
     const status = $("#mtuStatus");
     submit.disabled = true;
@@ -7757,6 +7819,48 @@ $("#tunnelForm").onsubmit = async (e) => {
       submit.disabled = false;
       return;
     }
+  }
+  if (transport === "backpack") {
+    if (editing) {
+      $("#tunnelError").textContent = panelText("panel.backpackCreateOnly");
+      return;
+    }
+    submit.disabled = true;
+    $("#tunnelError").textContent = "";
+    showTunnelProgress(panelText("panel.backpackCreating"));
+    try {
+      const request = {
+        id,
+        server_a: serverA,
+        server_b: serverB,
+        host_a: hostA,
+        host_b: hostB,
+        direction,
+        backpack_carrier: String(f.get("backpack_carrier") || "tcp"),
+        listen_port: Number(f.get("backpack_listen_port")) || null,
+        mtu: Number(f.get("backpack_mtu")) || 1280,
+        allow_unencrypted: f.get("backpack_allow_unencrypted") === "on",
+        sni_domain: String(f.get("backpack_sni_domain") || ""),
+        source_a: String(f.get("backpack_source_a") || ""),
+        source_b: String(f.get("backpack_source_b") || ""),
+        cover_authorized: f.get("backpack_cover_authorized") === "on"
+      };
+      await api("/api/v1/tunnels/backpack-pair", { method: "POST", body: JSON.stringify(request) });
+      $("#tunnelError").className = "notice";
+      $("#tunnelError").textContent = panelText("panel.backpackCreatedUnverified");
+      submit.textContent = panelText("panel.done");
+      try {
+        await refreshAll();
+      } catch (error) {
+        console.warn(error);
+      }
+    } catch (error) {
+      $("#tunnelError").textContent = errorMessage(error);
+      submit.disabled = false;
+    } finally {
+      hideTunnelProgress();
+    }
+    return;
   }
   if (transport === "pango") {
     const pangoType = String(f.get("pango_type") || "tun"), pangoTransport = String(f.get("pango_transport") || "tcp"), forwardPorts = String(f.get("pango_forward_ports") || "").split(",").map((x) => x.trim()).filter(Boolean);

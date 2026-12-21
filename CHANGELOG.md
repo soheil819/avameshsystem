@@ -1,3 +1,21 @@
+## epsilon.26
+
+### BackPack and Mesh (Beta)
+
+- Add the separate BackPack v2.1.0 tunnel engine to the panel, with 32 selectable presets subject to Linux capabilities and carrier requirements.
+- Package and verify the BackPack runtime, panel modules and pinned helpers on Linux amd64, including updates initiated from the controller.
+- Allow verified IPv4 BackPack links such as XGRE in the WireGuard Mesh preview. Adding a new BackPack carrier to an existing Mesh requires explicit Apply; existing paths do not change on preview.
+- Fix the BackPack consent checkbox layout on desktop and mobile.
+- Beta validation included XGRE on two managed nodes, with 15 Mesh links active and all 42 routes verified. This does not imply live validation of every preset.
+
+### فارسی
+
+- موتور مستقل BackPack با ۳۲ حالت آزمایشی به پنل اضافه شد. امکان ساخت هر حالت به قابلیت‌های نود و پیش‌نیازهای همان حامل بستگی دارد.
+- نصب و به‌روزرسانی از کور، ماژول‌ها و موتور BackPack را همراه ابزارهای لازم برای Linux amd64 نصب و بررسی می‌کند.
+- تونل IPv4 تأییدشدهٔ BackPack مثل XGRE در پیش‌نمایش Mesh دیده می‌شود. برای اضافه‌کردن مسیر جدید به Mesh موجود باید «ساخت/اعمال Mesh» را بزنید.
+- چیدمان تیک تأیید BackPack روی موبایل و دسکتاپ اصلاح شد.
+- در تست XGRE روی دو نود، ۱۵ لینک Mesh فعال و ۴۲ مسیر تأیید شد. همهٔ حالت‌ها روی نود واقعی تست نشده‌اند.
+
 ## epsilon.24
 
 ### Panel languages (Beta)

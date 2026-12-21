@@ -79,6 +79,41 @@ try {
     const section = document.querySelector('[data-page-view="'+page+'"]');
     assert(section && !section.hidden && !arabic.test(read('#pageTitle')), 'English navigation: '+page);
   }
+  click('tunnels');
+  document.querySelector('#newTunnel').click();
+  const pick = (selector, value) => {
+    const field = document.querySelector(selector);
+    field.value = value;
+    field.dispatchEvent(new Event('change'));
+  };
+  pick('#transport','backpack');
+  assert(!document.querySelector('#backpackFields').hidden, 'BackPack fields missing');
+  assert(document.querySelector('#nativeFields').hidden && document.querySelector('#backhaulFields').hidden &&
+    document.querySelector('#pangoFields').hidden, 'Other tunnel fields exposed for BackPack');
+  const carrierSelect=document.querySelector('#backpackMode');
+  assert(carrierSelect.options.length===32, 'BackPack catalog is incomplete');
+  assert(!carrierSelect.querySelector('[value=udp]').disabled, 'UDP datagram adapter missing');
+  pick('#backpackMode','udp');
+  assert(Number(document.querySelector('[name=backpack_mtu]').value)===1120, 'UDP did not get datagram-safe MTU');
+  pick('#backpackMode','direct-spoof');
+  assert(!document.querySelector('#backpackSourceAField').hidden && document.querySelector('[name=backpack_source_b]').required, 'Raw source ownership inputs missing');
+  pick('#backpackMode','vision');
+  assert(!document.querySelector('#backpackCoverField').hidden && document.querySelector('#backpackCoverConsent').required, 'Vision cover confirmation missing');
+  assert(!carrierSelect.querySelector('[value=direct-pck]').disabled, 'Direct PCK not available in the lab panel');
+  pick('#backpackMode','gre');
+  assert(!document.querySelector('#backpackPlainField').hidden && document.querySelector('#backpackPlainConsent').required, 'Missing unencrypted-link consent');
+  assert(document.querySelector('#backpackPortField').hidden, 'GRE must not request a port');
+  pick('#backpackMode','direct-sni');
+  assert(!document.querySelector('#backpackSniField').hidden && document.querySelector('[name=backpack_sni_domain]').required, 'Missing Direct SNI hostname');
+  pick('#serverASelect','local');
+  pick('#serverBSelect','test-edge');
+  pick('#direction','reverse');
+  pick('#tunnelForm [name=id]','fixture-bp');
+  pick('#panelHost','192.0.2.9');
+  pick('[name=backpack_carrier]','tcpmux');
+  document.querySelector('#submitTunnel').click();
+  await waitFor(()=>read('#tunnelError').includes('Connectivity is not verified'));
+  document.querySelector('#closeTunnel').click();
   click('mcp');
   assert(read('#mcpGuideTitle').includes('Connect Codex'), 'MCP guide title did not localize');
   const platforms = [...document.querySelectorAll('[data-mcp-platform]')];
@@ -177,6 +212,20 @@ export function createPanelLocaleFixture() {
     } else if (path.startsWith('/api/v1/') || path === '/version.json') {
       const key = path.replace('/api/v1/','').replace(/^version\.json$/,'version');
       if (key.endsWith('/events')) return res.writeHead(204).end();
+      if (key==='tunnels/backpack-pair' && req.method==='POST') {
+        let body='';
+        req.on('data', chunk=>body+=chunk);
+        req.on('end',()=>{
+          const d=JSON.parse(body);
+          const valid=d.id==='fixture-bp' && d.direction==='reverse' && d.server_a==='local' &&
+            d.server_b==='test-edge' && d.host_a==='192.0.2.9' && d.backpack_carrier==='tcpmux' &&
+            d.mtu===1280 && d.listen_port===null;
+          return res.writeHead(valid?201:400,{'Content-Type':'application/json'})
+            .end(JSON.stringify(valid?{ok:true,health:'unverified'}:{error:'Bad BackPack fixture request'}));
+        });
+        return;
+      }
+
       res.writeHead(200, { 'Content-Type': 'application/json' });
       const auth = key==='auth/session' && url.searchParams.has('logged-out') ? {ok:false} : fixtures[key];
       res.end(JSON.stringify(auth || { items: [], links: [], nodes: [] }));

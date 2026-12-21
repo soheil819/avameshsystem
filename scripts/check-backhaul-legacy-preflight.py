@@ -262,6 +262,8 @@ class LegacyUpgrade(unittest.TestCase):
         # Exercise its ordinary system-mode result without touching that host.
         self.fixture(scripts / 'check-strongswan-preflight.sh',
                      b'#!/bin/sh\nprintf "AVATUN_IPSEC_MODE=system\\n"\n', 0o755)
+        # BackPack executables are exercised by the full VM installer test.
+        self.fixture(scripts / 'install-backpack.sh', b'#!/bin/sh\nexit 0\n', 0o755)
         self.installer = scripts / 'install-preview.sh'
         original = (ROOT / 'scripts/install-preview.sh').read_text()
         prefix, separator, _ = original.partition('mkdir -p /usr/local/bin')

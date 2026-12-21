@@ -29,6 +29,10 @@ on:
       - 'scripts/check-retention.py'
       - 'scripts/check-backhaul-legacy-preflight.py'
       - 'vendor/backhaul/**'
+      - 'vendor/backpack/**'
+      - 'scripts/install-backpack.sh'
+      - 'scripts/check-backpack-mesh.py'
+      - 'scripts/test-backpack-pair.py'
       - 'scripts/check-github-update.py'
       - 'scripts/github-update.py'
       - 'scripts/retention.py'
@@ -47,6 +51,9 @@ jobs:
         run: |
           sh -n install.sh
           sh -n scripts/install-preview.sh
+          sh -n scripts/install-backpack.sh
+          sh scripts/install-backpack.sh verify
+          python3 -B scripts/check-backpack-mesh.py
           python3 -B scripts/check-installer-lock.py
           python3 -B scripts/check-certbot-optional.py
           python3 -B scripts/check-retention.py
@@ -80,6 +87,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo env NEEDRESTART_MODE=l apt-get install -y --no-install-recommends wireguard-tools bird2 iputils-ping python3-cryptography nftables
+          /usr/bin/python3 -B scripts/test-backpack-pair.py
           /usr/bin/python3 -B scripts/check-retired-service-http.py
           /usr/bin/python3 -B scripts/check-retired-service-finance.py
           /usr/bin/python3 -B scripts/check-panel-assistant-http.py

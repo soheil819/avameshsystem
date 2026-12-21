@@ -17,6 +17,8 @@ command -v sha256sum >/dev/null 2>&1 || { echo 'sha256sum is required to verify 
     exit 1
 }
 
+[ "${1:-}" = --commit-backhaul ] || sh "$ROOT/scripts/install-backpack.sh" verify
+
 install_backhaul() {
     notice=/opt/tunnelmgr-backhaul-upgrade-skipped
     if [ "${AVATUN_KEEP_ACTIVE_BACKHAUL:-0}" = 1 ]; then
@@ -177,6 +179,14 @@ else
 fi
 
 PACKAGES=""
+if [ "$(uname -m)" = x86_64 ] && ! ldconfig -p | grep -Fq 'libpcap.so.0.8'; then
+    # Debian 12 uses libpcap0.8; Debian 13/Ubuntu 24.04 may use the t64 name.
+    if apt-cache show libpcap0.8t64 2>/dev/null | grep -q '^Package: libpcap0.8t64$'; then
+        PACKAGES="$PACKAGES libpcap0.8t64"
+    else
+        PACKAGES="$PACKAGES libpcap0.8"
+    fi
+fi
 BIRD_WAS_PRESENT=0
 if command -v bird >/dev/null 2>&1; then BIRD_WAS_PRESENT=1; fi
 command -v curl >/dev/null 2>&1 || PACKAGES="$PACKAGES curl"
@@ -212,6 +222,7 @@ if [ -n "$PACKAGES" ] || [ -s "$ROOT/runtime/slave-package-lock.json" ]; then
     fi
     if [ -n "$PACKAGES" ]; then apt_with_lock_retry install -y $PACKAGES; fi
 fi
+sh "$ROOT/scripts/install-backpack.sh" probe
 # Verify actual executable readiness before enabling managed services.
 # Do not call these checks or install their packages for panel-only MMD updates.
 if ! /usr/bin/python3 -c 'import cryptography.fernet' ||
@@ -318,6 +329,8 @@ install -o root -g root -m 0644 \
     "$ROOT/tunnelmgr/mesh_wg_route_stage.py" "$ROOT/tunnelmgr/mesh_wg_routes.py" \
     "$ROOT/tunnelmgr/mesh_wg_static_apply.py" "$ROOT/tunnelmgr/mesh_wg_underlay.py" \
     /opt/tunnelmgr/tunnelmgr/
+install -o root -g root -m 0644 "$ROOT/tunnelmgr/backpack_catalog.py" "$ROOT/tunnelmgr/backpack_pair.py" "$ROOT/tunnelmgr/backpack_manager.py" /opt/tunnelmgr/tunnelmgr/
+sh "$ROOT/scripts/install-backpack.sh" install
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/pango_engine.py" "$ROOT/tunnelmgr/pango_manager.py" /opt/tunnelmgr/tunnelmgr/
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/mesh_ipsec.py" "$ROOT/tunnelmgr/mesh_bgp.py" "$ROOT/tunnelmgr/mesh_backend.py" "$ROOT/tunnelmgr/mesh_failover.py" "$ROOT/tunnelmgr/mesh_runtime.py" "$ROOT/tunnelmgr/mesh_inventory.py" "$ROOT/tunnelmgr/mesh_cleanup.py" "$ROOT/tunnelmgr/mesh_status.py" "$ROOT/tunnelmgr/mesh_operation.py" "$ROOT/tunnelmgr/mesh_apply_job.py" "$ROOT/tunnelmgr/mesh_diagnostics.py" "$ROOT/tunnelmgr/mesh_version.py" "$ROOT/tunnelmgr/mesh_systemd.py" "$ROOT/tunnelmgr/forward_mesh.py" /opt/tunnelmgr/tunnelmgr/
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/tunnel_lifecycle.py" /opt/tunnelmgr/tunnelmgr/tunnel_lifecycle.py
@@ -390,7 +403,7 @@ install -d -o root -g root -m 0700 /etc/tunnelmgr/openvpn
 install -d -o root -g root -m 0700 /etc/tunnelmgr/openconnect
 install -d -m 0700 /etc/tunnelmgr/mesh
 install -d -m 0755 /opt/tunnelmgr/scripts
-install -m 0755 "$ROOT/scripts/mesh-worker.py" "$ROOT/scripts/mesh-deploy.py" "$ROOT/scripts/github-update.py" "$ROOT/scripts/sync-dependencies.py" "$ROOT/scripts/install-preview.sh" "$ROOT/scripts/update-release.sh" "$ROOT/scripts/github-update-bootstrap.sh" "$ROOT/scripts/check-strongswan-preflight.sh" "$ROOT/scripts/tunnelmgr" "$ROOT/scripts/retention.py" "$ROOT/scripts/install-log-retention.sh" /opt/tunnelmgr/scripts/
+install -m 0755 "$ROOT/scripts/mesh-worker.py" "$ROOT/scripts/mesh-deploy.py" "$ROOT/scripts/github-update.py" "$ROOT/scripts/sync-dependencies.py" "$ROOT/scripts/install-preview.sh" "$ROOT/scripts/install-backpack.sh" "$ROOT/scripts/update-release.sh" "$ROOT/scripts/github-update-bootstrap.sh" "$ROOT/scripts/check-strongswan-preflight.sh" "$ROOT/scripts/tunnelmgr" "$ROOT/scripts/retention.py" "$ROOT/scripts/install-log-retention.sh" /opt/tunnelmgr/scripts/
 # Keep the distribution copy separate from the old bundle a service may execute.
 install -d -o root -g root -m 0755 /opt/tunnelmgr/vendor/backhaul-release/bin /opt/tunnelmgr/vendor/backhaul-release/scripts
 install -o root -g root -m 0644 "$ROOT/vendor/backhaul/bin/backhaul" /opt/tunnelmgr/vendor/backhaul-release/bin/backhaul
@@ -409,7 +422,7 @@ install -m 0644 "$ROOT/tunnelmgr/forward_algorithms.py" /opt/tunnelmgr/tunnelmgr
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-mesh@.service" /etc/systemd/system/
 install -m 0644 "$ROOT/tunnelmgr/profiles.py" /opt/tunnelmgr/tunnelmgr/
 install -m 0644 "$ROOT/tunnelmgr/tls_manager.py" /opt/tunnelmgr/tunnelmgr/tls_manager.py
-PYTHONPATH=/opt/tunnelmgr/tunnelmgr python3 -c 'import pango_manager, privd'
+PYTHONPATH=/opt/tunnelmgr/tunnelmgr python3 -c 'import pango_manager, backpack_catalog, backpack_pair, backpack_manager, privd'
 PYTHONPATH=/opt/tunnelmgr/tunnelmgr python3 - <<'PY'
 from pathlib import Path
 from mesh_systemd import migrate_routes_unit_dropin

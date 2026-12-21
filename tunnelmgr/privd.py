@@ -2,6 +2,7 @@
 """Restricted root helper for validated Backhaul TUN instances."""
 from profiles import manage
 import pango_manager
+import backpack_manager
 from network import verify_tunnel_link, remove_managed_link
 import tomllib
 import mesh_wg_consent
@@ -811,6 +812,8 @@ def handle(c):
                 return send(c,{'ok':True,'state':'installing'})
             raise ValueError('invalid GitHub update action')
         if op=='create':return send(c,tunnel_create(req,ident))
+        if op=='backpack':
+            return send(c,backpack_manager.dispatch(ident,req.get('action'),req.get('config'),req.get('owner')))
         if op=='pango':
             action=req.get('action')
             if action=='create':return send(c,pango_manager.create(ident,req.get('config'),replace=req.get('replace') is True))

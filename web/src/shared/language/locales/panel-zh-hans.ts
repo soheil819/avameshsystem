@@ -1,6 +1,18 @@
 import type { panelEn } from './panel-en';
 
 export const panelZhHans = {
+  'panel.backpackUnencrypted': "此隧道本身不加密流量。我确认底层网络可信。",
+  'panel.backpackUnavailable': "不可用的选项仅供参考。",
+  'panel.backpackSourceA': "分配给服务器 A 的源 IPv4",
+  'panel.backpackSourceB': "分配给服务器 B 的源 IPv4",
+  'panel.backpackCoverOwned': "我控制 Vision 的 TLS 端点。",
+  'panel.backpackHelpersRequired': "此模式需要在两端安装兼容的官方辅助程序。",
+  'panel.backpackCarrier': "BackPack 传输协议",
+  'panel.backpackListenPort': "监听端口（可选）",
+  'panel.backpackPilotNote': "BackPack 为实验功能。请先在两个节点安装原生 TUN 构建。面板自动分配接口和地址，创建后请测试连接。",
+  'panel.backpackCreateOnly': "BackPack 实验隧道不支持直接编辑。修改设置时请删除后重新创建。",
+  'panel.backpackCreating': "正在创建 BackPack 隧道两端…",
+  'panel.backpackCreatedUnverified': "两端的 BackPack 服务已启动，连接尚未验证，请测试两端。",
   'panel.cpuLoad': "负载",
   'panel.githubFineGrainedToken': "细粒度个人访问令牌",
   'panel.tlsCertificateReady': "证书已安装，HTTPS 已就绪。",

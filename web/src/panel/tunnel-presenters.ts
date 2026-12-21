@@ -40,6 +40,7 @@ const tunnelNames: Record<string, string> = {
 
 export function tunnelType(tunnel: TunnelRecord): string {
   const kind = String(tunnel.metadata?.transport || tunnel.kind || '');
+  if (kind === 'backpack') return `BackPack TUN / ${String(tunnel.metadata?.backpack_carrier || '').toUpperCase()||'—'}`;
   if (tunnel.metadata?.manager === 'Pango') {
     const mode = tunnel.metadata?.pango_type === 'no-tun' ? 'No-TUN' : 'TUN';
     const protocol = String(tunnel.metadata?.pango_transport || '');

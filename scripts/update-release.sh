@@ -389,6 +389,8 @@ if [ -r /opt/tunnelmgr/scripts/github-update.py ] &&
    exit "$bootstrap_status"
  fi
 fi
+# Verify the staged feature before stopping running panel services.
+sh "$root/scripts/install-backpack.sh" verify
 take_snapshot
 diagnostics=$(mktemp)
 transaction_active=0

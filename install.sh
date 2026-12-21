@@ -22,6 +22,7 @@ if [ ! -r /etc/os-release ]; then
     echo 'Could not identify this Linux distribution.' >&2
     exit 1
 fi
+sh "$ROOT/scripts/install-backpack.sh" verify
 . /etc/os-release
 case "${ID:-}" in
     debian|ubuntu|linuxmint|pop) ;;

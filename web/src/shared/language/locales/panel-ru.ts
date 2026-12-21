@@ -1,6 +1,18 @@
 import type { panelEn } from './panel-en';
 
 export const panelRu = {
+  'panel.backpackUnencrypted': "Этот туннель не шифрует трафик. Я подтверждаю, что базовая сеть доверенная.",
+  'panel.backpackUnavailable': "Недоступные варианты показаны только для справки.",
+  'panel.backpackSourceA': "Назначенный исходный IPv4 сервера A",
+  'panel.backpackSourceB': "Назначенный исходный IPv4 сервера B",
+  'panel.backpackCoverOwned': "Я контролирую конечную точку TLS для Vision.",
+  'panel.backpackHelpersRequired': "Для этого режима на обоих узлах нужна совместимая официальная программа.",
+  'panel.backpackCarrier': "Транспорт BackPack",
+  'panel.backpackListenPort': "Порт прослушивания (необязательно)",
+  'panel.backpackPilotNote': "BackPack — экспериментальный режим. Установите сборку с TUN на оба узла. Интерфейс и адреса назначаются автоматически; после создания проверьте связь.",
+  'panel.backpackCreateOnly': "Параметры экспериментального туннеля нельзя изменить на месте. Удалите и создайте туннель заново.",
+  'panel.backpackCreating': "Создание двух узлов туннеля BackPack…",
+  'panel.backpackCreatedUnverified': "Сервисы BackPack запущены. Связь между узлами ещё не проверена.",
   'panel.cpuLoad': "Нагрузка",
   'panel.githubFineGrainedToken': "Персональный токен доступа с ограниченными правами",
   'panel.tlsCertificateReady': "Сертификат установлен. HTTPS готов к работе.",

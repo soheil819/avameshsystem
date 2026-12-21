@@ -1,6 +1,18 @@
 import type { panelEn } from './panel-en';
 
 export const panelFa = {
+  'panel.backpackUnencrypted': "این تونل خودش رمزنگاری ندارد. تأیید می‌کنم مسیر قابل اعتماد است.",
+  'panel.backpackUnavailable': "گزینه‌های غیرفعال فقط برای اطلاع نمایش داده شده‌اند.",
+  'panel.backpackSourceA': "مبدأ IPv4 تخصیص‌یافته به سرور A",
+  'panel.backpackSourceB': "مبدأ IPv4 تخصیص‌یافته به سرور B",
+  'panel.backpackCoverOwned': "مقصد TLS برای Vision تحت کنترل من است.",
+  'panel.backpackHelpersRequired': "این حالت به باینری رسمی سازگار روی هر دو نود نیاز دارد.",
+  'panel.backpackCarrier': "حامل BackPack",
+  'panel.backpackListenPort': "پورت شنونده (اختیاری)",
+  'panel.backpackPilotNote': "BackPack آزمایشی است. ابتدا بیلد نیتیو TUN را روی هر دو نود نصب کنید. پنل رابط و آدرس‌ها را انتخاب می‌کند؛ اتصال را پس از ساخت آزمایش کنید.",
+  'panel.backpackCreateOnly': "ویرایش مستقیم تونل آزمایشی BackPack ممکن نیست. برای تغییر تنظیمات، تونل را حذف و دوباره بسازید.",
+  'panel.backpackCreating': "در حال ساخت هر دو سر BackPack…",
+  'panel.backpackCreatedUnverified': "سرویس‌های BackPack در هر دو سمت شروع شدند. اتصال هنوز تأیید نشده؛ هر دو سمت را آزمایش کنید.",
   'panel.cpuLoad': "بار پردازنده",
   'panel.githubFineGrainedToken': "توکن دسترسی شخصی با مجوز محدود",
   'panel.tlsCertificateReady': "گواهی نصب شده و HTTPS آماده است.",
