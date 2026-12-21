@@ -5536,6 +5536,21 @@ def _allocate_pair_listen_port(server_id,snapshot,servers,*,udp,requested=None,c
 def _allocate_pango_listen_port(server_id,snapshot,servers,*,udp,requested=None,current=None,exclude=()):
     return _allocate_pair_listen_port(server_id,snapshot,servers,udp=udp,requested=requested,current=current,exclude=exclude)
 
+def reject_duplicate_ipip_pair(ident, endpoints, snapshots):
+    """Plain IPIP is keyed by its outer address pair, not its tunnel ID."""
+    for sid, config in endpoints:
+        selected=(config.get('outer_local'),config.get('outer_peer'))
+        if not all(isinstance(value,str) and value for value in selected):
+            continue
+        for row in snapshots[sid].get('items',[]):
+            meta=row.get('metadata') or {}
+            if (row.get('id')!=ident and meta.get('transport')=='ipip'
+                    and (meta.get('outer_local'),meta.get('outer_peer'))==selected):
+                owner=row.get('id')
+                if not isinstance(owner,str) or not ID.fullmatch(owner):owner='(existing IPIP)'
+                raise ValueError(f'IPIP outer addresses are already used by {owner} on {sid}. Use the existing tunnel or a different outer address pair.')
+
+
 def create_native_pair(data, *, expected_servers=None, allocate_sit_fou=False):
     ident=data.get('id');kind=data.get('transport');a_id=data.get('server_a');b_id=data.get('server_b');action=data.get('action','create')
     if not isinstance(ident,str) or not ID.fullmatch(ident) or len(ident)>41:raise ValueError('invalid native tunnel ID')
@@ -5569,6 +5584,8 @@ def create_native_pair(data, *, expected_servers=None, allocate_sit_fou=False):
         if action=='update':
             previous={sid:{'id':ident,'transport':kind,'mode':existing[sid].get('mode','server'),**native_profile_config(sid,ident,servers)} for sid in (a_id,b_id)}
         config_a=dict(config_a);config_b=dict(config_b)
+        if kind=='ipip':
+            reject_duplicate_ipip_pair(ident,((a_id,config_a),(b_id,config_b)),snapshots)
         for cfg in (config_a,config_b):
             cfg.pop('ike_udp_port',None);cfg.pop('ike_creation_id',None)
         if kind=='ipsec-ikev2' and action=='update':

@@ -54,6 +54,7 @@ jobs:
           sh -n scripts/install-backpack.sh
           sh scripts/install-backpack.sh verify
           python3 -B scripts/check-backpack-mesh.py
+          python3 -B scripts/check-ipip-pair-preflight.py
           python3 -B scripts/check-installer-lock.py
           python3 -B scripts/check-certbot-optional.py
           python3 -B scripts/check-retention.py
