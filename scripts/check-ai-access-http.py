@@ -540,15 +540,18 @@ class Access(unittest.TestCase):
             ai_access.run_action(p, create, servers, aliases, aliases)
         self.assertEqual(p.apply_forward_set.call_count, 2)
 
-    def test_tunnel_menu_matches_api_and_selects_builders(self):
+    def test_tunnel_menu_has_only_one_ui_only_mode_and_selects_ai_builders(self):
         import re
         import threading
         from unittest.mock import Mock
         html = (ROOT / "web/index.html").read_text()
         menu = re.search(r'<select[^>]*name="transport"[^>]*>(.*?)</select>', html, re.S)[1]
         menu_types = set(re.findall(r'<option[^>]*value="([^"]+)', menu))
-        self.assertEqual(menu_types, ai_access.TRANSPORTS)
-        self.assertEqual(len(menu_types), 18)
+        # BackPack requires parameters and consent from the panel; publishing
+        # its menu entry must not grant an AI token another tunnel operation.
+        self.assertEqual(menu_types, ai_access.TRANSPORTS | {"backpack"})
+        self.assertEqual(len(ai_access.TRANSPORTS), 18)
+        self.assertNotIn("tunnel.create:backpack",ai_access.ISSUABLE)
         p = Mock()
         p.NATIVE_PAIR_LOCK = threading.RLock()
         p.server_rows.return_value = [{"id": "test-a", "host": "192.0.2.1"}, {"id": "test-b", "host": "192.0.2.2"}]
@@ -559,7 +562,11 @@ class Access(unittest.TestCase):
                     ("native", "backhaul", "pango", "wireguard", "openvpn")}
         for fn in builders.values():
             fn.return_value = {"id": "fixture-pair", "ok": True}
-        for kind in sorted(menu_types):
+        with self.assertRaisesRegex(ai_access.Invalid,"unsupported_transport"):
+            ai_access.create_tunnel(p, "fixture-pair", {
+                "node_a":"test-a","node_b":"test-b","transport":"backpack"}, servers, aliases)
+        self.assertEqual(sum(f.call_count for f in builders.values()),0)
+        for kind in sorted(ai_access.TRANSPORTS):
             with self.subTest(kind=kind):
                 params = {"id": "fixture-pair", "node_a": "test-a", "node_b": "test-b", "transport": kind}
                 self.assertTrue(ai_access.action_allowed([f"tunnel.create:{kind}"], "tunnel.create", params))
