@@ -10,9 +10,17 @@ import os
 from pathlib import Path
 import stat
 import subprocess
+import threading
 
 BINARY = Path("/opt/tunnelmgr/libexec/avamesh-readonly")
 LOG = logging.getLogger(__name__)
+# Emit exactly one positive signal per operation/process for deployment checks,
+# without leaking versions, addresses or the input configuration.
+LOG.setLevel(logging.INFO)
+LOG.addHandler(logging.StreamHandler())
+LOG.propagate = False
+_MATCHED = set()
+_MATCH_LOCK = threading.Lock()
 
 
 def _trusted_binary():
@@ -47,6 +55,10 @@ def compare(reference, operation, *, input_text="", arguments=()):
         native = json.loads(process.stdout)
         # Compare serialized values to distinguish booleans from integers.
         if json.dumps(native, sort_keys=True) == json.dumps(reference, sort_keys=True):
+            with _MATCH_LOCK:
+                if operation not in _MATCHED:
+                    LOG.info("Go read-only shadow verified (%s)", operation)
+                    _MATCHED.add(operation)
             return native
         LOG.warning("Go read-only parity mismatch (%s); retaining Python result", operation)
     except (OSError, ValueError, subprocess.SubprocessError, UnicodeError):
