@@ -385,6 +385,7 @@ install -d -o root -g root -m 0755 /etc/pengutunnel/avatun /var/lib/tunnelmgr/pa
 if [ "$ipsec_mode" = system ]; then install -d -o root -g root -m 0755 /etc/swanctl/conf.d; fi
 install -d -o root -g root -m 0755 /var/lib/letsencrypt /var/log/letsencrypt /var/cache/letsencrypt /etc/tunnelmgr/mesh
 install -m 0644 "$ROOT/tunnelmgr/network.py" /opt/tunnelmgr/tunnelmgr/
+install -o root -g root -m 0644 "$ROOT/tunnelmgr/native_readonly.py" /opt/tunnelmgr/tunnelmgr/
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/ike_runtime.py" "$ROOT/tunnelmgr/ike_port_allocation.py" /opt/tunnelmgr/tunnelmgr/
 install -m 0644 "$ROOT/tunnelmgr/xray_profiles.py" "$ROOT/tunnelmgr/xray_runtime.py" /opt/tunnelmgr/tunnelmgr/
 install -m 0755 "$ROOT/tunnelmgr/socks5_connect.py" /opt/tunnelmgr/tunnelmgr/socks5_connect.py

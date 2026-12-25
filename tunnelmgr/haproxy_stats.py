@@ -123,4 +123,15 @@ def read_managed_rules(path):
         with path.open('rb') as stream:raw=stream.read(CONFIG_LIMIT+1)
     except FileNotFoundError:return []
     if len(raw)>CONFIG_LIMIT:raise ValueError('HAProxy configuration is too large')
-    return managed_rules(raw.decode())
+    text = raw.decode()
+    reference = managed_rules(text)
+    # The helper receives only the managed block, never HAProxy stats credentials
+    # or unrelated user configuration. Python is authoritative during migration.
+    if os.environ.get("AVAMESH_GO_READONLY_SHADOW") == "1":
+        from native_readonly import compare
+        lines = text.splitlines()
+        begins = [i for i, line in enumerate(lines) if line.strip() == FORWARDS_BEGIN]
+        ends = [i for i, line in enumerate(lines) if line.strip() == FORWARDS_END]
+        block = "\n".join(lines[begins[0]:ends[0]+1]) if begins and ends else ""
+        return compare(reference, "haproxy-inventory", input_text=block)
+    return reference

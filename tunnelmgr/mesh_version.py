@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import os
 
 _PHASES = (
     "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta",
@@ -26,4 +27,13 @@ def needs_update(installed: object, target: object) -> bool:
     installed_key, target_key = _key(installed), _key(target)
     if target_key is None:
         raise ValueError("target Mesh manager version is invalid")
-    return installed_key is None or installed_key < target_key
+    reference = installed_key is None or installed_key < target_key
+    if os.environ.get("AVAMESH_GO_READONLY_SHADOW") == "1":
+        from native_readonly import compare
+        # The comparison cannot authorize an upgrade on its own. Preserve
+        # reference semantics for unusual Python objects and version strings.
+        values = (installed or "", target or "")
+        if all(isinstance(value, str) and value.isascii() and len(value) <= 256
+               and "\x00" not in value for value in values):
+            return compare(reference, "version-compare", arguments=values)
+    return reference
