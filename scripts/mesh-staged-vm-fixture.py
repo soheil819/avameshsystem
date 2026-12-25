@@ -82,7 +82,12 @@ def arm(lease):
     os.umask(0o077)
     ROOT.mkdir(mode=0o700)
     assert not list(NETWORK.glob("rmesh-*")), "Fresh VM expected"
-    markers=[boot._BOOT_GATE,wg._GATE]
+    # The release installer provisions only the cold-recovery capability.
+    # Mesh itself must still be explicitly opted in, and no lease is armed.
+    boot._require_marker(boot._BOOT_GATE,"The WireGuard Mesh cold recovery")
+    assert boot._unit_file_state(boot._RECOVERY)=="disabled"
+    assert not wg._GATE.exists(),"Mesh opt-in must remain explicit"
+    markers=[wg._GATE]
     if lease=="borrowed":
         markers.extend((wg._MIGRATION_GATE,wg._PAUSE_GATE))
     for marker in markers:
@@ -204,6 +209,24 @@ def check(before=False):
     cmd("ping","-4","-n","-c","3","-W","2","-I",LOCAL,PEER)
     peer("ping","-4","-n","-c","3","-W","2","-I",PEER,LOCAL)
     if not address.get("borrowed") and not before:
+        # Simulate the exact observed metadata loss in this disposable VM only.
+        from mesh_wg_route_stage import route_specs,_rule_args
+        from mesh_wg_route_profile import verify_live_generation
+        guard_timer="tunnelmgr-mesh-wireguard-guard.timer"
+        guard_service="tunnelmgr-mesh-wireguard-guard.service"
+        cmd("systemctl","stop",guard_timer)
+        try:
+            manifest=address["manifest"];table=address["table"];priority=address["priority"]
+            ip("-4","rule","del",*_rule_args(priority,manifest["pool"],table))
+            ip("-4","route","del",*route_specs(manifest,table)[0])
+            cmd("systemctl","start",guard_service)
+            assert cmd("systemctl","show",guard_service,"-p","Result","--value")=="success"
+            selector=json.loads((NETWORK/"rmesh-wg-route-select.json").read_text())
+            assert verify_live_generation(address,selector)
+            cmd("ping","-4","-n","-c","3","-W","2","-I",LOCAL,PEER)
+        finally:
+            cmd("systemctl","start",guard_timer)
+        print("Fresh Mesh guard restored exactly the missing selector and terminal metadata in a disposable VM.")
         from mesh_wg_retirement import retire
         cold=NETWORK/(COLD_ID+".json")
         before_bytes=cold.read_bytes()
