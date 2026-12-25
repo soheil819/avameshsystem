@@ -1,3 +1,20 @@
+## epsilon.27
+
+### Native Go read-only migration and Mesh resilience (Beta)
+
+- Use a native Go-first engine for HAProxy managed-rule inspection, forwarding statistics, interface/IPsec byte counters and traffic sample preparation; retain a bounded emergency Python fallback. The existing HAProxy daemon and SQLite traffic history remain unchanged.
+- Compare manager versions without treating equal or newer nodes as needing an update.
+- Batch Mesh verification by node and retry transient read-only probe failures; distinguish unknown observations from confirmed failure.
+- Preserve armed Mesh leases across reboot and restore missing, exactly owned route selectors and fail-closed terminal metadata without rebuilding tunnels. The guard refuses foreign or incomplete destination tables.
+- Include native Linux amd64 and arm64 helpers in the release; unsupported architectures retain the reference implementation.
+
+### فارسی
+
+- انتقال خواندن قوانین HAProxy، آمار فوروارد، شمارنده‌های رابط و IPsec و آماده‌سازی نمونه‌های ترافیک به Go، با حفظ مسیر اضطراری و تاریخچه SQLite.
+- بهبود پایش Mesh با نمونه‌گیری گروهی هر نود، تلاش مجدد برای خطاهای گذرا و تفکیک وضعیت نامشخص از قطع واقعی.
+- بازیابی خودکار Mesh ثبت‌شده پس از بوت و ترمیم قانون انتخاب جدول و مسیر محافظتی بدون بازسازی تانل.
+- عرضه آزمایشی برای Linux amd64 و arm64؛ نسخه پایدار قبلی بدون تغییر باقی می‌ماند.
+
 ## epsilon.26
 
 ### BackPack and Mesh (Beta)

@@ -18,6 +18,7 @@ command -v sha256sum >/dev/null 2>&1 || { echo 'sha256sum is required to verify 
 }
 
 [ "${1:-}" = --commit-backhaul ] || sh "$ROOT/scripts/install-backpack.sh" verify
+[ "${1:-}" = --commit-backhaul ] || sh "$ROOT/scripts/install-go-readonly.sh" verify
 
 install_backhaul() {
     notice=/opt/tunnelmgr-backhaul-upgrade-skipped
@@ -386,6 +387,7 @@ if [ "$ipsec_mode" = system ]; then install -d -o root -g root -m 0755 /etc/swan
 install -d -o root -g root -m 0755 /var/lib/letsencrypt /var/log/letsencrypt /var/cache/letsencrypt /etc/tunnelmgr/mesh
 install -m 0644 "$ROOT/tunnelmgr/network.py" /opt/tunnelmgr/tunnelmgr/
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/native_readonly.py" /opt/tunnelmgr/tunnelmgr/
+sh "$ROOT/scripts/install-go-readonly.sh" install
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/ike_runtime.py" "$ROOT/tunnelmgr/ike_port_allocation.py" /opt/tunnelmgr/tunnelmgr/
 install -m 0644 "$ROOT/tunnelmgr/xray_profiles.py" "$ROOT/tunnelmgr/xray_runtime.py" /opt/tunnelmgr/tunnelmgr/
 install -m 0755 "$ROOT/tunnelmgr/socks5_connect.py" /opt/tunnelmgr/tunnelmgr/socks5_connect.py
@@ -397,6 +399,25 @@ install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-xray.service" /etc/systemd/sy
 install -d -o tunnelmgr -g tunnelmgr -m 0700 /var/lib/tunnelmgr/xray /var/lib/tunnelmgr/proxy-lines
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-network@.service" /etc/systemd/system/
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-mesh-routing.service" /etc/systemd/system/
+# Make cold recovery available to future explicitly consented, fresh Mesh
+# builds. This marker alone neither enables Mesh nor arms a boot lease.
+python3 - <<'PYBOOT'
+import os,stat
+from pathlib import Path
+parent=Path('/etc/tunnelmgr')
+info=parent.lstat()
+if not stat.S_ISDIR(info.st_mode) or info.st_uid!=0 or info.st_mode&0o022:
+    raise SystemExit('Unsafe Mesh recovery marker directory')
+gate=parent/'mesh-wireguard-cold-recovery-experimental'
+try:
+    fd=os.open(gate,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+except FileExistsError:
+    info=gate.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or info.st_mode&0o022:
+        raise SystemExit('Unsafe existing Mesh recovery marker')
+else:
+    os.close(fd)
+PYBOOT
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-mesh-wireguard-recovery.service" /etc/systemd/system/
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-mesh-wireguard-guard.service" "$ROOT/packaging/systemd/tunnelmgr-mesh-wireguard-guard.timer" /etc/systemd/system/
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-openvpn@.service" /etc/systemd/system/
@@ -440,6 +461,7 @@ if [ "${AVATUN_INSTALL_DEFER_START:-0}" = "1" ]; then
     systemctl start tunnelmgr-github-update-check.timer
 else
     systemctl enable --now tunnelmgr-privd.service tunnelmgr.service tunnelmgr-github-update-check.timer
+    systemctl start tunnelmgr-mesh-wireguard-guard.timer
 fi
 
 # Never take over an existing HAProxy configuration blindly. Validate the

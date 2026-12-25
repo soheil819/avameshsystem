@@ -3,6 +3,9 @@ Description=Restricted tunnel management helper
 After=local-fs.target systemd-tmpfiles-setup.service
 
 [Service]
+Environment=AVAMESH_GO_READONLY_SHADOW=1
+Environment=AVAMESH_GO_TRAFFIC_SHADOW=1
+Environment=AVAMESH_GO_NATIVE_PRIMARY=1
 Type=simple
 User=root
 Group=tunnelmgr

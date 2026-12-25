@@ -30,6 +30,11 @@ on:
       - 'scripts/check-backhaul-legacy-preflight.py'
       - 'vendor/backhaul/**'
       - 'vendor/backpack/**'
+      - 'vendor/avamesh-readonly/**'
+      - 'scripts/check-go-*.py'
+      - 'scripts/install-go-readonly.sh'
+      - 'cmd/avamesh-readonly/**'
+      - 'internal/readonly/**'
       - 'scripts/install-backpack.sh'
       - 'scripts/check-backpack-mesh.py'
       - 'scripts/test-backpack-pair.py'
@@ -47,6 +52,15 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Verify native Go bundle and migration parity
+        run: |
+          sh scripts/install-go-readonly.sh verify
+          test -x vendor/avamesh-readonly/avamesh-readonly-linux-amd64
+          python3 -B scripts/check-go-readonly-parity.py vendor/avamesh-readonly/avamesh-readonly-linux-amd64
+          python3 -B scripts/check-go-primary.py vendor/avamesh-readonly/avamesh-readonly-linux-amd64
+          AVAMESH_GO_NATIVE_PRIMARY=1 python3 -B scripts/check-go-traffic-parity.py vendor/avamesh-readonly/avamesh-readonly-linux-amd64
+          python3 -B scripts/check-haproxy-stats.py
+          python3 -B scripts/check-panel-performance.py
       - name: Validate shell and exercise offline Mesh regression fixtures
         run: |
           sh -n install.sh

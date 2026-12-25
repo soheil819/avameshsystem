@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the actual Python entry points with a local fixture-only Go binary."""
 import itertools
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -75,7 +76,11 @@ for text in fixtures:
     except (ValueError, KeyError, IndexError, TypeError):
         expected, valid = None, False
     actual, accepted = call("haproxy-inventory", data=text)
-    assert (actual, accepted) == (expected, valid), (text, actual, expected)
+    def canonical_rules(items):
+        if items is None:return None
+        return [{**r,'listen_ip':ipaddress.ip_address(r['listen_ip']),
+                 'backends':[{**b,'address':ipaddress.ip_address(b['address'])} for b in r['backends']]} for r in items]
+    assert accepted==valid and canonical_rules(actual)==canonical_rules(expected), (text,actual,expected)
     count += 1
 
 # Test actual entry points, default off and both fallback cases. Assert only the

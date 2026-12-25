@@ -26,6 +26,8 @@ command -v systemctl >/dev/null 2>&1 || { echo 'systemd is required.' >&2; exit 
 # virtual interfaces created by the panel; unrelated network devices remain.
 # Withdraw Mesh routes before stopping their XFRM links. This dedicated BIRD
 # instance is separate from the tunnelmgr-network@ profile units.
+# Disable the route guard and cold recovery before removing any Mesh profiles.
+systemctl disable --now tunnelmgr-mesh-wireguard-guard.timer tunnelmgr-mesh-wireguard-guard.service tunnelmgr-mesh-wireguard-recovery.service >/dev/null 2>&1 || true
 systemctl disable --now tunnelmgr-mesh-routing.service >/dev/null 2>&1 || true
 
 for pattern in \

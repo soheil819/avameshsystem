@@ -264,6 +264,7 @@ class LegacyUpgrade(unittest.TestCase):
                      b'#!/bin/sh\nprintf "AVATUN_IPSEC_MODE=system\\n"\n', 0o755)
         # BackPack executables are exercised by the full VM installer test.
         self.fixture(scripts / 'install-backpack.sh', b'#!/bin/sh\nexit 0\n', 0o755)
+        self.fixture(scripts / 'install-go-readonly.sh', b'#!/bin/sh\nexit 0\n', 0o755)
         self.installer = scripts / 'install-preview.sh'
         original = (ROOT / 'scripts/install-preview.sh').read_text()
         prefix, separator, _ = original.partition('mkdir -p /usr/local/bin')
