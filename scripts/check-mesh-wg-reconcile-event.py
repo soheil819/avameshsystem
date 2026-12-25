@@ -257,8 +257,8 @@ class PanelReconcile(unittest.TestCase):
 
 
 class PanelStatus(unittest.TestCase):
-    def read(self,state,reply):
-        probes=[]
+    def read(self,state,reply,*,detailed_supported=True):
+        probes=[];batches=[]
         def snapshot(node,servers,*,include_status,phase):
             self.assertFalse(include_status)
             self.assertEqual(phase,'status.read_profiles')
@@ -267,8 +267,19 @@ class PanelStatus(unittest.TestCase):
             probes.append((node,checks))
             return reply(node,checks)
         def remote(server,request):
-            self.assertEqual(set(request),{"op","checks"})
             self.assertEqual(request["op"],"mesh-wg-verify")
+            if request.get("detailed") is True:
+                self.assertEqual(set(request),{"op","checks","detailed"})
+                batches.append(server["id"])
+                if not detailed_supported:
+                    return {"ok":True}  # Older peers do not return per-check evidence.
+                results=[]
+                for check in request["checks"]:
+                    result=verify(server["id"],[check])
+                    value=result.get("ok")
+                    results.append(value if type(value) is bool else None)
+                return {"ok":True,"results":results}
+            self.assertEqual(set(request),{"op","checks"})
             return verify(server["id"],request["checks"])
         with patch.object(panel,"server_rows",return_value=[{"id":node} for node in state if node!="local"]), \
              patch.object(panel,"_routed_mesh_profile_snapshot",side_effect=snapshot), \
@@ -280,6 +291,7 @@ class PanelStatus(unittest.TestCase):
              patch.object(panel,"cache_shared_mesh_status",side_effect=lambda status:status) as cache:
             status=panel.routed_mesh_status()
             cache.assert_called_once_with(status)
+        self.assertEqual(len(batches),len(set(batches)), 'one detailed status batch per remote node')
         return status,probes
 
     def test_exact_verified_geometry_without_secrets_or_legacy_reads(self):
@@ -287,13 +299,20 @@ class PanelStatus(unittest.TestCase):
         status,probes=self.read(state,lambda *_:{"ok":True})
         self.assertEqual((status["state"],status["applied"],status["active_link_count"],
                           status["verified_route_count"]),("verified",True,3,6))
-        self.assertEqual(len([checks for _,checks in probes if checks[0]["routed"]=="static"]),3)
+        self.assertEqual(len([checks for _,checks in probes if checks[0]["routed"]=="static"]),6)
         self.assertEqual({row["mesh_ip"] for row in status["nodes"]},{"10.10.0.1","10.10.0.2","10.10.0.3"})
         self.assertNotIn("private_key",repr(status))
         state["b"]["rmesh-ipsec-old"]={"kind":"ipsec-xfrm","private_key":"never publish"}
         status,_=self.read(state,lambda *_:{"ok":True})
         self.assertEqual((status["state"],status["applied"],status["forwarding_verified"]),("mixed",False,True))
         self.assertNotIn("never publish",repr(status))
+
+    def test_old_peer_aggregate_reply_does_not_hide_failed_route(self):
+        def verdict(node,checks):
+            return {"ok":False} if node=="b" and checks[0]["routed"]=="static" else {"ok":True}
+        status,_=self.read(fixture(),verdict,detailed_supported=False)
+        self.assertEqual((status["state"],status["active_link_count"],status["verified_route_count"]),
+                         ("degraded",3,4))
 
     def test_legacy_or_incomplete_state_never_probes_or_looks_deleted(self):
         for state,want in (({"local":{},"b":{}},"absent"),

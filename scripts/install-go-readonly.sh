@@ -21,4 +21,4 @@ trap 'rm -f -- "$temp"' EXIT HUP INT TERM
 install -o root -g root -m 0755 "$bundle/avamesh-readonly-linux-$arch" "$temp"
 mv -f -- "$temp" "$dest/avamesh-readonly"
 test -x "$dest/avamesh-readonly"
-# Native helper may be tried by the beta service, with bounded Python fallback.
+# Native helper is preferred on supported architectures, with bounded Python fallback.
