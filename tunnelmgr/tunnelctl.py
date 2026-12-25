@@ -710,15 +710,36 @@ def update_tunnel_traffic(local_items,remote_statuses):
                 try:samples.append(_traffic_sample('tunnel',ident,owner,raw['rx_bytes'],raw['tx_bytes'],now))
                 except (KeyError,TypeError,ValueError,OverflowError):continue
         if samples:c.executemany(_TRAFFIC_UPSERT,samples)
+    # Never hold the SQLite write lock while waiting for a shadow subprocess.
+    # The same immutable sample/owner snapshot is compared after commit.
+    from native_readonly import traffic_enabled, traffic_compare
+    if traffic_enabled():
+        normalized={}
+        for ident,sources in endpoints.items():
+            normalized[ident]={}
+            for sid,raw in sources.items():
+                try:normalized[ident][sid]={'rx_bytes':max(0,int(raw['rx_bytes'])),
+                                             'tx_bytes':max(0,int(raw['tx_bytes']))}
+                except (KeyError,TypeError,ValueError,OverflowError):
+                    normalized[ident][sid]={'rx_bytes':None,'tx_bytes':None}
+        reference=sorted(samples,key=lambda row:row[1])
+        traffic_compare(reference,'traffic-tunnels',{'now':now,'owners':owners,'endpoints':normalized})
 
 def update_forward_traffic_many(forward_sets):
     samples=[];now=int(time.time())
+    from native_readonly import traffic_enabled, traffic_compare
+    shadow_rows=[] if traffic_enabled() else None
     for server_id,raw_forwards in forward_sets:
         if not isinstance(raw_forwards,dict):continue
         for ident,raw in raw_forwards.items():
             if not ID.fullmatch(str(ident)) or not isinstance(raw,dict):continue
-            try:samples.append(_traffic_sample('forward:'+server_id,str(ident),server_id,raw['bytes_in'],raw['bytes_out'],now))
+            try:
+                sample=_traffic_sample('forward:'+server_id,str(ident),server_id,raw['bytes_in'],raw['bytes_out'],now)
+                samples.append(sample)
+                if shadow_rows is not None:
+                    shadow_rows.append({'server_id':server_id,'id':str(ident),'bytes_in':sample[3],'bytes_out':sample[4]})
             except (KeyError,TypeError,ValueError,OverflowError):continue
+    if shadow_rows is not None:samples=traffic_compare(samples,'traffic-forwards',{'now':now,'rows':shadow_rows})
     if samples:
         with db() as c:c.executemany(_TRAFFIC_UPSERT,samples)
 
