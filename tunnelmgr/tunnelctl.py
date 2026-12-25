@@ -715,7 +715,14 @@ def update_tunnel_traffic(local_items,remote_statuses):
         owners=dict(c.execute("SELECT entity_id,server_id FROM traffic_counters WHERE scope='tunnel'"))
         def valid_tunnel_rows(rows):
             if not valid_samples(rows):return False
-            if len({r[1] for r in rows})!=len(rows):return False
+            expected=set()
+            for ident,sources in normalized.items():
+                if not sources:continue
+                owner=owners.get(ident) or ('local' if 'local' in sources else min(sources))
+                raw=sources.get(owner)
+                if raw and all(type(raw.get(k)) is int and 0<=raw[k]<2**63 for k in ('rx_bytes','tx_bytes')):
+                    expected.add(ident)
+            if len({r[1] for r in rows})!=len(rows) or {r[1] for r in rows}!=expected:return False
             for scope,ident,owner,rx,tx,_,_,stamp in rows:
                 sources=normalized.get(ident,{})
                 if not sources or scope!='tunnel' or stamp!=now:return False
@@ -748,7 +755,11 @@ def update_forward_traffic_many(forward_sets):
             except (KeyError,TypeError,ValueError,OverflowError):continue
     def validate(samples):
         if not valid_samples(samples):return False
-        return all(r[0]=='forward:'+r[2] and ID.fullmatch(r[1]) and r[7]==now for r in samples)
+        eligible=[r for r in rows if max(0,r['bytes_in'],r['bytes_out'])<2**63]
+        return len(samples)==len(eligible) and all(
+            row[0]=='forward:'+raw['server_id'] and row[1]==raw['id'] and row[2]==raw['server_id']
+            and row[3]==max(0,raw['bytes_in']) and row[4]==max(0,raw['bytes_out']) and row[7]==now
+            for row,raw in zip(samples,eligible))
     payload={'now':now,'rows':rows}
     samples=traffic_primary('traffic-forwards',payload,validate)
     if samples is None:
