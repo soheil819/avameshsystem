@@ -31,10 +31,10 @@ for i in range(200):
  assert call("traffic-forwards",{"now":now,"rows":f})==[["forward:local","ok","local",i,i+1,i,i+1,now]];count+=1
 
 # Test actual database entry points with identical history and reset semantics.
-def scenario(root,enabled):
+def scenario(root,enabled,primary=False):
  with patch.object(panel,"BASE",root),patch.object(panel,"DB",root/"db.sqlite"), \
       patch.object(native,"BINARY",binpath),patch.object(native,"_trusted_binary",return_value=True),\
-      patch.dict(os.environ,{"AVAMESH_GO_READONLY_SHADOW":"1","AVAMESH_GO_TRAFFIC_SHADOW":"1" if enabled else "0"}):
+      patch.dict(os.environ,{"AVAMESH_GO_READONLY_SHADOW":"1","AVAMESH_GO_TRAFFIC_SHADOW":"1" if enabled else "0","AVAMESH_GO_NATIVE_PRIMARY":"1" if primary else "0"}):
   def tun(ident,rx,tx):return {"id":ident,"traffic_raw":{"rx_bytes":rx,"tx_bytes":tx}}
   panel.update_tunnel_traffic([tun("demo",100,200)],[])
   panel.update_tunnel_traffic([tun("demo",120,230)],[{"id":"other","reachable":True,"tunnels":[tun("demo",999,999)]}])
@@ -45,12 +45,12 @@ def scenario(root,enabled):
   with panel.db() as c:
    return [tuple(r) for r in c.execute("SELECT scope,entity_id,server_id,rx_raw,tx_raw,rx_total,tx_total FROM traffic_counters ORDER BY scope,entity_id")]
 with tempfile.TemporaryDirectory() as td:
- root=Path(td);a=root/"a";b=root/"b";a.mkdir();b.mkdir()
+ root=Path(td);a=root/"a";b=root/"b";c=root/"c";a.mkdir();b.mkdir();c.mkdir()
  # Capture equality events, not just unchanged database results due to fallback.
  old=native._MATCHED.copy()
- ref=scenario(a,False);shadow=scenario(b,True)
- assert ref==shadow==[("forward:local","f","local",3,4,103,204),("tunnel","demo","local",5,7,125,237)]
- assert {"traffic-tunnels","traffic-forwards"}.issubset(native._MATCHED-old)
+ ref=scenario(a,False);shadow=scenario(b,True);primary=scenario(c,True,True)
+ assert ref==shadow==primary==[("forward:local","f","local",3,4,103,204),("tunnel","demo","local",5,7,125,237)]
+ assert {"traffic-tunnels","traffic-forwards","primary:traffic-tunnels","primary:traffic-forwards"}.issubset(native._MATCHED-old)
 print(f"PASS: {count} native/Python traffic fixtures; real SQLite owner/reset/history parity")
 
 # Actual HAProxy/status and interface/IPsec RPC handlers, with only host I/O
@@ -106,6 +106,6 @@ with tempfile.TemporaryDirectory() as td, \
    with patch.object(privd,"stats_settings",return_value={"username":"fixture","password":"fixture-secret"}),patch.object(privd.http.client,"HTTPConnection",return_value=client):
     h=privd._haproxy_apply({"action":"status"})
     assert h["forwards"]["demo"]=={"bytes_in":123,"bytes_out":456}
-   assert {"traffic-interface","traffic-ipsec","traffic-haproxy"}.issubset(native._MATCHED)
+   prefix="primary:" if os.environ.get("AVAMESH_GO_NATIVE_PRIMARY")=="1" else "";assert {prefix+x for x in ("traffic-interface","traffic-ipsec","traffic-haproxy")}.issubset(native._MATCHED)
  finally:iface.unlink()
 print("PASS: actual RPC handlers, large counters, IPsec redaction, HAProxy live-stat projection")

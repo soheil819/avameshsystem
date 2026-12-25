@@ -41,7 +41,7 @@ def _trusted_binary():
 
 
 def compare(reference, operation, *, input_text="", arguments=()):
-    if os.environ.get("AVAMESH_GO_READONLY_SHADOW") != "1":
+    if os.environ.get("AVAMESH_GO_READONLY_SHADOW") != "1" or primary_enabled(operation):
         return reference
     if not _trusted_binary():
         return reference
@@ -92,3 +92,53 @@ def traffic_compare(reference, operation, payload):
     except (ValueError, TypeError, UnicodeError):
         return reference
     return compare(reference, operation, input_text=raw)
+
+def primary_enabled(operation):
+    return (os.environ.get("AVAMESH_GO_NATIVE_PRIMARY") == "1"
+            and os.environ.get("AVAMESH_GO_READONLY_SHADOW") == "1"
+            and (not operation.startswith("traffic-") or traffic_enabled()))
+
+
+def primary(operation, *, input_text="", arguments=(), validate=lambda value: False):
+    """Native-first path, with an explicit emergency fallback instead of dual run."""
+    if not primary_enabled(operation) or not _trusted_binary():
+        return None
+    try:
+        # Keep the SQLite transaction wait bounded for sample preparation.
+        timeout = .25 if operation == "traffic-tunnels" else 1
+        process = subprocess.run([str(BINARY), operation, *arguments],
+            input=input_text.encode("utf-8"), stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, timeout=timeout, check=True,
+            env={"PATH":"/usr/bin:/bin","LC_ALL":"C"})
+        if len(process.stdout)>2_000_000:raise ValueError("oversized result")
+        value=json.loads(process.stdout)
+        if not validate(value):raise ValueError("invalid native result")
+        with _MATCH_LOCK:
+            key="primary:"+operation
+            if key not in _MATCHED:
+                LOG.info("Go native primary verified (%s)",operation)
+                _MATCHED.add(key)
+        return value
+    except (OSError,ValueError,TypeError,subprocess.SubprocessError,UnicodeError):
+        LOG.warning("Go native primary fallback (%s)", operation)
+        return None
+
+
+def traffic_primary(operation, payload, validate):
+    if not primary_enabled(operation):return None
+    try:
+        raw=json.dumps(payload,separators=(",",":"),allow_nan=False)
+        if len(raw.encode("utf-8"))>2_000_000:return None
+    except (TypeError,ValueError,UnicodeError):return None
+    return primary(operation,input_text=raw,validate=validate)
+
+
+def valid_counter(value):
+    return type(value) is int and value>=0
+
+
+def valid_samples(rows):
+    return (isinstance(rows,list) and all(isinstance(row,list) and len(row)==8
+            and all(isinstance(x,str) for x in row[:3])
+            and all(valid_counter(x) and x<2**63 for x in row[3:])
+            and row[3:5]==row[5:7] for row in rows))

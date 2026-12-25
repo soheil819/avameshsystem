@@ -271,8 +271,8 @@ def _haproxy_apply(req):
                 finally:client.close()
                 if len(data)>2_000_000:raise ValueError('HAProxy statistics are too large')
                 rows=csv.reader(data.decode(errors='replace').splitlines());header=[]
-                from native_readonly import traffic_enabled, traffic_compare
-                shadow_rows=[] if traffic_enabled() else None
+                projections=[]
+                from native_readonly import traffic_compare, traffic_primary, valid_counter
                 for row in rows:
                     if not row:continue
                     if row[0].lstrip().startswith('#'):
@@ -280,22 +280,33 @@ def _haproxy_apply(req):
                         continue
                     if not header or len(row)<len(header):continue
                     entry=dict(zip(header,row));pxname=entry.get('pxname','');svname=entry.get('svname','')
-                    if shadow_rows is not None and (pxname.startswith('tm_fwd_') or pxname.startswith('tm_pool_')):
-                        shadow_rows.append({'pxname':pxname,'svname':svname,'status':entry.get('status',''),
+                    if pxname.startswith('tm_fwd_') or pxname.startswith('tm_pool_'):
+                        projections.append({'pxname':pxname,'svname':svname,'status':entry.get('status',''),
                                             'bin':entry.get('bin','0'),'bout':entry.get('bout','0')})
-                    if pxname.startswith('tm_fwd_') and svname=='FRONTEND':
-                        ident=pxname[len('tm_fwd_'):]
-                        listeners[ident]=entry.get('status','')
-                        try:forwards[ident]={'bytes_in':max(0,int(entry.get('bin','0'))),'bytes_out':max(0,int(entry.get('bout','0')))}
-                        except ValueError:continue
-                    if not pxname.startswith('tm_pool_') or svname in ('BACKEND','FRONTEND'):continue
-                    match=re.fullmatch(r'path[0-9]+_(.+)',svname)
-                    if match:paths.setdefault(pxname[8:],{})[match[1]]=entry.get('status','')
-                stats_available={'pxname','svname','status'}.issubset(header)
-                if shadow_rows is not None:
+                def valid_projection(value):
+                    return (isinstance(value,dict) and set(value)=={'paths','forwards','listeners'}
+                            and all(isinstance(value[k],dict) for k in value)
+                            and all(isinstance(r,dict) and set(r)=={'bytes_in','bytes_out'}
+                                    and all(valid_counter(x) for x in r.values()) for r in value['forwards'].values())
+                            and all(isinstance(r,str) for r in value['listeners'].values())
+                            and all(isinstance(r,dict) and all(isinstance(x,str) for x in r.values())
+                                    for r in value['paths'].values()))
+                measured=traffic_primary('traffic-haproxy',projections,valid_projection)
+                if measured is None:
+                    for entry in projections:
+                        pxname=entry['pxname'];svname=entry['svname']
+                        if pxname.startswith('tm_fwd_') and svname=='FRONTEND':
+                            ident=pxname[len('tm_fwd_'):]
+                            listeners[ident]=entry['status']
+                            try:forwards[ident]={'bytes_in':max(0,int(entry['bin'])),'bytes_out':max(0,int(entry['bout']))}
+                            except ValueError:continue
+                        if not pxname.startswith('tm_pool_') or svname in ('BACKEND','FRONTEND'):continue
+                        match=re.fullmatch(r'path[0-9]+_(.+)',svname)
+                        if match:paths.setdefault(pxname[8:],{})[match[1]]=entry['status']
                     measured=traffic_compare({'paths':paths,'forwards':forwards,'listeners':listeners},
-                                             'traffic-haproxy',shadow_rows)
-                    paths,forwards,listeners=measured['paths'],measured['forwards'],measured['listeners']
+                                             'traffic-haproxy',projections)
+                paths,forwards,listeners=measured['paths'],measured['forwards'],measured['listeners']
+                stats_available={'pxname','svname','status'}.issubset(header)
             except Exception:paths={};forwards={};listeners={}
         result={'ok':p.returncode==0,'active':active,'status':p.stdout.strip() or p.stderr.strip(),'paths':paths,'forwards':forwards,'listeners':listeners,'stats_available':stats_available}
         if req.get('include_rules') is True:
@@ -726,18 +737,13 @@ def handle(c):
             ipbin=shutil.which('ip') or '/usr/sbin/ip'
             result=subprocess.run([ipbin,'-s','xfrm','state'],capture_output=True,text=True,timeout=8)
             if result.returncode:raise RuntimeError(result.stderr.strip() or 'could not read IPsec state counters')
-            source=destination=None;current=None;rx=tx=matches=0
-            from native_readonly import traffic_enabled, traffic_compare
-            shadow_states=[] if traffic_enabled() else None
+            source=destination=None;current=None
+            from native_readonly import traffic_primary, traffic_compare, valid_counter
+            states=[]
             def collect():
-                nonlocal rx,tx,matches
                 if source is None or destination is None or current is None:return
-                if source==local and destination==peer:
-                    tx+=current;matches+=1
-                    if shadow_states is not None:shadow_states.append({'direction':'tx','bytes':current})
-                elif source==peer and destination==local:
-                    rx+=current;matches+=1
-                    if shadow_states is not None:shadow_states.append({'direction':'rx','bytes':current})
+                if source==local and destination==peer:states.append({'direction':'tx','bytes':current})
+                elif source==peer and destination==local:states.append({'direction':'rx','bytes':current})
             for line in result.stdout.splitlines():
                 pair=re.search(r'^\s*src\s+(\S+)\s+dst\s+(\S+)',line)
                 if pair:
@@ -745,9 +751,13 @@ def handle(c):
                 lifetime=re.search(r'lifetime current:\s*(\d+)\s*\(bytes\)',line)
                 if lifetime:current=int(lifetime.group(1))
             collect()
-            measured={'rx_bytes':rx,'tx_bytes':tx,'matched_states':matches}
-            if shadow_states is not None:measured=traffic_compare(measured,'traffic-ipsec',shadow_states)
-            return send(c,{'ok':True,'available':matches>0,**measured})
+            validator=lambda v:isinstance(v,dict) and set(v)=={'rx_bytes','tx_bytes','matched_states'} and all(valid_counter(x) for x in v.values()) and v['matched_states']==len(states)
+            measured=traffic_primary('traffic-ipsec',states,validator)
+            if measured is None:
+                measured=traffic_compare({'rx_bytes':sum(r['bytes'] for r in states if r['direction']=='rx'),
+                                          'tx_bytes':sum(r['bytes'] for r in states if r['direction']=='tx'),
+                                          'matched_states':len(states)},'traffic-ipsec',states)
+            return send(c,{'ok':True,'available':measured['matched_states']>0,**measured})
         if op in ('interface-stats','send-erspan-probe'):
             interface=req.get('interface')
             if not isinstance(interface,str) or not NAME.fullmatch(interface):raise ValueError('invalid interface')
@@ -755,9 +765,11 @@ def handle(c):
             if not device.is_dir():raise ValueError('interface is not present')
             stats=device/'statistics'
             if op=='interface-stats':
-                from native_readonly import traffic_compare
+                from native_readonly import traffic_compare, traffic_primary, valid_counter
                 raw={key:(stats/key).read_text() for key in ('rx_packets','tx_packets','rx_bytes','tx_bytes')}
-                measured=traffic_compare({key:int(value) for key,value in raw.items()},'traffic-interface',raw)
+                measured=traffic_primary('traffic-interface',raw,
+                    lambda v:isinstance(v,dict) and set(v)==set(raw) and all(valid_counter(x) for x in v.values()))
+                if measured is None:measured=traffic_compare({key:int(value) for key,value in raw.items()},'traffic-interface',raw)
                 return send(c,{'ok':True,'available':True,'interface':interface,**measured})
             address=bytes.fromhex((device/'address').read_text().strip().replace(':',''))
             if len(address)!=6:raise ValueError('interface has no Ethernet address')

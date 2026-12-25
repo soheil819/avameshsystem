@@ -124,14 +124,32 @@ def read_managed_rules(path):
     except FileNotFoundError:return []
     if len(raw)>CONFIG_LIMIT:raise ValueError('HAProxy configuration is too large')
     text = raw.decode()
-    reference = managed_rules(text)
-    # The helper receives only the managed block, never HAProxy stats credentials
-    # or unrelated user configuration. Python is authoritative during migration.
     if os.environ.get("AVAMESH_GO_READONLY_SHADOW") == "1":
-        from native_readonly import compare
-        lines = text.splitlines()
-        begins = [i for i, line in enumerate(lines) if line.strip() == FORWARDS_BEGIN]
-        ends = [i for i, line in enumerate(lines) if line.strip() == FORWARDS_END]
-        block = "\n".join(lines[begins[0]:ends[0]+1]) if begins and ends else ""
-        return compare(reference, "haproxy-inventory", input_text=block)
-    return reference
+        from native_readonly import compare, primary, primary_enabled
+        lines=text.splitlines()
+        begins=[i for i,line in enumerate(lines) if line.strip()==FORWARDS_BEGIN]
+        ends=[i for i,line in enumerate(lines) if line.strip()==FORWARDS_END]
+        if begins or ends:
+            if len(begins)!=1 or len(ends)!=1 or begins[0]>=ends[0]:
+                raise ValueError('invalid managed HAProxy block')
+        block="\n".join(lines[begins[0]:ends[0]+1]) if begins and ends else ""
+        def valid_rules(value):
+            if not isinstance(value,list) or len(value)>100:return False
+            try:
+                return all(isinstance(r,dict) and set(r)=={'id','listen_ip','listen_port','algorithm','backends'}
+                    and re.fullmatch(RULE_ID,r['id']) and type(r['listen_port']) is int
+                    and 1<=r['listen_port']<=65535 and isinstance(r['listen_ip'],str)
+                    and str(ipaddress.ip_address(r['listen_ip']))==r['listen_ip']
+                    and (r['algorithm'] is None or isinstance(r['algorithm'],str))
+                    and isinstance(r['backends'],list) and 1<=len(r['backends'])<=32
+                    and all(isinstance(b,dict) and set(b)=={'runtime_id','address','port','role'}
+                            and re.fullmatch(PATH_ID,b['runtime_id']) and type(b['port']) is int
+                            and 1<=b['port']<=65535 and str(ipaddress.ip_address(b['address']))==b['address']
+                            and b['role'] in ('primary','backup') for b in r['backends']) for r in value
+                ) and len({r['id'] for r in value})==len(value)
+            except (TypeError,ValueError,KeyError):return False
+        if primary_enabled("haproxy-inventory"):
+            result=primary("haproxy-inventory",input_text=block,validate=valid_rules)
+            if result is not None:return result
+        return compare(managed_rules(text),"haproxy-inventory",input_text=block)
+    return managed_rules(text)
