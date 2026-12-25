@@ -1840,7 +1840,7 @@ def server_remote(server,payload):
     code=code.replace("elif op=='network-info':",route_dispatch+"elif op=='network-info':",1)
     code=code.replace("elif op=='network-info':",
         "elif op=='mesh-wg-host-check':"+nl+" out=t.mesh_wg_host_check(d.get('links'),static=d.get('static',False))"+nl+
-        "elif op=='mesh-wg-verify':"+nl+" out=t.mesh_wg_verify_host(d.get('checks'))"+nl+
+        "elif op=='mesh-wg-verify':"+nl+" out=t.mesh_wg_verify_status_host(d.get('checks')) if d.get('detailed') is True and hasattr(t,'mesh_wg_verify_status_host') else t.mesh_wg_verify_host(d.get('checks'))"+nl+
         "elif op=='network-info':",1)
     code=code.replace("out=t.network_snapshot()", "out=t.network_snapshot()"+nl+
         " if d.get('mesh_base_inventory') is True:out['base_tunnels']=[{'id':x['id'],'device':t.tunnel_interface(x)} for x in t.rows()]",1)
@@ -2194,6 +2194,29 @@ def mesh_wg_verify_host(checks):
         if result.returncode:
             return {'ok':False}
     return {'ok':True}
+
+
+def mesh_wg_verify_status_host(checks):
+    """Status-only read: retry a transient failed probe; return per-check evidence.
+    The existing strict Apply/reconcile verifier and ownership checks are unchanged.
+    """
+    if not isinstance(checks,list) or not 1<=len(checks)<=32:
+        raise ValueError('Invalid WireGuard Mesh status checks')
+    def one(check):
+        observations=[]
+        for attempt in range(3):
+            try:
+                reply=mesh_wg_verify_host([check])
+                value=reply.get('ok') if isinstance(reply,dict) else None
+                if value is True:return True
+                observations.append(value if type(value) is bool else None)
+            except (RuntimeError,OSError,ValueError,subprocess.SubprocessError):
+                observations.append(None)
+            if attempt<2:time.sleep(.15)
+        # A transport/read error is unknown rather than proof of a down link.
+        return False if observations==[False,False,False] else None
+    with ThreadPoolExecutor(max_workers=min(4,len(checks))) as pool:
+        return {'ok':True,'results':list(pool.map(one,checks))}
 
 
 def mesh_wireguard_apply_process(inventory,automatic,progress, *, static=False,migrate=False,enroll_fresh_boot=False):
@@ -3148,31 +3171,58 @@ def _routed_mesh_static_status(progress=None):
             return None
         return reply['ok'] if isinstance(reply,dict) and type(reply.get('ok')) is bool else None
 
-    def inspect_link(item):
-        ident,ends=item
-        a,b=sorted(ends)
-        def local_ip(cfg):return cfg['inner_local'].split('/')[0]
-        ready=[]
+    # Batch read-only status checks per node rather than opening one SSH
+    # process for every endpoint. Older peers use the strict single-check
+    # verifier as a compatibility fallback.
+    groups={sid:[] for sid in configs}
+    link_refs={}
+    route_refs={}
+    for ident,ends in sorted(members.items()):
         for sid,config in sorted(ends.items()):
-            ready.append(verify(sid,[dict(source=local_ip(config),peer=config['inner_peer'].split('/')[0],
-                                          devices=[config['interface']],routed=False)]))
-        return {'id':ident,'a':a,'b':b,'active':False if False in ready else (True if all(ready) else None),'configured':True,
-                'locals':{sid:local_ip(cfg) for sid,cfg in ends.items()}}
+            index=len(groups[sid])
+            groups[sid].append(dict(source=config['inner_local'].split('/')[0],
+                peer=config['inner_peer'].split('/')[0],devices=[config['interface']],routed=False))
+            link_refs[(ident,sid)]=index
+    for sid,cfg in configs.items():
+        manifest=cfg['manifest']
+        route_refs[sid]=list(range(len(groups[sid]),len(groups[sid])+len(manifest['routes'])))
+        groups[sid].extend(dict(source=manifest['source'],peer=row['prefix'].split('/')[0],
+                                 devices=[row['device']],routed='static') for row in manifest['routes'])
 
-    def inspect_routes(sid):
-        manifest=configs[sid]['manifest']
-        rows=manifest['routes']
-        destinations={cfg['manifest']['source']+'/32' for other,cfg in configs.items() if other!=sid}
-        complete={row['prefix'] for row in rows}==destinations
-        verified=bool(rows) and verify(sid,[dict(source=manifest['source'],peer=row['prefix'].split('/')[0],
-                                                devices=[row['device']],routed='static') for row in rows])
-        return {'id':sid,'mesh_ip':manifest['source'],'active':complete and verified,
-                'configured':complete,'routes':len(rows),'verified_routes':len(rows) if verified else 0}
+    def batch(item):
+        sid,checks=item
+        if not checks:return sid,[]
+        try:
+            reply=mesh_wg_verify_status_host(checks) if sid=='local' else server_remote(
+                servers[sid],{'op':'mesh-wg-verify','checks':checks,'detailed':True})
+            values=reply.get('results') if isinstance(reply,dict) else None
+            if (isinstance(values,list) and len(values)==len(checks)
+                    and all(type(value) is bool or value is None for value in values)):
+                return sid,values
+        except (RuntimeError,OSError,ValueError,subprocess.SubprocessError):
+            return sid,[None]*len(checks)
+        # Installed older/slave peers return only an aggregate boolean.
+        return sid,[verify(sid,[check]) for check in checks]
 
     report('mesh.status.phase.wireguard_probe')
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        links=list(pool.map(inspect_link,sorted(members.items())))
-        nodes=list(pool.map(inspect_routes,sorted(configs)))
+    with ThreadPoolExecutor(max_workers=min(8,len(groups))) as pool:
+        results=dict(pool.map(batch,groups.items()))
+    links=[]
+    for ident,ends in sorted(members.items()):
+        a,b=sorted(ends)
+        ready=[results[sid][link_refs[(ident,sid)]] for sid in (a,b)]
+        links.append({'id':ident,'a':a,'b':b,
+                      'active':False if False in ready else (True if all(ready) else None),
+                      'configured':True,'locals':{sid:cfg['inner_local'].split('/')[0] for sid,cfg in ends.items()}})
+    nodes=[]
+    for sid in sorted(configs):
+        manifest=configs[sid]['manifest']; rows=manifest['routes']
+        destinations={cfg['manifest']['source']+'/32' for other,cfg in configs.items() if other!=sid}
+        complete={row['prefix'] for row in rows}==destinations
+        ready=[results[sid][i] for i in route_refs[sid]]
+        active=False if not complete or not ready or False in ready else (True if all(ready) else None)
+        nodes.append({'id':sid,'mesh_ip':manifest['source'],'active':active,'configured':complete,
+                      'routes':len(rows),'verified_routes':sum(value is True for value in ready)})
     forwarding=all(node['active'] is True for node in nodes)
     inactive=[row['id'] for row in links if row['active'] is False]
     unknown=any(row['active'] is None for row in nodes+links)
