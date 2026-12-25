@@ -1,0 +1,11 @@
+[Unit]
+Description=Verify the armed WireGuard Mesh route selector and terminal route
+
+[Timer]
+OnBootSec=90s
+OnUnitInactiveSec=60s
+AccuracySec=5s
+Unit=tunnelmgr-mesh-wireguard-guard.service
+
+[Install]
+WantedBy=timers.target

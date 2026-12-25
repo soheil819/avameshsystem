@@ -325,7 +325,7 @@ install -o root -g root -m 0644 \
     "$ROOT/tunnelmgr/mesh_wg_migration.py" "$ROOT/tunnelmgr/mesh_wg_plan.py" \
     "$ROOT/tunnelmgr/mesh_wg_profile.py" "$ROOT/tunnelmgr/mesh_wg_reconcile.py" \
     "$ROOT/tunnelmgr/mesh_wg_retirement.py" "$ROOT/tunnelmgr/mesh_wg_route_host.py" \
-    "$ROOT/tunnelmgr/mesh_wg_route_manager.py" "$ROOT/tunnelmgr/mesh_wg_route_profile.py" \
+    "$ROOT/tunnelmgr/mesh_wg_route_manager.py" "$ROOT/tunnelmgr/mesh_wg_route_profile.py" "$ROOT/tunnelmgr/mesh_wg_route_guard.py" \
     "$ROOT/tunnelmgr/mesh_wg_route_stage.py" "$ROOT/tunnelmgr/mesh_wg_routes.py" \
     "$ROOT/tunnelmgr/mesh_wg_static_apply.py" "$ROOT/tunnelmgr/mesh_wg_underlay.py" \
     /opt/tunnelmgr/tunnelmgr/
@@ -398,6 +398,7 @@ install -d -o tunnelmgr -g tunnelmgr -m 0700 /var/lib/tunnelmgr/xray /var/lib/tu
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-network@.service" /etc/systemd/system/
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-mesh-routing.service" /etc/systemd/system/
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-mesh-wireguard-recovery.service" /etc/systemd/system/
+install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-mesh-wireguard-guard.service" "$ROOT/packaging/systemd/tunnelmgr-mesh-wireguard-guard.timer" /etc/systemd/system/
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-openvpn@.service" /etc/systemd/system/
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-ocserv@.service" "$ROOT/packaging/systemd/tunnelmgr-openconnect@.service" /etc/systemd/system/
 install -d -o root -g root -m 0700 /etc/tunnelmgr/openvpn
@@ -431,6 +432,9 @@ migrate_routes_unit_dropin(
     Path('/etc/systemd/system/tunnelmgr-network@rmesh-routes.service.d/mesh.conf'))
 PY
 systemctl daemon-reload
+# An armed lease is required by the guard itself; installing/enabling the
+# timer never arms an unconfigured Mesh or alters a tunnel.
+systemctl enable tunnelmgr-mesh-wireguard-guard.timer
 if [ "${AVATUN_INSTALL_DEFER_START:-0}" = "1" ]; then
     systemctl enable tunnelmgr-privd.service tunnelmgr.service tunnelmgr-github-update-check.timer
     systemctl start tunnelmgr-github-update-check.timer
