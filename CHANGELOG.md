@@ -1,3 +1,20 @@
+## epsilon.28
+
+### Managed-node installer hotfix (Stable)
+
+- Include the native Go installer, checksums and both Linux architectures in the installed controller distribution and every managed-node update bundle.
+- Verify the staged Go distribution before taking snapshots or stopping panel services; refuse incomplete controller bundles before transfer.
+- Atomically restore running executables in vendor directories (Pango and BackPack), `bin` and `libexec`, without stopping the running tunnel processes. Replace Pango atomically during install and skip identical binaries.
+- Test the actual managed-server bundle entry point and nested active executable rollback, and verify the installed controller distribution in the disposable VM.
+- Retain all epsilon.27 monitoring, Go-primary and Mesh recovery improvements.
+
+### فارسی
+
+- اصلاح نصب و به‌روزرسانی اسلیو از پنل مرکزی: فایل نصب Go و باینری‌های amd64 و arm64 همراه چک‌سام ارسال می‌شوند.
+- بررسی کامل بسته قبل از توقف سرویس پنل؛ بستهٔ ناقص نصب نمی‌شود.
+- بازگردانی ایمن باینری‌های فعال Pango و BackPack بدون توقف فرایندهای تونل، و جایگزینی اتمی Pango هنگام نصب.
+- همهٔ بهبودهای Go و Mesh نسخهٔ epsilon.27 حفظ شده‌اند.
+
 ## epsilon.27
 
 ### Native Go read-only migration and Mesh resilience (Stable)
