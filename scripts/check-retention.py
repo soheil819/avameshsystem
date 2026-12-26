@@ -139,6 +139,27 @@ class Retention(unittest.TestCase):
             proc.terminate()
             proc.wait(timeout=5)
 
+    def test_rollback_replaces_nested_active_vendor_binaries(self):
+        previous, current = self.root/'previous', self.root/'current'
+        paths=('vendor/pango/bin/pangutunnel','vendor/backpack/helpers/xray/xray','libexec/avamesh-readonly')
+        processes=[]
+        try:
+            for name in paths:
+                before, after = previous/name, current/name
+                before.parent.mkdir(parents=True, exist_ok=True)
+                after.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile('/bin/echo', before)
+                shutil.copyfile('/bin/sleep', after)
+                before.chmod(0o755); after.chmod(0o755)
+                processes.append(subprocess.Popen([str(after), '15']))
+            retention.restore_app(previous, current)
+            for name, process in zip(paths, processes):
+                self.assertIsNone(process.poll())
+                self.assertEqual((current/name).read_bytes(),(previous/name).read_bytes())
+        finally:
+            for process in processes:
+                process.terminate(); process.wait(timeout=5)
+
     def test_manual_restore_uses_confirmation_and_preserves_current_mfa(self):
         cli, env, app, private = self.fixture_cli()
         listing=subprocess.run(['sh',cli,'backups'],capture_output=True,text=True,env=env,check=True)

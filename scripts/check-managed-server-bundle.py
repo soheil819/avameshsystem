@@ -6,8 +6,11 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
+import subprocess
 
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/'tunnelmgr'))
+import tunnelctl
 from tunnelctl import remote_bundle_files
 
 
@@ -31,6 +34,35 @@ class ManagedBundleChecks(unittest.TestCase):
             target.seek(0)
             with tarfile.open(fileobj=target,mode='r:gz') as archive:
                 self.assertEqual(sorted(expected),sorted(archive.getnames()))
+
+    def test_real_central_bundle_contains_go_installer_and_both_architectures(self):
+        # Exercise the actual install_remote packaging entry point; no SSH.
+        captured=[]
+        def remote_run(argv, **kwargs):
+            with tarfile.open(fileobj=io.BytesIO(kwargs['input']), mode='r:gz') as archive:
+                captured.extend(archive.getnames())
+            return subprocess.CompletedProcess(argv,0,b'installed',b'')
+        with patch.object(tunnelctl,'remote_ipsec_preflight',return_value={'ok':True,'mode':'isolated-mmd'}), \
+             patch.object(tunnelctl,'ssh_argv',return_value=['ssh']), \
+             patch.object(tunnelctl,'server_remote',return_value={'app_version':tunnelctl.APP_VERSION}), \
+             patch.object(tunnelctl.subprocess,'run',side_effect=remote_run):
+            self.assertTrue(tunnelctl.install_remote({})['ok'])
+        for path in ('scripts/install-go-readonly.sh','vendor/avamesh-readonly/SHA256SUMS',
+                     'vendor/avamesh-readonly/avamesh-readonly-linux-amd64','vendor/avamesh-readonly/avamesh-readonly-linux-arm64'):
+            self.assertIn(path,captured)
+
+    def test_missing_go_bundle_fails_before_remote_install(self):
+        with tempfile.TemporaryDirectory() as work:
+            root=pathlib.Path(work)
+            (root/'scripts').mkdir()
+            for path in (pathlib.Path(__file__).resolve().parents[1]/'scripts').iterdir():
+                if path.is_file(): (root/'scripts'/path.name).touch()
+            with patch.object(tunnelctl,'__file__',str(root/'tunnelmgr/tunnelctl.py')), \
+                 patch.object(tunnelctl,'remote_ipsec_preflight',return_value={'ok':True,'mode':'isolated-mmd'}), \
+                 patch.object(tunnelctl.subprocess,'run') as ssh:
+                with self.assertRaisesRegex(RuntimeError,'complete native Go distribution bundle'):
+                    tunnelctl.install_remote({})
+                ssh.assert_not_called()
 
 
 if __name__=='__main__':

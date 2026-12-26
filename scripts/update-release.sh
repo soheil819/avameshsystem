@@ -391,6 +391,7 @@ if [ -r /opt/tunnelmgr/scripts/github-update.py ] &&
 fi
 # Verify the staged feature before stopping running panel services.
 sh "$root/scripts/install-backpack.sh" verify
+sh "$root/scripts/install-go-readonly.sh" verify
 take_snapshot
 diagnostics=$(mktemp)
 transaction_active=0

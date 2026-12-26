@@ -110,6 +110,27 @@ def restore_app(source, destination, keep_tools=False):
     def copy(item, directory):
         subprocess.run(['/bin/cp', '-a', '--', str(item), str(directory) + '/'], check=True)
 
+    def restore_tree(item, directory):
+        target = directory / item.name
+        if stat.S_ISDIR(item.lstat().st_mode):
+            safe_stat(item, stat.S_ISDIR)
+            target.mkdir(mode=0o755, exist_ok=True)
+            safe_stat(target, stat.S_ISDIR)
+            for child in item.iterdir():
+                restore_tree(child, target)
+            shutil.copystat(item, target, follow_symlinks=False)
+            return
+        if stat.S_ISREG(item.lstat().st_mode) and target.is_file() and not target.is_symlink():
+            a, b = item.stat(), target.stat()
+            if ((a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode)) == (b.st_uid,b.st_gid,stat.S_IMODE(b.st_mode))
+                and filecmp.cmp(item, target, shallow=False)):
+                return
+        # All runtime binaries, including vendor/Pango and nested BackPack
+        # helpers, can be mapped by live processes. Never overwrite the inode.
+        with tempfile.TemporaryDirectory(prefix='.rollback-', dir=directory) as stage:
+            copy(item, stage)
+            os.replace(pathlib.Path(stage) / item.name, target)
+
     for item in source.iterdir():
         if item.name == 'scripts' and keep_tools:
             safe_stat(item, stat.S_ISDIR)
@@ -117,27 +138,9 @@ def restore_app(source, destination, keep_tools=False):
             safe_stat(scripts, stat.S_ISDIR)
             for script in item.iterdir():
                 if script.name not in protected:
-                    copy(script, scripts)
-        elif item.name == 'bin':
-            safe_stat(item, stat.S_ISDIR)
-            binaries = destination / item.name
-            binaries.mkdir(mode=0o755, exist_ok=True)
-            safe_stat(binaries, stat.S_ISDIR)
-            for binary in item.iterdir():
-                target = binaries / binary.name
-                if not stat.S_ISREG(binary.lstat().st_mode):
-                    copy(binary, binaries)
-                    continue
-                if target.is_file() and not target.is_symlink():
-                    a, b = binary.stat(), target.stat()
-                    if ((a.st_uid,a.st_gid,stat.S_IMODE(a.st_mode)) == (b.st_uid,b.st_gid,stat.S_IMODE(b.st_mode))
-                        and filecmp.cmp(binary, target, shallow=False)):
-                        continue
-                # cp onto a live executable fails with ETXTBSY. Stage on the
-                # same filesystem and rename; the running process keeps its inode.
-                with tempfile.TemporaryDirectory(prefix='.rollback-', dir=binaries) as stage:
-                    copy(binary, stage)
-                    os.replace(pathlib.Path(stage) / binary.name, target)
+                    restore_tree(script, scripts)
+        elif item.name in ('bin', 'vendor', 'libexec'):
+            restore_tree(item, destination)
         else:
             copy(item, destination)
 

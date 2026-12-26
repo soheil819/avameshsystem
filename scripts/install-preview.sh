@@ -426,7 +426,12 @@ install -d -o root -g root -m 0700 /etc/tunnelmgr/openvpn
 install -d -o root -g root -m 0700 /etc/tunnelmgr/openconnect
 install -d -m 0700 /etc/tunnelmgr/mesh
 install -d -m 0755 /opt/tunnelmgr/scripts
-install -m 0755 "$ROOT/scripts/mesh-worker.py" "$ROOT/scripts/mesh-deploy.py" "$ROOT/scripts/github-update.py" "$ROOT/scripts/sync-dependencies.py" "$ROOT/scripts/install-preview.sh" "$ROOT/scripts/install-backpack.sh" "$ROOT/scripts/update-release.sh" "$ROOT/scripts/github-update-bootstrap.sh" "$ROOT/scripts/check-strongswan-preflight.sh" "$ROOT/scripts/tunnelmgr" "$ROOT/scripts/retention.py" "$ROOT/scripts/install-log-retention.sh" /opt/tunnelmgr/scripts/
+install -m 0755 "$ROOT/scripts/mesh-worker.py" "$ROOT/scripts/mesh-deploy.py" "$ROOT/scripts/github-update.py" "$ROOT/scripts/sync-dependencies.py" "$ROOT/scripts/install-preview.sh" "$ROOT/scripts/install-backpack.sh" "$ROOT/scripts/install-go-readonly.sh" "$ROOT/scripts/update-release.sh" "$ROOT/scripts/github-update-bootstrap.sh" "$ROOT/scripts/check-strongswan-preflight.sh" "$ROOT/scripts/tunnelmgr" "$ROOT/scripts/retention.py" "$ROOT/scripts/install-log-retention.sh" /opt/tunnelmgr/scripts/
+# Keep both native architectures available for the central-to-managed installer.
+install -d -o root -g root -m 0755 /opt/tunnelmgr/vendor/avamesh-readonly
+for go_file in SHA256SUMS avamesh-readonly-linux-amd64 avamesh-readonly-linux-arm64; do
+    install -o root -g root -m 0644 "$ROOT/vendor/avamesh-readonly/$go_file" "/opt/tunnelmgr/vendor/avamesh-readonly/$go_file"
+done
 # Keep the distribution copy separate from the old bundle a service may execute.
 install -d -o root -g root -m 0755 /opt/tunnelmgr/vendor/backhaul-release/bin /opt/tunnelmgr/vendor/backhaul-release/scripts
 install -o root -g root -m 0644 "$ROOT/vendor/backhaul/bin/backhaul" /opt/tunnelmgr/vendor/backhaul-release/bin/backhaul
@@ -434,7 +439,15 @@ install -o root -g root -m 0755 "$ROOT/vendor/backhaul/scripts/backhaul-manager.
 install -o root -g root -m 0644 "$ROOT/vendor/backhaul/SHA256SUMS" "$ROOT/vendor/backhaul/LICENSE" "$ROOT/vendor/backhaul/README.md" "$ROOT/vendor/backhaul/THIRD_PARTY.txt" /opt/tunnelmgr/vendor/backhaul-release/
 if [ "$(uname -m)" = x86_64 ]; then
     install -d -o root -g root -m 0755 /opt/tunnelmgr/vendor/pango/bin
-    install -o root -g root -m 0755 "$ROOT/vendor/pango/bin/pangutunnel" /opt/tunnelmgr/vendor/pango/bin/pangutunnel
+    pango_target=/opt/tunnelmgr/vendor/pango/bin/pangutunnel
+    [ ! -L "$pango_target" ] || exit 1
+    if ! cmp -s "$ROOT/vendor/pango/bin/pangutunnel" "$pango_target" || [ "$(stat -c '%u:%g:%a' "$pango_target" 2>/dev/null || :)" != "0:0:755" ]; then
+        pango_temp=$(mktemp "$pango_target.XXXXXXXX")
+        trap 'rm -f -- "$pango_temp"' EXIT
+        install -o root -g root -m 0755 "$ROOT/vendor/pango/bin/pangutunnel" "$pango_temp"
+        mv -fT -- "$pango_temp" "$pango_target"
+        trap - EXIT
+    fi
     install -o root -g root -m 0644 "$ROOT/vendor/pango/SHA256SUMS" "$ROOT/vendor/pango/README.md" /opt/tunnelmgr/vendor/pango/
 else
     echo "PenguTunnel 6.2.1 is Linux amd64 only; Pango creation will be unavailable on $(uname -m)."

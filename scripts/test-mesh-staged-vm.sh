@@ -124,6 +124,9 @@ sudo test -S /run/tunnelmgr/privd.sock
 # Verify the installed bundle can be read by a controller and started on
 # the guest; the isolated fixture never starts a BackPack connection.
 sudo -u tunnelmgr sh /opt/tunnelmgr/scripts/install-backpack.sh probe
+sudo -u tunnelmgr sh /opt/tunnelmgr/scripts/install-go-readonly.sh verify
+sudo -u tunnelmgr test -r /opt/tunnelmgr/vendor/avamesh-readonly/avamesh-readonly-linux-arm64
+sudo test -x /opt/tunnelmgr/libexec/avamesh-readonly
 sudo env PYTHONPATH=/opt/tunnelmgr/tunnelmgr PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -c   'import backpack_manager, privd; backpack_manager.core_check()'
 sudo test -d /run/tunnelmgr-netstate/mesh-ipsec-locks
 curl --fail --silent --show-error --retry 8 --retry-connrefused --retry-delay 2 \

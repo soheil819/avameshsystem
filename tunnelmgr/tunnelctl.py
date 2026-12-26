@@ -4213,9 +4213,13 @@ def install_remote(server):
     backhaul_bundle=root/"vendor/backhaul-release"
     if not backhaul_bundle.is_dir():
         backhaul_bundle=root/"vendor/backhaul"
-    remote_scripts=("install-preview.sh","install-backpack.sh","install-xray-core.py","mesh-deploy.py","mesh-worker.py","github-update.py","sync-dependencies.py","check-strongswan-preflight.sh","update-release.sh","github-update-bootstrap.sh","tunnelmgr","retention.py","install-log-retention.sh")
+    remote_scripts=("install-preview.sh","install-backpack.sh","install-go-readonly.sh","install-xray-core.py","mesh-deploy.py","mesh-worker.py","github-update.py","sync-dependencies.py","check-strongswan-preflight.sh","update-release.sh","github-update-bootstrap.sh","tunnelmgr","retention.py","install-log-retention.sh")
     missing=[name for name in remote_scripts if not (root/"scripts"/name).is_file()]
     if missing:raise RuntimeError("Central panel is missing remote installer files: "+", ".join(missing)+". Update the central panel, then retry.")
+    go_bundle=root/"vendor/avamesh-readonly"
+    go_files=("SHA256SUMS","avamesh-readonly-linux-amd64","avamesh-readonly-linux-arm64")
+    if any(not (go_bundle/name).is_file() for name in go_files):
+        raise RuntimeError("Central panel is missing the complete native Go distribution bundle; update it before installing a managed server.")
     allowed_signers=root/"packaging/avaTUN-release-allowed-signers"
     if not allowed_signers.is_file():raise RuntimeError("Central panel is missing the pinned release signing key; update it before installing a managed server.")
     isolated=check.get("mode")=="isolated-mmd"
@@ -4232,7 +4236,7 @@ def install_remote(server):
                 content=json.dumps(data,sort_keys=True).encode()
                 member=tarfile.TarInfo(name);member.size=len(content);member.mode=0o600
                 tf.addfile(member,io.BytesIO(content))
-            for folder in ("tunnelmgr","web","packaging/systemd","packaging/tmpfiles.d","vendor/pango","vendor/backpack"):
+            for folder in ("tunnelmgr","web","packaging/systemd","packaging/tmpfiles.d","vendor/pango","vendor/backpack","vendor/avamesh-readonly"):
                 for p in remote_bundle_files(root/folder):
                     tf.add(p,arcname=str(p.relative_to(root)))
             for p in remote_bundle_files(backhaul_bundle):
