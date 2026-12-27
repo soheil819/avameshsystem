@@ -77,7 +77,7 @@ class RemoteReleaseTests(unittest.TestCase):
         responses = [{'object': {'type': 'commit', 'sha': commit}},
                      {'tag_name': 'delta.17', 'draft': False, 'assets': assets}]
         with patch.object(github_update, 'request', side_effect=[json.dumps(x).encode() for x in responses]):
-            self.assertEqual(github_update.release_archive('delta.17', commit), (base + '3', base + '4'))
+            self.assertEqual(github_update.release_archive('delta.17', commit), ('https://github.com/soheil819/avameshsystem/releases/download/delta.17/avameshsystem-delta.17.tar.gz','https://github.com/soheil819/avameshsystem/releases/download/delta.17/avameshsystem-delta.17.tar.gz.sig'))
 
     def test_release_archive_accepts_legacy_assets_for_old_releases(self):
         commit = '2c2d1736d5be5f298c360a19f193d02d94f33577'
@@ -89,7 +89,34 @@ class RemoteReleaseTests(unittest.TestCase):
         responses = [{'object': {'type': 'commit', 'sha': commit}},
                      {'tag_name': 'delta.16', 'draft': False, 'assets': assets}]
         with patch.object(github_update, 'request', side_effect=[json.dumps(x).encode() for x in responses]):
-            self.assertEqual(github_update.release_archive('delta.16', commit), (base + '1', base + '2'))
+            self.assertEqual(github_update.release_archive('delta.16', commit), ('https://github.com/soheil819/avameshsystem/releases/download/delta.16/avaTUN-delta.16.tar.gz','https://github.com/soheil819/avameshsystem/releases/download/delta.16/avaTUN-delta.16.tar.gz.sig'))
+
+
+class PublicUpdateTests(unittest.TestCase):
+    def test_missing_token_uses_anonymous_api(self):
+        import io
+        with tempfile.TemporaryDirectory() as folder, \
+             patch.object(github_update,'TOKEN_FILE',pathlib.Path(folder)/'missing'), \
+             patch.object(github_update,'TOKEN_KEY',pathlib.Path(folder)/'key'), \
+             patch.object(github_update.HTTP,'open',return_value=io.BytesIO(b'{}')) as opening:
+            self.assertEqual(github_update.request(github_update.API+'/releases/latest'),b'{}')
+            self.assertIsNone(opening.call_args.args[0].get_header('Authorization'))
+    def test_expired_optional_token_retries_anonymously(self):
+        import io
+        url=github_update.API+'/releases/latest'
+        error=urllib.error.HTTPError(url,401,'invalid credentials',{},io.BytesIO(b''))
+        with patch.object(github_update,'github_token',return_value='optional-token'), \
+             patch.object(github_update.HTTP,'open',side_effect=[error,io.BytesIO(b'{}')]) as opening:
+            self.assertEqual(github_update.request(url),b'{}')
+            self.assertEqual(opening.call_args_list[0].args[0].get_header('Authorization'),'Bearer optional-token')
+            self.assertIsNone(opening.call_args_list[1].args[0].get_header('Authorization'))
+    def test_public_archive_never_sends_token(self):
+        import io
+        with patch.object(github_update,'github_token',return_value='optional-token'), \
+             patch.object(github_update.HTTP,'open',return_value=io.BytesIO(b'archive')) as opening:
+            url='https://github.com/soheil819/avameshsystem/releases/download/epsilon.29/avameshsystem-epsilon.29.tar.gz'
+            self.assertEqual(github_update.request(url,'application/octet-stream'),b'archive')
+            self.assertIsNone(opening.call_args.args[0].get_header('Authorization'))
 
 
 class UpdateTimeoutBudgetTests(unittest.TestCase):

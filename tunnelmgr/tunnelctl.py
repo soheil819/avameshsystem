@@ -4190,6 +4190,27 @@ def remote_bundle_files(folder):
             path=pathlib.Path(directory)/name
             if path.is_file():yield path
 
+def verified_backhaul_distribution(folder):
+    """Fail locally if a newly installed central cannot read the complete bundle."""
+    expected={'LICENSE','README.md','THIRD_PARTY.txt','bin/backhaul','scripts/backhaul-manager.py'}
+    try:
+        manifest=folder/'SHA256SUMS'
+        entries={}
+        for line in manifest.read_text().splitlines():
+            match=re.fullmatch(r'([0-9a-f]{64})  (.+)',line)
+            if not match or match[2] not in expected or match[2] in entries:
+                raise ValueError('unexpected Backhaul manifest entry')
+            entries[match[2]]=match[1]
+        if set(entries)!=expected:raise ValueError('incomplete Backhaul manifest')
+        for name,digest in entries.items():
+            path=folder/name
+            if path.is_symlink() or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest()!=digest:
+                raise ValueError('missing or invalid Backhaul file '+name)
+        return [manifest]+[folder/name for name in sorted(entries)]
+    except (OSError,ValueError) as error:
+        raise RuntimeError('Central Backhaul distribution is missing, unreadable or damaged; update the central panel and retry.') from error
+
+
 def remote_ipsec_preflight(server):
     script=pathlib.Path(__file__).resolve().parents[1]/"scripts/check-strongswan-preflight.sh"
     p=subprocess.run(ssh_argv(server)+["sh -s"],input=script.read_bytes(),capture_output=True,timeout=20)
@@ -4220,6 +4241,7 @@ def install_remote(server):
     go_files=("SHA256SUMS","avamesh-readonly-linux-amd64","avamesh-readonly-linux-arm64")
     if any(not (go_bundle/name).is_file() for name in go_files):
         raise RuntimeError("Central panel is missing the complete native Go distribution bundle; update it before installing a managed server.")
+    backhaul_files=verified_backhaul_distribution(backhaul_bundle)
     allowed_signers=root/"packaging/avaTUN-release-allowed-signers"
     if not allowed_signers.is_file():raise RuntimeError("Central panel is missing the pinned release signing key; update it before installing a managed server.")
     isolated=check.get("mode")=="isolated-mmd"
@@ -4239,7 +4261,7 @@ def install_remote(server):
             for folder in ("tunnelmgr","web","packaging/systemd","packaging/tmpfiles.d","vendor/pango","vendor/backpack","vendor/avamesh-readonly"):
                 for p in remote_bundle_files(root/folder):
                     tf.add(p,arcname=str(p.relative_to(root)))
-            for p in remote_bundle_files(backhaul_bundle):
+            for p in backhaul_files:
                 tf.add(p,arcname=str(pathlib.Path("vendor/backhaul")/p.relative_to(backhaul_bundle)))
             tf.add(allowed_signers,arcname=str(allowed_signers.relative_to(root)))
             for name in remote_scripts:

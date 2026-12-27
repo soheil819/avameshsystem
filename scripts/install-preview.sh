@@ -293,7 +293,7 @@ getent passwd tunnelmgr >/dev/null 2>&1 || useradd --system --home-dir /var/lib/
 # Explicit ancestors must remain traversable even if the verified launcher inherited umask 077.
 install -d -o root -g root -m 0755 /opt/tunnelmgr /opt/tunnelmgr/vendor /opt/tunnelmgr/tunnelmgr /opt/tunnelmgr/web /etc/systemd/system
 install -d -o root -g root -m 0755 /opt/tunnelmgr/web/assets
-install -d -o root -g root -m 0755 /opt/tunnelmgr/packaging/systemd /opt/tunnelmgr/packaging
+install -d -o root -g root -m 0755 /opt/tunnelmgr/packaging/systemd /opt/tunnelmgr/packaging /opt/tunnelmgr/packaging/tmpfiles.d
 install -o root -g root -m 0644 "$ROOT/packaging/avaTUN-release-allowed-signers" /opt/tunnelmgr/packaging/avaTUN-release-allowed-signers
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/tunnelctl.py" /opt/tunnelmgr/tunnelmgr/tunnelctl.py
 install -o root -g root -m 0644 \
@@ -434,12 +434,12 @@ for go_file in SHA256SUMS avamesh-readonly-linux-amd64 avamesh-readonly-linux-ar
     install -o root -g root -m 0644 "$ROOT/vendor/avamesh-readonly/$go_file" "/opt/tunnelmgr/vendor/avamesh-readonly/$go_file"
 done
 # Keep the distribution copy separate from the old bundle a service may execute.
-install -d -o root -g root -m 0755 /opt/tunnelmgr/vendor/backhaul-release/bin /opt/tunnelmgr/vendor/backhaul-release/scripts
+install -d -o root -g root -m 0755 /opt/tunnelmgr/vendor/backhaul-release /opt/tunnelmgr/vendor/backhaul-release/bin /opt/tunnelmgr/vendor/backhaul-release/scripts
 install -o root -g root -m 0644 "$ROOT/vendor/backhaul/bin/backhaul" /opt/tunnelmgr/vendor/backhaul-release/bin/backhaul
 install -o root -g root -m 0755 "$ROOT/vendor/backhaul/scripts/backhaul-manager.py" /opt/tunnelmgr/vendor/backhaul-release/scripts/backhaul-manager.py
 install -o root -g root -m 0644 "$ROOT/vendor/backhaul/SHA256SUMS" "$ROOT/vendor/backhaul/LICENSE" "$ROOT/vendor/backhaul/README.md" "$ROOT/vendor/backhaul/THIRD_PARTY.txt" /opt/tunnelmgr/vendor/backhaul-release/
 if [ "$(uname -m)" = x86_64 ]; then
-    install -d -o root -g root -m 0755 /opt/tunnelmgr/vendor/pango/bin
+    install -d -o root -g root -m 0755 /opt/tunnelmgr/vendor/pango /opt/tunnelmgr/vendor/pango/bin
     pango_target=/opt/tunnelmgr/vendor/pango/bin/pangutunnel
     [ ! -L "$pango_target" ] || exit 1
     if ! cmp -s "$ROOT/vendor/pango/bin/pangutunnel" "$pango_target" || [ "$(stat -c '%u:%g:%a' "$pango_target" 2>/dev/null || :)" != "0:0:755" ]; then

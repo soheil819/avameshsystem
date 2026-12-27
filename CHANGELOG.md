@@ -6,6 +6,8 @@
 - Offer an HTTP or HTTPS choice on fresh interactive installations. HTTP is opt-in for trusted test networks; secure non-interactive defaults and existing installations are preserved. No forced HTTPS when HTTP is selected.
 - Print the working panel URL or exact SSH bootstrap instructions instead of a public HTTP URL which redirects to unconfigured TLS.
 - Extend signed fresh-install and reboot checks to cover both access policies and restricted umask.
+- Public GitHub release checks and signed downloads work without a token; an optional read-only token can raise API limits, and expired tokens fall back to anonymous access.
+- Fix fresh central-to-managed installation: explicitly provision the Backhaul distribution ancestors, validate the entire manifest before sending the archive, and verify service-user readability in the installed guest.
 - Keep epsilon.28 managed-node installer, rollback, Go helpers, and Mesh improvements.
 
 ### فارسی
@@ -14,6 +16,8 @@
 - انتخاب HTTP یا HTTPS هنگام نصب؛ HTTP بدون اجبار ریدایرکت برای شبکهٔ تست و تنظیم نصب‌های قبلی بدون تغییر.
 - نمایش آدرس واقعی پنل یا دستور اتصال اولیه SSH وقتی گواهی TLS تنظیم نشده است.
 - بررسی نصب و راه‌اندازی مجدد با هر دو حالت دسترسی و حفظ اصلاحات نسخه ۲۸.
+- بررسی و دانلود آپدیت عمومی بدون توکن؛ توکن فقط برای افزایش سقف درخواست اختیاری است.
+- رفع بسته ناقص Backhaul ارسالی از مستر تازه به اسلیو؛ تأیید چک‌سام و دسترسی فایل‌ها پیش از انتقال.
 
 ## epsilon.28
 

@@ -49,16 +49,15 @@ SIGNATURE_NAMESPACE = 'avaTUN-release@avameshsystem'
 
 
 def github_token():
+    # The release repository is public. A configured token is an optional
+    # allowance for the GitHub API rate limit, not a prerequisite.
     if not TOKEN_FILE.is_file() or not TOKEN_KEY.is_file():
-        raise RuntimeError('Connect a read-only token for the private avameshsystem repository in Settings → GitHub before checking updates.')
+        return ''
     try:
         from cryptography.fernet import Fernet
-        token=Fernet(TOKEN_KEY.read_bytes()).decrypt(TOKEN_FILE.read_text().strip().encode()).decode().strip()
-    except Exception as error:
-        raise RuntimeError('The saved GitHub token could not be decrypted; reconnect it in Settings → GitHub.') from error
-    if not token:
-        raise RuntimeError('Connect a read-only token for the private avameshsystem repository in Settings → GitHub before checking updates.')
-    return token
+        return Fernet(TOKEN_KEY.read_bytes()).decrypt(TOKEN_FILE.read_text().strip().encode()).decode().strip()
+    except Exception:
+        return ''
 
 
 class GitHubRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -91,7 +90,8 @@ def request(url, accept='application/vnd.github+json', timeout=GITHUB_REQUEST_TI
     headers={'Accept': accept, 'User-Agent': USER_AGENT}
     if urllib.parse.urlsplit(url).hostname=='api.github.com':
         headers['X-GitHub-Api-Version']='2026-03-10'
-        headers['Authorization']='Bearer '+github_token()
+        token=github_token()
+        if token:headers['Authorization']='Bearer '+token
     req = urllib.request.Request(url, headers=headers)
     previous_handler = signal.getsignal(signal.SIGALRM)
     previous_timer = signal.getitimer(signal.ITIMER_REAL)
@@ -105,8 +105,19 @@ def request(url, accept='application/vnd.github+json', timeout=GITHUB_REQUEST_TI
     signal.signal(signal.SIGALRM, deadline_expired)
     signal.setitimer(signal.ITIMER_REAL, timeout)
     try:
-        with HTTP.open(req, timeout=timeout) as response:
-            return response.read()
+        try:
+            with HTTP.open(req, timeout=timeout) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:
+            if 'Authorization' not in headers or error.code not in (401,403,404):
+                raise
+            # A revoked, expired or restricted optional token must not make
+            # public release metadata unavailable. Retry within the same alarm.
+            error.close()
+            headers.pop('Authorization')
+            remaining=max(0.001, timeout-(time.monotonic()-started))
+            with HTTP.open(urllib.request.Request(url, headers=headers), timeout=remaining) as response:
+                return response.read()
     except urllib.error.HTTPError as error:
         # urllib raises HTTPError before returning a response. Capture the
         # small rate-limit body while the same total deadline is still active.
@@ -210,15 +221,26 @@ def release_archive(version, expected_commit, channel='stable'):
         raise ValueError('A published GitHub release is not available for this version.')
     if release.get('prerelease') and not (channel == 'beta' and beta_release(release)):
         raise ValueError('Release does not belong to the selected update channel.')
-    assets = {asset.get('name'): asset.get('url') for asset in release.get('assets', [])}
-    # Prefer the repository name; retain the avaTUN alias for older releases.
-    archive_url = assets.get(f'avameshsystem-{version}.tar.gz') or assets.get(f'avaTUN-{version}.tar.gz')
-    signature_url = assets.get(f'avameshsystem-{version}.tar.gz.sig') or assets.get(f'avaTUN-{version}.tar.gz.sig')
-    for asset_url in (archive_url,signature_url):
-        parsed=urllib.parse.urlsplit(asset_url or '')
-        if parsed.scheme!='https' or parsed.hostname!='api.github.com' or not parsed.path.startswith(f'/repos/{OWNER}/{REPOSITORY}/releases/assets/'):
-            raise ValueError('The signed private GitHub release files are not available yet.')
-    return archive_url,signature_url
+    assets = {asset.get('name'): asset for asset in release.get('assets', [])}
+    # Public release download URLs do not require a GitHub access token.
+    # Construct only exact known filenames on the project's own GitHub path.
+    urls=[]
+    for suffix in ('','.sig'):
+        asset=next((assets.get(f'{prefix}-{version}.tar.gz{suffix}')
+                    for prefix in ('avameshsystem','avaTUN')
+                    if f'{prefix}-{version}.tar.gz{suffix}' in assets), None)
+        if not isinstance(asset,dict):
+            raise ValueError('The signed public GitHub release files are not available yet.')
+        parsed=urllib.parse.urlsplit(asset.get('url') or '')
+        if parsed.scheme!='https' or parsed.hostname!='api.github.com' or not re.fullmatch(
+                f'/repos/{OWNER}/{REPOSITORY}/releases/assets/[0-9]+',parsed.path):
+            raise ValueError('GitHub returned an invalid release asset.')
+        public_url=f'https://github.com/{OWNER}/{REPOSITORY}/releases/download/{urllib.parse.quote(version,safe="")}/{urllib.parse.quote(asset["name"],safe="")}'
+        if asset.get('browser_download_url') and asset['browser_download_url']!=public_url:
+            raise ValueError('GitHub returned an unexpected public release download URL.')
+        urls.append(public_url)
+    return tuple(urls)
+
 
 
 def verify_release_archive(archive, signature):
@@ -296,10 +318,12 @@ def cached_release_after_rate_limit(previous, current, error, channel='stable'):
             and re.fullmatch(r'[0-9a-f]{40}', commit)
             and commit_url == f'https://github.com/{OWNER}/{REPOSITORY}/commit/{commit}'
             and (not update_available or (
-                urllib.parse.urlsplit(archive).hostname=='api.github.com'
-                and urllib.parse.urlsplit(signature).hostname=='api.github.com'
-                and urllib.parse.urlsplit(archive).path.startswith(f'/repos/{OWNER}/{REPOSITORY}/releases/assets/')
-                and urllib.parse.urlsplit(signature).path.startswith(f'/repos/{OWNER}/{REPOSITORY}/releases/assets/')
+                (archive in tuple(f'https://github.com/{OWNER}/{REPOSITORY}/releases/download/{latest}/{p}-{latest}.tar.gz' for p in ('avameshsystem','avaTUN'))
+                 and signature in tuple(f'https://github.com/{OWNER}/{REPOSITORY}/releases/download/{latest}/{p}-{latest}.tar.gz.sig' for p in ('avameshsystem','avaTUN')))
+                or (urllib.parse.urlsplit(archive).hostname=='api.github.com'
+                    and urllib.parse.urlsplit(signature).hostname=='api.github.com'
+                    and urllib.parse.urlsplit(archive).path.startswith(f'/repos/{OWNER}/{REPOSITORY}/releases/assets/')
+                    and urllib.parse.urlsplit(signature).path.startswith(f'/repos/{OWNER}/{REPOSITORY}/releases/assets/'))
             ))
         )
     except (TypeError, ValueError):

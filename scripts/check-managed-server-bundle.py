@@ -47,9 +47,23 @@ class ManagedBundleChecks(unittest.TestCase):
              patch.object(tunnelctl,'server_remote',return_value={'app_version':tunnelctl.APP_VERSION}), \
              patch.object(tunnelctl.subprocess,'run',side_effect=remote_run):
             self.assertTrue(tunnelctl.install_remote({})['ok'])
-        for path in ('scripts/install-go-readonly.sh','vendor/avamesh-readonly/SHA256SUMS',
+        for path in ('vendor/backhaul/SHA256SUMS','vendor/backhaul/bin/backhaul','vendor/backhaul/scripts/backhaul-manager.py','scripts/install-go-readonly.sh','vendor/avamesh-readonly/SHA256SUMS',
                      'vendor/avamesh-readonly/avamesh-readonly-linux-amd64','vendor/avamesh-readonly/avamesh-readonly-linux-arm64'):
             self.assertIn(path,captured)
+
+    def test_missing_backhaul_distribution_fails_before_remote_install(self):
+        root=pathlib.Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as work:
+            folder=pathlib.Path(work)
+            (folder/'scripts').symlink_to(root/'scripts')
+            (folder/'vendor').mkdir()
+            (folder/'vendor/avamesh-readonly').symlink_to(root/'vendor/avamesh-readonly')
+            with patch.object(tunnelctl,'__file__',str(folder/'tunnelmgr/tunnelctl.py')), \
+                 patch.object(tunnelctl,'remote_ipsec_preflight',return_value={'ok':True,'mode':'isolated-mmd'}), \
+                 patch.object(tunnelctl.subprocess,'run') as ssh:
+                with self.assertRaisesRegex(RuntimeError,'Central Backhaul distribution'):
+                    tunnelctl.install_remote({})
+                ssh.assert_not_called()
 
     def test_missing_go_bundle_fails_before_remote_install(self):
         with tempfile.TemporaryDirectory() as work:

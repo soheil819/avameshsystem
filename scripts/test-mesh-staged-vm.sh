@@ -131,6 +131,8 @@ sudo test -S /run/tunnelmgr/privd.sock
 # the guest; the isolated fixture never starts a BackPack connection.
 sudo -u tunnelmgr sh /opt/tunnelmgr/scripts/install-backpack.sh probe
 sudo -u tunnelmgr sh /opt/tunnelmgr/scripts/install-go-readonly.sh verify
+sudo -u tunnelmgr env PYTHONPATH=/opt/tunnelmgr/tunnelmgr PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -c 'import pathlib,tunnelctl; assert len(tunnelctl.verified_backhaul_distribution(pathlib.Path("/opt/tunnelmgr/vendor/backhaul-release"))) == 6'
+
 sudo -u tunnelmgr test -r /opt/tunnelmgr/vendor/avamesh-readonly/avamesh-readonly-linux-arm64
 sudo test -x /opt/tunnelmgr/libexec/avamesh-readonly
 sudo env PYTHONPATH=/opt/tunnelmgr/tunnelmgr PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -c   'import backpack_manager, privd; backpack_manager.core_check()'

@@ -40,6 +40,8 @@ class InstalledBackhaulBundle(unittest.TestCase):
                 target = root / 'vendor/backhaul-release' / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(content)
+            import shutil
+            shutil.copytree(ROOT / 'vendor/avamesh-readonly', root / 'vendor/avamesh-readonly')
             legacy = root / 'vendor/backhaul/bin/backhaul'
             legacy.parent.mkdir(parents=True)
             legacy.write_bytes(b'old runtime fixture')
