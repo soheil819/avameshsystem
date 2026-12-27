@@ -45,12 +45,12 @@ The installer updates APT package metadata and installs dependencies such as HAP
 
 ### One-line install from a verified archive
 
-Run one of the following lines as a regular user with sudo access on the intended Linux server. Install `curl`, GNU `tar`, and an OpenSSH `ssh-keygen` that supports signature verification. Put your independently trusted `avaTUN-release-allowed-signers` file in your home directory, or set `AVAMESH_ALLOWED_SIGNERS` to its path. Do not fetch a trust key from the release being verified. No GitHub login is needed for public downloads. The archive is verified before extraction and before the installer is run with sudo.
+Paste this line as root or a user with sudo access. If curl is missing, install it with `apt-get update && apt-get install -y curl ca-certificates` (use sudo when not root). No signer file or GitHub login required. The bootstrap is SHA-256 pinned and verifies the release signature and archive SHA-256 before installing.
 
 **Stable `epsilon.28`**
 
 ```bash
-( set -eu; umask 077; tag=epsilon.28; signers="${AVAMESH_ALLOWED_SIGNERS:-$HOME/avaTUN-release-allowed-signers}"; test -r "$signers" || { echo "Set AVAMESH_ALLOWED_SIGNERS to your independently trusted allowed-signers file." >&2; exit 1; }; work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT; archive="avameshsystem-$tag.tar.gz"; url="https://github.com/soheil819/avameshsystem/releases/download/$tag/$archive"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive" "$url"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive.sig" "$url.sig"; ssh-keygen -Y verify -f "$signers" -I release@avameshsystem -n avaTUN-release@avameshsystem -s "$work/$archive.sig" < "$work/$archive"; tar -xzf "$work/$archive" --no-same-owner --no-same-permissions -C "$work"; sudo bash "$work/avameshsystem-$tag/install.sh" )
+( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.28.sh; printf '%s  %s\n' b3aa663afe195f768c1a10fa3e38c86d8e33471c91b144e18c3225d87145b225 "$f" | sha256sum -c -; bash "$f" )
 ```
 
 After installation, choose **Stable** or **Beta** under **Settings → Panel update**. Switching channels does not update or roll back automatically. Never pipe a script from the mutable `main` branch to a privileged shell.

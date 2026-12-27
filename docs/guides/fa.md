@@ -47,12 +47,12 @@ Xray مدیریت‌شده حامل‌های TCP/RAW، WebSocket، gRPC، HTTPUp
 
 ### نصب تک‌خطی از بستهٔ تأییدشده
 
-روی سرور مقصد با کاربر عادیِ دارای sudo اجرا کنید. به `curl`، نسخهٔ GNU از `tar` و `ssh-keygen` دارای امکان تأیید امضا نیاز دارید. فایل `avaTUN-release-allowed-signers` را از منبعی مستقل و مورداعتماد تهیه کنید و در پوشهٔ خانگی بگذارید یا مسیرش را در `AVAMESH_ALLOWED_SIGNERS` بدهید. کلید را از همان بسته‌ای که قرار است بررسی شود نگیرید. دریافت فایل عمومی به ورود گیت‌هاب نیاز ندارد. بسته قبل از استخراج و اجرای نصب با sudo تأیید می‌شود.
+این یک خط را با کاربر root یا کاربر دارای sudo اجرا کنید. اگر curl نصب نیست، با `apt-get update && apt-get install -y curl ca-certificates` آن را نصب کنید (برای کاربر عادی از sudo استفاده کنید). نیازی به فایل کلید یا ورود به گیت‌هاب نیست. هش SHA-256 نصب‌کننده و امضا و هش بسته پیش از نصب بررسی می‌شوند.
 
 **پایدار `epsilon.28`**
 
 ```bash
-( set -eu; umask 077; tag=epsilon.28; signers="${AVAMESH_ALLOWED_SIGNERS:-$HOME/avaTUN-release-allowed-signers}"; test -r "$signers" || { echo "Set AVAMESH_ALLOWED_SIGNERS to your independently trusted allowed-signers file." >&2; exit 1; }; work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT; archive="avameshsystem-$tag.tar.gz"; url="https://github.com/soheil819/avameshsystem/releases/download/$tag/$archive"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive" "$url"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive.sig" "$url.sig"; ssh-keygen -Y verify -f "$signers" -I release@avameshsystem -n avaTUN-release@avameshsystem -s "$work/$archive.sig" < "$work/$archive"; tar -xzf "$work/$archive" --no-same-owner --no-same-permissions -C "$work"; sudo bash "$work/avameshsystem-$tag/install.sh" )
+( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.28.sh; printf '%s  %s\n' b3aa663afe195f768c1a10fa3e38c86d8e33471c91b144e18c3225d87145b225 "$f" | sha256sum -c -; bash "$f" )
 ```
 
 پس از نصب، از بخش **تنظیمات ← به‌روزرسانی پنل** کانال پایدار یا بتا را انتخاب کنید. تغییر کانال خودکار نصب یا بازگشت انجام نمی‌دهد. اسکریپت شاخهٔ متغیر `main` را مستقیم با دسترسی روت اجرا نکنید.

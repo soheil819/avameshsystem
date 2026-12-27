@@ -45,12 +45,12 @@
 
 ### Установка проверенного архива одной командой
 
-Запустите одну команду на нужном сервере Linux от обычного пользователя с правом sudo. Нужны `curl`, GNU `tar` и OpenSSH с поддержкой проверки подписей в `ssh-keygen`. Поместите полученный из независимого доверенного источника файл `avaTUN-release-allowed-signers` в домашний каталог или задайте его путь через `AVAMESH_ALLOWED_SIGNERS`. Не используйте ключ непосредственно из проверяемого релиза. Для публичной загрузки вход в GitHub не нужен. Подпись проверяется до распаковки и запуска установщика через sudo.
+Выполните эту строку от root или пользователя с правами sudo. Если curl отсутствует, установите его командой `apt-get update && apt-get install -y curl ca-certificates` (с sudo для обычного пользователя). Файл ключей и вход в GitHub не нужны. Проверяются SHA-256 загрузчика, подпись релиза и SHA-256 архива до установки.
 
 **Стабильная `epsilon.28`**
 
 ```bash
-( set -eu; umask 077; tag=epsilon.28; signers="${AVAMESH_ALLOWED_SIGNERS:-$HOME/avaTUN-release-allowed-signers}"; test -r "$signers" || { echo "Set AVAMESH_ALLOWED_SIGNERS to your independently trusted allowed-signers file." >&2; exit 1; }; work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT; archive="avameshsystem-$tag.tar.gz"; url="https://github.com/soheil819/avameshsystem/releases/download/$tag/$archive"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive" "$url"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive.sig" "$url.sig"; ssh-keygen -Y verify -f "$signers" -I release@avameshsystem -n avaTUN-release@avameshsystem -s "$work/$archive.sig" < "$work/$archive"; tar -xzf "$work/$archive" --no-same-owner --no-same-permissions -C "$work"; sudo bash "$work/avameshsystem-$tag/install.sh" )
+( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.28.sh; printf '%s  %s\n' b3aa663afe195f768c1a10fa3e38c86d8e33471c91b144e18c3225d87145b225 "$f" | sha256sum -c -; bash "$f" )
 ```
 
 После установки выберите стабильный или бета-канал в разделе **Настройки → Обновление панели**. Смена канала не устанавливает и не откатывает версии автоматически. Не передавайте скрипт из изменяемой ветки `main` в привилегированную оболочку.
