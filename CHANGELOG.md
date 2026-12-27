@@ -1,3 +1,17 @@
+## epsilon.30
+
+### Backhaul IPX endpoint interface correction (Stable)
+
+- Resolve the real IPv4 interface independently for both Backhaul IPX endpoints before provisioning. A shared default such as eth0 is no longer blindly copied to a peer using ens3.
+- Refuse a missing or ambiguous real local IPv4 before modifying either endpoint; preserve explicit interface selection when it actually owns that address.
+- Keep epsilon.29 signed public updates, installation permissions, optional HTTPS, and managed-node bundle fixes.
+
+### فارسی
+
+- اصلاح تشخیص رابط بیرونی IPX برای هر سمت Backhaul به‌صورت مستقل؛ مثلاً eth0 و ens3 بر اساس IPv4 واقعی شناسایی می‌شوند.
+- اگر IP واقعی روی رابط فعال نباشد یا چند رابط مبهم باشد، قبل از ساخت تونل پیام مشخص نمایش داده می‌شود.
+- تمامی اصلاحات نسخه ۲۹ حفظ شده‌اند.
+
 ## epsilon.29
 
 ### Easy installation and access policy (Stable)

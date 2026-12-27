@@ -29,10 +29,17 @@ class PairChecks(unittest.TestCase):
   self.assertLess(self.calls.index(('peer','create')),self.calls.index(('local','create')))
  def test_ipx_gets_distinct_interface_and_inner_ips(self):
   # Both IPX peers need real, unique TUN resources as well as outer IPs.
-  with patch.object(t,'server_rows',return_value=[{'id':'peer'}]),patch.object(t,'allocation_snapshot',return_value={'items':[],'network':{'interfaces':['bh0'],'networks':['10.200.0.0/30'],'tcp_inventory_ok':True,'tcp_ports':[19080]}}),patch.object(t,'server_remote',return_value={'ok':True}),patch.object(t,'validate_tunnel_config'),patch.object(t,'create_instance',return_value={}):
+  with patch.object(t,'server_rows',return_value=[{'id':'peer'}]),patch.object(t,'allocation_snapshot',return_value={'items':[],'network':{'interfaces':['bh0'],'networks':['10.200.0.0/30'],'tcp_inventory_ok':True,'tcp_ports':[19080]}}),patch.object(t,'server_remote',return_value={'ok':True}),patch.object(t,'validate_tunnel_config'),patch.object(t,'create_instance',return_value={}),patch.object(t,'backhaul_ipx_outer_interface',side_effect=lambda sid,*args:'eth0' if sid=='local' else 'ens3'):
    cfgs={'local':{'mode':'client','carrier':'tun','encapsulation':'ipx','local_ip':'192.0.2.1','peer_ip':'192.0.2.2'},'peer':{'mode':'server','carrier':'tun','encapsulation':'ipx','local_ip':'192.0.2.2','peer_ip':'192.0.2.1'}}
    result=t.create_backhaul_pair({'id':'test','servers':['local','peer'],'configs':cfgs})
-  a=result['configs']['local'];b=result['configs']['peer'];self.assertNotEqual(a['tun_name'],'bh0');self.assertEqual(a['health_port'],19081);self.assertEqual(a['tun_local'],b['tun_remote']);self.assertFalse(ipaddress.ip_interface(a['tun_local']).network.overlaps(ipaddress.ip_network('10.200.0.0/30')))
+  a=result['configs']['local'];b=result['configs']['peer'];self.assertEqual(a['interface'],'eth0');self.assertEqual(b['interface'],'ens3');self.assertNotEqual(a['tun_name'],'bh0');self.assertEqual(a['health_port'],19081);self.assertEqual(a['tun_local'],b['tun_remote']);self.assertFalse(ipaddress.ip_interface(a['tun_local']).network.overlaps(ipaddress.ip_network('10.200.0.0/30')))
+ def test_detect_assigned_interface_instead_of_wrong_shared_default(self):
+  links=[{'ifname':'ens3','flags':['UP'],'addr_info':[{'family':'inet','local':'192.0.2.2'}]},{'ifname':'eth0','flags':['UP'],'addr_info':[{'family':'inet','local':'192.0.2.1'}]},{'ifname':'down0','flags':[],'addr_info':[{'family':'inet','local':'192.0.2.3'}]}]
+  with patch.object(t,'ip_json',return_value=links):
+   self.assertEqual(t.backhaul_ipx_outer_interface('local',{},'192.0.2.2','eth0'),'ens3')
+   self.assertEqual(t.backhaul_ipx_outer_interface('local',{},'192.0.2.1','eth0'),'eth0')
+   with self.assertRaisesRegex(ValueError,'not assigned'):
+    t.backhaul_ipx_outer_interface('local',{},'192.0.2.3','eth0')
  def test_existing_id_causes_no_remote_mutations(self):
   with self.assertRaisesRegex(ValueError,'already exists'):self.execute(occupied=True)
   self.assertEqual(self.calls,[])

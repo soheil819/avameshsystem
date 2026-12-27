@@ -55,7 +55,7 @@ import backpack_pair
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="epsilon.29"
+APP_VERSION="epsilon.30"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -5378,6 +5378,33 @@ def allocate_l2tp_values(snapshots,encap='udp',port_check=None):
     port_b=free_port(used_ports[1],snapshots[1].get('network') or {},1)
     return tunnel_a,tunnel_b,session_a,session_b,port_a,port_b
 
+def backhaul_ipx_outer_interface(server_id, servers, local_ip, requested=None):
+    """Select the active interface actually owning each endpoint's real IPv4."""
+    address=str(ipaddress.IPv4Address(local_ip))
+    if server_id=='local':
+        links=ip_json('-4','address','show')
+    else:
+        result=subprocess.run(ssh_argv(servers[server_id])+['ip -j -4 address show'],
+                              capture_output=True,text=True,timeout=20)
+        if result.returncode:
+            raise RuntimeError(f'{server_id}: failed to inspect assigned IPv4 interfaces')
+        try:links=json.loads(result.stdout)
+        except ValueError as error:raise RuntimeError(f'{server_id}: invalid interface inventory') from error
+    if not isinstance(links,list):raise RuntimeError(f'{server_id}: invalid interface inventory')
+    names=set()
+    for link in links:
+        if not isinstance(link,dict) or 'UP' not in link.get('flags',[]):continue
+        name=link.get('ifname','')
+        if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}',name):continue
+        if any(isinstance(item,dict) and item.get('family')=='inet' and item.get('local')==address
+               for item in link.get('addr_info',[])):
+            names.add(name)
+    if requested in names:return requested
+    if len(names)==1:return next(iter(names))
+    if not names:raise ValueError(f'{server_id}: real local IPv4 {address} is not assigned to an active interface')
+    raise ValueError(f'{server_id}: IPv4 {address} exists on multiple interfaces; select the correct interface')
+
+
 def create_backhaul_pair(data, *, expected_servers=None, provision_token=False):
     ident=data.get('id');ids=data.get('servers');configs=data.get('configs')
     if not isinstance(ident,str) or not ID.fullmatch(ident):raise ValueError('invalid tunnel ID')
@@ -5395,6 +5422,12 @@ def create_backhaul_pair(data, *, expected_servers=None, provision_token=False):
         if any(cfg.get('carrier')!='tun' for cfg in (a,b)):raise ValueError('IP tunnel pair requires TUN')
         if a.get('encapsulation','tcp')!=b.get('encapsulation','tcp') or a.get('tun_carrier','tcp')!=b.get('tun_carrier','tcp'):raise ValueError('peer carriers must match')
         if {a.get('mode'),b.get('mode')}!={'server','client'}:raise ValueError('one server and one client required')
+        if a.get('encapsulation')=='ipx':
+            # The dialog may copy a single interface to both endpoints. Resolve
+            # each real local IPv4 before any service or secret is created.
+            for sid in ids:
+                cfg=cfgs[sid]
+                cfg['interface']=backhaul_ipx_outer_interface(sid,servers,cfg.get('local_ip'),cfg.get('interface'))
         interface,local,peer=allocate_pair_resources(snapshots,prefix='bh')
         a.update(tun_name=interface,tun_local=local,tun_remote=peer,health_port=allocate_backhaul_health_port(snapshots[0]))
         b.update(tun_name=interface,tun_local=peer,tun_remote=local,health_port=allocate_backhaul_health_port(snapshots[1]))
