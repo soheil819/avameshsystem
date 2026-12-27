@@ -2,7 +2,7 @@
 
 [项目主页](../../README.md) · [English](en.md) · [فارسی](fa.md) · [Русский](ru.md) · [简体中文](zh-CN.md)
 
-当前发布版本：[`epsilon.28`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.28) **稳定版**。面板界面支持波斯语、英语、俄语和简体中文。可在 **设置 → 面板语言** 中切换。
+当前发布版本：[`epsilon.29`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.29) **稳定版**。面板界面支持波斯语、英语、俄语和简体中文。可在 **设置 → 面板语言** 中切换。
 
 ![AvaMeshSystem 面板概览，使用示例服务器数据](../media/panel-overview-en.jpg)
 
@@ -47,10 +47,10 @@
 
 以 root 或具有 sudo 权限的用户粘贴执行下面一行。如果缺少 curl，先运行 `apt-get update && apt-get install -y curl ca-certificates`（普通用户需使用 sudo）。无需签名密钥文件或 GitHub 登录。安装前会校验引导脚本的 SHA-256、发布签名以及归档的 SHA-256。
 
-**稳定版 `epsilon.28`**
+**稳定版 `epsilon.29`**
 
 ```bash
-( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.28-r3.sh; printf '%s  %s\n' 41b117e96d2687061ef4778c1fa1488c94c7896cfc0e65dff7dde356a277f104 "$f" | sha256sum -c -; bash "$f" )
+( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.29.sh; printf '%s  %s\n' 8e7ea431f5082d1b8ec472b82c69989ea0291f266850a1ea6d838e840b7b4809 "$f" | sha256sum -c -; bash "$f" )
 ```
 
 首次交互式安装时可选择 HTTP（仅测试网络）或 HTTPS（安全模式）。现有安装的访问设置保持不变。远程 HTTPS 需要配置证书。
@@ -96,6 +96,6 @@
 
 以管理员身份打开 **MCP 连接**，可查看 macOS、Linux 和 Windows 的配置指南。签发限定节点范围的短期令牌。Codex 可以读取状态和提交创建隧道的请求，执行前必须由令牌签发者在 HTTPS 面板中明确批准，不会自动执行。
 
-若通过面板更新，请连接仅针对本仓库的细粒度令牌，并赋予 **Metadata**、**Contents** 和 **Issues** 的只读权限。尽管发布附件可公开下载，面板更新器仍需要令牌。更新前请备份状态，并在设置中选择频道。 [GitHub Updates](../github-updates.md)
+从 epsilon.29 起，检查和安装已签名的公开发布版本无需 GitHub 令牌。只读令牌可选，用于提高 API 限额及显示统计数据。请在设置中选择频道并在更新前备份。 [GitHub Updates](../github-updates.md)
 
 在要卸载的主机上进入仓库目录并运行 `sudo ./uninstall.sh`，按提示输入 `REMOVE AVAMESHSYSTEM`。卸载会停止本机受管服务并删除程序和本地状态。先备份需要保留的数据，再逐台执行。

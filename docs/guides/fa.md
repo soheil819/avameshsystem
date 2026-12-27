@@ -4,7 +4,7 @@
 
 [صفحهٔ پروژه](../../README.md) · [English](en.md) · [فارسی](fa.md) · [Русский](ru.md) · [简体中文](zh-CN.md)
 
-نسخهٔ فعلی پایدار [`epsilon.28`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.28) است. پنل از فارسی، انگلیسی، روسی و چینی ساده‌شده پشتیبانی می‌کند. زبان از **تنظیمات ← زبان پنل** عوض می‌شود.
+نسخهٔ فعلی پایدار [`epsilon.29`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.29) است. پنل از فارسی، انگلیسی، روسی و چینی ساده‌شده پشتیبانی می‌کند. زبان از **تنظیمات ← زبان پنل** عوض می‌شود.
 
 ![داشبورد آوا مش با داده‌های نمونهٔ سرورها](../media/panel-overview.jpg)
 
@@ -49,10 +49,10 @@ Xray مدیریت‌شده حامل‌های TCP/RAW، WebSocket، gRPC، HTTPUp
 
 این یک خط را با کاربر root یا کاربر دارای sudo اجرا کنید. اگر curl نصب نیست، با `apt-get update && apt-get install -y curl ca-certificates` آن را نصب کنید (برای کاربر عادی از sudo استفاده کنید). نیازی به فایل کلید یا ورود به گیت‌هاب نیست. هش SHA-256 نصب‌کننده و امضا و هش بسته پیش از نصب بررسی می‌شوند.
 
-**پایدار `epsilon.28`**
+**پایدار `epsilon.29`**
 
 ```bash
-( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.28-r3.sh; printf '%s  %s\n' 41b117e96d2687061ef4778c1fa1488c94c7896cfc0e65dff7dde356a277f104 "$f" | sha256sum -c -; bash "$f" )
+( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.29.sh; printf '%s  %s\n' 8e7ea431f5082d1b8ec472b82c69989ea0291f266850a1ea6d838e840b7b4809 "$f" | sha256sum -c -; bash "$f" )
 ```
 
 در نصب تازه، HTTP (فقط شبکهٔ تست) یا HTTPS (امن) را انتخاب کنید. تنظیم فعلی نصب‌های قبلی حفظ می‌شود. دسترسی مستقیم HTTPS نیاز به گواهی دارد.
@@ -103,7 +103,7 @@ sudo -u tunnelmgr env TUNNELMGR_HOME=/var/lib/tunnelmgr \
 
 مدیر از تب **اتصال MCP** راهنمای macOS، Linux یا Windows را می‌بیند و توکن کوتاه‌مدتِ محدود به نودهای لازم ایجاد می‌کند. Codex وضعیت را می‌خواند و درخواست ساخت تونل ثبت می‌کند. اجرا فقط با تأیید صادرکنندهٔ توکن در پنل HTTPS انجام می‌شود و اجرای خودکار دسترسی ندارد.
 
-برای به‌روزرسانی از داخل پنل، توکن Fine-grained محدود به همین مخزن را با **Metadata**، **Contents** و **Issues** فقط‌خواندنی وصل کنید. دریافت دستی بستهٔ عمومی حساب نمی‌خواهد، اما خود به‌روزرسان پنل به توکن نیاز دارد. کانال را در تنظیمات انتخاب کنید و قبل از ارتقا از داده‌ها بکاپ بگیرید. [GitHub Updates](../github-updates.md)
+از epsilon.29 بررسی و نصب به‌روزرسانی عمومی بدون توکن GitHub انجام می‌شود. توکن فقط‌خواندنی برای سقف بیشتر API و آمار اختیاری است. کانال را در تنظیمات انتخاب کنید و پیش از ارتقا بکاپ بگیرید. [GitHub Updates](../github-updates.md)
 
 برای حذف، `sudo ./uninstall.sh` را از checkout روی همان سرور اجرا کنید. برای تأیید `REMOVE AVAMESHSYSTEM` را وارد کنید. این کار سرویس‌های مدیریت‌شدهٔ محلی را متوقف و برنامه و دادهٔ محلی را حذف می‌کند. پیش از اجرا از داده‌های لازم نسخهٔ پشتیبان بگیرید.
 
