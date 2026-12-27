@@ -52,7 +52,7 @@ Xray مدیریت‌شده حامل‌های TCP/RAW، WebSocket، gRPC، HTTPUp
 **پایدار `epsilon.28`**
 
 ```bash
-( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.28.sh; printf '%s  %s\n' b3aa663afe195f768c1a10fa3e38c86d8e33471c91b144e18c3225d87145b225 "$f" | sha256sum -c -; bash "$f" )
+( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.28-r2.sh; printf '%s  %s\n' 3f4bbffd0ac4cc68b1749772c07cec16a76400ada5f9a67c5528a56fa47c7589 "$f" | sha256sum -c -; bash "$f" )
 ```
 
 پس از نصب، از بخش **تنظیمات ← به‌روزرسانی پنل** کانال پایدار یا بتا را انتخاب کنید. تغییر کانال خودکار نصب یا بازگشت انجام نمی‌دهد. اسکریپت شاخهٔ متغیر `main` را مستقیم با دسترسی روت اجرا نکنید.
