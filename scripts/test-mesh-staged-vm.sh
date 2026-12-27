@@ -93,20 +93,26 @@ wait_ssh() {
 first_boot=$(wait_ssh)
 remote 'cloud-init status --wait >/dev/null'
 scp "${opts[@]}" -P "$port" "$archive" "$archive.sig" allowed-signers "$peer:"
-remote_limit 540 bash -s -- "$tag" <<'GUEST_INSTALL'
+remote_limit 540 bash -s -- "$tag" "$lease" <<'GUEST_INSTALL'
 set -eu
 umask 077
 tag=$1
+lease=$2
 archive=avameshsystem-$tag.tar.gz
 ssh-keygen -Y verify -f allowed-signers -I release@avameshsystem \
     -n avaTUN-release@avameshsystem -s "$archive.sig" < "$archive"
 mkdir verified
 tar -xzf "$archive" -C verified --no-same-owner --no-same-permissions
 cd "verified/avameshsystem-$tag"
-if ! sudo env AVATUN_APT_LOCK_WAIT_SECONDS=60 bash ./install.sh > "$HOME/install.log" 2>&1; then
+case "$lease" in borrowed) access=http ;; fresh) access=https ;; *) exit 2 ;; esac
+if ! sudo env AVATUN_APT_LOCK_WAIT_SECONDS=60 AVAMESH_PANEL_ACCESS="$access" bash -c 'umask 077; exec bash ./install.sh' > "$HOME/install.log" 2>&1; then
     tail -n 45 "$HOME/install.log" | sed -E '/([Pp]assword|PRIVATE KEY)/d' >&2
     exit 1
 fi
+sudo -u tunnelmgr test -r /opt/tunnelmgr/tunnelmgr/tunnelctl.py
+guest_ip=$(hostname -I | awk '{print $1}')
+code=$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' "http://$guest_ip:8765/health")
+case "$access" in http) test "$code" = 200 ;; https) test "$code" = 308 ;; esac
 for src in tunnelmgr/mesh_wg_*.py; do
     cmp "$src" "/opt/tunnelmgr/$src"
 done

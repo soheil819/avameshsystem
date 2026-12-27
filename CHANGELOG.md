@@ -1,3 +1,20 @@
+## epsilon.29
+
+### Easy installation and access policy (Stable)
+
+- Fix fresh installations launched as root with a restrictive umask; explicitly provision traversable application directories without widening the data or secret directories.
+- Offer an HTTP or HTTPS choice on fresh interactive installations. HTTP is opt-in for trusted test networks; secure non-interactive defaults and existing installations are preserved. No forced HTTPS when HTTP is selected.
+- Print the working panel URL or exact SSH bootstrap instructions instead of a public HTTP URL which redirects to unconfigured TLS.
+- Extend signed fresh-install and reboot checks to cover both access policies and restricted umask.
+- Keep epsilon.28 managed-node installer, rollback, Go helpers, and Mesh improvements.
+
+### فارسی
+
+- رفع خطای دسترسی نصب روی سرور تازه با umask محدود، بدون تغییر دسترسی داده و کلیدها.
+- انتخاب HTTP یا HTTPS هنگام نصب؛ HTTP بدون اجبار ریدایرکت برای شبکهٔ تست و تنظیم نصب‌های قبلی بدون تغییر.
+- نمایش آدرس واقعی پنل یا دستور اتصال اولیه SSH وقتی گواهی TLS تنظیم نشده است.
+- بررسی نصب و راه‌اندازی مجدد با هر دو حالت دسترسی و حفظ اصلاحات نسخه ۲۸.
+
 ## epsilon.28
 
 ### Managed-node installer hotfix (Stable)
