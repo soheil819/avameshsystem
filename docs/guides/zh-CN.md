@@ -50,8 +50,10 @@
 **稳定版 `epsilon.28`**
 
 ```bash
-( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.28-r2.sh; printf '%s  %s\n' 3f4bbffd0ac4cc68b1749772c07cec16a76400ada5f9a67c5528a56fa47c7589 "$f" | sha256sum -c -; bash "$f" )
+( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.28-r3.sh; printf '%s  %s\n' 41b117e96d2687061ef4778c1fa1488c94c7896cfc0e65dff7dde356a277f104 "$f" | sha256sum -c -; bash "$f" )
 ```
+
+首次交互式安装时可选择 HTTP（仅测试网络）或 HTTPS（安全模式）。现有安装的访问设置保持不变。远程 HTTPS 需要配置证书。
 
 安装之后，在 **设置 → 面板更新** 中选择稳定版或测试版频道。切换频道不会自动安装或回退版本。不要将可变 `main` 分支上的脚本直接交给高权限 shell。
 

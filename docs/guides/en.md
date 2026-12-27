@@ -50,8 +50,10 @@ Paste this line as root or a user with sudo access. If curl is missing, install 
 **Stable `epsilon.28`**
 
 ```bash
-( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.28-r2.sh; printf '%s  %s\n' 3f4bbffd0ac4cc68b1749772c07cec16a76400ada5f9a67c5528a56fa47c7589 "$f" | sha256sum -c -; bash "$f" )
+( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.28-r3.sh; printf '%s  %s\n' 41b117e96d2687061ef4778c1fa1488c94c7896cfc0e65dff7dde356a277f104 "$f" | sha256sum -c -; bash "$f" )
 ```
+
+On a fresh interactive install, choose HTTP (test networks only) or HTTPS (secure). Existing access settings are preserved. HTTPS requires a certificate for direct remote access.
 
 After installation, choose **Stable** or **Beta** under **Settings → Panel update**. Switching channels does not update or roll back automatically. Never pipe a script from the mutable `main` branch to a privileged shell.
 

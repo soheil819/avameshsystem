@@ -50,8 +50,10 @@
 **Стабильная `epsilon.28`**
 
 ```bash
-( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.28-r2.sh; printf '%s  %s\n' 3f4bbffd0ac4cc68b1749772c07cec16a76400ada5f9a67c5528a56fa47c7589 "$f" | sha256sum -c -; bash "$f" )
+( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.28-r3.sh; printf '%s  %s\n' 41b117e96d2687061ef4778c1fa1488c94c7896cfc0e65dff7dde356a277f104 "$f" | sha256sum -c -; bash "$f" )
 ```
+
+При новой установке выберите HTTP (только тестовая сеть) или HTTPS (безопасный режим). Настройки существующих установок сохраняются. Для удалённого HTTPS нужен сертификат.
 
 После установки выберите стабильный или бета-канал в разделе **Настройки → Обновление панели**. Смена канала не устанавливает и не откатывает версии автоматически. Не передавайте скрипт из изменяемой ветки `main` в привилегированную оболочку.
 
