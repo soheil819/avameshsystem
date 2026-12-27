@@ -4,7 +4,7 @@
 
 [صفحهٔ پروژه](../../README.md) · [English](en.md) · [فارسی](fa.md) · [Русский](ru.md) · [简体中文](zh-CN.md)
 
-نسخهٔ فعلی پایدار [`epsilon.29`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.29) است. پنل از فارسی، انگلیسی، روسی و چینی ساده‌شده پشتیبانی می‌کند. زبان از **تنظیمات ← زبان پنل** عوض می‌شود.
+نسخهٔ فعلی پایدار [`epsilon.30`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.30) است. پنل از فارسی، انگلیسی، روسی و چینی ساده‌شده پشتیبانی می‌کند. زبان از **تنظیمات ← زبان پنل** عوض می‌شود.
 
 ![داشبورد آوا مش با داده‌های نمونهٔ سرورها](../media/panel-overview.jpg)
 
@@ -49,10 +49,10 @@ Xray مدیریت‌شده حامل‌های TCP/RAW، WebSocket، gRPC، HTTPUp
 
 این یک خط را با کاربر root یا کاربر دارای sudo اجرا کنید. اگر curl نصب نیست، با `apt-get update && apt-get install -y curl ca-certificates` آن را نصب کنید (برای کاربر عادی از sudo استفاده کنید). نیازی به فایل کلید یا ورود به گیت‌هاب نیست. هش SHA-256 نصب‌کننده و امضا و هش بسته پیش از نصب بررسی می‌شوند.
 
-**پایدار `epsilon.29`**
+**پایدار `epsilon.30`**
 
 ```bash
-( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.29.sh; printf '%s  %s\n' 8e7ea431f5082d1b8ec472b82c69989ea0291f266850a1ea6d838e840b7b4809 "$f" | sha256sum -c -; bash "$f" )
+( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.30.sh; printf '%s  %s\n' 4652b216e9265df8325c8baa9b61435dfc8a684f6a45a66eb3ddfc9e74ef2bd4 "$f" | sha256sum -c -; bash "$f" )
 ```
 
 در نصب تازه، HTTP (فقط شبکهٔ تست) یا HTTPS (امن) را انتخاب کنید. تنظیم فعلی نصب‌های قبلی حفظ می‌شود. دسترسی مستقیم HTTPS نیاز به گواهی دارد.

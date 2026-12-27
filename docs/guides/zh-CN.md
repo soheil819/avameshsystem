@@ -2,7 +2,7 @@
 
 [项目主页](../../README.md) · [English](en.md) · [فارسی](fa.md) · [Русский](ru.md) · [简体中文](zh-CN.md)
 
-当前发布版本：[`epsilon.29`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.29) **稳定版**。面板界面支持波斯语、英语、俄语和简体中文。可在 **设置 → 面板语言** 中切换。
+当前发布版本：[`epsilon.30`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.30) **稳定版**。面板界面支持波斯语、英语、俄语和简体中文。可在 **设置 → 面板语言** 中切换。
 
 ![AvaMeshSystem 面板概览，使用示例服务器数据](../media/panel-overview-en.jpg)
 
@@ -47,10 +47,10 @@
 
 以 root 或具有 sudo 权限的用户粘贴执行下面一行。如果缺少 curl，先运行 `apt-get update && apt-get install -y curl ca-certificates`（普通用户需使用 sudo）。无需签名密钥文件或 GitHub 登录。安装前会校验引导脚本的 SHA-256、发布签名以及归档的 SHA-256。
 
-**稳定版 `epsilon.29`**
+**稳定版 `epsilon.30`**
 
 ```bash
-( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.29.sh; printf '%s  %s\n' 8e7ea431f5082d1b8ec472b82c69989ea0291f266850a1ea6d838e840b7b4809 "$f" | sha256sum -c -; bash "$f" )
+( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.30.sh; printf '%s  %s\n' 4652b216e9265df8325c8baa9b61435dfc8a684f6a45a66eb3ddfc9e74ef2bd4 "$f" | sha256sum -c -; bash "$f" )
 ```
 
 首次交互式安装时可选择 HTTP（仅测试网络）或 HTTPS（安全模式）。现有安装的访问设置保持不变。远程 HTTPS 需要配置证书。

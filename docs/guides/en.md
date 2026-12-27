@@ -2,7 +2,7 @@
 
 [Project home](../../README.md) · [English](en.md) · [فارسی](fa.md) · [Русский](ru.md) · [简体中文](zh-CN.md)
 
-Current release: [`epsilon.29`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.29) **Stable**. Persian, English, Russian and Simplified Chinese are available in the web panel. Choose the interface language in **Settings → Panel language**.
+Current release: [`epsilon.30`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.30) **Stable**. Persian, English, Russian and Simplified Chinese are available in the web panel. Choose the interface language in **Settings → Panel language**.
 
 ![AvaMeshSystem dashboard with sample server data](../media/panel-overview-en.jpg)
 
@@ -47,10 +47,10 @@ The installer updates APT package metadata and installs dependencies such as HAP
 
 Paste this line as root or a user with sudo access. If curl is missing, install it with `apt-get update && apt-get install -y curl ca-certificates` (use sudo when not root). No signer file or GitHub login required. The bootstrap is SHA-256 pinned and verifies the release signature and archive SHA-256 before installing.
 
-**Stable `epsilon.29`**
+**Stable `epsilon.30`**
 
 ```bash
-( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.29.sh; printf '%s  %s\n' 8e7ea431f5082d1b8ec472b82c69989ea0291f266850a1ea6d838e840b7b4809 "$f" | sha256sum -c -; bash "$f" )
+( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.30.sh; printf '%s  %s\n' 4652b216e9265df8325c8baa9b61435dfc8a684f6a45a66eb3ddfc9e74ef2bd4 "$f" | sha256sum -c -; bash "$f" )
 ```
 
 On a fresh interactive install, choose HTTP (test networks only) or HTTPS (secure). Existing access settings are preserved. HTTPS requires a certificate for direct remote access.

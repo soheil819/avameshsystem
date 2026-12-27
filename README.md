@@ -8,7 +8,7 @@
     <a href="docs/guides/ru.md">Русский</a> ·
     <a href="docs/guides/zh-CN.md">简体中文</a>
   </p>
-  <p><a href="https://soheil819.github.io/avameshsystem/">Project site</a> · <a href="https://soheil819.github.io/avameshsystem/fa/">وب‌سایت آوامش‌سیستم</a> · <a href="https://github.com/soheil819/avameshsystem/releases/latest">Latest stable: epsilon.29</a> · <a href="https://github.com/soheil819/avameshsystem/releases">All releases</a> · <a href="CHANGELOG.md">Changelog</a></p>
+  <p><a href="https://soheil819.github.io/avameshsystem/">Project site</a> · <a href="https://soheil819.github.io/avameshsystem/fa/">وب‌سایت آوامش‌سیستم</a> · <a href="https://github.com/soheil819/avameshsystem/releases/latest">Latest stable: epsilon.30</a> · <a href="https://github.com/soheil819/avameshsystem/releases">All releases</a> · <a href="CHANGELOG.md">Changelog</a></p>
 </div>
 
 ![AvaMeshSystem dashboard with sample server data](docs/media/panel-overview-en.jpg)
@@ -34,10 +34,10 @@ Run on Debian 12+ or Ubuntu 24.04+ with systemd. The installer uses APT and requ
 
 Paste the single line below as root or a user with sudo access. If curl is missing, install it with `apt-get update && apt-get install -y curl ca-certificates` (use sudo when not root). No signing-key file or GitHub account is needed. The command pins the bootstrap SHA-256; the bootstrap pins the project public key and audited archive SHA-256, verifies the signature, and stops before installation if any check fails.
 
-**Stable `epsilon.29`**
+**Stable `epsilon.30`**
 
 ```bash
-( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.29.sh; printf '%s  %s\n' 8e7ea431f5082d1b8ec472b82c69989ea0291f266850a1ea6d838e840b7b4809 "$f" | sha256sum -c -; bash "$f" )
+( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.30.sh; printf '%s  %s\n' 4652b216e9265df8325c8baa9b61435dfc8a684f6a45a66eb3ddfc9e74ef2bd4 "$f" | sha256sum -c -; bash "$f" )
 ```
 
 On a fresh interactive installation, choose HTTP (test networks only) or HTTPS (secure). Existing installs keep their access mode. HTTPS requires a certificate for direct remote access.

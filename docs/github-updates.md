@@ -2,8 +2,8 @@
 
 | Channel | Current release | Selection |
 | --- | --- | --- |
-| Stable | [epsilon.29](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.29) | GitHub Latest, excluding prereleases |
-| Beta | No newer Beta than epsilon.29; follows Stable | A newer public Beta if available, otherwise Stable; pilot builds are excluded |
+| Stable | [epsilon.30](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.30) | GitHub Latest, excluding prereleases |
+| Beta | No newer Beta than epsilon.30; follows Stable | A newer public Beta if available, otherwise Stable; pilot builds are excluded |
 
 Choose the channel in **Settings → Panel update**. Changing channels does not install an update or downgrade a newer installation. Check now to refresh the status, then explicitly confirm installation. The installed version comes from `APP_VERSION` via the panel version endpoint, not from the source branch or this table. Core and managed-node updates are separate operations.
 
@@ -24,7 +24,7 @@ If epsilon.28 asks for a token, run the signed updater-only bridge below as root
 For a fresh deployment, use the [verified one-line install](../README.md#easy-install-with-curl-no-git-clone). If you want to inspect the archive first, obtain the release's `scripts/install-from-github.sh` helper from an independently trusted checkout at the intended tag. As a normal user, run:
 
 ```bash
-bash scripts/install-from-github.sh epsilon.29
+bash scripts/install-from-github.sh epsilon.30
 ```
 
 For a newer Beta, when available, pass its exact release tag instead. The helper verifies the signature, extracts the archive into a private temporary directory and prints an install command. It does not install anything. Do not run a helper fetched from an unverified mutable branch.

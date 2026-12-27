@@ -2,7 +2,7 @@
 
 [Главная страница проекта](../../README.md) · [English](en.md) · [فارسی](fa.md) · [Русский](ru.md) · [简体中文](zh-CN.md)
 
-Текущий выпуск: [`epsilon.29`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.29) **Stable**. В панели доступны персидский, английский, русский и упрощённый китайский. Язык меняется в разделе **Настройки → Язык панели**.
+Текущий выпуск: [`epsilon.30`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.30) **Stable**. В панели доступны персидский, английский, русский и упрощённый китайский. Язык меняется в разделе **Настройки → Язык панели**.
 
 ![Обзор панели AvaMeshSystem с демонстрационными данными](../media/panel-overview-en.jpg)
 
@@ -47,10 +47,10 @@
 
 Выполните эту строку от root или пользователя с правами sudo. Если curl отсутствует, установите его командой `apt-get update && apt-get install -y curl ca-certificates` (с sudo для обычного пользователя). Файл ключей и вход в GitHub не нужны. Проверяются SHA-256 загрузчика, подпись релиза и SHA-256 архива до установки.
 
-**Стабильная `epsilon.29`**
+**Стабильная `epsilon.30`**
 
 ```bash
-( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.29.sh; printf '%s  %s\n' 8e7ea431f5082d1b8ec472b82c69989ea0291f266850a1ea6d838e840b7b4809 "$f" | sha256sum -c -; bash "$f" )
+( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.30.sh; printf '%s  %s\n' 4652b216e9265df8325c8baa9b61435dfc8a684f6a45a66eb3ddfc9e74ef2bd4 "$f" | sha256sum -c -; bash "$f" )
 ```
 
 При новой установке выберите HTTP (только тестовая сеть) или HTTPS (безопасный режим). Настройки существующих установок сохраняются. Для удалённого HTTPS нужен сертификат.
