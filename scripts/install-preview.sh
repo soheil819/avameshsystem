@@ -290,7 +290,8 @@ done
 chmod 0644 "$modules_file"
 fi # end of system dependency and service provisioning
 getent passwd tunnelmgr >/dev/null 2>&1 || useradd --system --home-dir /var/lib/tunnelmgr --create-home --shell /usr/sbin/nologin tunnelmgr
-install -d -o root -g root -m 0755 /opt/tunnelmgr/tunnelmgr /opt/tunnelmgr/web /etc/systemd/system
+# Explicit ancestors must remain traversable even if the verified launcher inherited umask 077.
+install -d -o root -g root -m 0755 /opt/tunnelmgr /opt/tunnelmgr/vendor /opt/tunnelmgr/tunnelmgr /opt/tunnelmgr/web /etc/systemd/system
 install -d -o root -g root -m 0755 /opt/tunnelmgr/web/assets
 install -d -o root -g root -m 0755 /opt/tunnelmgr/packaging/systemd /opt/tunnelmgr/packaging
 install -o root -g root -m 0644 "$ROOT/packaging/avaTUN-release-allowed-signers" /opt/tunnelmgr/packaging/avaTUN-release-allowed-signers

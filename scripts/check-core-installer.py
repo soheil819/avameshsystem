@@ -16,6 +16,20 @@ block=section[section.index("if ! /usr/bin/python3"):].split('if [ "$BIRD_WAS_PR
 
 
 class CoreInstaller(unittest.TestCase):
+    def test_install_ancestors_are_traversable_under_restrictive_umask(self):
+        # Reproduce a previously failed install in a private temp directory.
+        # Evaluate the actual installer command without requiring root.
+        line=next(line for line in src.splitlines()
+                  if line.startswith("install -d ") and "/opt/tunnelmgr/tunnelmgr /opt/tunnelmgr/web" in line)
+        with tempfile.TemporaryDirectory(prefix="ava-install-mode-") as root:
+            app=Path(root)/"app"
+            app.mkdir(mode=0o700)
+            command=line.replace("-o root -g root ", "").replace("/opt/tunnelmgr",str(app)).replace("/etc/systemd/system",root+"/system")
+            result=subprocess.run(["sh","-ec","umask 077; "+command],capture_output=True,text=True)
+            self.assertEqual(result.returncode,0,result.stderr)
+            for path in (app, app/"vendor", app/"tunnelmgr", app/"web"):
+                self.assertEqual(path.stat().st_mode & 0o777,0o755,str(path))
+
     def test_planner_includes_ping_and_core_proof_stays_in_system_mode(self):
         tree=ast.parse((ROOT/"tunnelmgr/tunnelctl.py").read_text())
         obj=next(node for node in tree.body if isinstance(node,ast.Assign)
