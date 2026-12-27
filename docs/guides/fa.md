@@ -4,7 +4,7 @@
 
 [صفحهٔ پروژه](../../README.md) · [English](en.md) · [فارسی](fa.md) · [Русский](ru.md) · [简体中文](zh-CN.md)
 
-نسخهٔ فعلی پایدار [`epsilon.23`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.23) و نسخهٔ آزمایشی [`epsilon.24`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.24) است. بتا زبان روسی و چینی ساده‌شده را کنار فارسی و انگلیسی به خود پنل اضافه می‌کند. زبان از **تنظیمات ← زبان پنل** عوض می‌شود.
+نسخهٔ فعلی پایدار [`epsilon.28`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.28) است. پنل از فارسی، انگلیسی، روسی و چینی ساده‌شده پشتیبانی می‌کند. زبان از **تنظیمات ← زبان پنل** عوض می‌شود.
 
 ![داشبورد آوا مش با داده‌های نمونهٔ سرورها](../media/panel-overview.jpg)
 
@@ -49,16 +49,10 @@ Xray مدیریت‌شده حامل‌های TCP/RAW، WebSocket، gRPC، HTTPUp
 
 روی سرور مقصد با کاربر عادیِ دارای sudo اجرا کنید. به `curl`، نسخهٔ GNU از `tar` و `ssh-keygen` دارای امکان تأیید امضا نیاز دارید. فایل `avaTUN-release-allowed-signers` را از منبعی مستقل و مورداعتماد تهیه کنید و در پوشهٔ خانگی بگذارید یا مسیرش را در `AVAMESH_ALLOWED_SIGNERS` بدهید. کلید را از همان بسته‌ای که قرار است بررسی شود نگیرید. دریافت فایل عمومی به ورود گیت‌هاب نیاز ندارد. بسته قبل از استخراج و اجرای نصب با sudo تأیید می‌شود.
 
-**پایدار `epsilon.23`**
+**پایدار `epsilon.28`**
 
 ```bash
-( set -eu; umask 077; tag=epsilon.23; signers="${AVAMESH_ALLOWED_SIGNERS:-$HOME/avaTUN-release-allowed-signers}"; test -r "$signers" || { echo "Set AVAMESH_ALLOWED_SIGNERS to your independently trusted allowed-signers file." >&2; exit 1; }; work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT; archive="avameshsystem-$tag.tar.gz"; url="https://github.com/soheil819/avameshsystem/releases/download/$tag/$archive"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive" "$url"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive.sig" "$url.sig"; ssh-keygen -Y verify -f "$signers" -I release@avameshsystem -n avaTUN-release@avameshsystem -s "$work/$archive.sig" < "$work/$archive"; tar -xzf "$work/$archive" --no-same-owner --no-same-permissions -C "$work"; sudo bash "$work/avameshsystem-$tag/install.sh" )
-```
-
-**بتا (اختیاری) `epsilon.24`**
-
-```bash
-( set -eu; umask 077; tag=epsilon.24; signers="${AVAMESH_ALLOWED_SIGNERS:-$HOME/avaTUN-release-allowed-signers}"; test -r "$signers" || { echo "Set AVAMESH_ALLOWED_SIGNERS to your independently trusted allowed-signers file." >&2; exit 1; }; work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT; archive="avameshsystem-$tag.tar.gz"; url="https://github.com/soheil819/avameshsystem/releases/download/$tag/$archive"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive" "$url"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive.sig" "$url.sig"; ssh-keygen -Y verify -f "$signers" -I release@avameshsystem -n avaTUN-release@avameshsystem -s "$work/$archive.sig" < "$work/$archive"; tar -xzf "$work/$archive" --no-same-owner --no-same-permissions -C "$work"; sudo bash "$work/avameshsystem-$tag/install.sh" )
+( set -eu; umask 077; tag=epsilon.28; signers="${AVAMESH_ALLOWED_SIGNERS:-$HOME/avaTUN-release-allowed-signers}"; test -r "$signers" || { echo "Set AVAMESH_ALLOWED_SIGNERS to your independently trusted allowed-signers file." >&2; exit 1; }; work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT; archive="avameshsystem-$tag.tar.gz"; url="https://github.com/soheil819/avameshsystem/releases/download/$tag/$archive"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive" "$url"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive.sig" "$url.sig"; ssh-keygen -Y verify -f "$signers" -I release@avameshsystem -n avaTUN-release@avameshsystem -s "$work/$archive.sig" < "$work/$archive"; tar -xzf "$work/$archive" --no-same-owner --no-same-permissions -C "$work"; sudo bash "$work/avameshsystem-$tag/install.sh" )
 ```
 
 پس از نصب، از بخش **تنظیمات ← به‌روزرسانی پنل** کانال پایدار یا بتا را انتخاب کنید. تغییر کانال خودکار نصب یا بازگشت انجام نمی‌دهد. اسکریپت شاخهٔ متغیر `main` را مستقیم با دسترسی روت اجرا نکنید.

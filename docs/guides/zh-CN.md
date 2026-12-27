@@ -2,7 +2,7 @@
 
 [项目主页](../../README.md) · [English](en.md) · [فارسی](fa.md) · [Русский](ru.md) · [简体中文](zh-CN.md)
 
-当前发布版本：[`epsilon.23`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.23) **稳定版**，[`epsilon.24`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.24) **测试版**。测试版在波斯语和英语之外增加了俄语和简体中文面板界面。可在 **设置 → 面板语言** 中切换。
+当前发布版本：[`epsilon.28`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.28) **稳定版**。面板界面支持波斯语、英语、俄语和简体中文。可在 **设置 → 面板语言** 中切换。
 
 ![AvaMeshSystem 面板概览，使用示例服务器数据](../media/panel-overview-en.jpg)
 
@@ -47,16 +47,10 @@
 
 在目标 Linux 服务器上，以具有 sudo 权限的普通用户运行下方任意一行。需要 `curl`、GNU `tar` 和支持签名验证的 OpenSSH `ssh-keygen`。请从独立可信的来源获取 `avaTUN-release-allowed-signers`，存放在主目录，或用 `AVAMESH_ALLOWED_SIGNERS` 指定路径。不要从待验证的发布包中取得用于验证的密钥。下载公开附件无需登录 GitHub。命令先验证签名，再解压并通过 sudo 启动安装程序。
 
-**稳定版 `epsilon.23`**
+**稳定版 `epsilon.28`**
 
 ```bash
-( set -eu; umask 077; tag=epsilon.23; signers="${AVAMESH_ALLOWED_SIGNERS:-$HOME/avaTUN-release-allowed-signers}"; test -r "$signers" || { echo "Set AVAMESH_ALLOWED_SIGNERS to your independently trusted allowed-signers file." >&2; exit 1; }; work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT; archive="avameshsystem-$tag.tar.gz"; url="https://github.com/soheil819/avameshsystem/releases/download/$tag/$archive"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive" "$url"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive.sig" "$url.sig"; ssh-keygen -Y verify -f "$signers" -I release@avameshsystem -n avaTUN-release@avameshsystem -s "$work/$archive.sig" < "$work/$archive"; tar -xzf "$work/$archive" --no-same-owner --no-same-permissions -C "$work"; sudo bash "$work/avameshsystem-$tag/install.sh" )
-```
-
-**测试版（自愿使用） `epsilon.24`**
-
-```bash
-( set -eu; umask 077; tag=epsilon.24; signers="${AVAMESH_ALLOWED_SIGNERS:-$HOME/avaTUN-release-allowed-signers}"; test -r "$signers" || { echo "Set AVAMESH_ALLOWED_SIGNERS to your independently trusted allowed-signers file." >&2; exit 1; }; work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT; archive="avameshsystem-$tag.tar.gz"; url="https://github.com/soheil819/avameshsystem/releases/download/$tag/$archive"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive" "$url"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive.sig" "$url.sig"; ssh-keygen -Y verify -f "$signers" -I release@avameshsystem -n avaTUN-release@avameshsystem -s "$work/$archive.sig" < "$work/$archive"; tar -xzf "$work/$archive" --no-same-owner --no-same-permissions -C "$work"; sudo bash "$work/avameshsystem-$tag/install.sh" )
+( set -eu; umask 077; tag=epsilon.28; signers="${AVAMESH_ALLOWED_SIGNERS:-$HOME/avaTUN-release-allowed-signers}"; test -r "$signers" || { echo "Set AVAMESH_ALLOWED_SIGNERS to your independently trusted allowed-signers file." >&2; exit 1; }; work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT; archive="avameshsystem-$tag.tar.gz"; url="https://github.com/soheil819/avameshsystem/releases/download/$tag/$archive"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive" "$url"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive.sig" "$url.sig"; ssh-keygen -Y verify -f "$signers" -I release@avameshsystem -n avaTUN-release@avameshsystem -s "$work/$archive.sig" < "$work/$archive"; tar -xzf "$work/$archive" --no-same-owner --no-same-permissions -C "$work"; sudo bash "$work/avameshsystem-$tag/install.sh" )
 ```
 
 安装之后，在 **设置 → 面板更新** 中选择稳定版或测试版频道。切换频道不会自动安装或回退版本。不要将可变 `main` 分支上的脚本直接交给高权限 shell。

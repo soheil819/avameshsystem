@@ -2,7 +2,7 @@
 
 [Главная страница проекта](../../README.md) · [English](en.md) · [فارسی](fa.md) · [Русский](ru.md) · [简体中文](zh-CN.md)
 
-Текущие выпуски: [`epsilon.23`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.23) **Stable** и [`epsilon.24`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.24) **Beta**. В бета-версии к персидскому и английскому добавлены русский и упрощённый китайский. Язык меняется в разделе **Настройки → Язык панели**.
+Текущий выпуск: [`epsilon.28`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.28) **Stable**. В панели доступны персидский, английский, русский и упрощённый китайский. Язык меняется в разделе **Настройки → Язык панели**.
 
 ![Обзор панели AvaMeshSystem с демонстрационными данными](../media/panel-overview-en.jpg)
 
@@ -47,16 +47,10 @@
 
 Запустите одну команду на нужном сервере Linux от обычного пользователя с правом sudo. Нужны `curl`, GNU `tar` и OpenSSH с поддержкой проверки подписей в `ssh-keygen`. Поместите полученный из независимого доверенного источника файл `avaTUN-release-allowed-signers` в домашний каталог или задайте его путь через `AVAMESH_ALLOWED_SIGNERS`. Не используйте ключ непосредственно из проверяемого релиза. Для публичной загрузки вход в GitHub не нужен. Подпись проверяется до распаковки и запуска установщика через sudo.
 
-**Стабильная `epsilon.23`**
+**Стабильная `epsilon.28`**
 
 ```bash
-( set -eu; umask 077; tag=epsilon.23; signers="${AVAMESH_ALLOWED_SIGNERS:-$HOME/avaTUN-release-allowed-signers}"; test -r "$signers" || { echo "Set AVAMESH_ALLOWED_SIGNERS to your independently trusted allowed-signers file." >&2; exit 1; }; work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT; archive="avameshsystem-$tag.tar.gz"; url="https://github.com/soheil819/avameshsystem/releases/download/$tag/$archive"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive" "$url"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive.sig" "$url.sig"; ssh-keygen -Y verify -f "$signers" -I release@avameshsystem -n avaTUN-release@avameshsystem -s "$work/$archive.sig" < "$work/$archive"; tar -xzf "$work/$archive" --no-same-owner --no-same-permissions -C "$work"; sudo bash "$work/avameshsystem-$tag/install.sh" )
-```
-
-**Бета (по выбору) `epsilon.24`**
-
-```bash
-( set -eu; umask 077; tag=epsilon.24; signers="${AVAMESH_ALLOWED_SIGNERS:-$HOME/avaTUN-release-allowed-signers}"; test -r "$signers" || { echo "Set AVAMESH_ALLOWED_SIGNERS to your independently trusted allowed-signers file." >&2; exit 1; }; work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT; archive="avameshsystem-$tag.tar.gz"; url="https://github.com/soheil819/avameshsystem/releases/download/$tag/$archive"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive" "$url"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive.sig" "$url.sig"; ssh-keygen -Y verify -f "$signers" -I release@avameshsystem -n avaTUN-release@avameshsystem -s "$work/$archive.sig" < "$work/$archive"; tar -xzf "$work/$archive" --no-same-owner --no-same-permissions -C "$work"; sudo bash "$work/avameshsystem-$tag/install.sh" )
+( set -eu; umask 077; tag=epsilon.28; signers="${AVAMESH_ALLOWED_SIGNERS:-$HOME/avaTUN-release-allowed-signers}"; test -r "$signers" || { echo "Set AVAMESH_ALLOWED_SIGNERS to your independently trusted allowed-signers file." >&2; exit 1; }; work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT; archive="avameshsystem-$tag.tar.gz"; url="https://github.com/soheil819/avameshsystem/releases/download/$tag/$archive"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive" "$url"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive.sig" "$url.sig"; ssh-keygen -Y verify -f "$signers" -I release@avameshsystem -n avaTUN-release@avameshsystem -s "$work/$archive.sig" < "$work/$archive"; tar -xzf "$work/$archive" --no-same-owner --no-same-permissions -C "$work"; sudo bash "$work/avameshsystem-$tag/install.sh" )
 ```
 
 После установки выберите стабильный или бета-канал в разделе **Настройки → Обновление панели**. Смена канала не устанавливает и не откатывает версии автоматически. Не передавайте скрипт из изменяемой ветки `main` в привилегированную оболочку.

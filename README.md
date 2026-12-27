@@ -1,14 +1,14 @@
 <div align="center">
   <h1>avameshsystem</h1>
   <p>A web panel for Linux servers, tunnels, routed Mesh and port forwarding.</p>
-  <p>Persian and English in Stable; Russian and Simplified Chinese are available in Beta.</p>
+  <p>Persian, English, Russian and Simplified Chinese in Stable.</p>
   <p>
     <a href="docs/guides/en.md">English</a> ·
     <a href="docs/guides/fa.md">فارسی</a> ·
     <a href="docs/guides/ru.md">Русский</a> ·
     <a href="docs/guides/zh-CN.md">简体中文</a>
   </p>
-  <p><a href="https://soheil819.github.io/avameshsystem/">Project site</a> · <a href="https://soheil819.github.io/avameshsystem/fa/">وب‌سایت آوامش‌سیستم</a> · <a href="https://github.com/soheil819/avameshsystem/releases/latest">Latest stable: epsilon.23</a> · <a href="https://github.com/soheil819/avameshsystem/releases/tag/epsilon.24">Beta: epsilon.24</a> · <a href="CHANGELOG.md">Changelog</a></p>
+  <p><a href="https://soheil819.github.io/avameshsystem/">Project site</a> · <a href="https://soheil819.github.io/avameshsystem/fa/">وب‌سایت آوامش‌سیستم</a> · <a href="https://github.com/soheil819/avameshsystem/releases/latest">Latest stable: epsilon.28</a> · <a href="https://github.com/soheil819/avameshsystem/releases">All releases</a> · <a href="CHANGELOG.md">Changelog</a></p>
 </div>
 
 ![AvaMeshSystem dashboard with sample server data](docs/media/panel-overview-en.jpg)
@@ -32,18 +32,12 @@ The panel manages Backhaul TUN, Pango Core, WireGuard, OpenVPN and native Linux 
 
 Run on Debian 12+ or Ubuntu 24.04+ with systemd. The installer uses APT and requires Python 3.11+. Run as an ordinary user with sudo access. Public release downloads do not require a GitHub login.
 
-Before running a command, obtain the release allowed-signers file from an independently trusted source. Save it as `$HOME/avaTUN-release-allowed-signers` or set `AVAMESH_ALLOWED_SIGNERS` to its path. You need `curl`, GNU `tar`, and OpenSSH `ssh-keygen` with signature verification. The one-liners verify the archive before extraction or sudo; they do not pipe code from `main` into a shell.
+Before running a command, obtain the release allowed-signers file from an independently trusted source. Save it as `$HOME/avaTUN-release-allowed-signers` or set `AVAMESH_ALLOWED_SIGNERS` to its path. You need `curl`, GNU `tar`, and OpenSSH `ssh-keygen` with signature verification. The one-liner verifies the archive before extraction or sudo; it does not pipe code from `main` into a shell.
 
-**Stable `epsilon.23`**
-
-```bash
-( set -eu; umask 077; tag=epsilon.23; signers="${AVAMESH_ALLOWED_SIGNERS:-$HOME/avaTUN-release-allowed-signers}"; test -r "$signers" || { echo "Set AVAMESH_ALLOWED_SIGNERS to your independently trusted allowed-signers file." >&2; exit 1; }; work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT; archive="avameshsystem-$tag.tar.gz"; url="https://github.com/soheil819/avameshsystem/releases/download/$tag/$archive"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive" "$url"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive.sig" "$url.sig"; ssh-keygen -Y verify -f "$signers" -I release@avameshsystem -n avaTUN-release@avameshsystem -s "$work/$archive.sig" < "$work/$archive"; tar -xzf "$work/$archive" --no-same-owner --no-same-permissions -C "$work"; sudo bash "$work/avameshsystem-$tag/install.sh" )
-```
-
-**Beta (opt-in) `epsilon.24`**
+**Stable `epsilon.28`**
 
 ```bash
-( set -eu; umask 077; tag=epsilon.24; signers="${AVAMESH_ALLOWED_SIGNERS:-$HOME/avaTUN-release-allowed-signers}"; test -r "$signers" || { echo "Set AVAMESH_ALLOWED_SIGNERS to your independently trusted allowed-signers file." >&2; exit 1; }; work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT; archive="avameshsystem-$tag.tar.gz"; url="https://github.com/soheil819/avameshsystem/releases/download/$tag/$archive"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive" "$url"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive.sig" "$url.sig"; ssh-keygen -Y verify -f "$signers" -I release@avameshsystem -n avaTUN-release@avameshsystem -s "$work/$archive.sig" < "$work/$archive"; tar -xzf "$work/$archive" --no-same-owner --no-same-permissions -C "$work"; sudo bash "$work/avameshsystem-$tag/install.sh" )
+( set -eu; umask 077; tag=epsilon.28; signers="${AVAMESH_ALLOWED_SIGNERS:-$HOME/avaTUN-release-allowed-signers}"; test -r "$signers" || { echo "Set AVAMESH_ALLOWED_SIGNERS to your independently trusted allowed-signers file." >&2; exit 1; }; work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT; archive="avameshsystem-$tag.tar.gz"; url="https://github.com/soheil819/avameshsystem/releases/download/$tag/$archive"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive" "$url"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive.sig" "$url.sig"; ssh-keygen -Y verify -f "$signers" -I release@avameshsystem -n avaTUN-release@avameshsystem -s "$work/$archive.sig" < "$work/$archive"; tar -xzf "$work/$archive" --no-same-owner --no-same-permissions -C "$work"; sudo bash "$work/avameshsystem-$tag/install.sh" )
 ```
 
 For Beta updates after installation, choose **Beta** under **Settings → Panel update**. Changing the channel does not install or roll back a release. To inspect the verified archive before privileged installation, use the [download-and-verify steps](docs/github-updates.md#review-a-release-before-installation).

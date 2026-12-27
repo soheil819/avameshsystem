@@ -2,7 +2,7 @@
 
 [Project home](../../README.md) · [English](en.md) · [فارسی](fa.md) · [Русский](ru.md) · [简体中文](zh-CN.md)
 
-Current releases: [`epsilon.23`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.23) **Stable** and [`epsilon.24`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.24) **Beta**. The Beta adds Russian and Simplified Chinese to the web panel alongside Persian and English. Choose the interface language in **Settings → Panel language**.
+Current release: [`epsilon.28`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.28) **Stable**. Persian, English, Russian and Simplified Chinese are available in the web panel. Choose the interface language in **Settings → Panel language**.
 
 ![AvaMeshSystem dashboard with sample server data](../media/panel-overview-en.jpg)
 
@@ -47,16 +47,10 @@ The installer updates APT package metadata and installs dependencies such as HAP
 
 Run one of the following lines as a regular user with sudo access on the intended Linux server. Install `curl`, GNU `tar`, and an OpenSSH `ssh-keygen` that supports signature verification. Put your independently trusted `avaTUN-release-allowed-signers` file in your home directory, or set `AVAMESH_ALLOWED_SIGNERS` to its path. Do not fetch a trust key from the release being verified. No GitHub login is needed for public downloads. The archive is verified before extraction and before the installer is run with sudo.
 
-**Stable `epsilon.23`**
+**Stable `epsilon.28`**
 
 ```bash
-( set -eu; umask 077; tag=epsilon.23; signers="${AVAMESH_ALLOWED_SIGNERS:-$HOME/avaTUN-release-allowed-signers}"; test -r "$signers" || { echo "Set AVAMESH_ALLOWED_SIGNERS to your independently trusted allowed-signers file." >&2; exit 1; }; work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT; archive="avameshsystem-$tag.tar.gz"; url="https://github.com/soheil819/avameshsystem/releases/download/$tag/$archive"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive" "$url"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive.sig" "$url.sig"; ssh-keygen -Y verify -f "$signers" -I release@avameshsystem -n avaTUN-release@avameshsystem -s "$work/$archive.sig" < "$work/$archive"; tar -xzf "$work/$archive" --no-same-owner --no-same-permissions -C "$work"; sudo bash "$work/avameshsystem-$tag/install.sh" )
-```
-
-**Beta (opt-in) `epsilon.24`**
-
-```bash
-( set -eu; umask 077; tag=epsilon.24; signers="${AVAMESH_ALLOWED_SIGNERS:-$HOME/avaTUN-release-allowed-signers}"; test -r "$signers" || { echo "Set AVAMESH_ALLOWED_SIGNERS to your independently trusted allowed-signers file." >&2; exit 1; }; work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT; archive="avameshsystem-$tag.tar.gz"; url="https://github.com/soheil819/avameshsystem/releases/download/$tag/$archive"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive" "$url"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive.sig" "$url.sig"; ssh-keygen -Y verify -f "$signers" -I release@avameshsystem -n avaTUN-release@avameshsystem -s "$work/$archive.sig" < "$work/$archive"; tar -xzf "$work/$archive" --no-same-owner --no-same-permissions -C "$work"; sudo bash "$work/avameshsystem-$tag/install.sh" )
+( set -eu; umask 077; tag=epsilon.28; signers="${AVAMESH_ALLOWED_SIGNERS:-$HOME/avaTUN-release-allowed-signers}"; test -r "$signers" || { echo "Set AVAMESH_ALLOWED_SIGNERS to your independently trusted allowed-signers file." >&2; exit 1; }; work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT; archive="avameshsystem-$tag.tar.gz"; url="https://github.com/soheil819/avameshsystem/releases/download/$tag/$archive"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive" "$url"; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$work/$archive.sig" "$url.sig"; ssh-keygen -Y verify -f "$signers" -I release@avameshsystem -n avaTUN-release@avameshsystem -s "$work/$archive.sig" < "$work/$archive"; tar -xzf "$work/$archive" --no-same-owner --no-same-permissions -C "$work"; sudo bash "$work/avameshsystem-$tag/install.sh" )
 ```
 
 After installation, choose **Stable** or **Beta** under **Settings → Panel update**. Switching channels does not update or roll back automatically. Never pipe a script from the mutable `main` branch to a privileged shell.
