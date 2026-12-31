@@ -1,3 +1,17 @@
+## epsilon.31
+
+### Proxy inventory and line latency (Stable)
+
+- Fix the proxy lines page so saved lines and forwards are rendered on entry and refreshed with the inventory. Writes remain locked while inventory is loading or unavailable.
+- Add a manual per-line HTTPS latency check through its existing verified local Xray listener. It reports response time in milliseconds without creating a listener, changing the line, exposing credentials, or falling back to a direct connection.
+- Preserve the prior stable release fixes and existing installation settings.
+
+### فارسی
+
+- رفع باگ نمایش خطوط و فورواردهای پروکسی ثبت‌شده هنگام ورود به صفحه و بازخوانی داده‌ها.
+- افزودن پینگ دستی هر خط بر اساس زمان پاسخ HTTPS از مسیر واقعی همان خط، بدون تغییر تنظیمات یا ایجاد شنونده جدید.
+- حفظ اصلاحات و تنظیمات نسخه‌های پایدار قبلی.
+
 ## epsilon.30
 
 ### Backhaul IPX endpoint interface correction (Stable)
