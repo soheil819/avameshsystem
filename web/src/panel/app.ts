@@ -88,6 +88,7 @@ const page = createPageNavigator(state, {
   if(!panelVisible()||state.page!=='forwards')stopForwardLoad();
   if (!panelVisible()) return;
   if(state.page==='forwards')void loadForwards();
+  if(state.page==='proxy-lines'&&state.role==='admin')void refreshAll();
   void refreshSelfRoute();
   syncResourceEvents();
   renderPageVisuals();
@@ -139,6 +140,7 @@ function renderPageVisuals():void{
  else if(state.page==='mesh')renderMeshGraph();
  else if(state.page==='servers')renderServers();
  else if(state.page==='forwards')renderForwards();
+ else if(state.page==='proxy-lines'&&state.role==='admin')renderProxyLines();
  else if(state.page==='accounts'&&state.role==='admin')void loadAccounts();
 }
 function stopLiveEvents():void{tunnelDetailGeneration++;stopResourceEvents();tunnelLiveStatus?.stop();tunnelEventsConnected=false;latestTunnelLiveSnapshot=null;restMonitor={tunnels:{},servers:{}}}
@@ -340,7 +342,9 @@ function renderProxyLines(){
   return pill(panelText('panel.statusUnknown'));
  };
  const localStatus=$('#xrayServiceState');
+ const inventoryPending=!state.proxyStatusHost;
  const localInventory=proxyServicePresentation(state.xrayStatus,{
+  pending:inventoryPending,
   inventoryError:state.proxyStatusError,
   configuredCount:state.proxyStatusHost==='local'?state.proxyLines.length+state.proxyForwards.length:undefined,
  });
@@ -356,11 +360,11 @@ function renderProxyLines(){
  const serverSelect=$('#proxyForwardServer'),selectedServer=serverSelect.value;
  serverSelect.innerHTML=`<option value="local">${panelHtml('panel.thisServer')}</option>`+state.servers.map(server=>`<option value="${esc(server.id)}">${esc(server.id)} · ${esc(server.host)}</option>`).join('');
  serverSelect.value=[...serverSelect.options].some(option=>option.value===selectedServer)?selectedServer:'local';
- const localLocked=Boolean(state.proxyReadOnly||state.proxyStatusError);
+ const localLocked=Boolean(inventoryPending||state.proxyReadOnly||state.proxyStatusError);
  const setReadOnly=(selector:string,readOnly:boolean)=>{const button=$<HTMLButtonElement>(selector);button.dataset.readOnly=String(readOnly);button.disabled=readOnly||button.dataset.busy==='true'};
  setReadOnly('#proxyLineSubmit',localLocked);
  setReadOnly('#proxyForwardSubmit',serverSelect.value==='local'&&localLocked);
- $('#proxyLineRows').innerHTML=state.proxyLines.map(line=>`<tr><td class="code">${esc(line.id)}<br><small>${esc(line.label||'')}</small></td><td>${esc(line.protocol)}</td><td class="code">${esc(endpoint(line.address,line.port))}</td><td>${status(line,state.xrayStatus,true)}</td><td>${line.runtime_only||localLocked||line.private_ready===false?`<small>${panelHtml('panel.readOnly')}</small>`:`<button class="danger" data-proxy-line-delete="${esc(line.id)}">${panelHtml('panel.delete')}</button>`}</td></tr>`).join('')||`<tr><td colspan="5" class="empty">${state.proxyStatusError?panelText('panel.lineListUnavailable'):panelText('panel.noLinesConfiguredOnThisServer')}</td></tr>`;
+ $('#proxyLineRows').innerHTML=state.proxyLines.map(line=>`<tr><td class="code">${esc(line.id)}<br><small>${esc(line.label||'')}</small></td><td>${esc(line.protocol)}</td><td class="code">${esc(endpoint(line.address,line.port))}</td><td>${status(line,state.xrayStatus,true)}</td><td>${line.runtime_only||localLocked||line.private_ready===false?`<small>${panelHtml('panel.readOnly')}</small>`:`<button class="danger" data-proxy-line-delete="${esc(line.id)}">${panelHtml('panel.delete')}</button>`}</td></tr>`).join('')||`<tr><td colspan="5" class="empty">${inventoryPending?panelText('panel.loadingList'):state.proxyStatusError?panelText('panel.lineListUnavailable'):panelText('panel.noLinesConfiguredOnThisServer')}</td></tr>`;
  const selected=state.proxyStatusHost===serverSelect.value,forwardService=selected?state.proxyXrayStatus:null;
  const forwardBadge=$('#proxyForwardServiceState');
  const forwardInventory=serverSelect.value==='local'&&selected?localInventory:proxyServicePresentation(forwardService,{pending:!selected});
