@@ -84,6 +84,7 @@ MONITOR_LOCK=threading.Lock();MONITOR_RESOURCES_CONDITION=threading.Condition(MO
 GEOIP_CACHE={}
 FORWARD_LOCK=threading.Lock()
 PROXY_LOCK=threading.RLock()
+PROXY_PING_LOCK=threading.Lock()
 NATIVE_PAIR_LOCK=threading.RLock()
 SERVER_HOST_REWRITE_LOCKS={}
 SERVER_HOST_REWRITE_LOCKS_GUARD=threading.Lock()
@@ -4360,6 +4361,41 @@ def proxy_local_status():
             'read_only':not available or bool(live_lines.keys()-known_lines or live_forwards.keys()-known_forwards)}
 
 
+def ping_proxy_line(ident):
+    """Measure one registered, active line via its verified loopback SOCKS listener.
+
+    This is an HTTPS connectivity check, not ICMP; no caller-supplied probe target,
+    no listener creation, no configuration writes and no direct-network fallback.
+    """
+    if not isinstance(ident,str) or not ID.fullmatch(ident):raise ValueError('invalid proxy line ID')
+    if not PROXY_PING_LOCK.acquire(blocking=False):return {'ok':False,'status':'busy'}
+    try:
+        if not PROXY_LOCK.acquire(blocking=False):return {'ok':False,'status':'busy'}
+        try:
+            with db() as c:row=c.execute('SELECT metadata FROM proxy_lines WHERE id=?',(ident,)).fetchone()
+            if not row:raise ValueError('proxy line not found')
+            meta=json.loads(row['metadata']);port=meta.get('socks_port')
+            if type(port) is not int or not 20000<=port<30000:return {'ok':False,'status':'unavailable'}
+            try:service=privileged({'op':'xray-config','id':'xray','action':'status','include_inventory':True},timeout=5)
+            except (OSError,ValueError):return {'ok':False,'status':'unavailable'}
+            if service.get('active') is not True or service.get('inventory_available') is not True:return {'ok':False,'status':'unavailable'}
+            live=next((x for x in service.get('inventory',{}).get('lines',[]) if x.get('id')==ident),None)
+            if not live or live.get('socks_port')!=port or live.get('listening') is not True:return {'ok':False,'status':'unavailable'}
+            # Never inherit proxy selection, curl configuration, arbitrary URLs or redirects.
+            command=['/usr/bin/curl','--disable','--proxy',f'socks5h://127.0.0.1:{port}','--noproxy','',
+                     '--proto','=https','--connect-timeout','4','--max-time','8','--max-filesize','1024',
+                     '--silent','--output','/dev/null','--write-out','%{http_code} %{time_total}',
+                     'https://www.gstatic.com/generate_204']
+            try:result=subprocess.run(command,capture_output=True,text=True,timeout=10)
+            except (OSError,subprocess.TimeoutExpired):return {'ok':False,'status':'failed'}
+            if result.returncode!=0:return {'ok':False,'status':'failed'}
+            try:code,seconds=result.stdout.strip().split();delay=float(seconds)
+            except (ValueError,TypeError):return {'ok':False,'status':'failed'}
+            if code!='204' or not math.isfinite(delay) or delay<0 or delay>10:return {'ok':False,'status':'failed'}
+            return {'ok':True,'status':'ok','latency_ms':round(delay*1000)}
+        finally:PROXY_LOCK.release()
+    finally:PROXY_PING_LOCK.release()
+
 def proxy_forward_rows():
     with db() as c:return [json.loads(r['config']) for r in c.execute('SELECT config FROM proxy_forwards ORDER BY id')]
 
@@ -7596,6 +7632,7 @@ def server(host,port):
                     data=self.body();action=data.get('action')
                     if action=='create':return self.send(201,create_proxy_line(data.get('id',''),data.get('link','')))
                     if action=='delete':return self.send(200,delete_proxy_line(data.get('id','')))
+                    if action=='ping':return self.send(200,ping_proxy_line(data.get('id','')))
                     raise ValueError('عملیات خط پروکسی نامعتبر است')
                 except Exception as e:return self.send(400,{'error':str(e)})
             if self.path=="/api/v1/proxy-forwards":

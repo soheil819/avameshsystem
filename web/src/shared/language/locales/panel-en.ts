@@ -104,6 +104,7 @@ export const panelEn = {
   'panel.direction': "Direction",
   'panel.internalIp': "Internal IP",
   'panel.status': "Status",
+  'panel.proxyPingHint': "HTTPS response time through this registered proxy line (not ICMP).",
   'panel.ping': "Ping",
   'panel.dataTransferred': "Data transferred",
   'panel.estimatedSpeed': "Estimated speed",

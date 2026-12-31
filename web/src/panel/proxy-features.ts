@@ -1,6 +1,7 @@
 import { panelText } from '../shared/language/panel';
 type ApiClient = (path: string, options?: RequestInit) => Promise<any>;
 type Refresh = () => Promise<void>;
+export type ProxyPingResult = {status: 'busy'|'ok'|'unavailable'|'failed'; latency_ms?: number};
 
 function element<T extends HTMLElement>(selector: string): T | null {
   return document.querySelector<T>(selector);
@@ -28,7 +29,7 @@ export function proxyServicePresentation(service: ProxyService | null, context: 
   return { tone: '', label: panelText('panel.unknown') };
 }
 
-export function createProxyFeatures(api: ApiClient, refreshAll: Refresh): void {
+export function createProxyFeatures(api: ApiClient, refreshAll: Refresh, pings: Map<string,ProxyPingResult>, renderPings:()=>void): void {
   element<HTMLButtonElement>('#proxyLineRefresh')?.addEventListener('click', () => { void refreshAll(); });
   element<HTMLButtonElement>('#proxyForwardRefresh')?.addEventListener('click', () => { void refreshAll(); });
   element<HTMLSelectElement>('#proxyForwardServer')?.addEventListener('change', () => { void refreshAll(); });
@@ -58,6 +59,18 @@ export function createProxyFeatures(api: ApiClient, refreshAll: Refresh): void {
 
   element<HTMLElement>('#proxyLineRows')?.addEventListener('click', async (event) => {
     const target = event.target instanceof Element ? event.target : null;
+    const ping = target?.closest<HTMLButtonElement>('[data-proxy-line-ping]');
+    if (ping) {
+      const id = ping.dataset.proxyLinePing || '', key=ping.dataset.proxyPingKey || '';
+      if (ping.disabled || !id || !key || pings.get(key)?.status==='busy') return;
+      pings.set(key,{status:'busy'}); renderPings();
+      try {
+        const result=await api('/api/v1/proxy-lines',{method:'POST',body:JSON.stringify({action:'ping',id}),signal:AbortSignal.timeout(17000)});
+        pings.set(key,result.ok===true&&Number.isFinite(result.latency_ms)&&result.latency_ms>=0?{status:'ok',latency_ms:result.latency_ms}:{status:result.status==='unavailable'||result.status==='busy'?'unavailable':'failed'});
+      } catch { pings.set(key,{status:'failed'}); }
+      finally { renderPings(); }
+      return;
+    }
     const button = target?.closest<HTMLElement>('[data-proxy-line-delete]');
     if (!button) return;
     const id = button.dataset.proxyLineDelete || '';

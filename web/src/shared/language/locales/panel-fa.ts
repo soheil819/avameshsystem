@@ -106,6 +106,7 @@ export const panelFa = {
   'panel.direction': "جهت",
   'panel.internalIp': "IP داخلی",
   'panel.status': "وضعیت",
+  'panel.proxyPingHint': "زمان پاسخ HTTPS از همین خط پروکسی ثبت‌شده (نه ICMP).",
   'panel.ping': "پینگ",
   'panel.dataTransferred': "حجم تبادل",
   'panel.estimatedSpeed': "سرعت تقریبی",

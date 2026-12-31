@@ -101,6 +101,7 @@ export const panelRu = {
   'panel.direction': "Направление",
   'panel.internalIp': "Внутренний IP",
   'panel.status': "Состояние",
+  'panel.proxyPingHint': "Время ответа HTTPS через эту зарегистрированную прокси-линию (не ICMP).",
   'panel.ping': "Пинг",
   'panel.dataTransferred': "Переданные данные",
   'panel.estimatedSpeed': "Оценка скорости",

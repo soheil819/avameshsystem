@@ -101,6 +101,7 @@ export const panelZhHans = {
   'panel.direction': "方向",
   'panel.internalIp': "内部 IP",
   'panel.status': "状态",
+  'panel.proxyPingHint': "通过此已注册代理线路的 HTTPS 响应时间（非 ICMP）。",
   'panel.ping': "延迟",
   'panel.dataTransferred': "数据已转移",
   'panel.estimatedSpeed': "估计速度",

@@ -115,6 +115,7 @@ var panelFa = {
   "panel.direction": "\u062C\u0647\u062A",
   "panel.internalIp": "IP \u062F\u0627\u062E\u0644\u06CC",
   "panel.status": "\u0648\u0636\u0639\u06CC\u062A",
+  "panel.proxyPingHint": "\u0632\u0645\u0627\u0646 \u067E\u0627\u0633\u062E HTTPS \u0627\u0632 \u0647\u0645\u06CC\u0646 \u062E\u0637 \u067E\u0631\u0648\u06A9\u0633\u06CC \u062B\u0628\u062A\u200C\u0634\u062F\u0647 (\u0646\u0647 ICMP).",
   "panel.ping": "\u067E\u06CC\u0646\u06AF",
   "panel.dataTransferred": "\u062D\u062C\u0645 \u062A\u0628\u0627\u062F\u0644",
   "panel.estimatedSpeed": "\u0633\u0631\u0639\u062A \u062A\u0642\u0631\u06CC\u0628\u06CC",
@@ -4020,7 +4021,7 @@ function proxyServicePresentation(service, context = {}) {
   }
   return { tone: "", label: panelText("panel.unknown") };
 }
-function createProxyFeatures(api2, refreshAll2) {
+function createProxyFeatures(api2, refreshAll2, pings, renderPings) {
   element7("#proxyLineRefresh")?.addEventListener("click", () => {
     void refreshAll2();
   });
@@ -4057,6 +4058,22 @@ function createProxyFeatures(api2, refreshAll2) {
   });
   element7("#proxyLineRows")?.addEventListener("click", async (event) => {
     const target = event.target instanceof Element ? event.target : null;
+    const ping = target?.closest("[data-proxy-line-ping]");
+    if (ping) {
+      const id2 = ping.dataset.proxyLinePing || "", key = ping.dataset.proxyPingKey || "";
+      if (ping.disabled || !id2 || !key || pings.get(key)?.status === "busy") return;
+      pings.set(key, { status: "busy" });
+      renderPings();
+      try {
+        const result = await api2("/api/v1/proxy-lines", { method: "POST", body: JSON.stringify({ action: "ping", id: id2 }), signal: AbortSignal.timeout(17e3) });
+        pings.set(key, result.ok === true && Number.isFinite(result.latency_ms) && result.latency_ms >= 0 ? { status: "ok", latency_ms: result.latency_ms } : { status: result.status === "unavailable" || result.status === "busy" ? "unavailable" : "failed" });
+      } catch {
+        pings.set(key, { status: "failed" });
+      } finally {
+        renderPings();
+      }
+      return;
+    }
     const button = target?.closest("[data-proxy-line-delete]");
     if (!button) return;
     const id = button.dataset.proxyLineDelete || "";
@@ -6146,7 +6163,7 @@ function saveCachedRoutedMeshStatus(status) {
 }
 var $ = (s) => document.querySelector(s);
 var $$ = (s) => [...document.querySelectorAll(s)];
-var state = { tunnels: [], servers: [], serverStatus: [], serverUpdateProgress: {}, sharedMeshView: null, meshLayout: {}, localGeo: null, localGeoBusy: false, localGeoCheckedAt: 0, forwards: [], proxyLines: [], proxyForwards: [], meshProxyForwards: [], routedMesh: loadCachedRoutedMeshStatus(), routedMeshBusy: false, xrayStatus: null, proxyXrayStatus: null, haproxy: null, panelUpdateStatus: null, role: "viewer", page: "overview", busy: false, mfaChallenge: null, mfaStatus: null, username: null };
+var state = { tunnels: [], servers: [], serverStatus: [], serverUpdateProgress: {}, sharedMeshView: null, meshLayout: {}, localGeo: null, localGeoBusy: false, localGeoCheckedAt: 0, forwards: [], proxyLines: [], proxyPings: /* @__PURE__ */ new Map(), proxyForwards: [], meshProxyForwards: [], routedMesh: loadCachedRoutedMeshStatus(), routedMeshBusy: false, xrayStatus: null, proxyXrayStatus: null, haproxy: null, panelUpdateStatus: null, role: "viewer", page: "overview", busy: false, mfaChallenge: null, mfaStatus: null, username: null };
 var aiTokens = createAiTokens(document.querySelector("#aiTokensCard"), () => !$("#app").hidden && state.role === "admin" && state.page === "mcp");
 var assistant = createPanelAssistant(() => !$("#app").hidden && state.role === "admin" && (state.page === "settings" || state.page === "assistant") ? state.page : null);
 var page = createPageNavigator(state, {
@@ -6297,6 +6314,7 @@ var { showLogin, signed, finishAuthentication } = createAuthentication({
     startLiveEvents();
   },
   onLogout: () => {
+    state.proxyPings.clear();
     stopForwardLoad(true);
     assistant.clear();
     aiTokens.close();
@@ -6699,7 +6717,13 @@ function renderProxyLines() {
   };
   setReadOnly("#proxyLineSubmit", localLocked);
   setReadOnly("#proxyForwardSubmit", serverSelect.value === "local" && localLocked);
-  $("#proxyLineRows").innerHTML = state.proxyLines.map((line) => `<tr><td class="code">${escapeHtml(line.id)}<br><small>${escapeHtml(line.label || "")}</small></td><td>${escapeHtml(line.protocol)}</td><td class="code">${escapeHtml(endpoint3(line.address, line.port))}</td><td>${status(line, state.xrayStatus, true)}</td><td>${line.runtime_only || localLocked || line.private_ready === false ? `<small>${panelHtml("panel.readOnly")}</small>` : `<button class="danger" data-proxy-line-delete="${escapeHtml(line.id)}">${panelHtml("panel.delete")}</button>`}</td></tr>`).join("") || `<tr><td colspan="5" class="empty">${inventoryPending ? panelText("panel.loadingList") : state.proxyStatusError ? panelText("panel.lineListUnavailable") : panelText("panel.noLinesConfiguredOnThisServer")}</td></tr>`;
+  const pingAction = (line) => {
+    const key = `${line.id}:${line.created_at || ""}`, result = state.proxyPings.get(key);
+    const enabled = !inventoryPending && !state.proxyStatusError && !line.runtime_only && line.private_ready === true && line.installed === true && line.listening === true;
+    const text = result?.status === "ok" ? panelText("panel.pingMs", { value: result.latency_ms ?? 0 }) : result?.status === "busy" ? panelText("panel.testing") : result?.status === "failed" ? panelText("panel.pingFailed") : result?.status === "unavailable" ? panelText("panel.pingUnavailable") : "";
+    return `<button type="button" class="ghost" data-proxy-line-ping="${escapeHtml(line.id)}" data-proxy-ping-key="${escapeHtml(key)}" title="${panelHtml("panel.proxyPingHint")}" ${enabled && result?.status !== "busy" ? "" : "disabled"}>${panelHtml("panel.ping")}</button>${text ? ` <small role="status">${escapeHtml(text)}</small>` : ""}`;
+  };
+  $("#proxyLineRows").innerHTML = state.proxyLines.map((line) => `<tr><td class="code">${escapeHtml(line.id)}<br><small>${escapeHtml(line.label || "")}</small></td><td>${escapeHtml(line.protocol)}</td><td class="code">${escapeHtml(endpoint3(line.address, line.port))}</td><td>${status(line, state.xrayStatus, true)}</td><td>${pingAction(line)} ${line.runtime_only || localLocked || line.private_ready === false ? `<small>${panelHtml("panel.readOnly")}</small>` : `<button class="danger" data-proxy-line-delete="${escapeHtml(line.id)}">${panelHtml("panel.delete")}</button>`}</td></tr>`).join("") || `<tr><td colspan="5" class="empty">${inventoryPending ? panelText("panel.loadingList") : state.proxyStatusError ? panelText("panel.lineListUnavailable") : panelText("panel.noLinesConfiguredOnThisServer")}</td></tr>`;
   const selected = state.proxyStatusHost === serverSelect.value, forwardService = selected ? state.proxyXrayStatus : null;
   const forwardBadge = $("#proxyForwardServiceState");
   const forwardInventory = serverSelect.value === "local" && selected ? localInventory : proxyServicePresentation(forwardService, { pending: !selected });
@@ -7394,7 +7418,9 @@ async function loadPanelVersion() {
     console.warn("panel version unavailable", error);
   }
 }
-createProxyFeatures(api, () => refreshAll());
+createProxyFeatures(api, () => refreshAll(), state.proxyPings, () => {
+  if (panelVisible() && state.page === "proxy-lines" && state.role === "admin") renderProxyLines();
+});
 var { openResourceReportDialog } = createResourceReport({
   getSettings: (id) => state.serverStatus.find((item) => item.id === id) || state.servers.find((item) => item.id === id),
   api,

@@ -13,7 +13,7 @@ import { createPanelTlsSettings } from './panel-tls';
 import { createMfaSecurity } from './mfa';
 import { createForwardFeature } from './forward-feature';
 import { createAccountsFeature } from './accounts';
-import { createProxyFeatures, proxyServicePresentation } from './proxy-features';
+import { createProxyFeatures, proxyServicePresentation, type ProxyPingResult } from './proxy-features';
 import { createServerUpdates } from './server-update';
 import { createTunnelActions } from './tunnel-actions';
 import { createTunnelLiveStatus, liveSnapshotCanApply, liveSnapshotIsNewer, type MonitorCursor, type TunnelLiveSnapshot } from './tunnel-live-status';
@@ -53,6 +53,7 @@ type RuntimeState = {
  serverUpdateProgress: Record<string,{label:string;idleLabel:string;phase:'running'|'done';succeeded?:boolean}>;
  forwards: ForwardRule[];
  proxyLines: RuntimeLine[];
+ proxyPings: Map<string,ProxyPingResult>;
  proxyForwards: RuntimeRecord[];
  proxyStatusHost?: string;
  proxyReadOnly?: boolean;
@@ -78,7 +79,7 @@ type RuntimeState = {
 const routedMeshCacheKey='avatun.routed-mesh-status.v2';
 function loadCachedRoutedMeshStatus():RoutedMeshStatus|null{try{const value=JSON.parse(localStorage.getItem(routedMeshCacheKey)||'null');return value&&Array.isArray(value.nodes)?value:null}catch{return null}}
 function saveCachedRoutedMeshStatus(status:RoutedMeshStatus):void{try{localStorage.setItem(routedMeshCacheKey,JSON.stringify(status))}catch{}}
-const $=<T extends Element = any>(s:string):T=>document.querySelector(s) as T,$$=<T extends Element = any>(s:string):T[]=>[...document.querySelectorAll<T>(s)],state:RuntimeState={tunnels:[],servers:[],serverStatus:[],serverUpdateProgress:{},sharedMeshView:null,meshLayout:{},localGeo:null,localGeoBusy:false,localGeoCheckedAt:0,forwards:[],proxyLines:[],proxyForwards:[],meshProxyForwards:[],routedMesh:loadCachedRoutedMeshStatus(),routedMeshBusy:false,xrayStatus:null,proxyXrayStatus:null,haproxy:null,panelUpdateStatus:null,role:'viewer',page:'overview',busy:false,mfaChallenge:null,mfaStatus:null,username:null};
+const $=<T extends Element = any>(s:string):T=>document.querySelector(s) as T,$$=<T extends Element = any>(s:string):T[]=>[...document.querySelectorAll<T>(s)],state:RuntimeState={tunnels:[],servers:[],serverStatus:[],serverUpdateProgress:{},sharedMeshView:null,meshLayout:{},localGeo:null,localGeoBusy:false,localGeoCheckedAt:0,forwards:[],proxyLines:[],proxyPings:new Map(),proxyForwards:[],meshProxyForwards:[],routedMesh:loadCachedRoutedMeshStatus(),routedMeshBusy:false,xrayStatus:null,proxyXrayStatus:null,haproxy:null,panelUpdateStatus:null,role:'viewer',page:'overview',busy:false,mfaChallenge:null,mfaStatus:null,username:null};
 const aiTokens = createAiTokens(document.querySelector<HTMLElement>('#aiTokensCard'), () => !$('#app').hidden && state.role === 'admin' && state.page === 'mcp');
 const assistant = createPanelAssistant(() => !$('#app').hidden && state.role === 'admin' && (state.page === 'settings' || state.page === 'assistant') ? state.page : null);
 const page = createPageNavigator(state, {
@@ -169,7 +170,7 @@ const { showLogin, signed, finishAuthentication } = createAuthentication({
  renderGithubUpdate,
  panelVersion,
  onSigned:()=>{startLiveEvents()},
- onLogout:()=>{stopForwardLoad(true);assistant.clear();aiTokens.close();stopLiveEvents()},
+ onLogout:()=>{state.proxyPings.clear();stopForwardLoad(true);assistant.clear();aiTokens.close();stopLiveEvents()},
 });
 tunnelLiveStatus=createTunnelLiveStatus(snapshot=>{
  const tunnels=liveSnapshotCanApply(snapshot,restMonitor.tunnels),servers=liveSnapshotCanApply(snapshot,restMonitor.servers);
@@ -364,7 +365,13 @@ function renderProxyLines(){
  const setReadOnly=(selector:string,readOnly:boolean)=>{const button=$<HTMLButtonElement>(selector);button.dataset.readOnly=String(readOnly);button.disabled=readOnly||button.dataset.busy==='true'};
  setReadOnly('#proxyLineSubmit',localLocked);
  setReadOnly('#proxyForwardSubmit',serverSelect.value==='local'&&localLocked);
- $('#proxyLineRows').innerHTML=state.proxyLines.map(line=>`<tr><td class="code">${esc(line.id)}<br><small>${esc(line.label||'')}</small></td><td>${esc(line.protocol)}</td><td class="code">${esc(endpoint(line.address,line.port))}</td><td>${status(line,state.xrayStatus,true)}</td><td>${line.runtime_only||localLocked||line.private_ready===false?`<small>${panelHtml('panel.readOnly')}</small>`:`<button class="danger" data-proxy-line-delete="${esc(line.id)}">${panelHtml('panel.delete')}</button>`}</td></tr>`).join('')||`<tr><td colspan="5" class="empty">${inventoryPending?panelText('panel.loadingList'):state.proxyStatusError?panelText('panel.lineListUnavailable'):panelText('panel.noLinesConfiguredOnThisServer')}</td></tr>`;
+ const pingAction=(line:RuntimeLine)=>{
+  const key=`${line.id}:${line.created_at||''}`,result=state.proxyPings.get(key);
+  const enabled=!inventoryPending&&!state.proxyStatusError&&!line.runtime_only&&line.private_ready===true&&line.installed===true&&line.listening===true;
+  const text=result?.status==='ok'?panelText('panel.pingMs',{value:result.latency_ms??0}):result?.status==='busy'?panelText('panel.testing'):result?.status==='failed'?panelText('panel.pingFailed'):result?.status==='unavailable'?panelText('panel.pingUnavailable'):'';
+  return `<button type="button" class="ghost" data-proxy-line-ping="${esc(line.id)}" data-proxy-ping-key="${esc(key)}" title="${panelHtml('panel.proxyPingHint')}" ${enabled&&result?.status!=='busy'?'':'disabled'}>${panelHtml('panel.ping')}</button>${text?` <small role="status">${esc(text)}</small>`:''}`;
+ };
+ $('#proxyLineRows').innerHTML=state.proxyLines.map(line=>`<tr><td class="code">${esc(line.id)}<br><small>${esc(line.label||'')}</small></td><td>${esc(line.protocol)}</td><td class="code">${esc(endpoint(line.address,line.port))}</td><td>${status(line,state.xrayStatus,true)}</td><td>${pingAction(line)} ${line.runtime_only||localLocked||line.private_ready===false?`<small>${panelHtml('panel.readOnly')}</small>`:`<button class="danger" data-proxy-line-delete="${esc(line.id)}">${panelHtml('panel.delete')}</button>`}</td></tr>`).join('')||`<tr><td colspan="5" class="empty">${inventoryPending?panelText('panel.loadingList'):state.proxyStatusError?panelText('panel.lineListUnavailable'):panelText('panel.noLinesConfiguredOnThisServer')}</td></tr>`;
  const selected=state.proxyStatusHost===serverSelect.value,forwardService=selected?state.proxyXrayStatus:null;
  const forwardBadge=$('#proxyForwardServiceState');
  const forwardInventory=serverSelect.value==='local'&&selected?localInventory:proxyServicePresentation(forwardService,{pending:!selected});
@@ -674,7 +681,7 @@ async function loadPanelVersion():Promise<void>{
   for(const badge of document.querySelectorAll<HTMLElement>('.app-version'))badge.textContent=runtimePanelVersion;
  }catch(error){console.warn('panel version unavailable',error)}
 }
-createProxyFeatures(api,()=>refreshAll());
+createProxyFeatures(api,()=>refreshAll(),state.proxyPings,()=>{if(panelVisible()&&state.page==='proxy-lines'&&state.role==='admin')renderProxyLines()});
 const { openResourceReportDialog } = createResourceReport({
  getSettings:(id)=>state.serverStatus.find(item=>item.id===id)||state.servers.find(item=>item.id===id),
  api,
