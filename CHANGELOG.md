@@ -1,3 +1,17 @@
+## epsilon.33
+
+### BackPack manual speed-test feedback (Stable)
+
+- Preserve the running state across live table refreshes and display the direct result or error in the tunnel row.
+- Require the registered reciprocal BackPack TUN endpoints and verify their reported local addresses before using the existing manual speed test. No tunnel configuration or traffic routing is changed.
+- Retain the prior stable release fixes and signed-update workflow.
+
+### فارسی
+
+- حفظ وضعیت در حال تست با بازخوانی زندهٔ جدول و نمایش مستقیم نتیجه یا خطا در ردیف تونل.
+- بررسی تطابق آدرس داخلی و ثبت دو سمت تونل BackPack قبل از اجرای تست دستی موجود، بدون تغییر مسیر ترافیک.
+- حفظ اصلاحات پایدار قبلی و به‌روزرسانی امضاشده.
+
 ## epsilon.32
 
 ### SSH management status and proxy profiles (Stable)
