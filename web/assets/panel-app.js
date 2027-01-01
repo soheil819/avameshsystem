@@ -4262,6 +4262,67 @@ function createServerUpdates({ state: state2, api: api2, panelVersion: panelVers
   return { runServerUpdate: runServerUpdate2, showServerUpdateDialog: showServerUpdateDialog2 };
 }
 
+// web/src/panel/tunnel-speedtest-state.ts
+function tunnelSpeedtestKey(tunnels2) {
+  const endpoints = [...new Map(tunnels2.map((t) => [String(t.server_id || "local"), t])).entries()];
+  if (endpoints.length !== 2 || endpoints.some(([, t]) => t.id !== endpoints[0][1].id)) return null;
+  return JSON.stringify([endpoints[0][1].id, ...endpoints.sort(([a], [b]) => a.localeCompare(b)).map(([sid, t]) => {
+    const m = t.metadata || {};
+    return [
+      sid,
+      m.manager,
+      m.transport,
+      m.carrier,
+      m.backpack_carrier,
+      m.pango_transport,
+      m.native_profile,
+      m.interface,
+      m.tun_name,
+      m.tun_local,
+      m.tun_remote,
+      m.backpack_peer_server
+    ];
+  })]);
+}
+function normalizedSpeedtest(value) {
+  const r = value && typeof value === "object" ? value : {};
+  if (r.state === "complete" && typeof r.a_to_b_mbps === "number" && Number.isFinite(r.a_to_b_mbps) && r.a_to_b_mbps >= 0 && typeof r.b_to_a_mbps === "number" && Number.isFinite(r.b_to_a_mbps) && r.b_to_a_mbps >= 0) {
+    return {
+      state: "complete",
+      a_to_b_mbps: r.a_to_b_mbps,
+      b_to_a_mbps: r.b_to_a_mbps,
+      ...typeof r.a_server === "string" ? { a_server: r.a_server } : {},
+      ...typeof r.b_server === "string" ? { b_server: r.b_server } : {},
+      ...typeof r.checked_at === "number" ? { checked_at: r.checked_at } : {}
+    };
+  }
+  if (r.state === "unsupported") return { state: "unsupported" };
+  return { state: "error", error: typeof r.error === "string" ? r.error.slice(-500) : void 0 };
+}
+function createTunnelSpeedtestTracker() {
+  const records = /* @__PURE__ */ new Map();
+  let nextToken = 0;
+  return {
+    read(key) {
+      return key ? records.get(key)?.view : void 0;
+    },
+    begin(key) {
+      if (records.get(key)?.view.state === "running") return null;
+      const token = ++nextToken;
+      records.set(key, { token, view: { state: "running" } });
+      return token;
+    },
+    finish(key, token, result) {
+      if (records.get(key)?.token !== token) return false;
+      records.set(key, { token, view: result });
+      return true;
+    },
+    clear() {
+      records.clear();
+    }
+  };
+}
+
 // web/src/panel/tunnel-actions.ts
 function messageFrom10(error) {
   return error instanceof Error ? error.message : String(error);
@@ -4269,7 +4330,7 @@ function messageFrom10(error) {
 function uniqueEndpoints(tunnels2, id) {
   return [...new Map(tunnels2.filter((tunnel) => tunnel.id === id).map((tunnel) => [String(tunnel.server_id || "local"), tunnel])).values()];
 }
-function createTunnelActions(api2, state2, openTunnelEdit2, refreshAll2) {
+function createTunnelActions(api2, state2, openTunnelEdit2, refreshAll2, speedtests, renderSpeedtests) {
   async function operate(event) {
     const target = event.target instanceof Element ? event.target : null;
     const select = target?.closest("[data-tunnel]");
@@ -4327,10 +4388,11 @@ ${messageFrom10(result.reason)}`).join("\n");
   }
   async function runSpeedtest(id, serverA, serverB) {
     try {
-      return await api2(`/api/v1/tunnels/${encodeURIComponent(id)}/speedtest`, {
+      return normalizedSpeedtest(await api2(`/api/v1/tunnels/${encodeURIComponent(id)}/speedtest`, {
         method: "POST",
-        body: JSON.stringify({ id, server_a: serverA, server_b: serverB })
-      });
+        body: JSON.stringify({ id, server_a: serverA, server_b: serverB }),
+        signal: AbortSignal.timeout(18e4)
+      }));
     } catch (error) {
       return { state: "error", error: messageFrom10(error) };
     }
@@ -4350,20 +4412,18 @@ ${messageFrom10(result.reason)}`).join("\n");
       window.alert(panelText("panel.bothEndpointsMustBeAvailableIn"));
       return;
     }
-    button.disabled = true;
-    button.textContent = panelText("panel.testing");
-    try {
-      const result = await runSpeedtest(id, String(endpoints[0].server_id || "local"), String(endpoints[1].server_id || "local"));
-      await refreshAll2();
-      if (result.state === "error") window.alert(panelText("panel.speedTestSkipped3", { value: result.error || panelText("panel.unknownError") }));
-      else if (result.state === "unsupported") window.alert(panelText("panel.thisTunnelTypeHasNoTestable2"));
-    } catch (error) {
-      window.alert(panelText("panel.speedTestSkipped3", { value: messageFrom10(error) }));
-    } finally {
-      if (button.isConnected) {
-        button.disabled = false;
-        button.textContent = panelText("panel.testManually");
-      }
+    const key = tunnelSpeedtestKey(endpoints);
+    if (!key) {
+      window.alert(panelText("panel.bothEndpointsMustBeAvailableIn"));
+      return;
+    }
+    const token = speedtests.begin(key);
+    if (token === null) return;
+    renderSpeedtests();
+    const result = await runSpeedtest(id, String(endpoints[0].server_id || "local"), String(endpoints[1].server_id || "local"));
+    if (speedtests.finish(key, token, result)) {
+      renderSpeedtests();
+      void refreshAll2().catch(() => void 0);
     }
   });
   return { runTunnelSpeedtest: runSpeedtest };
@@ -6194,10 +6254,13 @@ function pendingTunnelDesiredLabel(tunnels2) {
     return addresses.length ? `${id}: ${addresses.join(" / ")}` : "";
   }).filter(Boolean).join(" \u21C4 ");
 }
-function tunnelSpeedTestText(tunnels2) {
-  const test = tunnels2.map(speedTestOf).find((item) => Boolean(item));
+function tunnelSpeedTestText(tunnels2, view) {
+  if (view?.state === "running") return panelText("panel.testing");
+  if (view?.state === "error") return panelText("panel.speedTestSkipped3", { value: view.error || panelText("panel.unknownError") });
+  if (view?.state === "unsupported") return panelText("panel.thisTunnelTypeHasNoTestable2");
+  const test = view || tunnels2.map(speedTestOf).find((item) => Boolean(item));
   if (!test || test.state === "unsupported") return "\u2014";
-  if (test.state !== "complete") return test.state === "error" ? panelText("panel.unavailable2") : "\u2014";
+  if (test.state !== "complete") return test.state === "error" ? panelText("panel.speedTestSkipped3", { value: test.error || panelText("panel.unknownError") }) : "\u2014";
   return `A\u2192B ${Number(test.a_to_b_mbps).toFixed(2)} \xB7 B\u2192A ${Number(test.b_to_a_mbps).toFixed(2)} Mbps`;
 }
 function speedTestEligible(tunnels2) {
@@ -6205,6 +6268,7 @@ function speedTestEligible(tunnels2) {
     const metadata = tunnel.metadata || {};
     if (metadata.manager === "Pango") return metadata.pango_type === "tun" && metadata.pango_transport !== "ipx";
     if (metadata.manager === "Backhaul") return metadata.carrier === "tun";
+    if (metadata.manager === "BackPack") return Boolean(metadata.tun_name && metadata.tun_local && metadata.tun_remote);
     return !["erspan", "gretap", "geneve", "vxlan"].includes(String(metadata.transport || ""));
   });
 }
@@ -6228,6 +6292,7 @@ function saveCachedRoutedMeshStatus(status) {
 var $ = (s) => document.querySelector(s);
 var $$ = (s) => [...document.querySelectorAll(s)];
 var state = { tunnels: [], servers: [], serverStatus: [], serverSshChecks: /* @__PURE__ */ new Map(), serverUpdateProgress: {}, sharedMeshView: null, meshLayout: {}, localGeo: null, localGeoBusy: false, localGeoCheckedAt: 0, forwards: [], proxyLines: [], proxyPings: /* @__PURE__ */ new Map(), proxyForwards: [], meshProxyForwards: [], routedMesh: loadCachedRoutedMeshStatus(), routedMeshBusy: false, xrayStatus: null, proxyXrayStatus: null, haproxy: null, panelUpdateStatus: null, role: "viewer", page: "overview", busy: false, mfaChallenge: null, mfaStatus: null, username: null };
+var manualSpeedtests = createTunnelSpeedtestTracker();
 var aiTokens = createAiTokens(document.querySelector("#aiTokensCard"), () => !$("#app").hidden && state.role === "admin" && state.page === "mcp");
 var assistant = createPanelAssistant(() => !$("#app").hidden && state.role === "admin" && (state.page === "settings" || state.page === "assistant") ? state.page : null);
 var page = createPageNavigator(state, {
@@ -6384,6 +6449,7 @@ var { showLogin, signed, finishAuthentication } = createAuthentication({
     startLiveEvents();
   },
   onLogout: () => {
+    manualSpeedtests.clear();
     state.proxyPings.clear();
     state.serverSshChecks.clear();
     stopForwardLoad(true);
@@ -7397,7 +7463,7 @@ var renderTunnelRows = () => {
   const html = [...groups].map(([id, all]) => {
     const local = all.find((tunnel) => String(tunnel.server_id || "local") === "local") || all[0];
     if (!local) return "";
-    const remote = all.find((tunnel) => tunnel !== local), server = remote && state.servers.find((item) => item.id === remote.server_id), src = local.server_id === "local" ? panelText("panel.coreServer2") : state.servers.find((item) => item.id === local.server_id)?.id || local.server_id, dst = server?.id || remote?.server_id || local.metadata?.outer_peer || local.metadata?.peer || panelText("panel.unknownDestination"), hosts = [local.metadata?.outer_local, server?.host || remote?.metadata?.outer_local || local.metadata?.outer_peer].filter(Boolean), ipA = tunnelEndpointIp(local), ipB = tunnelEndpointIp(remote) || local.health?.interface_peer_ip || local.health?.tun_peer_ip || "", ips = [ipA, ipB].filter(Boolean).join(" \u21C4 ") || "\u2014", ipLines = ipA && ipB ? `<span class="tunnel-ip-stack"><bdi dir="ltr">${escapeHtml(ipA)}</bdi><bdi dir="ltr" class="tunnel-ip-peer">\u21C4 ${escapeHtml(ipB)}</bdi></span>` : `<bdi dir="ltr">${escapeHtml(ips)}</bdi>`, desiredLabel = pendingTunnelDesiredLabel(all), pending = Boolean(all.some((tunnel) => tunnel.desired_update?.pending)), ipCell = pending ? `<small>${panelHtml("panel.currentInventory")} <bdi dir="ltr">${escapeHtml(ips)}</bdi></small><br><span class="pill warn">${panelHtml("panel.requestedIpPending2")} <bdi dir="ltr">${escapeHtml(desiredLabel || panelText("panel.inConfigurationDetails"))}</bdi></span>` : ipLines, mtu = all.map((tunnel) => tunnel.metadata?.mtu || tunnel.metadata?.tun_mtu || tunnel.mtu).find((value) => Number(value) > 0) || "\u2014", type = [...new Set(all.map(tunnelType))].join(" + "), isUp = all.some((tunnel) => tunnel.health?.state === "up"), active = all.every((tunnel) => tunnel.live?.active !== false), rtt = all.map((tunnel) => tunnel.health?.rtt_ms).filter((value) => value != null), canSpeedTest = Boolean(remote && String(local.server_id || "local") !== String(remote.server_id || "local") && speedTestEligible(all)), status = pending ? `<span class="pill warn" title="${panelHtml("panel.requestedConfigurationSavedRuntimeStillUnverified")}">${panelHtml("panel.ipChangePendingRuntimeUnverified")}</span>` : statusPill({ state: isUp ? "up" : all.some((tunnel) => tunnel.health?.state === "down") ? "down" : "monitor-only" }, active, tunnelInactiveReason(all)), speedText = tunnelSpeedTestText(all), speedCell = `<div class="tunnel-speed-cell"><bdi dir="ltr" class="code tunnel-speed-value">${escapeHtml(speedText)}</bdi><button type="button" class="ghost tunnel-speedtest" data-tunnel-speedtest="${escapeHtml(id)}" ${canSpeedTest ? "" : `disabled title="${panelHtml("panel.thisTunnelTypeHasNoTestable")}"`}>${panelHtml("panel.testManually")}</button></div>`, menus = `<select aria-label="${panelHtml("panel.actionsForTunnelOnAllServers", { id })}" data-tunnel="${escapeHtml(id)}"><option value="">${panelHtml("panel.tunnelActions")}</option><option value="edit">${panelHtml("panel.editSettings")}</option><option value="logs">${panelHtml("panel.serviceLogs")}</option><option value="mtu">${panelHtml("panel.measureAndApplyMtu")}</option><option value="start">${panelHtml("panel.startBothEnds")}</option><option value="restart">${panelHtml("panel.rebuildAndRestartBothEnds")}</option><option value="stop">${panelHtml("panel.stopBothEnds")}</option><option value="delete">${panelHtml("panel.deleteBothEnds")}</option></select>`;
+    const remote = all.find((tunnel) => tunnel !== local), server = remote && state.servers.find((item) => item.id === remote.server_id), src = local.server_id === "local" ? panelText("panel.coreServer2") : state.servers.find((item) => item.id === local.server_id)?.id || local.server_id, dst = server?.id || remote?.server_id || local.metadata?.outer_peer || local.metadata?.peer || panelText("panel.unknownDestination"), hosts = [local.metadata?.outer_local, server?.host || remote?.metadata?.outer_local || local.metadata?.outer_peer].filter(Boolean), ipA = tunnelEndpointIp(local), ipB = tunnelEndpointIp(remote) || local.health?.interface_peer_ip || local.health?.tun_peer_ip || "", ips = [ipA, ipB].filter(Boolean).join(" \u21C4 ") || "\u2014", ipLines = ipA && ipB ? `<span class="tunnel-ip-stack"><bdi dir="ltr">${escapeHtml(ipA)}</bdi><bdi dir="ltr" class="tunnel-ip-peer">\u21C4 ${escapeHtml(ipB)}</bdi></span>` : `<bdi dir="ltr">${escapeHtml(ips)}</bdi>`, desiredLabel = pendingTunnelDesiredLabel(all), pending = Boolean(all.some((tunnel) => tunnel.desired_update?.pending)), ipCell = pending ? `<small>${panelHtml("panel.currentInventory")} <bdi dir="ltr">${escapeHtml(ips)}</bdi></small><br><span class="pill warn">${panelHtml("panel.requestedIpPending2")} <bdi dir="ltr">${escapeHtml(desiredLabel || panelText("panel.inConfigurationDetails"))}</bdi></span>` : ipLines, mtu = all.map((tunnel) => tunnel.metadata?.mtu || tunnel.metadata?.tun_mtu || tunnel.mtu).find((value) => Number(value) > 0) || "\u2014", type = [...new Set(all.map(tunnelType))].join(" + "), isUp = all.some((tunnel) => tunnel.health?.state === "up"), active = all.every((tunnel) => tunnel.live?.active !== false), rtt = all.map((tunnel) => tunnel.health?.rtt_ms).filter((value) => value != null), canSpeedTest = Boolean(remote && String(local.server_id || "local") !== String(remote.server_id || "local") && speedTestEligible(all)), status = pending ? `<span class="pill warn" title="${panelHtml("panel.requestedConfigurationSavedRuntimeStillUnverified")}">${panelHtml("panel.ipChangePendingRuntimeUnverified")}</span>` : statusPill({ state: isUp ? "up" : all.some((tunnel) => tunnel.health?.state === "down") ? "down" : "monitor-only" }, active, tunnelInactiveReason(all)), speedView = manualSpeedtests.read(tunnelSpeedtestKey(all)), speedRunning = speedView?.state === "running", speedText = tunnelSpeedTestText(all, speedView), speedCell = `<div class="tunnel-speed-cell"><bdi dir="auto" class="code tunnel-speed-value" role="status" aria-live="polite">${escapeHtml(speedText)}</bdi><button type="button" class="ghost tunnel-speedtest" data-tunnel-speedtest="${escapeHtml(id)}" ${speedRunning ? "disabled" : canSpeedTest ? "" : `disabled title="${panelHtml("panel.thisTunnelTypeHasNoTestable")}"`}>${panelHtml(speedRunning ? "panel.testing" : "panel.testManually")}</button></div>`, menus = `<select aria-label="${panelHtml("panel.actionsForTunnelOnAllServers", { id })}" data-tunnel="${escapeHtml(id)}"><option value="">${panelHtml("panel.tunnelActions")}</option><option value="edit">${panelHtml("panel.editSettings")}</option><option value="logs">${panelHtml("panel.serviceLogs")}</option><option value="mtu">${panelHtml("panel.measureAndApplyMtu")}</option><option value="start">${panelHtml("panel.startBothEnds")}</option><option value="restart">${panelHtml("panel.rebuildAndRestartBothEnds")}</option><option value="stop">${panelHtml("panel.stopBothEnds")}</option><option value="delete">${panelHtml("panel.deleteBothEnds")}</option></select>`;
     return `<tr class="tunnel-row"><td data-label="${panelHtml("panel.id")}" class="code"><bdi dir="ltr">${escapeHtml(id)}</bdi></td><td data-label="${panelHtml("panel.servers")}"><div class="tunnel-endpoints-cell"><strong>${escapeHtml(src)} \u21C4 <bdi dir="ltr">${escapeHtml(dst)}</bdi></strong><small class="code"><bdi dir="ltr">${escapeHtml(hosts.join(" \u21C4 ") || panelText("panel.noIpRegistered"))}</bdi></small></div></td><td data-label="${panelHtml("panel.type")}"><bdi dir="ltr">${escapeHtml(type)}</bdi></td><td data-label="${panelHtml("panel.direction")}" class="tunnel-dir-cell">${tunnelType(local).startsWith("Backhaul") ? local.mode === "client" ? panelText("panel.direct") : panelText("panel.reverse") : panelText("panel.bidirectional")}</td><td data-label="${panelHtml("panel.internalIp")}" class="code">${ipCell}</td><td data-label="MTU" class="code"><bdi dir="ltr">${escapeHtml(mtu)}${mtu === "\u2014" ? "" : " B"}</bdi></td><td data-label="${panelHtml("panel.status")}">${status}</td><td data-label="${panelHtml("panel.ping")}" class="code"><bdi dir="ltr">${rtt.length ? escapeHtml(Math.max(...rtt)) + " ms" : "\u2014"}</bdi></td><td data-label="${panelHtml("panel.dataTransferred")}" class="traffic-cell">${tunnelTrafficCell(all.find((tunnel) => tunnel.traffic)?.traffic)}</td><td data-label="${panelHtml("panel.speed")}" class="tunnel-speed-td">${speedCell}</td><td data-label="${panelHtml("panel.actions")}" class="tunnel-actions-td">${menus}</td></tr>`;
   }).join("");
   $("#tunnelRows").innerHTML = html || `<tr><td colspan="11" class="empty">${panelHtml("panel.noTunnelsYet")}</td></tr>`;
@@ -7480,7 +7546,9 @@ function renderGraph(element14, w, h) {
   if (!edges.length) body += `<text class="mesh-empty-label" x="${W / 2}" y="${H - 35}">${panelHtml("panel.noTunnelLinksRegisteredYet")}</text>`;
   svg.innerHTML = body;
 }
-var { runTunnelSpeedtest } = createTunnelActions(api, state, (id, source, target) => openTunnelEdit(id, source, target), () => refreshAll());
+var { runTunnelSpeedtest } = createTunnelActions(api, state, (id, source, target) => openTunnelEdit(id, source, target), () => refreshAll(), manualSpeedtests, () => {
+  if (panelVisible() && state.page === "tunnels") renderTunnelRows();
+});
 var runtimePanelVersion = "\u2014";
 function panelVersion() {
   return runtimePanelVersion;

@@ -1,9 +1,9 @@
 import { panelText } from '../shared/language/panel';
 import type { TunnelRecord } from './forward-model';
+import { createTunnelSpeedtestTracker, normalizedSpeedtest, tunnelSpeedtestKey, type SpeedtestResult } from './tunnel-speedtest-state';
 
 type ApiClient = (path: string, options?: RequestInit) => Promise<any>;
 type TunnelState = { tunnels: TunnelRecord[] };
-type SpeedtestResult = { state?: string; error?: string; a_to_b_mbps?: number; b_to_a_mbps?: number };
 
 function messageFrom(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -17,6 +17,8 @@ export function createTunnelActions(
   state: TunnelState,
   openTunnelEdit: (id: string, source: string, target: string) => Promise<void>,
   refreshAll: () => Promise<void>,
+  speedtests: ReturnType<typeof createTunnelSpeedtestTracker>,
+  renderSpeedtests: () => void,
 ): { runTunnelSpeedtest: (id: string, serverA: string, serverB: string) => Promise<SpeedtestResult> } {
   async function operate(event: Event): Promise<void> {
     const target = event.target instanceof Element ? event.target : null;
@@ -72,9 +74,9 @@ export function createTunnelActions(
 
   async function runSpeedtest(id: string, serverA: string, serverB: string): Promise<SpeedtestResult> {
     try {
-      return await api(`/api/v1/tunnels/${encodeURIComponent(id)}/speedtest`, {
-        method: 'POST', body: JSON.stringify({ id, server_a: serverA, server_b: serverB }),
-      }) as SpeedtestResult;
+      return normalizedSpeedtest(await api(`/api/v1/tunnels/${encodeURIComponent(id)}/speedtest`, {
+        method: 'POST', body: JSON.stringify({ id, server_a: serverA, server_b: serverB }), signal: AbortSignal.timeout(180000),
+      }));
     } catch (error) { return { state: 'error', error: messageFrom(error) }; }
   }
 
@@ -88,15 +90,19 @@ export function createTunnelActions(
     const id = button.dataset.tunnelSpeedtest || '';
     const endpoints = uniqueEndpoints(state.tunnels, id);
     if (endpoints.length !== 2) { window.alert(panelText('panel.bothEndpointsMustBeAvailableIn')); return; }
-    button.disabled = true;
-    button.textContent = panelText('panel.testing');
-    try {
-      const result = await runSpeedtest(id, String(endpoints[0].server_id || 'local'), String(endpoints[1].server_id || 'local'));
-      await refreshAll();
-      if (result.state === 'error') window.alert(panelText('panel.speedTestSkipped3', { value: result.error || panelText('panel.unknownError') }));
-      else if (result.state === 'unsupported') window.alert(panelText('panel.thisTunnelTypeHasNoTestable2'));
-    } catch (error) { window.alert(panelText('panel.speedTestSkipped3', { value: messageFrom(error) })); }
-    finally { if (button.isConnected) { button.disabled = false; button.textContent = panelText('panel.testManually'); } }
+    const key = tunnelSpeedtestKey(endpoints);
+    if (!key) { window.alert(panelText('panel.bothEndpointsMustBeAvailableIn')); return; }
+    const token = speedtests.begin(key);
+    if (token === null) return;
+    renderSpeedtests();
+    // Live inventory replaces these rows while the two-way test is running.
+    // Keep progress and the actual response independent of the DOM node.
+    const result = await runSpeedtest(id, String(endpoints[0].server_id || 'local'), String(endpoints[1].server_id || 'local'));
+    if (speedtests.finish(key, token, result)) {
+      renderSpeedtests();
+      // A busy or slow refresh cannot hide the completed measurement or error.
+      void refreshAll().catch(() => undefined);
+    }
   });
 
   return { runTunnelSpeedtest: runSpeedtest };

@@ -961,6 +961,7 @@ def tunnel_interface(item):
     # virtual IP link the device is explicitly named by tun_name.
     if meta.get('manager')=='Backhaul':return meta.get('tun_name') if meta.get('carrier')=='tun' else None
     if meta.get('manager')=='Pango':return meta.get('tun_name') if meta.get('pango_type')=='tun' else None
+    if meta.get('manager')=='BackPack':return meta.get('tun_name')
     name=meta.get('interface') or meta.get('tun_name')
     return name if isinstance(name,str) and name else None
 
@@ -973,6 +974,19 @@ def _interface_ip(item):
     if not name:return None
     addresses=item.get('interface_addresses')
     if addresses is None:addresses=item.get('tun_addresses')
+    if meta.get('manager')=='BackPack':
+        # The managed TUN's current address must match its registered endpoint.
+        # A missing remote inventory is not permission to inspect Core's local
+        # interface with the same name or probe an arbitrary address.
+        try:expected=ipaddress.ip_interface(meta.get('tun_local','')).ip
+        except (TypeError,ValueError):return None
+        if not isinstance(addresses,list):return None
+        for address in addresses:
+            try:parsed=ipaddress.ip_address(address.get('local',''))
+            except (AttributeError,TypeError,ValueError):continue
+            if parsed==expected and not (parsed.is_loopback or parsed.is_link_local or parsed.is_multicast or parsed.is_unspecified):
+                return str(parsed)
+        return None
     if addresses is None:addresses=interface_ip_addresses(name)
     transport=meta.get('transport')
     preferred_family='inet6' if transport in ('sit-isatap','sit-fou') else 'inet'
@@ -1043,6 +1057,7 @@ def tunnel_speedtest(data):
         meta=item.get('metadata') or {}
         if meta.get('manager')=='Backhaul':return meta.get('carrier')=='tun'
         if meta.get('manager')=='Pango':return meta.get('pango_type')=='tun' and meta.get('pango_transport')!='ipx'
+        if meta.get('manager')=='BackPack':return bool(meta.get('tun_name') and meta.get('tun_local') and meta.get('tun_remote'))
         if meta.get('transport') in ('erspan','gretap','geneve','vxlan'):return False
         return bool(meta.get('tun_local'))
     def endpoint(sid):
@@ -1077,6 +1092,15 @@ def tunnel_speedtest(data):
             result={'state':'unsupported','a_server':a_id,'b_server':b_id,'a_local_ip':a_ip,'b_local_ip':b_ip,'checked_at':checked}
             save_tunnel_speedtest(ident,result)
             return result
+        am,bm=(a_item.get('metadata') or {}),(b_item.get('metadata') or {})
+        if am.get('manager')=='BackPack' or bm.get('manager')=='BackPack':
+            # Only measure the existing reciprocal registered TUN pair. Do not
+            # select another interface address, underlay or unmanaged peer.
+            if (am.get('manager')!='BackPack' or bm.get('manager')!='BackPack' or
+                am.get('backpack_peer_server')!=b_id or bm.get('backpack_peer_server')!=a_id or
+                str(ipaddress.ip_interface(am['tun_remote']).ip)!=b_ip or
+                str(ipaddress.ip_interface(bm['tun_remote']).ip)!=a_ip):
+                raise RuntimeError('BackPack speed test requires the registered reciprocal tunnel endpoints.')
         ready=False
         for attempt in range(8):
             if peer_reachable(a_id,a_item,a_ip,b_ip) and peer_reachable(b_id,b_item,b_ip,a_ip):

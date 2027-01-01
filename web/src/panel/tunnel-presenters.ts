@@ -9,6 +9,7 @@ export function tunnelTrafficCell(traffic: TrafficSnapshot | null | undefined): 
     : `<small title="${panelHtml('panel.noCountersReportedForThisTunnel')}">${panelHtml('panel.noTrafficSample')}</small>`;
 }
 import type { TunnelRecord } from './forward-model';
+import type { SpeedtestView } from './tunnel-speedtest-state';
 
 export function tunnelInactiveReason(tunnels: TunnelRecord[]): string {
   const local = tunnels.find((tunnel) => String(tunnel.server_id || 'local') === 'local') || tunnels[0];
@@ -54,7 +55,7 @@ export function tunnelType(tunnel: TunnelRecord): string {
   return kind.startsWith('backhaul') ? 'Backhaul TUN' : kind || '—';
 }
 
-type SpeedTest = { state?: string; a_server?: string; b_server?: string; a_local_ip?: string; b_local_ip?: string; a_to_b_mbps?: number; b_to_a_mbps?: number };
+type SpeedTest = { state?: string; error?: string; a_server?: string; b_server?: string; a_local_ip?: string; b_local_ip?: string; a_to_b_mbps?: number; b_to_a_mbps?: number };
 function speedTestOf(tunnel: TunnelRecord): SpeedTest | undefined {
   return (tunnel.speedtest || tunnel.metadata?.speedtest) as SpeedTest | undefined;
 }
@@ -82,10 +83,13 @@ export function pendingTunnelDesiredLabel(tunnels: TunnelRecord[]): string {
   }).filter(Boolean).join(' ⇄ ');
 }
 
-export function tunnelSpeedTestText(tunnels: TunnelRecord[]): string {
-  const test = tunnels.map(speedTestOf).find((item): item is SpeedTest => Boolean(item));
+export function tunnelSpeedTestText(tunnels: TunnelRecord[], view?: SpeedtestView): string {
+  if (view?.state === 'running') return panelText('panel.testing');
+  if (view?.state === 'error') return panelText('panel.speedTestSkipped3', { value: view.error || panelText('panel.unknownError') });
+  if (view?.state === 'unsupported') return panelText('panel.thisTunnelTypeHasNoTestable2');
+  const test = view || tunnels.map(speedTestOf).find((item): item is SpeedTest => Boolean(item));
   if (!test || test.state === 'unsupported') return '—';
-  if (test.state !== 'complete') return test.state === 'error' ? panelText('panel.unavailable2') : '—';
+  if (test.state !== 'complete') return test.state === 'error' ? panelText('panel.speedTestSkipped3', { value: test.error || panelText('panel.unknownError') }) : '—';
   return `A→B ${Number(test.a_to_b_mbps).toFixed(2)} · B→A ${Number(test.b_to_a_mbps).toFixed(2)} Mbps`;
 }
 
@@ -94,6 +98,7 @@ export function speedTestEligible(tunnels: TunnelRecord[]): boolean {
     const metadata = tunnel.metadata || {};
     if (metadata.manager === 'Pango') return metadata.pango_type === 'tun' && metadata.pango_transport !== 'ipx';
     if (metadata.manager === 'Backhaul') return metadata.carrier === 'tun';
+    if (metadata.manager === 'BackPack') return Boolean(metadata.tun_name && metadata.tun_local && metadata.tun_remote);
     return !['erspan', 'gretap', 'geneve', 'vxlan'].includes(String(metadata.transport || ''));
   });
 }
