@@ -1,3 +1,17 @@
+## epsilon.34
+
+### Disk-backed signed update staging (Stable)
+
+- Stage the downloaded and verified release in a private root-owned directory under `/var/cache`, not the small `/run` tmpfs. Validate every parent directory against unsafe ownership, mode and symlinks.
+- Check free space before writing the archive and extracting the signed source, and show a clear capacity error before the installer starts. Signature validation and rollback behavior remain unchanged.
+- Existing installations with a small `/run` must perform the first upgrade using the official signed archive on disk; the corrected updater applies to later upgrades.
+
+### فارسی
+
+- انتقال فایل موقت آپدیت از فضای محدود `/run` به پوشهٔ خصوصی root در `/var/cache` و بررسی امنیت مالکیت و همهٔ مسیرهای والد.
+- بررسی فضای آزاد قبل از ذخیره و استخراج بسته؛ در صورت کمبود فضا، قبل از اجرای اینستالر پیام روشن نمایش داده می‌شود. امضا و رول‌بک همچنان الزامی است.
+- روی سرورهای دارای `/run` کوچک، نخستین ارتقا با بستهٔ رسمی امضاشده روی دیسک انجام شود؛ سپس آپدیتر اصلاح‌شده در ارتقاهای بعدی استفاده خواهد شد.
+
 ## epsilon.33
 
 ### BackPack manual speed-test feedback (Stable)
