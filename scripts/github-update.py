@@ -23,7 +23,10 @@ REF = 'latest-release'
 API = f'https://api.github.com/repos/{OWNER}/{REPOSITORY}'
 STATUS = pathlib.Path('/var/lib/tunnelmgr/github-update.json')
 CHANNEL_FILE = pathlib.Path('/etc/tunnelmgr/update-channel')
-UPDATE_STAGING_PARENT = pathlib.Path('/run')
+# The signed archives and their expanded trees can exceed a small /run tmpfs.
+# /var/cache is normally disk-backed; validate every ancestor before use.
+UPDATE_STAGING_PARENT = pathlib.Path('/var/cache')
+UPDATE_STAGING_RESERVE_BYTES = 16 * 1024 * 1024
 INSTALLED_APP = pathlib.Path('/opt/tunnelmgr/tunnelmgr/tunnelctl.py')
 TOKEN_FILE = pathlib.Path('/var/lib/tunnelmgr/github-dashboard-token.enc')
 TOKEN_KEY = pathlib.Path('/var/lib/tunnelmgr/mfa.key')
@@ -371,6 +374,16 @@ def check(save=True):
     return status
 
 
+def check_staging_space(directory, required_bytes):
+    free = shutil.disk_usage(directory).free
+    required = required_bytes + UPDATE_STAGING_RESERVE_BYTES
+    if free < required:
+        mib = 1024 * 1024
+        raise RuntimeError(f'Insufficient update staging space on {UPDATE_STAGING_PARENT}: '
+                           f'{free // mib} MiB available; at least {(required + mib - 1) // mib} MiB required. '
+                           'No installer was started.')
+
+
 def safe_extract(archive, destination):
     root = pathlib.Path(destination).resolve()
     with tarfile.open(archive, 'r:gz') as bundle:
@@ -383,17 +396,23 @@ def safe_extract(archive, destination):
             target = (root / member.name).resolve()
             if target != root and root not in target.parents:
                 raise ValueError('GitHub archive path leaves the update directory.')
+        # The archive has already passed signature verification in install().
+        # Check the unpacked size before writing files or starting the installer.
+        check_staging_space(root, sum(member.size for member in members if member.isfile()))
         bundle.extractall(root)
 
 
 def root_only_staging_parent():
-    try:
-        metadata = UPDATE_STAGING_PARENT.lstat()
-    except OSError as error:
-        raise RuntimeError('Root-only update staging directory is unavailable.') from error
-    if (not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != 0 or
-            metadata.st_mode & 0o022):
-        raise RuntimeError('Update staging directory must be a non-writable root-owned directory.')
+    # lstat rejects symlinks. Check the entire chain so an unprivileged user
+    # cannot redirect or replace the verified payload through a writable parent.
+    for directory in (*reversed(UPDATE_STAGING_PARENT.parents), UPDATE_STAGING_PARENT):
+        try:
+            metadata = directory.lstat()
+        except OSError as error:
+            raise RuntimeError('Root-only update staging directory is unavailable.') from error
+        if (not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != 0 or
+                metadata.st_mode & 0o022):
+            raise RuntimeError('Update staging directory and ancestors must be non-writable root-owned directories.')
     return str(UPDATE_STAGING_PARENT)
 
 
@@ -438,14 +457,17 @@ def install():
     write_status(status)
     try:
         # This process runs as root. Keep the verified archive and extracted
-        # installer under root-owned /run so tunnelmgr cannot replace files
-        # between signature verification and root execution.
+        # installer in a private directory on the validated root-owned disk
+        # path so tunnelmgr cannot replace files between verification and root execution.
         with tempfile.TemporaryDirectory(prefix='avatun-github-update-',
                                           dir=root_only_staging_parent()) as tmp:
             work = pathlib.Path(tmp)
             archive = work / 'source.tar.gz'
-            archive.write_bytes(request(status['archive_url'], 'application/octet-stream',
-                                        timeout=RELEASE_ARCHIVE_DOWNLOAD_TIMEOUT_SECONDS))
+            archive_bytes = request(status['archive_url'], 'application/octet-stream',
+                                    timeout=RELEASE_ARCHIVE_DOWNLOAD_TIMEOUT_SECONDS)
+            check_staging_space(work, len(archive_bytes))
+            archive.write_bytes(archive_bytes)
+            del archive_bytes
             signature = work / 'source.tar.gz.sig'
             signature.write_bytes(request(status['signature_url'], 'application/octet-stream',
                                           timeout=RELEASE_SIGNATURE_DOWNLOAD_TIMEOUT_SECONDS))

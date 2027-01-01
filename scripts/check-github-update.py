@@ -133,11 +133,12 @@ class UpdateTimeoutBudgetTests(unittest.TestCase):
             self.assertEqual(json.loads(status.read_text())['state'], 'queued')
 
     def test_update_staging_requires_non_writable_root_owned_directory(self):
-        candidate = pathlib.Path('/run')
+        candidate = pathlib.Path('/var/cache')
+        self.assertEqual(github_update.UPDATE_STAGING_PARENT, candidate)
         metadata = SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0)
         with patch.object(github_update, 'UPDATE_STAGING_PARENT', candidate), \
              patch.object(type(candidate), 'lstat', return_value=metadata):
-            self.assertEqual(github_update.root_only_staging_parent(), '/run')
+            self.assertEqual(github_update.root_only_staging_parent(), '/var/cache')
         writable = SimpleNamespace(st_mode=stat.S_IFDIR | 0o777, st_uid=0)
         with patch.object(github_update, 'UPDATE_STAGING_PARENT', candidate), \
              patch.object(type(candidate), 'lstat', return_value=writable):
@@ -148,6 +149,39 @@ class UpdateTimeoutBudgetTests(unittest.TestCase):
              patch.object(type(candidate), 'lstat', return_value=user_owned):
             with self.assertRaisesRegex(RuntimeError, 'non-writable root-owned'):
                 github_update.root_only_staging_parent()
+
+    def test_update_staging_rejects_writable_or_symlink_ancestor(self):
+        candidate = pathlib.Path('/var/cache')
+        good = SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0)
+        for bad in (SimpleNamespace(st_mode=stat.S_IFDIR | 0o775, st_uid=0),
+                    SimpleNamespace(st_mode=stat.S_IFLNK | 0o777, st_uid=0)):
+            with self.subTest(bad=bad), patch.object(github_update, 'UPDATE_STAGING_PARENT', candidate), \
+                 patch.object(type(candidate), 'lstat', autospec=True,
+                              side_effect=lambda path: bad if path == pathlib.Path('/var') else good):
+                with self.assertRaisesRegex(RuntimeError, 'non-writable root-owned'):
+                    github_update.root_only_staging_parent()
+
+    def test_signed_archive_extraction_capacity_fails_before_writes(self):
+        # A compressible fixture mimics the disparity between archive and
+        # extracted size. No real network, filesystem pressure, or installer.
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            archive = root / 'fixture.tar.gz'
+            destination = root / 'out'
+            destination.mkdir()
+            payload = b'0' * (2 * 1024 * 1024)
+            with tarfile.open(archive, 'w:gz') as bundle:
+                member = tarfile.TarInfo('fixture.bin')
+                member.size = len(payload)
+                bundle.addfile(member, io.BytesIO(payload))
+            reserve = github_update.UPDATE_STAGING_RESERVE_BYTES
+            with patch.object(github_update.shutil, 'disk_usage', return_value=SimpleNamespace(free=reserve + len(payload) - 1)):
+                with self.assertRaisesRegex(RuntimeError, 'No installer was started'):
+                    github_update.safe_extract(archive, destination)
+            self.assertEqual(list(destination.iterdir()), [])
+            with patch.object(github_update.shutil, 'disk_usage', return_value=SimpleNamespace(free=reserve + len(payload))):
+                github_update.safe_extract(archive, destination)
+            self.assertEqual((destination / 'fixture.bin').read_bytes(), payload)
 
     def test_request_deadline_bounds_slow_trickled_response(self):
         class SlowResponse:
@@ -237,14 +271,14 @@ class UpdateTimeoutBudgetTests(unittest.TestCase):
                   }),
                   patch.object(github_update, 'request', side_effect=[archive_payload.getvalue(), b'signature']),
                   patch.object(github_update, 'verify_release_archive'),
-                  patch.object(github_update, 'root_only_staging_parent', return_value='/run'),
+                  patch.object(github_update, 'root_only_staging_parent', return_value='/var/cache'),
                   patch.object(github_update.tempfile, 'TemporaryDirectory', side_effect=secure_tempdir),
                   patch.object(github_update, 'write_status', side_effect=lambda data: status_writes.append(dict(data))),
                   patch.object(github_update.subprocess, 'run', side_effect=execute_release) as run):
                 github_update.install()
 
             self.assertNotIn('timeout', run.call_args.kwargs)
-            self.assertEqual(requested_tempdirs, ['/run'])
+            self.assertEqual(requested_tempdirs, ['/var/cache'])
             self.assertIsNot(signal.getsignal(signal.SIGTERM), signal.SIG_IGN)
             self.assertEqual(status_writes[-1]['state'], 'updated')
             self.assertEqual(status_writes[-1]['current_version'], 'delta.20')
@@ -279,7 +313,7 @@ class UpdateTimeoutBudgetTests(unittest.TestCase):
                                        stderr='rollback completed')
             make_tempdir = tempfile.TemporaryDirectory
             def tempdir_in_fixture(prefix, dir):
-                self.assertEqual(dir, '/run')
+                self.assertEqual(dir, '/var/cache')
                 return make_tempdir(prefix=prefix, dir=folder)
 
             with (patch.object(github_update, 'STATUS', status_path),
@@ -291,7 +325,7 @@ class UpdateTimeoutBudgetTests(unittest.TestCase):
                   }),
                   patch.object(github_update, 'request', side_effect=[archive_payload.getvalue(), b'signature']),
                   patch.object(github_update, 'verify_release_archive'),
-                  patch.object(github_update, 'root_only_staging_parent', return_value='/run'),
+                  patch.object(github_update, 'root_only_staging_parent', return_value='/var/cache'),
                   patch.object(github_update.tempfile, 'TemporaryDirectory', side_effect=tempdir_in_fixture),
                   patch.object(github_update, 'write_status', side_effect=lambda data: status_writes.append(dict(data))),
                   patch.object(github_update.subprocess, 'run', side_effect=terminate_child)):
@@ -320,7 +354,7 @@ class UpdateTimeoutBudgetTests(unittest.TestCase):
             status_writes = []
             make_tempdir = tempfile.TemporaryDirectory
             def tempdir_in_fixture(prefix, dir):
-                self.assertEqual(dir, '/run')
+                self.assertEqual(dir, '/var/cache')
                 return make_tempdir(prefix=prefix, dir=folder)
             def terminate_child(*_args, **_kwargs):
                 github_update.signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
@@ -334,7 +368,7 @@ class UpdateTimeoutBudgetTests(unittest.TestCase):
                   }),
                   patch.object(github_update, 'request', side_effect=[archive_payload.getvalue(), b'signature']),
                   patch.object(github_update, 'verify_release_archive'),
-                  patch.object(github_update, 'root_only_staging_parent', return_value='/run'),
+                  patch.object(github_update, 'root_only_staging_parent', return_value='/var/cache'),
                   patch.object(github_update.tempfile, 'TemporaryDirectory', side_effect=tempdir_in_fixture),
                   patch.object(github_update, 'write_status', side_effect=lambda data: status_writes.append(dict(data))),
                   patch.object(github_update.subprocess, 'run', side_effect=terminate_child)):
