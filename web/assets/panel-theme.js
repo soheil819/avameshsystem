@@ -53,6 +53,15 @@ var ApiNetworkError = class extends Error {
     this.name = "ApiNetworkError";
   }
 };
+var ApiHttpError = class extends Error {
+  constructor(status, hasDetail, outcomeUnknown, message) {
+    super(message);
+    this.status = status;
+    this.hasDetail = hasDetail;
+    this.outcomeUnknown = outcomeUnknown;
+    this.name = "ApiHttpError";
+  }
+};
 async function requestJson(path, options = {}, onHttpError) {
   const headers = new Headers({ "Content-Type": "application/json" });
   new Headers(options.headers).forEach((value, key) => headers.set(key, value));
@@ -75,7 +84,8 @@ async function requestJson(path, options = {}, onHttpError) {
   if (!response.ok) {
     const payload = typeof data === "object" && data !== null ? data : {};
     onHttpError?.(path, response.status, payload);
-    throw new Error(payload.error || `\u062E\u0637\u0627\u06CC ${response.status}`);
+    const detail = typeof payload.error === "string" ? payload.error.trim() : "";
+    throw new ApiHttpError(response.status, Boolean(detail), payload.outcome_unknown === true, detail || `\u062E\u0637\u0627\u06CC ${response.status}`);
   }
   return data;
 }

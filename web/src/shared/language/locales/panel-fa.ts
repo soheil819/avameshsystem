@@ -1263,6 +1263,8 @@ export const panelFa = {
   'panel.theInstallerFinishedSuccessfullyVersionVerified': "نصب‌کننده بدون خطا تمام شد و نسخهٔ {value} روی سرور تأیید شد.",
   'panel.theVersionWasAlreadyThatAlone': "شمارهٔ نسخه از قبل {value} بود، اما این به‌تنهایی موفقیت نصب وابستگی‌ها را تأیید نمی‌کند.",
   'panel.theServerReportedVersionExpected': "نسخهٔ گزارش‌شده {v0} است و نسخهٔ مورد انتظار {v1} می‌باشد.",
+  'panel.managedUpdateOutcomeUnknown': "نتیجهٔ آپدیت تأیید نشد",
+  'panel.managedUpdateCheckBeforeRetry': "ارتباط پیش از دریافت نتیجهٔ قطعی قطع شد. ممکن است نصب ادامه داشته باشد؛ پیش از تلاش مجدد، نسخه و سلامت سرویس نود را بررسی کنید.",
   'panel.updateIncomplete': "به‌روزرسانی کامل نشد",
   'panel.installationStopped': "{value} · نصب متوقف شد",
   'panel.theInstallerStoppedWithAnError': "نصب‌کننده با خطا متوقف شد. {value} جزئیات خطا را باز کن و پس از رفع آن دوباره تلاش کن.",

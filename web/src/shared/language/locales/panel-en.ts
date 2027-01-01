@@ -1261,6 +1261,8 @@ export const panelEn = {
   'panel.theInstallerFinishedSuccessfullyVersionVerified': "The installer finished successfully. Version {value} verified on the server.",
   'panel.theVersionWasAlreadyThatAlone': "The version was already {value}. That alone doesn’t confirm that dependencies installed successfully.",
   'panel.theServerReportedVersionExpected': "The server reported version {v0}. Expected {v1}.",
+  'panel.managedUpdateOutcomeUnknown': "Update outcome not confirmed",
+  'panel.managedUpdateCheckBeforeRetry': "The connection ended before a confirmed result. The installer may still be running; check the node version and service health before attempting another update.",
   'panel.updateIncomplete': "Update incomplete",
   'panel.installationStopped': "{value} · Installation stopped",
   'panel.theInstallerStoppedWithAnError': "The installer stopped with an error. {value} Open the details and fix the error before retrying.",

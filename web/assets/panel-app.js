@@ -1241,6 +1241,8 @@ var panelFa = {
   "panel.theInstallerFinishedSuccessfullyVersionVerified": "\u0646\u0635\u0628\u200C\u06A9\u0646\u0646\u062F\u0647 \u0628\u062F\u0648\u0646 \u062E\u0637\u0627 \u062A\u0645\u0627\u0645 \u0634\u062F \u0648 \u0646\u0633\u062E\u0647\u0654 {value} \u0631\u0648\u06CC \u0633\u0631\u0648\u0631 \u062A\u0623\u06CC\u06CC\u062F \u0634\u062F.",
   "panel.theVersionWasAlreadyThatAlone": "\u0634\u0645\u0627\u0631\u0647\u0654 \u0646\u0633\u062E\u0647 \u0627\u0632 \u0642\u0628\u0644 {value} \u0628\u0648\u062F\u060C \u0627\u0645\u0627 \u0627\u06CC\u0646 \u0628\u0647\u200C\u062A\u0646\u0647\u0627\u06CC\u06CC \u0645\u0648\u0641\u0642\u06CC\u062A \u0646\u0635\u0628 \u0648\u0627\u0628\u0633\u062A\u06AF\u06CC\u200C\u0647\u0627 \u0631\u0627 \u062A\u0623\u06CC\u06CC\u062F \u0646\u0645\u06CC\u200C\u06A9\u0646\u062F.",
   "panel.theServerReportedVersionExpected": "\u0646\u0633\u062E\u0647\u0654 \u06AF\u0632\u0627\u0631\u0634\u200C\u0634\u062F\u0647 {v0} \u0627\u0633\u062A \u0648 \u0646\u0633\u062E\u0647\u0654 \u0645\u0648\u0631\u062F \u0627\u0646\u062A\u0638\u0627\u0631 {v1} \u0645\u06CC\u200C\u0628\u0627\u0634\u062F.",
+  "panel.managedUpdateOutcomeUnknown": "\u0646\u062A\u06CC\u062C\u0647\u0654 \u0622\u067E\u062F\u06CC\u062A \u062A\u0623\u06CC\u06CC\u062F \u0646\u0634\u062F",
+  "panel.managedUpdateCheckBeforeRetry": "\u0627\u0631\u062A\u0628\u0627\u0637 \u067E\u06CC\u0634 \u0627\u0632 \u062F\u0631\u06CC\u0627\u0641\u062A \u0646\u062A\u06CC\u062C\u0647\u0654 \u0642\u0637\u0639\u06CC \u0642\u0637\u0639 \u0634\u062F. \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A \u0646\u0635\u0628 \u0627\u062F\u0627\u0645\u0647 \u062F\u0627\u0634\u062A\u0647 \u0628\u0627\u0634\u062F\u061B \u067E\u06CC\u0634 \u0627\u0632 \u062A\u0644\u0627\u0634 \u0645\u062C\u062F\u062F\u060C \u0646\u0633\u062E\u0647 \u0648 \u0633\u0644\u0627\u0645\u062A \u0633\u0631\u0648\u06CC\u0633 \u0646\u0648\u062F \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F.",
   "panel.updateIncomplete": "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u06A9\u0627\u0645\u0644 \u0646\u0634\u062F",
   "panel.installationStopped": "{value} \xB7 \u0646\u0635\u0628 \u0645\u062A\u0648\u0642\u0641 \u0634\u062F",
   "panel.theInstallerStoppedWithAnError": "\u0646\u0635\u0628\u200C\u06A9\u0646\u0646\u062F\u0647 \u0628\u0627 \u062E\u0637\u0627 \u0645\u062A\u0648\u0642\u0641 \u0634\u062F. {value} \u062C\u0632\u0626\u06CC\u0627\u062A \u062E\u0637\u0627 \u0631\u0627 \u0628\u0627\u0632 \u06A9\u0646 \u0648 \u067E\u0633 \u0627\u0632 \u0631\u0641\u0639 \u0622\u0646 \u062F\u0648\u0628\u0627\u0631\u0647 \u062A\u0644\u0627\u0634 \u06A9\u0646.",
@@ -1986,6 +1988,15 @@ var ApiNetworkError = class extends Error {
     this.name = "ApiNetworkError";
   }
 };
+var ApiHttpError = class extends Error {
+  constructor(status, hasDetail, outcomeUnknown, message) {
+    super(message);
+    this.status = status;
+    this.hasDetail = hasDetail;
+    this.outcomeUnknown = outcomeUnknown;
+    this.name = "ApiHttpError";
+  }
+};
 async function requestJson(path2, options = {}, onHttpError) {
   const headers = new Headers({ "Content-Type": "application/json" });
   new Headers(options.headers).forEach((value, key) => headers.set(key, value));
@@ -2008,7 +2019,8 @@ async function requestJson(path2, options = {}, onHttpError) {
   if (!response.ok) {
     const payload = typeof data === "object" && data !== null ? data : {};
     onHttpError?.(path2, response.status, payload);
-    throw new Error(payload.error || `\u062E\u0637\u0627\u06CC ${response.status}`);
+    const detail = typeof payload.error === "string" ? payload.error.trim() : "";
+    throw new ApiHttpError(response.status, Boolean(detail), payload.outcome_unknown === true, detail || `\u062E\u0637\u0627\u06CC ${response.status}`);
   }
   return data;
 }
@@ -4176,10 +4188,12 @@ function createServerUpdates({ state: state2, api: api2, panelVersion: panelVers
     paintProgress(panelText("panel.installingAndSyncingTheManagedNode"));
     let result = null;
     let error = "";
+    let outcomeUnknown = false;
     try {
       result = await api2(`/api/v1/servers/${encodeURIComponent(id)}/install`, { method: "POST", body: "{}" });
     } catch (reason) {
       error = messageFrom9(reason) || panelText("panel.unknownError");
+      outcomeUnknown = reason instanceof ApiNetworkError || reason instanceof ApiHttpError && (reason.outcomeUnknown || [502, 503, 504].includes(reason.status) && !reason.hasDetail);
     }
     const preflightConflict = (error || result?.output || "").includes("AVATUN_IPSEC_CONFLICT:");
     if (!preflightConflict) paintProgress(panelText("panel.verifyingInstallation"));
@@ -4199,7 +4213,7 @@ function createServerUpdates({ state: state2, api: api2, panelVersion: panelVers
     const upToDate = installed === desired;
     const succeeded = !error && result?.ok === true && verifiedVersion === desired && upToDate;
     const details = error || result?.output || "";
-    paintProgress(succeeded ? panelText("panel.updateComplete") : panelText("panel.updateFailed"), succeeded);
+    paintProgress(succeeded ? panelText("panel.updateComplete") : outcomeUnknown ? panelText("panel.managedUpdateOutcomeUnknown") : panelText("panel.updateFailed"), succeeded);
     const finalButton = findButton() || button;
     const finalFill = finalButton.querySelector(".server-install-fill");
     if (finalFill) finalFill.style.background = succeeded ? "linear-gradient(90deg,#087f78,#20b89f)" : "linear-gradient(90deg,#a83d44,#e35c64)";
@@ -4213,6 +4227,8 @@ function createServerUpdates({ state: state2, api: api2, panelVersion: panelVers
       });
     } else if (succeeded) {
       showServerUpdateDialog2({ title: panelText("panel.updateSuccessful"), subtitle: `${id} \xB7 avameshsystem ${desired}`, body: panelText("panel.theInstallerFinishedSuccessfullyVersionVerified", { value: desired }) });
+    } else if (outcomeUnknown) {
+      showServerUpdateDialog2({ title: panelText("panel.managedUpdateOutcomeUnknown"), subtitle: panelText("panel.currentVersion2", { v0: id, v1: installed }), body: panelText("panel.managedUpdateCheckBeforeRetry"), details });
     } else if (error || result?.ok === false) {
       const versionNote = upToDate ? panelText("panel.theVersionWasAlreadyThatAlone", { value: desired }) : panelText("panel.theServerReportedVersionExpected", { v0: installed, v1: desired });
       showServerUpdateDialog2({ title: panelText("panel.updateIncomplete"), subtitle: panelText("panel.installationStopped", { value: id }), body: panelText("panel.theInstallerStoppedWithAnError", { value: versionNote }), details, retryId: id });

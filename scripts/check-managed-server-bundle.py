@@ -51,6 +51,24 @@ class ManagedBundleChecks(unittest.TestCase):
                      'vendor/avamesh-readonly/avamesh-readonly-linux-amd64','vendor/avamesh-readonly/avamesh-readonly-linux-arm64'):
             self.assertIn(path,captured)
 
+    def test_preflight_timeout_is_reported_without_starting_installer(self):
+        with patch.object(tunnelctl, 'remote_ipsec_preflight', side_effect=subprocess.TimeoutExpired(['fixture-secret'], 20)), \
+             patch.object(tunnelctl.subprocess, 'run') as ssh:
+            with self.assertRaisesRegex(RuntimeError, 'preflight timed out before the installer started') as error:
+                tunnelctl.install_remote({})
+            self.assertNotIn('fixture-secret', str(error.exception))
+            ssh.assert_not_called()
+
+    def test_ssh_exit_without_output_does_not_claim_installation_stopped(self):
+        with patch.object(tunnelctl, 'remote_ipsec_preflight', return_value={'ok':True,'mode':'isolated-mmd'}), \
+             patch.object(tunnelctl, 'ssh_argv', return_value=['fixture-ssh']), \
+             patch.object(tunnelctl, 'server_remote') as verified, \
+             patch.object(tunnelctl.subprocess, 'run', return_value=subprocess.CompletedProcess(['fixture-ssh'],255,b'',b'')) as ssh:
+            with self.assertRaisesRegex(tunnelctl.ManagedUpdateOutcomeUnknown, r'confirmed result \(exit 255\)'):
+                tunnelctl.install_remote({})
+            self.assertEqual(ssh.call_count,1)
+            verified.assert_not_called()
+
     def test_missing_backhaul_distribution_fails_before_remote_install(self):
         root=pathlib.Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as work:

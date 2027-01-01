@@ -1196,6 +1196,8 @@ export const panelZhHans = {
   'panel.theInstallerFinishedSuccessfullyVersionVerified': "安装器成功完成。 版本{value}在服务器上验证。",
   'panel.theVersionWasAlreadyThatAlone': "这个版本已经是{value}。 光是这个版本并不能证实依赖性已经成功安装。",
   'panel.theServerReportedVersionExpected': "服务器报告版本为{v0}. Expect {v1}.",
+  'panel.managedUpdateOutcomeUnknown': "更新结果尚未确认",
+  'panel.managedUpdateCheckBeforeRetry': "连接在确认结果之前中断。安装程序可能仍在运行；再次更新前，请检查节点版本和服务状态。",
   'panel.updateIncomplete': "更新不完整",
   'panel.installationStopped': "{value} ——停止安装",
   'panel.theInstallerStoppedWithAnError': "安装器以错误停止. {value} 在重试前打开细节并修正错误。",

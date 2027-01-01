@@ -1196,6 +1196,8 @@ export const panelRu = {
   'panel.theInstallerFinishedSuccessfullyVersionVerified': "Установщик успешно закончил работу. Версия {value} проверена на сервере.",
   'panel.theVersionWasAlreadyThatAlone': "Версия была уже {value}. Это само по себе не подтверждает, что зависимости установлены успешно.",
   'panel.theServerReportedVersionExpected': "Сервер сообщил о версии {v0}. Ожидалось {v1}.",
+  'panel.managedUpdateOutcomeUnknown': "Результат обновления не подтверждён",
+  'panel.managedUpdateCheckBeforeRetry': "Соединение прервалось до подтверждения результата. Установка может продолжаться; перед повторной попыткой проверьте версию узла и состояние службы.",
   'panel.updateIncomplete': "Обновление неполное",
   'panel.installationStopped': "{value} - установка остановлена",
   'panel.theInstallerStoppedWithAnError': "Установщик остановился с ошибкой {value} Откройте детали и исправьте ошибку перед повторным использованием.",

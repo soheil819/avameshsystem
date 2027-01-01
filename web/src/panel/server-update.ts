@@ -1,4 +1,5 @@
 import { panelText } from '../shared/language/panel';
+import { ApiHttpError, ApiNetworkError } from '../shared/api';
 type ServerStatus = { id: string; app_version?: string };
 type InstallResult = { ok?: boolean; app_version?: string; output?: string };
 type UpdateDialog = { title: string; subtitle: string; body: string; details?: string; retryId?: string };
@@ -41,8 +42,12 @@ export function createServerUpdates({ state, api, panelVersion, refreshAll }: De
     paintProgress(panelText('panel.installingAndSyncingTheManagedNode'));
     let result: InstallResult | null = null;
     let error = '';
+    let outcomeUnknown = false;
     try { result = await api(`/api/v1/servers/${encodeURIComponent(id)}/install`, { method: 'POST', body: '{}' }) as InstallResult; }
-    catch (reason) { error = messageFrom(reason) || panelText('panel.unknownError'); }
+    catch (reason) {
+      error = messageFrom(reason) || panelText('panel.unknownError');
+      outcomeUnknown = reason instanceof ApiNetworkError || (reason instanceof ApiHttpError && (reason.outcomeUnknown || ([502, 503, 504].includes(reason.status) && !reason.hasDetail)));
+    }
 
     const preflightConflict = (error || result?.output || '').includes('AVATUN_IPSEC_CONFLICT:');
     if (!preflightConflict) paintProgress(panelText('panel.verifyingInstallation'));
@@ -60,7 +65,7 @@ export function createServerUpdates({ state, api, panelVersion, refreshAll }: De
     const upToDate = installed === desired;
     const succeeded = !error && result?.ok === true && verifiedVersion === desired && upToDate;
     const details = error || result?.output || '';
-    paintProgress(succeeded ? panelText('panel.updateComplete') : panelText('panel.updateFailed'), succeeded);
+    paintProgress(succeeded ? panelText('panel.updateComplete') : outcomeUnknown ? panelText('panel.managedUpdateOutcomeUnknown') : panelText('panel.updateFailed'), succeeded);
     const finalButton = findButton() || button;
     const finalFill = finalButton.querySelector<HTMLElement>('.server-install-fill');
     if (finalFill) finalFill.style.background = succeeded ? 'linear-gradient(90deg,#087f78,#20b89f)' : 'linear-gradient(90deg,#a83d44,#e35c64)';
@@ -72,6 +77,8 @@ export function createServerUpdates({ state, api, panelVersion, refreshAll }: De
         details });
     } else if (succeeded) {
       showServerUpdateDialog({ title: panelText('panel.updateSuccessful'), subtitle: `${id} · avameshsystem ${desired}`, body: panelText('panel.theInstallerFinishedSuccessfullyVersionVerified', { value: desired }) });
+    } else if (outcomeUnknown) {
+      showServerUpdateDialog({ title: panelText('panel.managedUpdateOutcomeUnknown'), subtitle: panelText('panel.currentVersion2', { v0: id, v1: installed }), body: panelText('panel.managedUpdateCheckBeforeRetry'), details });
     } else if (error || result?.ok === false) {
       const versionNote = upToDate ? panelText('panel.theVersionWasAlreadyThatAlone', { value: desired }) : panelText('panel.theServerReportedVersionExpected', { v0: installed, v1: desired });
       showServerUpdateDialog({ title: panelText('panel.updateIncomplete'), subtitle: panelText('panel.installationStopped', { value: id }), body: panelText('panel.theInstallerStoppedWithAnError', { value: versionNote }), details, retryId: id });

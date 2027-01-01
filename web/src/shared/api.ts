@@ -1,6 +1,7 @@
 export type ApiErrorPayload = {
   error?: string;
   restart_login?: boolean;
+  outcome_unknown?: boolean;
 };
 
 /** A transport failure raised before the server returns an HTTP response. */
@@ -9,6 +10,14 @@ export class ApiNetworkError extends Error {
     const detail = cause instanceof Error ? cause.message : String(cause);
     super(detail || 'Network request failed');
     this.name = 'ApiNetworkError';
+  }
+}
+
+export class ApiHttpError extends Error {
+  constructor(public readonly status: number, public readonly hasDetail: boolean,
+              public readonly outcomeUnknown: boolean, message: string) {
+    super(message);
+    this.name = 'ApiHttpError';
   }
 }
 
@@ -46,7 +55,8 @@ export async function requestJson<T>(
       ? data as ApiErrorPayload
       : {};
     onHttpError?.(path, response.status, payload);
-    throw new Error(payload.error || `خطای ${response.status}`);
+    const detail = typeof payload.error === "string" ? payload.error.trim() : "";
+    throw new ApiHttpError(response.status, Boolean(detail), payload.outcome_unknown === true, detail || `خطای ${response.status}`);
   }
 
   return data as T;

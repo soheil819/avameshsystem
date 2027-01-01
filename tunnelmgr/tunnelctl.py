@@ -4285,8 +4285,15 @@ def remote_ipsec_preflight(server):
         result["ike_runtime_ready"]=b"AVATUN_IPSEC_RUNTIME=ready" in p.stdout.splitlines()
     return result
 
+class ManagedUpdateOutcomeUnknown(RuntimeError):
+    """The request ended before the existing installer could confirm its outcome."""
+
+
 def install_remote(server):
-    check=remote_ipsec_preflight(server)
+    try:
+        check=remote_ipsec_preflight(server)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("Managed update preflight timed out before the installer started.") from None
     if not check["ok"]:raise RuntimeError(check["output"])
     root=pathlib.Path(__file__).resolve().parents[1]
     backhaul_bundle=root/"vendor/backhaul-release"
@@ -4337,8 +4344,17 @@ def install_remote(server):
     else:
         remote+=('if [ -f /opt/tunnelmgr/tunnelmgr/tunnelctl.py ]; then '
                  'sh "$stage/scripts/update-release.sh"; else sh "$stage/scripts/install-preview.sh"; fi')
-    p=subprocess.run(ssh_argv(server)+[remote],input=payload,capture_output=True,timeout=600)
-    if p.returncode:raise RuntimeError((p.stderr or p.stdout).decode(errors="replace")[-5000:])
+    try:
+        p=subprocess.run(ssh_argv(server)+[remote],input=payload,capture_output=True,timeout=600)
+    except subprocess.TimeoutExpired:
+        raise ManagedUpdateOutcomeUnknown("Managed update timed out during transfer or installation. Check the node's version and service status before retrying.") from None
+    if p.returncode:
+        detail=(p.stderr or p.stdout).decode(errors="replace").strip()[-5000:]
+        if p.returncode==255 or not detail:
+            # SSH failure is not proof the remote installer never started or
+            # finished. Avoid exposing command arguments on timeout or retrying.
+            raise ManagedUpdateOutcomeUnknown(f"Managed update did not return a confirmed result (exit {p.returncode}). Check the node's version and service status before retrying."+("\n"+detail if detail else ""))
+        raise RuntimeError("Managed update installer returned an error: "+detail)
     output=p.stdout.decode(errors="replace")[-5000:]
     actual_version=None
     last_error=None
@@ -4353,7 +4369,7 @@ def install_remote(server):
     if actual_version!=APP_VERSION:
         detail=f"Installer finished, but remote verification found {actual_version or 'no version'}; expected {APP_VERSION}."
         if last_error:detail+=f" Last verification error: {last_error}"
-        raise RuntimeError(detail+" "+output)
+        raise ManagedUpdateOutcomeUnknown(detail+" "+output)
     return {"ok":True,"app_version":actual_version,"output":output}
 def save(ident,mode,metadata):
     with db() as c:c.execute("INSERT INTO tunnels(id,kind,mode,metadata) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET mode=excluded.mode,metadata=excluded.metadata",(ident,"backhaul",mode,json.dumps(metadata)))
@@ -7919,7 +7935,9 @@ def server(host,port):
                         return self.send(200,{"ok":True,"reachable":True})
                     if server_action[2]=="ipsec-preflight":return self.send(200,remote_ipsec_preflight(srv))
                     return self.send(200,install_remote(srv))
-                except Exception as e:return self.send(502,{"error":str(e)})
+                except ManagedUpdateOutcomeUnknown as e:
+                    return self.send(502,{"error":str(e),"outcome_unknown":True})
+                except Exception as e:return self.send(502,{"error":str(e) or "The server operation failed without further details."})
             operator_action=re.fullmatch(r"/api/v1/tunnels/[a-z0-9_-]+/(start|stop|restart|health|delete)",self.path)
             speedtest_action=re.fullmatch(r"/api/v1/tunnels/([a-z0-9_-]+)/speedtest",self.path)
             operator_create=self.path in ("/api/v1/tunnels/native","/api/v1/tunnels/native-pair","/api/v1/tunnels/backhaul-pair","/api/v1/tunnels/pango-pair","/api/v1/tunnels/backpack-pair","/api/v1/tunnels/rebuild","/api/v1/tunnels/backhaul","/api/v1/tunnels/secrets","/api/v1/tunnels/wireguard-pair","/api/v1/tunnels/openvpn-pair","/api/v1/tunnels/mtu-probe") or bool(speedtest_action) or bool(re.fullmatch(r"/api/v1/servers/[a-z0-9][a-z0-9_-]{0,47}/tunnels/(native|backhaul|pango)",self.path))
