@@ -1,5 +1,6 @@
 ca-certificates
 curl
+libcurl3t64-gnutls
 iproute2
 openssl
 python3

@@ -41,7 +41,7 @@ APT_CONFIG="$work/apt.conf" apt-get update
 APT_CONFIG="$work/apt.conf" apt-get --download-only --yes --no-install-recommends install $(cat scripts/offline-packages-amd64.txt)
 # Keep the original signed upstream metadata rather than weakening APT signature checks.
 python3 - "$work" "$suite" <<'PY'
-import hashlib, pathlib, re, shutil, sys, subprocess
+import hashlib, pathlib, re, shutil, sys, subprocess, urllib.request, time
 root=pathlib.Path(sys.argv[1]); suite=sys.argv[2]; mirror=root/'mirror'
 selected={hashlib.sha256(p.read_bytes()).hexdigest():p for p in (root/'debs').glob('*.deb')}
 assert len(selected)>20
@@ -65,6 +65,28 @@ for pocket in (suite,suite+'-updates',suite+'-security'):
         raw=subprocess.check_output(['/usr/lib/apt/apt-helper','cat-file',str(matches[0])])
         assert manifest[path] == (hashlib.sha256(raw).hexdigest(),len(raw)),path
         target=dest/path; target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(raw)
+        # APT 2.x prefers Packages.xz even when the uncompressed index exists.
+        # Mirror the exact compressed artifact from the original signed snapshot,
+        # never recompress it (which would alter the signed digest).
+        compressed=path+'.xz'
+        if compressed in manifest:
+            expected_sha,expected_size=manifest[compressed]
+            base=f'https://archive.ubuntu.com/ubuntu/dists/{pocket}/'
+            urls=[base+str(pathlib.PurePosixPath(compressed).parent)+'/by-hash/SHA256/'+expected_sha,base+compressed]
+            payload=None
+            for attempt in range(3):
+                for url in urls:
+                    try:
+                        with urllib.request.urlopen(url,timeout=60) as response:
+                            body=response.read(expected_size+1)
+                        if len(body)==expected_size and hashlib.sha256(body).hexdigest()==expected_sha:
+                            payload=body;break
+                    except OSError:
+                        pass
+                if payload is not None: break
+                time.sleep(2)
+            assert payload is not None, f'Unable to retrieve exact signed compressed index {pocket}/{compressed}'
+            (dest/compressed).write_bytes(payload)
         for paragraph in raw.decode().split('\n\n'):
             digest=re.search(r'^SHA256: ([a-f0-9]{64})$',paragraph,re.M)
             if not digest or digest.group(1) not in selected: continue

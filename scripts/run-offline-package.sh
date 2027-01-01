@@ -42,7 +42,7 @@ Dir::Cache::srcpkgcache "$stage/srcpkgcache.bin";
 Acquire::Languages "none";
 Acquire::Retries "0";
 Acquire::By-Hash "false";
-Acquire::CompressionTypes::Order { "uncompressed"; };
+Acquire::CompressionTypes::Order { "xz"; "uncompressed"; };
 APT::Install-Recommends "false";
 APT::Install-Suggests "false";
 APT
@@ -57,7 +57,7 @@ printf '%s  %s\n' e87bce586acdb9136aa5b1f1d9c8db9f1ea1d145b6d86368c7f6f662f9f6a6
 apt-get update
 packages=$(cat scripts/offline-packages-amd64.txt)
 # Check dependency resolution without changing installed packages.
-apt-get --download-only --yes install --no-install-recommends $packages >/dev/null
+apt-get --download-only --yes install --no-upgrade --no-install-recommends $packages >/dev/null
 if [ "$mode" = check ]; then
     echo 'Offline package verification and dependency resolution complete.'
     exit 0
