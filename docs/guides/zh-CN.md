@@ -13,7 +13,7 @@
 | 概览 | 查看服务器和隧道的健康状态、拓扑和世界地图、实时 CPU、内存、Swap、磁盘、网卡收发速率、运行时间及采样时效。 |
 | 服务器 | 通过 SSH 纳管节点、测试连接、安装和更新管理程序、同步依赖、查看服务及版本，并设置地理位置和每台服务器的 Telegram 资源报告。可选择直连、跳板机或 Xray 作为 SSH 路径。受管节点可查看共享清单并申请更改自身的 SSH 路径，新路径在保存前会经过测试。 |
 | 隧道 | 成对创建端点，编辑配置及 MTU，查看状态、延迟和收发流量，对符合条件的 IP 链路运行 iperf3，并启动、停止、重建或删除隧道。重建会先验证两端配置、记录原状态，失败时尝试恢复。 |
-| Mesh 地图 | 支持查看拓扑、预览路由、部署、验证和修复。新 Mesh 在符合条件的活动 L3 隧道上使用 WireGuard 覆盖网络。移除 Mesh 不会删除底层隧道。 |
+| Mesh 地图 | 支持查看拓扑、预览路由、部署、验证和修复。新 Mesh 在符合条件的活动 L3 隧道上使用 WireGuard 覆盖网络。移除 Mesh 不会删除底层隧道。[当前 WireGuard 流程](../mesh-wireguard-readiness-fa.md)。 |
 | 端口转发 | 在控制端或受管节点设置 HAProxy TCP 监听，以隧道对端或 Mesh 地址为后端，支持权重、可选 PROXY protocol v2、健康检查和流量统计。 |
 | 代理线路 | 导入和管理 Xray 出站线路，为管理 SSH 指定代理，并在控制端或受管节点上设置 TCP 或 UDP 转发。 |
 | 用户和设置 | 观察者、操作员和管理员三种角色，账户密码、主题、TLS 证书、可选 TOTP、Telegram 接入和 GitHub 更新。观察者可读取有权限的数据，操作员还可创建和操作隧道。管理配置及部署需要管理员权限。 |
@@ -41,7 +41,7 @@
 
 建议使用 **Debian 12 或更新版本，或 Ubuntu 24.04 或更新版本**。需要 APT 提供的 **Python 3.11+**、systemd、支持所选协议的 Linux 内核模块，以及 root 或 sudo 权限。随附的 Backhaul 与 Pango 核心为 **amd64**，受管 Xray 支持 amd64 和 arm64。主机需要访问 APT 软件源。独立安装 Xray 时还需要访问官方发布文件。
 
-安装程序会更新 APT 软件包列表，并安装 HAProxy、WireGuard 工具、OpenVPN、strongSwan、BIRD 2、iperf3 等依赖。系统没有启用交换空间时，可能会创建 **512 MiB** 的持久 Swap 文件。若启用了 UFW，则安装程序会放行 TCP 8765。云服务商防火墙需单独配置。HAProxy 在 TCP 18404 上提供统计和 Prometheus 指标，`/metrics` 无需认证，因此应将该端口限制为监控系统访问。
+在已识别的 MMD 主机上不会运行 APT。安装程序会安装缺少的运行时依赖，包括 HAProxy、WireGuard 工具、OpenVPN、strongSwan、BIRD 2、iperf3 等依赖。系统没有启用交换空间时，可能会创建 **512 MiB** 的持久 Swap 文件。若启用了 UFW，则安装程序会放行 TCP 8765。云服务商防火墙需单独配置。HAProxy 在 TCP 18404 上提供统计和 Prometheus 指标，`/metrics` 无需认证，因此应将该端口限制为监控系统访问。
 
 ### 单行安装：先验证发布包
 

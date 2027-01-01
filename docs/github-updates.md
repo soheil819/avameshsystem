@@ -11,6 +11,8 @@ Manual release downloads and in-panel updates are public and require no GitHub t
 
 The updater downloads the exact release archive and detached OpenSSH signature, uses the pinned allowed-signers file under `/opt/tunnelmgr/packaging`, checks that the archive version agrees with the release tag, and uses the rollback-capable updater. The updater stages the archive and extracted tree in a private root-owned directory under `/var/cache`, checks free space, and rejects unsafe directory ownership or permissions. Back up state separately; program rollback does not substitute for a data backup. For installations with older bundled dependencies, see the [Backhaul migration notes](backhaul-legacy-migration.md) and [strongSwan coexistence notes](../docs-strongswan-coexistence.md).
 
+The standalone download-and-verify helper must come from an independently trusted checkout, requires an explicit release tag and an unprivileged user, and never starts installation. The local installer rejects an incomplete checkout rather than downloading code from a branch.
+
 ## First upgrade on a server with a small run tmpfs
 
 Starting with epsilon.34 the updater stages archives on disk under `/var/cache` instead of `/run`. Older updaters can fail with `OSError: [Errno 28] No space left on device` even when the main disk has space. The first upgrade must use the verified bootstrap below from a disk-backed home directory. This is for an **existing installation**, not a fresh server. Back up the database/configuration first and use a maintenance window: the panel restarts, and a managed Backhaul update may restart its services. The installer uses the rollback-capable release script. No GitHub token is required.

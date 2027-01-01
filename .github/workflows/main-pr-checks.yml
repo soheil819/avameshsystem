@@ -1,0 +1,59 @@
+name: Main pull request checks
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, 'ci/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: main-preflight-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  required:
+    name: Main PR validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out proposed code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Check installer and release safety
+        run: |
+          set -euo pipefail
+          sh -n install.sh
+          sh -n scripts/install-preview.sh
+          python3 -B scripts/check-github-update.py
+          python3 -B scripts/check-release-workflow.py
+          python3 -B scripts/check-installer-lock.py
+          python3 -B scripts/check-openvpn-pem.py
+          python3 -B scripts/check-signed-install.py
+
+      - name: Check tunnel and Mesh regressions
+        run: |
+          set -euo pipefail
+          python3 -B scripts/check-ike-port-allocation.py
+          python3 -B scripts/check-ike-pair.py
+          python3 -B scripts/check-tunnel-lifecycle.py
+          python3 -B scripts/check-ai-access-http.py
+          python3 -B scripts/check-panel-auth-policy.py
+          python3 -B scripts/check-mesh-release-safety.py
+          python3 -B scripts/check-mesh-status-cache.py
+
+      - name: Check UI types, build, tests and committed assets
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run check:ui
+          git diff --exit-code -- web/assets

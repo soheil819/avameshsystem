@@ -55,4 +55,6 @@ The installer installs missing runtime dependencies and starts the panel on TCP 
 
 ## Technical references
 
+[Current WireGuard Mesh workflow](docs/mesh-wireguard-readiness-fa.md) · [BackPack modes and testing limits](docs/backpack-pilot.md)
+
 [مرور عملیات](docs/operations-fa.md) · [MCP permissions](docs/scoped-ai-token-fa.md) · [Architecture history](outputs/architecture-plan-fa.md) · [Local preview](docs/run-local-fa.md) · [Tunnel lifecycle](docs/tunnel-lifecycle.md) · [Backhaul carriers](docs/backhaul-ip-carriers.md) · [Routed Mesh](docs/routed-mesh-fa.md) · [HAProxy stats](docs/haproxy-stats.md) · [Xray](docs/xray-proxy-lines.md) · [Telegram](docs/telegram.md) · [Updates](docs/github-updates.md)
