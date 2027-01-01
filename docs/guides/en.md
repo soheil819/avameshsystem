@@ -2,7 +2,7 @@
 
 [Project home](../../README.md) · [English](en.md) · [فارسی](fa.md) · [Русский](ru.md) · [简体中文](zh-CN.md)
 
-Current release: [`epsilon.30`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.30) **Stable**. Persian, English, Russian and Simplified Chinese are available in the web panel. Choose the interface language in **Settings → Panel language**.
+Current release: [`epsilon.34`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.34) **Stable**. Persian, English, Russian and Simplified Chinese are available in the web panel. Choose the interface language in **Settings → Panel language**.
 
 ![AvaMeshSystem dashboard with sample server data](../media/panel-overview-en.jpg)
 
@@ -47,11 +47,13 @@ The installer updates APT package metadata and installs dependencies such as HAP
 
 Paste this line as root or a user with sudo access. If curl is missing, install it with `apt-get update && apt-get install -y curl ca-certificates` (use sudo when not root). No signer file or GitHub login required. The bootstrap is SHA-256 pinned and verifies the release signature and archive SHA-256 before installing.
 
-**Stable `epsilon.30`**
+**Stable `epsilon.34`**
 
 ```bash
-( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.30.sh; printf '%s  %s\n' 4652b216e9265df8325c8baa9b61435dfc8a684f6a45a66eb3ddfc9e74ef2bd4 "$f" | sha256sum -c -; bash "$f" )
+( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.34.sh; printf '%s  %s\n' 3a112221a2fd938afa5fe52837987079e3a38af24784eb7960fc4ef9ad97be3b "$f" | sha256sum -c -; bash "$f" )
 ```
+
+Use this command only for a new installation. For an existing panel, use the [explicit signed update](../github-updates.md#first-upgrade-on-a-server-with-a-small-run-tmpfs) after backup; the new updater stages on disk, not a small `/run` tmpfs. For manually transferred files, [see the signed archive guide](../github-updates.md#manual-install-or-update-from-transferred-files).
 
 On a fresh interactive install, choose HTTP (test networks only) or HTTPS (secure). Existing access settings are preserved. HTTPS requires a certificate for direct remote access.
 

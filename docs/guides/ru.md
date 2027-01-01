@@ -2,7 +2,7 @@
 
 [Главная страница проекта](../../README.md) · [English](en.md) · [فارسی](fa.md) · [Русский](ru.md) · [简体中文](zh-CN.md)
 
-Текущий выпуск: [`epsilon.30`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.30) **Stable**. В панели доступны персидский, английский, русский и упрощённый китайский. Язык меняется в разделе **Настройки → Язык панели**.
+Текущий выпуск: [`epsilon.34`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.34) **Stable**. В панели доступны персидский, английский, русский и упрощённый китайский. Язык меняется в разделе **Настройки → Язык панели**.
 
 ![Обзор панели AvaMeshSystem с демонстрационными данными](../media/panel-overview-en.jpg)
 
@@ -47,11 +47,13 @@
 
 Выполните эту строку от root или пользователя с правами sudo. Если curl отсутствует, установите его командой `apt-get update && apt-get install -y curl ca-certificates` (с sudo для обычного пользователя). Файл ключей и вход в GitHub не нужны. Проверяются SHA-256 загрузчика, подпись релиза и SHA-256 архива до установки.
 
-**Стабильная `epsilon.30`**
+**Стабильная `epsilon.34`**
 
 ```bash
-( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.30.sh; printf '%s  %s\n' 4652b216e9265df8325c8baa9b61435dfc8a684f6a45a66eb3ddfc9e74ef2bd4 "$f" | sha256sum -c -; bash "$f" )
+( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.34.sh; printf '%s  %s\n' 3a112221a2fd938afa5fe52837987079e3a38af24784eb7960fc4ef9ad97be3b "$f" | sha256sum -c -; bash "$f" )
 ```
+
+Эта команда предназначена для новой установки. Для существующей панели после резервного копирования используйте [явное подписанное обновление](../github-updates.md#first-upgrade-on-a-server-with-a-small-run-tmpfs); новый механизм распаковывает архив на диске, а не в небольшом `/run` tmpfs. Для вручную перенесённых файлов см. [инструкцию](../github-updates.md#manual-install-or-update-from-transferred-files).
 
 При новой установке выберите HTTP (только тестовая сеть) или HTTPS (безопасный режим). Настройки существующих установок сохраняются. Для удалённого HTTPS нужен сертификат.
 

@@ -4,7 +4,7 @@
 
 [صفحهٔ پروژه](../../README.md) · [English](en.md) · [فارسی](fa.md) · [Русский](ru.md) · [简体中文](zh-CN.md)
 
-نسخهٔ فعلی پایدار [`epsilon.30`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.30) است. پنل از فارسی، انگلیسی، روسی و چینی ساده‌شده پشتیبانی می‌کند. زبان از **تنظیمات ← زبان پنل** عوض می‌شود.
+نسخهٔ فعلی پایدار [`epsilon.34`](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.34) است. پنل از فارسی، انگلیسی، روسی و چینی ساده‌شده پشتیبانی می‌کند. زبان از **تنظیمات ← زبان پنل** عوض می‌شود.
 
 ![داشبورد آوا مش با داده‌های نمونهٔ سرورها](../media/panel-overview.jpg)
 
@@ -49,11 +49,13 @@ Xray مدیریت‌شده حامل‌های TCP/RAW، WebSocket، gRPC، HTTPUp
 
 این یک خط را با کاربر root یا کاربر دارای sudo اجرا کنید. اگر curl نصب نیست، با `apt-get update && apt-get install -y curl ca-certificates` آن را نصب کنید (برای کاربر عادی از sudo استفاده کنید). نیازی به فایل کلید یا ورود به گیت‌هاب نیست. هش SHA-256 نصب‌کننده و امضا و هش بسته پیش از نصب بررسی می‌شوند.
 
-**پایدار `epsilon.30`**
+**پایدار `epsilon.34`**
 
 ```bash
-( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.30.sh; printf '%s  %s\n' 4652b216e9265df8325c8baa9b61435dfc8a684f6a45a66eb3ddfc9e74ef2bd4 "$f" | sha256sum -c -; bash "$f" )
+( set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$f" https://raw.githubusercontent.com/soheil819/avameshsystem/main/scripts/easy-install-epsilon.34.sh; printf '%s  %s\n' 3a112221a2fd938afa5fe52837987079e3a38af24784eb7960fc4ef9ad97be3b "$f" | sha256sum -c -; bash "$f" )
 ```
+
+این دستور مخصوص نصب تازه است. برای نصب موجود، پس از بکاپ از [دستور صریح آپدیت امضاشده](../github-updates.md#first-upgrade-on-a-server-with-a-small-run-tmpfs) استفاده کنید؛ آپدیتر جدید بسته را روی دیسک باز می‌کند، نه فضای کوچک `/run`. برای بسته‌ای که دستی منتقل کرده‌اید، [راهنمای نصب و آپدیت امضاشده](../github-updates.md#manual-install-or-update-from-transferred-files) را ببینید.
 
 در نصب تازه، HTTP (فقط شبکهٔ تست) یا HTTPS (امن) را انتخاب کنید. تنظیم فعلی نصب‌های قبلی حفظ می‌شود. دسترسی مستقیم HTTPS نیاز به گواهی دارد.
 

@@ -1,6 +1,6 @@
 # Release notes
 
-For production, see [epsilon.23 Stable](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.23). For Russian and Simplified Chinese, see [epsilon.24 Beta](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.24). The complete history of shipped releases is on [GitHub Releases](https://github.com/soheil819/avameshsystem/releases). The entries below document this source branch; the signed release tags carry their matching runtime changelog.
+For production, see [epsilon.34 Stable](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.34). Persian, English, Russian and Simplified Chinese are available in Stable. The complete history of shipped releases is on [GitHub Releases](https://github.com/soheil819/avameshsystem/releases). The entries below document this source branch; the signed release tags carry their matching runtime changelog.
 
 ## epsilon.04
 
