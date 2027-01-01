@@ -998,16 +998,8 @@ html[data-layout-theme="atlas"] .bottom-nav .tab.active{
         <b data-i18n="home.quick.tunnels">تونل‌ها</b>
         <span data-i18n="home.quick.tunnelsSub">سلامت، ترافیک و کنترل</span>
       </button>
-      <button type="button" class="quick" data-nav-target="services:pg-users">
-        <span class="quick-kicker">03 · DIRECTORY</span>
-        <b data-i18n="home.quick.services">کاربران سرویس</b>
-        <span data-i18n="home.quick.servicesSub">پاسارگارد و MMD</span>
-      </button>
-      <button type="button" class="quick" data-nav-target="billing:pasarguard">
-        <span class="quick-kicker">04 · RECEIPTS</span>
-        <b data-i18n="home.quick.billing">صف تمدید و رسید</b>
-        <span data-i18n="home.quick.billingSub">بررسی و تأیید پرداخت</span>
-      </button>
+
+
     </div>
 
     <div class="section-head">
@@ -1069,84 +1061,6 @@ html[data-layout-theme="atlas"] .bottom-nav .tab.active{
     </div>
   </section>
 
-  <!-- SERVICES VIEW -->
-  <section class="view" data-view="services" id="servicesView">
-    <div id="servicesGate" hidden></div>
-    <div id="servicesContent">
-      <div class="subnav" role="tablist">
-        <button type="button" data-services-sub="pg-users" data-i18n="services.pgUsers">کاربران پاسارگارد</button>
-        <button type="button" data-services-sub="mmd-users" data-i18n="services.mmdUsers">کاربران MMD</button>
-        <button type="button" data-services-sub="pg-admins" data-i18n="services.pgAdmins">مدیران پاسارگارد</button>
-      </div>
-
-      <div data-service-pane="pg-users">
-        <div class="toolbar">
-          <input id="pgUsersSearch" type="search" data-i18n-placeholder="services.searchPlaceholder" placeholder="جست‌وجوی نام کاربری…">
-          <select id="pgUsersStatusFilter">
-            <option value="all" data-i18n="services.allStatuses">همه وضعیت‌ها</option>
-            <option value="active" data-i18n="services.user.active">فعال</option>
-            <option value="limited" data-i18n="services.user.limited">سقف مصرف</option>
-            <option value="expired" data-i18n="services.user.expired">منقضی</option>
-            <option value="on_hold" data-i18n="services.user.on_hold">در انتظار</option>
-            <option value="disabled" data-i18n="services.user.disabled">غیرفعال</option>
-          </select>
-        </div>
-        <div id="pgUsersSort" class="sort-bar"></div>
-        <p id="pgUsersStatus" class="status-line" role="status"></p>
-        <div id="pgUsersList" class="list"></div>
-        <div id="pgUsersPager" class="pager" hidden></div>
-      </div>
-
-      <div data-service-pane="mmd-users" hidden>
-        <div class="toolbar">
-          <input id="mmdUsersSearch" type="search" data-i18n-placeholder="services.searchPlaceholder" placeholder="جست‌وجوی نام کاربری…">
-          <select id="mmdUsersStatusFilter">
-            <option value="all" data-i18n="services.allStatuses">همه وضعیت‌ها</option>
-            <option value="active" data-i18n="services.user.active">فعال</option>
-            <option value="disabled" data-i18n="services.user.disabled">غیرفعال</option>
-            <option value="revoked" data-i18n="services.user.revoked">لغوشده</option>
-          </select>
-        </div>
-        <p id="mmdUsersStatus" class="status-line" role="status"></p>
-        <div id="mmdUsersList" class="list"></div>
-        <div id="mmdUsersPager" class="pager" hidden></div>
-      </div>
-
-      <div data-service-pane="pg-admins" hidden>
-        <p id="pgAdminsStatus" class="status-line" role="status"></p>
-        <div id="pgAdminsList" class="list"></div>
-        <div id="pgAdminsPager" class="pager" hidden></div>
-      </div>
-    </div>
-  </section>
-
-  <!-- BILLING VIEW -->
-  <section class="view" data-view="billing" id="billingView">
-    <div id="billingGate" hidden></div>
-    <div id="billingContent">
-      <div class="section-head">
-        <h2 data-i18n="billing.title">تمدیدها و صف رسید</h2>
-        <button type="button" class="action" id="billingRefreshBtn" data-i18n="action.refresh">تازه‌سازی</button>
-      </div>
-      <div class="subnav" role="tablist">
-        <button type="button" id="billingTabPg" data-billing-provider="pasarguard">پاسارگارد</button>
-        <button type="button" id="billingTabMmd" data-billing-provider="mmd">MMD</button>
-      </div>
-      <div class="notice info" data-i18n="billing.panelOnlyNotice">تنظیمات شماره کارت، تعرفه و کلیدهای سرویس در Mini App نمایش داده نمی‌شوند و فقط از پنل وب اصلی مدیریت می‌شوند.</div>
-      <div class="toolbar">
-        <input id="billingSearch" type="search" data-i18n-placeholder="billing.searchPlaceholder" placeholder="جست‌وجوی نام کاربری یا دلیل…">
-        <select id="billingStatusFilter">
-          <option value="all" data-i18n="billing.filter.all">همه وضعیت‌ها</option>
-          <option value="pending" data-i18n="billing.filter.pending">در انتظار / بررسی</option>
-          <option value="approved" data-i18n="billing.filter.approved">تأییدشده</option>
-          <option value="rejected" data-i18n="billing.filter.rejected">ردشده</option>
-        </select>
-      </div>
-      <p id="billingStatus" class="status-line" role="status"></p>
-      <div id="billingList" class="list"></div>
-    </div>
-  </section>
-
   <!-- MORE / ACCESS & USER MANAGER VIEW -->
   <section class="view" data-view="more" id="moreView">
     <div class="section-head">
@@ -1155,7 +1069,7 @@ html[data-layout-theme="atlas"] .bottom-nav .tab.active{
 
     <div class="card">
       <div class="item-title" data-i18n="more.userManagerTitle">مدیریت مدیران پنل (User Manager)</div>
-      <div class="item-sub" data-i18n="more.userManagerSub">حساب‌های ورود به پنل مدیریت آوامش؛ کاملاً مجزا از کاربران سرویس و مدیران پاسارگارد.</div>
+      <div class="item-sub" data-i18n="more.userManagerSub">حساب‌های ورود به پنل مدیریت آوامش.</div>
       <div id="panelAdminsList" style="margin-top:10px"></div>
     </div>
 
@@ -1203,15 +1117,8 @@ html[data-layout-theme="atlas"] .bottom-nav .tab.active{
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M7.3 11L16.7 7M7.3 13l9.4 4"/></svg>
       <span data-i18n="nav.network">شبکه</span>
     </button>
-    <button type="button" class="tab" data-tab="services">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 19a6 6 0 0 1 12 0"/><circle cx="17" cy="9" r="2.5"/><path d="M15.5 19a4.5 4.5 0 0 1 5.5 0"/></svg>
-      <span data-i18n="nav.services">سرویس‌ها</span>
-    </button>
-    <button type="button" class="tab" data-tab="billing">
-      <span class="nav-badge" id="billingNavBadge" hidden>0</span>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16l-3-2-2 2-2-2-2 2-2-2-3 2z"/><path d="M9 9h6M9 13h4"/></svg>
-      <span data-i18n="nav.billing">تمدیدها</span>
-    </button>
+
+
     <button type="button" class="tab" data-tab="more">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>
       <span data-i18n="nav.more">بیشتر</span>

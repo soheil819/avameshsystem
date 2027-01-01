@@ -56,8 +56,9 @@ test('Servers distinguishes Core from slaves, separates destructive delete, and 
     assert.match(markup, /class="server-row server-row-slave"/);
     assert.match(markup, /server-role-badge is-slave/);
 
-    // Destructive delete separated from operational actions, IPsec preflight & install preserved
-    assert.match(markup, /class="server-actions-main"[\s\S]*data-server-action="ipsec-preflight"[\s\S]*data-server-action="install"[\s\S]*class="server-actions-danger"[\s\S]*data-server-action="delete"/);
+    // Keep operational actions distinct from deletion; preflight is automatic.
+    assert.match(markup, /class="server-actions-main"[\s\S]*data-server-action="test"[\s\S]*data-server-action="install"[\s\S]*data-server-action="edit"[\s\S]*class="server-actions-danger"[\s\S]*data-server-action="delete"/);
+    assert.doesNotMatch(markup, /data-server-action="ipsec-preflight"|بررسی IPsec/);
 
     // Update badge and SSH down state are semantically distinct
     assert.match(markup, /<span class="pill down">دردسترس نیست<\/span>/);
@@ -93,12 +94,12 @@ test('Traffic dashboard includes bar legend and preserves semantic table pill ov
   assert.match(css, /html\[data-layout-theme="atlas"\] \.table-wrap \.pill\.warn/);
 });
 
-test('User directories provide quick search/filter controls and Atlas badge contrast', () => {
-  assert.match(html, /id="pasarGuardUsersSearch"[^>]+type="search"/);
-  assert.match(html, /id="pasarGuardUsersStatusFilter"/);
-  assert.match(html, /id="avaMmdUsersSearch"[^>]+type="search"/);
-  assert.match(css, /html\[data-layout-theme="atlas"\] \.ava-user-badge\.is-active/);
-  assert.match(css, /html\[data-layout-theme="atlas"\] \.ava-user-badge\.is-expired/);
+test('Panel has no provider login, billing, or connection settings', () => {
+  assert.doesNotMatch(html, /id="(?:avaServiceCard|avaMmdProviderForm|avaManagerLoginForm|avaMmdLoginForm|avaOwnerBilling|avaWalletAdmin)"/);
+  assert.doesNotMatch(html, /data-page(?:-view)?="service-(?:users|billing)"/);
+  assert.match(html, /id="loginForm"/);
+  assert.match(html, /id="panelTlsCard"/);
+  assert.match(html, /data-page-view="accounts"/);
 });
 
 test('Panel CSS supports English LTR, responsive server cards, focus-visible, and reduced motion', () => {

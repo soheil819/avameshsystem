@@ -1,6 +1,295 @@
 # Release notes
 
 For production, see [epsilon.34 Stable](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.34). Persian, English, Russian and Simplified Chinese are available in Stable. The complete history of shipped releases is on [GitHub Releases](https://github.com/soheil819/avameshsystem/releases). The entries below document this source branch; the signed release tags carry their matching runtime changelog.
+## epsilon.34
+
+### Disk-backed signed update staging (Stable)
+
+- Stage the downloaded and verified release in a private root-owned directory under `/var/cache`, not the small `/run` tmpfs. Validate every parent directory against unsafe ownership, mode and symlinks.
+- Check free space before writing the archive and extracting the signed source, and show a clear capacity error before the installer starts. Signature validation and rollback behavior remain unchanged.
+- Existing installations with a small `/run` must perform the first upgrade using the official signed archive on disk; the corrected updater applies to later upgrades.
+
+### فارسی
+
+- انتقال فایل موقت آپدیت از فضای محدود `/run` به پوشهٔ خصوصی root در `/var/cache` و بررسی امنیت مالکیت و همهٔ مسیرهای والد.
+- بررسی فضای آزاد قبل از ذخیره و استخراج بسته؛ در صورت کمبود فضا، قبل از اجرای اینستالر پیام روشن نمایش داده می‌شود. امضا و رول‌بک همچنان الزامی است.
+- روی سرورهای دارای `/run` کوچک، نخستین ارتقا با بستهٔ رسمی امضاشده روی دیسک انجام شود؛ سپس آپدیتر اصلاح‌شده در ارتقاهای بعدی استفاده خواهد شد.
+
+## epsilon.33
+
+### BackPack manual speed-test feedback (Stable)
+
+- Preserve the running state across live table refreshes and display the direct result or error in the tunnel row.
+- Require the registered reciprocal BackPack TUN endpoints and verify their reported local addresses before using the existing manual speed test. No tunnel configuration or traffic routing is changed.
+- Retain the prior stable release fixes and signed-update workflow.
+
+### فارسی
+
+- حفظ وضعیت در حال تست با بازخوانی زندهٔ جدول و نمایش مستقیم نتیجه یا خطا در ردیف تونل.
+- بررسی تطابق آدرس داخلی و ثبت دو سمت تونل BackPack قبل از اجرای تست دستی موجود، بدون تغییر مسیر ترافیک.
+- حفظ اصلاحات پایدار قبلی و به‌روزرسانی امضاشده.
+
+## epsilon.32
+
+### SSH management status and proxy profiles (Stable)
+
+- Refresh the server card immediately on a successful manual SSH test and on reachability changes from the resource stream; retain separate managed-panel service and tunnel status.
+- Add node-bound SOCKS5 private-network and certificate-verified HTTPS proxy profiles for SSH management of registered nodes with trusted host keys. Do not change tunnel forwarding or traffic routing. A failed management proxy connection does not fall back to another path.
+- Keep existing Xray share-link, latency checks, installation and signed-update behavior.
+
+### فارسی
+
+- نمایش فوری نتیجهٔ تست SSH و تغییر وضعیت سرورها بدون انتظار برای پایان چرخهٔ مانیتورینگ؛ وضعیت سرویس پنل و تونل جداست.
+- افزودن SOCKS5 در شبکهٔ خصوصی و HTTPS با بررسی گواهی برای SSH مدیریتی نود ثبت‌شده با کلید میزبان مورد اعتماد؛ بدون تغییر مسیر ترافیک تونل.
+- حفظ تنظیمات و رفتار به‌روزرسانی امضاشده و خطوط Xray قبلی.
+
+## epsilon.31
+
+### Proxy inventory and line latency (Stable)
+
+- Fix the proxy lines page so saved lines and forwards are rendered on entry and refreshed with the inventory. Writes remain locked while inventory is loading or unavailable.
+- Add a manual per-line HTTPS latency check through its existing verified local Xray listener. It reports response time in milliseconds without creating a listener, changing the line, exposing credentials, or falling back to a direct connection.
+- Preserve the prior stable release fixes and existing installation settings.
+
+### فارسی
+
+- رفع باگ نمایش خطوط و فورواردهای پروکسی ثبت‌شده هنگام ورود به صفحه و بازخوانی داده‌ها.
+- افزودن پینگ دستی هر خط بر اساس زمان پاسخ HTTPS از مسیر واقعی همان خط، بدون تغییر تنظیمات یا ایجاد شنونده جدید.
+- حفظ اصلاحات و تنظیمات نسخه‌های پایدار قبلی.
+
+## epsilon.30
+
+### Backhaul IPX endpoint interface correction (Stable)
+
+- Resolve the real IPv4 interface independently for both Backhaul IPX endpoints before provisioning. A shared default such as eth0 is no longer blindly copied to a peer using ens3.
+- Refuse a missing or ambiguous real local IPv4 before modifying either endpoint; preserve explicit interface selection when it actually owns that address.
+- Keep epsilon.29 signed public updates, installation permissions, optional HTTPS, and managed-node bundle fixes.
+
+### فارسی
+
+- اصلاح تشخیص رابط بیرونی IPX برای هر سمت Backhaul به‌صورت مستقل؛ مثلاً eth0 و ens3 بر اساس IPv4 واقعی شناسایی می‌شوند.
+- اگر IP واقعی روی رابط فعال نباشد یا چند رابط مبهم باشد، قبل از ساخت تونل پیام مشخص نمایش داده می‌شود.
+- تمامی اصلاحات نسخه ۲۹ حفظ شده‌اند.
+
+## epsilon.29
+
+### Easy installation and access policy (Stable)
+
+- Fix fresh installations launched as root with a restrictive umask; explicitly provision traversable application directories without widening the data or secret directories.
+- Offer an HTTP or HTTPS choice on fresh interactive installations. HTTP is opt-in for trusted test networks; secure non-interactive defaults and existing installations are preserved. No forced HTTPS when HTTP is selected.
+- Print the working panel URL or exact SSH bootstrap instructions instead of a public HTTP URL which redirects to unconfigured TLS.
+- Extend signed fresh-install and reboot checks to cover both access policies and restricted umask.
+- Public GitHub release checks and signed downloads work without a token; an optional read-only token can raise API limits, and expired tokens fall back to anonymous access.
+- Fix fresh central-to-managed installation: explicitly provision the Backhaul distribution ancestors, validate the entire manifest before sending the archive, and verify service-user readability in the installed guest.
+- Keep epsilon.28 managed-node installer, rollback, Go helpers, and Mesh improvements.
+
+### فارسی
+
+- رفع خطای دسترسی نصب روی سرور تازه با umask محدود، بدون تغییر دسترسی داده و کلیدها.
+- انتخاب HTTP یا HTTPS هنگام نصب؛ HTTP بدون اجبار ریدایرکت برای شبکهٔ تست و تنظیم نصب‌های قبلی بدون تغییر.
+- نمایش آدرس واقعی پنل یا دستور اتصال اولیه SSH وقتی گواهی TLS تنظیم نشده است.
+- بررسی نصب و راه‌اندازی مجدد با هر دو حالت دسترسی و حفظ اصلاحات نسخه ۲۸.
+- بررسی و دانلود آپدیت عمومی بدون توکن؛ توکن فقط برای افزایش سقف درخواست اختیاری است.
+- رفع بسته ناقص Backhaul ارسالی از مستر تازه به اسلیو؛ تأیید چک‌سام و دسترسی فایل‌ها پیش از انتقال.
+
+## epsilon.28
+
+### Managed-node installer hotfix (Stable)
+
+- Include the native Go installer, checksums and both Linux architectures in the installed controller distribution and every managed-node update bundle.
+- Verify the staged Go distribution before taking snapshots or stopping panel services; refuse incomplete controller bundles before transfer.
+- Atomically restore running executables in vendor directories (Pango and BackPack), `bin` and `libexec`, without stopping the running tunnel processes. Replace Pango atomically during install and skip identical binaries.
+- Test the actual managed-server bundle entry point and nested active executable rollback, and verify the installed controller distribution in the disposable VM.
+- Retain all epsilon.27 monitoring, Go-primary and Mesh recovery improvements.
+
+### فارسی
+
+- اصلاح نصب و به‌روزرسانی اسلیو از پنل مرکزی: فایل نصب Go و باینری‌های amd64 و arm64 همراه چک‌سام ارسال می‌شوند.
+- بررسی کامل بسته قبل از توقف سرویس پنل؛ بستهٔ ناقص نصب نمی‌شود.
+- بازگردانی ایمن باینری‌های فعال Pango و BackPack بدون توقف فرایندهای تونل، و جایگزینی اتمی Pango هنگام نصب.
+- همهٔ بهبودهای Go و Mesh نسخهٔ epsilon.27 حفظ شده‌اند.
+
+## epsilon.27
+
+### Native Go read-only migration and Mesh resilience (Stable)
+
+- Use a native Go-first engine for HAProxy managed-rule inspection, forwarding statistics, interface/IPsec byte counters and traffic sample preparation; retain a bounded emergency Python fallback. The existing HAProxy daemon and SQLite traffic history remain unchanged.
+- Compare manager versions without treating equal or newer nodes as needing an update.
+- Batch Mesh verification by node and retry transient read-only probe failures; distinguish unknown observations from confirmed failure.
+- Preserve armed Mesh leases across reboot and restore missing, exactly owned route selectors and fail-closed terminal metadata without rebuilding tunnels. The guard refuses foreign or incomplete destination tables.
+- Include native Linux amd64 and arm64 helpers in the release; unsupported architectures retain the reference implementation.
+
+### فارسی
+
+- انتقال خواندن قوانین HAProxy، آمار فوروارد، شمارنده‌های رابط و IPsec و آماده‌سازی نمونه‌های ترافیک به Go، با حفظ مسیر اضطراری و تاریخچه SQLite.
+- بهبود پایش Mesh با نمونه‌گیری گروهی هر نود، تلاش مجدد برای خطاهای گذرا و تفکیک وضعیت نامشخص از قطع واقعی.
+- بازیابی خودکار Mesh ثبت‌شده پس از بوت و ترمیم قانون انتخاب جدول و مسیر محافظتی بدون بازسازی تانل.
+- انتشار رسمی برای Linux amd64 و arm64 با حفظ امکان بازگشت به نسخه پیشین.
+
+## epsilon.26
+
+### BackPack and Mesh (Beta)
+
+- Add the separate BackPack v2.1.0 tunnel engine to the panel, with 32 selectable presets subject to Linux capabilities and carrier requirements.
+- Package and verify the BackPack runtime, panel modules and pinned helpers on Linux amd64, including updates initiated from the controller.
+- Allow verified IPv4 BackPack links such as XGRE in the WireGuard Mesh preview. Adding a new BackPack carrier to an existing Mesh requires explicit Apply; existing paths do not change on preview.
+- Fix the BackPack consent checkbox layout on desktop and mobile.
+- Reject a duplicate managed IPIP outer address pair before creating either endpoint.
+- Beta validation included XGRE on two managed nodes, with 15 Mesh links active and all 42 routes verified. This does not imply live validation of every preset.
+
+### فارسی
+
+- موتور مستقل BackPack با ۳۲ حالت آزمایشی به پنل اضافه شد. امکان ساخت هر حالت به قابلیت‌های نود و پیش‌نیازهای همان حامل بستگی دارد.
+- نصب و به‌روزرسانی از کور، ماژول‌ها و موتور BackPack را همراه ابزارهای لازم برای Linux amd64 نصب و بررسی می‌کند.
+- تونل IPv4 تأییدشدهٔ BackPack مثل XGRE در پیش‌نمایش Mesh دیده می‌شود. برای اضافه‌کردن مسیر جدید به Mesh موجود باید «ساخت/اعمال Mesh» را بزنید.
+- چیدمان تیک تأیید BackPack روی موبایل و دسکتاپ اصلاح شد.
+- اگر جفت آدرس بیرونی IPIP از قبل در یک تونل ثبت‌شده به کار رفته باشد، پنل قبل از ساخت هشدار می‌دهد.
+- در تست XGRE روی دو نود، ۱۵ لینک Mesh فعال و ۴۲ مسیر تأیید شد. همهٔ حالت‌ها روی نود واقعی تست نشده‌اند.
+
+## epsilon.24
+
+### Panel languages (Beta)
+
+- Added Russian (Русский) and Simplified Chinese (简体中文) to the panel language selector. Change languages in Settings; the choice is stored per browser.
+- Localized navigation, forms, monitoring, status messages, and the MCP setup guide. Cached Mesh and settings statuses relocalize without resetting input fields.
+- Verified language switching and startup on desktop and mobile layouts, and checked all ten Core panel tabs and eighteen tunnel form variants without applying network changes.
+- This is a prerelease. epsilon.23 remains the latest stable version.
+
+### فارسی
+
+- روسی (Русский) و چینی ساده‌شده (简体中文) به زبان‌های پنل اضافه شدند. انتخاب زبان از تنظیمات انجام می‌شود و در همان مرورگر ذخیره می‌شود.
+- منوها، فرم‌ها، وضعیت‌های پایش و راهنمای MCP ترجمه شدند. با تغییر زبان، وضعیت‌های ذخیره‌شدهٔ مش و تنظیمات هم تازه می‌شوند، بدون اینکه فرم‌ها پاک شوند.
+- تعویض زبان در دسکتاپ و موبایل و هر ده تب و هجده حالت فرم تونل روی Core بررسی شدند. این انتشار بتاست و epsilon.23 همچنان نسخهٔ پایدار است.
+
+## epsilon.23
+
+### MCP connection
+
+- Add a dedicated MCP tab for administrators, with Persian and English connection guides and one Codex connector for macOS, Linux and Windows.
+- Read node, tunnel and Mesh status with scoped tokens. Codex can request a new tunnel between registered nodes; only the token issuer can run the exact saved request by approving it in the HTTPS web panel. This connector does not execute proposals directly.
+- Keep credentials in the operating system's credential store: Keychain, Secret Service or Windows Credential Manager. Linux needs an active, unlocked Secret Service session; no plaintext credential fallback is provided.
+
+This stable release also includes the Mesh reliability fixes from epsilon.21 and the monitoring improvements from epsilon.22.
+
+### فارسی
+
+- تب «اتصال MCP» با راهنمای فارسی و انگلیسی برای macOS، Linux و Windows اضافه شد.
+- Codex وضعیت نودها، تونل‌ها و مش را می‌خواند و می‌تواند درخواست ساخت تونل ثبت کند. ساخت تونل فقط با تأیید صادرکنندهٔ توکن در پنل انجام می‌شود.
+- توکن در مخزن امن سیستم ذخیره می‌شود. در لینوکس سرویس Secret Service باید فعال و باز باشد.
+- اصلاحات پایداری مش و بهبودهای پایش نسخه‌های epsilon.21 و epsilon.22 در این انتشار رسمی گنجانده شده‌اند.
+
+## epsilon.22
+
+- Reuse the bounded worker pool between remote inventory refreshes instead of recreating workers each round.
+- Group read-only tunnel health checks into bounded requests per remote node. Preserve the existing probe behavior and treat missing or unverified replies as unknown rather than confirmed link failures.
+- Use the existing node-side monitoring service for grouped checks without loading the complete panel on every request. No changes to tunnel or HAProxy configuration.
+
+## epsilon.21
+
+- Treat missing SSH inventory from a Mesh participant as unknown, not as tunnel removal. Keep the last measured link and route counts marked stale until they can be checked again, and still report confirmed tunnel removals and failures.
+- Check the active Mesh address and route selector before recording a new route update as pending. If live state is missing, leave the update retryable once that state is restored, and preserve any existing receipt for exact replay.
+
+## epsilon.20
+
+- Redesign the admin panel navigation, overview, tables and settings in the existing Neon and Atlas themes. Add Glass, with a readable opaque fallback when reduced transparency is requested or blur is unsupported.
+- Support all eight existing accent palettes across all three themes. Save the selected theme and palette per account without changing existing preferences.
+- Apply the selected language to the web panel’s controls and live content, including traffic counters, status cards, and the GitHub sidebar. Preserve user-entered names and raw diagnostics.
+- Carry forward the epsilon.19 updater fixes: preserve existing Backhaul services when their ownership or permissions do not match, and atomically restore running binaries during rollback.
+
+## epsilon.19
+
+- Keep existing Backhaul services running when older files fail the installer's ownership or permissions checks. Skip Backhaul reconciliation without weakening those checks, and allow the panel update to finish.
+- Restore application binaries atomically on rollback, including when Xray is still running. Leave identical binaries untouched.
+- Ensure the rollback backup directory has the ownership required by retention and manual restore.
+
+## epsilon.18
+
+- Add a Stable/Beta selector for signed updates; existing installations default to Stable. New releases are prereleases unless explicitly marked stable.
+
+- Cap retained node logs at a 1 GiB budget (768 MiB for the system journal, 256 MiB for HAProxy log retention). Do not truncate open log files or change the policy on external-MMD coexistence hosts.
+- Take rollback snapshots on managed-node updates and retain the two most recent distinct versions after a successful update.
+- List rollback snapshots and restore a selected application version from the root CLI. Manual restore requires confirmation, keeps the current database and MFA, and reapplies the previous application if health checks fail.
+
+## epsilon.17
+
+- Certbot is optional for issuing panel HTTPS certificates. Node installs and updates no longer install it automatically or apply Certbot pins from older central panels.
+- Existing certificates and renewal timers are unchanged. Update the central panel first, then retry the affected nodes.
+
+## epsilon.16
+
+- Remove PasarGuard and MMD connections, provider account sign-in, and Ava subscription wrappers from AvaMeshSystem. Existing Ava wrapper links stop working after upgrade; replace them with links from the original providers.
+- Remove renewal requests, pricing, wallets, invoices, and receipt submission and review from the admin panel, API, and Telegram Mini App. Native AvaMesh accounts and network administration remain available.
+- Add an explicit, dry-run-first tool for purging historical Ava financial records. Installing the update does **not** delete existing data or backups. See the [upgrade and migration notes](https://github.com/soheil819/avameshsystem/blob/epsilon.16/docs/ava-service-subscriptions.md).
+- Add a read-only network status chart and expandable details for tunnels and Mesh links in the panel assistant. It reads local panel data without sending it to the model.
+
+## epsilon.15
+
+- دستیار مدیر پنل با API سازگار با OpenAI، آدرس و مدل قابل‌انتخاب، فهرست خودکار مدل‌ها و پشتیبانی از Chat Completions و Responses.
+- تاریخچهٔ گفتگو به‌ازای هر حساب مدیر رمزگذاری و پس از ۷ روز حذف می‌شود. کلید مدل، لینک خصوصی Outbound و تأییدهای قبلی وارد تاریخچه نمی‌شوند.
+- ساخت تونل و عملیات محدود HAProxy از دستیار پس از تأیید مدیر؛ حذف یا بازسازی جفت‌تونل بومی با بررسی دو سمت. اگر عملیات دیگری مشغول باشد، پیش‌نمایش تا پایان مهلت باقی می‌ماند. موفقیت بازسازی جدا از سلامت مسیر گزارش می‌شود.
+- توکن‌های قابل‌لغو با مجوز و دامنهٔ جدا برای اتصال سرویس‌ها، و ثبت خصوصی Outbound روی Core از کادر گفتگو بدون ارسال لینک به مدل.
+- جست‌وجوی کاربران PasarGuard و MMD در کل فهرست همگام‌شده پیش از صفحه‌بندی؛ بارگذاری مستقل قوانین فوروارد هر سرور.
+- رمزگذاری WireGuard، MTU و لایهٔ زیرین Mesh در این آپدیت تغییر نکرده‌اند.
+
+## epsilon.14
+
+- مسیر اختصاصی هر همتای WireGuard پس از برگشت تونل پایه خودکار برمی‌گردد؛ بررسی دوره‌ای هر نود، رویدادهای از دست‌رفته را جبران می‌کند. مسیرهای موجود و کلیدها دست نمی‌خورند.
+- اگر توقف تونل IPIP یا IPIP-FoU در کرنل کامل نشود، پیکربندی ذخیره‌شده حفظ می‌شود و عملیات از حذف یا بازسازی ناامن همان رابط خودداری می‌کند.
+- محافظ توقف، گیر کرنل را برطرف نمی‌کند و پیکربندی‌هایی را که قبلاً حذف شده‌اند خودکار بازنمی‌گرداند.
+
+## epsilon.13
+
+- مسیر اختصاصی WireGuard پس از برگشت تونل پایه به‌صورت خودکار برمی‌گردد؛ اگر رویداد بازگشت از دست برود، هر نود دوباره بررسی می‌کند.
+- بازیابی فقط مسیر گمشدهٔ تحت مالکیت Mesh را اضافه می‌کند و لینک، کلیدها و مسیرهای موجود را تغییر نمی‌دهد.
+
+## epsilon.12
+
+- حذف دکمهٔ دستی «بررسی IPsec» از فهرست سرورها؛ بررسی خودکار هنگام به‌روزرسانی حفظ شده است.
+- نصب و به‌روزرسانی روی هر میزبان با قفل مشترک انجام می‌شود تا دو عملیات هم‌زمان فایل‌های نصب را تغییر ندهند.
+- پنل دیگر وضعیت تازهٔ تونل‌ها و سرورها را با رویداد قدیمی جایگزین نمی‌کند.
+- هر ریلیز epsilon فقط پس از تطبیق با بستهٔ ممیزی‌شدهٔ همان کامیت منتشر می‌شود. تست‌های بازسازی پس از تغییر IP و ارتقای Backhaul هم به‌روز شدند.
+
+## epsilon.11
+
+- همگام‌سازی عضویت WireGuard Mesh پس از تغییر تونل پایه، با حفظ بازه‌های IP فعال.
+- نودهای مدیریتی ایزوله به Mesh جدید اضافه نمی‌شوند؛ حذف کامل Mesh سوابق مسیر نودهای ایزوله را نیز لحاظ می‌کند.
+- حذف تأییدشدهٔ Mesh بر همگام‌سازی خودکار اولویت دارد؛ نتیجه در پنل‌های باز نمایش داده می‌شود و وضعیت قدیمی رد می‌شود.
+
+## epsilon.10
+
+- ریکانسیل Mesh روی تونل پایهٔ تأییدشدهٔ جدید، بدون بازسازی مش یا تغییر IP و کلید لینک‌های موجود.
+- حذف لینک Mesh وابسته به تونل پایهٔ حذف‌شده، فقط پس از تأیید نبودن تونل و بررسی مسیرهای جایگزین. تونل موقتاً قطع‌شده خودکار پاک نمی‌شود.
+- استفاده از هویت‌های SSH تأییدشده، پشتیبانی از مسیر پایهٔ L2TPv3 تأییدشده و محدود کردن عبور ترافیک به رابط‌های متعلق به Mesh.
+
+## epsilon.09
+
+- ساخت Mesh در یک جریان: بررسی خودکار هویت و آمادگی، ثبت مجوزهای لازم و اعمال پس از یک تأیید مدیر.
+- لغو یا شکست پیش از اعمال متوقف می‌شود؛ وضعیت هر نود در پنل نمایش داده می‌شود.
+
+## epsilon.08
+
+- دکمهٔ «ساخت / اعمال Mesh» هویت نودها و واسطه‌های ثبت‌شده، مجوزها و آمادگی مسیرهای خصوصی را یک‌جا بررسی می‌کند. برای میزبان ناشناس، اثر انگشت مستقل در خود پنل تأیید می‌شود.
+- تأیید نهایی شبکه به همان نشست، فهرست نودها و مسیرهای بررسی‌شده محدود است. تغییر هویت یا مسیر، درخواست را متوقف می‌کند.
+- «حذف Mesh» با پیش‌نمایش و تأیید مجزا برای سوابق غیرفعال IPsec و مش فعال WireGuard، گزارش هر نود و امکان بازگردانی. ساخت مش دیگر سوابق قدیمی را خودکار حذف نمی‌کند.
+
+## epsilon.07
+
+- فعال‌سازی گروهی مجوز WireGuard Mesh از پنل مدیر، با تأیید صریح و گزارش هر میزبان.
+- بررسی آمادگی فقط‌خواندنی است و فعال‌سازی، Apply یا تغییر مسیر را اجرا نمی‌کند.
+- برای فعال‌سازی گروهی، نسخهٔ سازگار و هویت SSH تأییدشدهٔ میزبان‌ها لازم است.
+
+## epsilon.06
+
+- بررسی آمادگی ساخت مش جدید در پنل و نمایش نود و شرط ناموفق در مسیر عادی Apply.
+- فعال‌سازی صریح و محلی WireGuard Mesh با دسترسی root روی هر نود. نصب به‌تنهایی مجوز نمی‌دهد.
+- بررسی مسیر مستقیم و آدرس خصوصی دو سر تونل ثبت‌شده پیش از ساخت کلید و پروفایل.
+
+## epsilon.05
+
+- نمایش وضعیت مش بر پایهٔ آزمون لینک‌ها و مسیرهای WireGuard، بدون خواندن وضعیت strongSwan مش قدیمی.
+- Apply مجدد برای مش WireGuard نصب‌شده، بدون تعویض کلید یا تخصیص دوبارهٔ IP.
+- بازیابی پس از ری‌استارت و بایگانی برگشت‌پذیر مسیریابی قدیمی، تنها پس از تأیید جایگزین و در حالت آزمایشی.
+- نصب پنل قابلیت آزمایشی مش را خودکار فعال نمی‌کند؛ تونل‌ها و سرویس‌های فعال باید جداگانه بررسی شوند.
 
 ## epsilon.04
 

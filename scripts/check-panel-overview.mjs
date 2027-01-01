@@ -17,7 +17,7 @@ test('unmeasured overview status is not reported as zero',()=>{
 test('route redraw uses bulk snapshot and does not await per-tunnel probes',async()=>{
  const source=await readFile('web/src/panel/app.ts','utf8');
  const refresh=source.slice(source.indexOf('async function refreshAll('),source.indexOf('async function refreshReportButtons('));
- assert.match(refresh,/api<\{items:TunnelRecord\[\]\}>\('\/api\/v1\/tunnels\/snapshot'\)/);
+ assert.match(refresh,/api<MonitorCursor & \{items:TunnelRecord\[\]\}>\('\/api\/v1\/tunnels\/snapshot'\)/);
  assert.ok(refresh.indexOf('render();')<refresh.indexOf('loadLocalTunnelDetails('));
  assert.doesNotMatch(refresh,/await .*t\.items\.map\(/);
 });

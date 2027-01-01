@@ -4,14 +4,29 @@ set -eu
 export PYTHONDONTWRITEBYTECODE=1
 [ "$(id -u)" -eq 0 ] || { echo 'Run as root' >&2; exit 1; }
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+# The Core can call this installer directly on a managed server. The
+# top-level and signed update launchers already hold the same lock.
+if [ "${AVATUN_UPDATE_LOCK_HELD:-0}" != 1 ]; then
+    exec 9>>/run/lock/tunnelmgr-update.lock
+    flock -n 9 || { echo 'Another AvaMesh install or update is already running.' >&2; exit 75; }
+    export AVATUN_UPDATE_LOCK_HELD=1
+fi
 command -v sha256sum >/dev/null 2>&1 || { echo 'sha256sum is required to verify the Backhaul bundle.' >&2; exit 1; }
 (cd "$ROOT/vendor/backhaul" && sha256sum --strict --check SHA256SUMS) || {
     echo 'Backhaul bundle checksum verification failed; installation was not started.' >&2
     exit 1
 }
 
+[ "${1:-}" = --commit-backhaul ] || sh "$ROOT/scripts/install-backpack.sh" verify
+[ "${1:-}" = --commit-backhaul ] || sh "$ROOT/scripts/install-go-readonly.sh" verify
+
 install_backhaul() {
     notice=/opt/tunnelmgr-backhaul-upgrade-skipped
+    if [ "${AVATUN_KEEP_ACTIVE_BACKHAUL:-0}" = 1 ]; then
+        touch "$notice"
+        printf '%s\n' 'Backhaul upgrade skipped: operator requested preservation of the running Backhaul service.'
+        return 0
+    fi
     if [ "$(uname -m)" != x86_64 ]; then
         printf 'Backhaul TUN core is bundled for amd64; skipped on %s.\n' "$(uname -m)"
         return 0
@@ -165,12 +180,22 @@ else
 fi
 
 PACKAGES=""
+if [ "$(uname -m)" = x86_64 ] && ! ldconfig -p | grep -Fq 'libpcap.so.0.8'; then
+    # Debian 12 uses libpcap0.8; Debian 13/Ubuntu 24.04 may use the t64 name.
+    if apt-cache show libpcap0.8t64 2>/dev/null | grep -q '^Package: libpcap0.8t64$'; then
+        PACKAGES="$PACKAGES libpcap0.8t64"
+    else
+        PACKAGES="$PACKAGES libpcap0.8"
+    fi
+fi
 BIRD_WAS_PRESENT=0
 if command -v bird >/dev/null 2>&1; then BIRD_WAS_PRESENT=1; fi
 command -v curl >/dev/null 2>&1 || PACKAGES="$PACKAGES curl"
 command -v ip >/dev/null 2>&1 || PACKAGES="$PACKAGES iproute2"
+command -v ping >/dev/null 2>&1 || PACKAGES="$PACKAGES iputils-ping"
 command -v haproxy >/dev/null 2>&1 || PACKAGES="$PACKAGES haproxy"
 command -v wg >/dev/null 2>&1 || PACKAGES="$PACKAGES wireguard-tools"
+command -v nft >/dev/null 2>&1 || PACKAGES="$PACKAGES nftables"
 command -v openvpn >/dev/null 2>&1 || PACKAGES="$PACKAGES openvpn"
 command -v iperf3 >/dev/null 2>&1 || PACKAGES="$PACKAGES iperf3"
 command -v swanctl >/dev/null 2>&1 || PACKAGES="$PACKAGES strongswan-swanctl"
@@ -185,19 +210,36 @@ for package in libstrongswan-extra-plugins libcharon-extra-plugins; do
     case "$PACKAGE_STATUS" in 'install ok installed') ;; *) PACKAGES="$PACKAGES $package" ;; esac
 done
 command -v openssl >/dev/null 2>&1 || PACKAGES="$PACKAGES openssl"
-command -v certbot >/dev/null 2>&1 || PACKAGES="$PACKAGES certbot"
 command -v modprobe >/dev/null 2>&1 || PACKAGES="$PACKAGES kmod"
 command -v qrencode >/dev/null 2>&1 || PACKAGES="$PACKAGES qrencode"
 command -v ssh-keygen >/dev/null 2>&1 || PACKAGES="$PACKAGES openssh-client"
 PYTHON_CRYPTO_STATUS=$(dpkg-query -W -f='${Status}' python3-cryptography 2>/dev/null || true)
 case "$PYTHON_CRYPTO_STATUS" in 'install ok installed') ;; *) PACKAGES="$PACKAGES python3-cryptography" ;; esac
 if [ -n "$PACKAGES" ] || [ -s "$ROOT/runtime/slave-package-lock.json" ]; then
-    command -v apt-get >/dev/null 2>&1 || { echo 'HAProxy, WireGuard, OpenVPN, OpenConnect and Certbot require a Debian/Ubuntu package manager' >&2; exit 1; }
+    command -v apt-get >/dev/null 2>&1 || { echo 'HAProxy, WireGuard, OpenVPN and OpenConnect require a Debian/Ubuntu package manager' >&2; exit 1; }
     apt_with_lock_retry update
     if [ -s "$ROOT/runtime/slave-package-lock.json" ]; then
         python3 "$ROOT/scripts/sync-dependencies.py" "$ROOT/runtime/slave-package-lock.json"
     fi
     if [ -n "$PACKAGES" ]; then apt_with_lock_retry install -y $PACKAGES; fi
+fi
+sh "$ROOT/scripts/install-backpack.sh" probe
+# Verify actual executable readiness before enabling managed services.
+# Do not call these checks or install their packages for panel-only MMD updates.
+if ! /usr/bin/python3 -c 'import cryptography.fernet' ||
+   ! /usr/bin/wg --version >/dev/null 2>&1 ||
+   ! /usr/bin/ping -V >/dev/null 2>&1 ||
+   ! [ -x /usr/sbin/birdc ]; then
+    echo 'Core prerequisites missing or unusable: check python3-cryptography, wireguard-tools, iputils-ping and bird2.' >&2
+    exit 1
+fi
+if ! /usr/sbin/bird -p -c /dev/stdin <<'BIRD_CONFIG'
+router id 127.0.0.1;
+protocol device core_dependency_check { scan time 5; }
+BIRD_CONFIG
+then
+    echo 'BIRD 2 could not parse a minimal configuration; check its package and runtime libraries.' >&2
+    exit 1
 fi
 if [ "$BIRD_WAS_PRESENT" -eq 0 ] && systemctl list-unit-files --no-legend 2>/dev/null | awk '$1 == "bird.service" { found=1 } END { exit !found }'; then
     # BIRD was just installed for the isolated avameshsystem instance. Its package
@@ -248,18 +290,21 @@ done
 chmod 0644 "$modules_file"
 fi # end of system dependency and service provisioning
 getent passwd tunnelmgr >/dev/null 2>&1 || useradd --system --home-dir /var/lib/tunnelmgr --create-home --shell /usr/sbin/nologin tunnelmgr
-install -d -o root -g root -m 0755 /opt/tunnelmgr/tunnelmgr /opt/tunnelmgr/web /etc/systemd/system
+# Explicit ancestors must remain traversable even if the verified launcher inherited umask 077.
+install -d -o root -g root -m 0755 /opt/tunnelmgr /opt/tunnelmgr/vendor /opt/tunnelmgr/tunnelmgr /opt/tunnelmgr/web /etc/systemd/system
 install -d -o root -g root -m 0755 /opt/tunnelmgr/web/assets
-install -d -o root -g root -m 0755 /opt/tunnelmgr/packaging/systemd /opt/tunnelmgr/packaging
+install -d -o root -g root -m 0755 /opt/tunnelmgr/packaging/systemd /opt/tunnelmgr/packaging /opt/tunnelmgr/packaging/tmpfiles.d
 install -o root -g root -m 0644 "$ROOT/packaging/avaTUN-release-allowed-signers" /opt/tunnelmgr/packaging/avaTUN-release-allowed-signers
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/tunnelctl.py" /opt/tunnelmgr/tunnelmgr/tunnelctl.py
 install -o root -g root -m 0644 \
-    "$ROOT/tunnelmgr/ava_service.py" "$ROOT/tunnelmgr/ava_subscriptions.py" \
-    "$ROOT/tunnelmgr/ava_wallet.py" "$ROOT/tunnelmgr/ava_adjustments.py" \
-    "$ROOT/tunnelmgr/ava_billing.py" "$ROOT/tunnelmgr/ava_topups.py" "$ROOT/tunnelmgr/ava_external.py" \
-    "$ROOT/tunnelmgr/ava_mmd.py" "$ROOT/tunnelmgr/ava_mmd_provider.py" \
-    "$ROOT/tunnelmgr/ava_mmd_representative.py" "$ROOT/tunnelmgr/ava_mmd_billing.py" \
-    "$ROOT/tunnelmgr/ava_mmd_renewal_terms.py" "$ROOT/tunnelmgr/ava_mmd_renewal_apply.py" /opt/tunnelmgr/tunnelmgr/
+    "$ROOT/tunnelmgr/ai_access.py" "$ROOT/tunnelmgr/panel_assistant.py" \
+    "$ROOT/tunnelmgr/panel_assistant_outbound.py" "$ROOT/tunnelmgr/panel_assistant_tunnels.py" /opt/tunnelmgr/tunnelmgr/
+install -o root -g root -m 0644 \
+    "$ROOT/tunnelmgr/credential_store.py" /opt/tunnelmgr/tunnelmgr/
+# Remove retired code left by in-place upgrades; do not touch stored state.
+for retired in ava_adjustments ava_billing ava_external ava_mmd ava_mmd_billing     ava_mmd_provider ava_mmd_renewal_apply ava_mmd_renewal_terms     ava_mmd_representative ava_service ava_subscriptions ava_topups ava_wallet; do
+    rm -f "/opt/tunnelmgr/tunnelmgr/$retired.py"
+done
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/mesh_self_route.py" /opt/tunnelmgr/tunnelmgr/mesh_self_route.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/server_cleanup.py" /opt/tunnelmgr/tunnelmgr/server_cleanup.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/ssh_fallback.py" /opt/tunnelmgr/tunnelmgr/ssh_fallback.py
@@ -273,6 +318,21 @@ install -d -o root -g tunnelmgr -m 0750 /etc/avatun
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/openconnect_runner.py" /opt/tunnelmgr/tunnelmgr/openconnect_runner.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/topology.py" /opt/tunnelmgr/tunnelmgr/topology.py
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/mesh_routing.py" "$ROOT/tunnelmgr/mesh_underlay.py" /opt/tunnelmgr/tunnelmgr/
+install -o root -g root -m 0644 \
+    "$ROOT/tunnelmgr/mesh_identity.py" "$ROOT/tunnelmgr/mesh_removal.py" "$ROOT/tunnelmgr/mesh_panel.py" \
+    "$ROOT/tunnelmgr/mesh_wg_consent.py" "$ROOT/tunnelmgr/mesh_wg_enrollment.py" \
+    "$ROOT/tunnelmgr/mesh_wg_address_state.py" "$ROOT/tunnelmgr/mesh_wg_addresses.py" \
+    "$ROOT/tunnelmgr/mesh_wg_apply.py" "$ROOT/tunnelmgr/mesh_wg_cold_boot.py" \
+    "$ROOT/tunnelmgr/mesh_wg_legacy_switch.py" "$ROOT/tunnelmgr/mesh_wg_link.py" \
+    "$ROOT/tunnelmgr/mesh_wg_migration.py" "$ROOT/tunnelmgr/mesh_wg_plan.py" \
+    "$ROOT/tunnelmgr/mesh_wg_profile.py" "$ROOT/tunnelmgr/mesh_wg_reconcile.py" \
+    "$ROOT/tunnelmgr/mesh_wg_retirement.py" "$ROOT/tunnelmgr/mesh_wg_route_host.py" \
+    "$ROOT/tunnelmgr/mesh_wg_route_manager.py" "$ROOT/tunnelmgr/mesh_wg_route_profile.py" "$ROOT/tunnelmgr/mesh_wg_route_guard.py" \
+    "$ROOT/tunnelmgr/mesh_wg_route_stage.py" "$ROOT/tunnelmgr/mesh_wg_routes.py" \
+    "$ROOT/tunnelmgr/mesh_wg_static_apply.py" "$ROOT/tunnelmgr/mesh_wg_underlay.py" \
+    /opt/tunnelmgr/tunnelmgr/
+install -o root -g root -m 0644 "$ROOT/tunnelmgr/backpack_catalog.py" "$ROOT/tunnelmgr/backpack_pair.py" "$ROOT/tunnelmgr/backpack_manager.py" /opt/tunnelmgr/tunnelmgr/
+sh "$ROOT/scripts/install-backpack.sh" install
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/pango_engine.py" "$ROOT/tunnelmgr/pango_manager.py" /opt/tunnelmgr/tunnelmgr/
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/mesh_ipsec.py" "$ROOT/tunnelmgr/mesh_bgp.py" "$ROOT/tunnelmgr/mesh_backend.py" "$ROOT/tunnelmgr/mesh_failover.py" "$ROOT/tunnelmgr/mesh_runtime.py" "$ROOT/tunnelmgr/mesh_inventory.py" "$ROOT/tunnelmgr/mesh_cleanup.py" "$ROOT/tunnelmgr/mesh_status.py" "$ROOT/tunnelmgr/mesh_operation.py" "$ROOT/tunnelmgr/mesh_apply_job.py" "$ROOT/tunnelmgr/mesh_diagnostics.py" "$ROOT/tunnelmgr/mesh_version.py" "$ROOT/tunnelmgr/mesh_systemd.py" "$ROOT/tunnelmgr/forward_mesh.py" /opt/tunnelmgr/tunnelmgr/
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/tunnel_lifecycle.py" /opt/tunnelmgr/tunnelmgr/tunnel_lifecycle.py
@@ -327,6 +387,8 @@ install -d -o root -g root -m 0755 /etc/pengutunnel/avatun /var/lib/tunnelmgr/pa
 if [ "$ipsec_mode" = system ]; then install -d -o root -g root -m 0755 /etc/swanctl/conf.d; fi
 install -d -o root -g root -m 0755 /var/lib/letsencrypt /var/log/letsencrypt /var/cache/letsencrypt /etc/tunnelmgr/mesh
 install -m 0644 "$ROOT/tunnelmgr/network.py" /opt/tunnelmgr/tunnelmgr/
+install -o root -g root -m 0644 "$ROOT/tunnelmgr/native_readonly.py" /opt/tunnelmgr/tunnelmgr/
+sh "$ROOT/scripts/install-go-readonly.sh" install
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/ike_runtime.py" "$ROOT/tunnelmgr/ike_port_allocation.py" /opt/tunnelmgr/tunnelmgr/
 install -m 0644 "$ROOT/tunnelmgr/xray_profiles.py" "$ROOT/tunnelmgr/xray_runtime.py" /opt/tunnelmgr/tunnelmgr/
 install -m 0755 "$ROOT/tunnelmgr/socks5_connect.py" /opt/tunnelmgr/tunnelmgr/socks5_connect.py
@@ -338,21 +400,55 @@ install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-xray.service" /etc/systemd/sy
 install -d -o tunnelmgr -g tunnelmgr -m 0700 /var/lib/tunnelmgr/xray /var/lib/tunnelmgr/proxy-lines
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-network@.service" /etc/systemd/system/
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-mesh-routing.service" /etc/systemd/system/
+# Make cold recovery available to future explicitly consented, fresh Mesh
+# builds. This marker alone neither enables Mesh nor arms a boot lease.
+python3 - <<'PYBOOT'
+import os,stat
+from pathlib import Path
+parent=Path('/etc/tunnelmgr')
+info=parent.lstat()
+if not stat.S_ISDIR(info.st_mode) or info.st_uid!=0 or info.st_mode&0o022:
+    raise SystemExit('Unsafe Mesh recovery marker directory')
+gate=parent/'mesh-wireguard-cold-recovery-experimental'
+try:
+    fd=os.open(gate,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+except FileExistsError:
+    info=gate.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or info.st_mode&0o022:
+        raise SystemExit('Unsafe existing Mesh recovery marker')
+else:
+    os.close(fd)
+PYBOOT
+install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-mesh-wireguard-recovery.service" /etc/systemd/system/
+install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-mesh-wireguard-guard.service" "$ROOT/packaging/systemd/tunnelmgr-mesh-wireguard-guard.timer" /etc/systemd/system/
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-openvpn@.service" /etc/systemd/system/
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-ocserv@.service" "$ROOT/packaging/systemd/tunnelmgr-openconnect@.service" /etc/systemd/system/
 install -d -o root -g root -m 0700 /etc/tunnelmgr/openvpn
 install -d -o root -g root -m 0700 /etc/tunnelmgr/openconnect
 install -d -m 0700 /etc/tunnelmgr/mesh
 install -d -m 0755 /opt/tunnelmgr/scripts
-install -m 0755 "$ROOT/scripts/mesh-worker.py" "$ROOT/scripts/mesh-deploy.py" "$ROOT/scripts/github-update.py" "$ROOT/scripts/sync-dependencies.py" "$ROOT/scripts/install-preview.sh" "$ROOT/scripts/update-release.sh" "$ROOT/scripts/github-update-bootstrap.sh" "$ROOT/scripts/check-strongswan-preflight.sh" "$ROOT/scripts/tunnelmgr" /opt/tunnelmgr/scripts/
+install -m 0755 "$ROOT/scripts/mesh-worker.py" "$ROOT/scripts/mesh-deploy.py" "$ROOT/scripts/github-update.py" "$ROOT/scripts/sync-dependencies.py" "$ROOT/scripts/install-preview.sh" "$ROOT/scripts/install-backpack.sh" "$ROOT/scripts/install-go-readonly.sh" "$ROOT/scripts/update-release.sh" "$ROOT/scripts/github-update-bootstrap.sh" "$ROOT/scripts/check-strongswan-preflight.sh" "$ROOT/scripts/tunnelmgr" "$ROOT/scripts/retention.py" "$ROOT/scripts/install-log-retention.sh" /opt/tunnelmgr/scripts/
+# Keep both native architectures available for the central-to-managed installer.
+install -d -o root -g root -m 0755 /opt/tunnelmgr/vendor/avamesh-readonly
+for go_file in SHA256SUMS avamesh-readonly-linux-amd64 avamesh-readonly-linux-arm64; do
+    install -o root -g root -m 0644 "$ROOT/vendor/avamesh-readonly/$go_file" "/opt/tunnelmgr/vendor/avamesh-readonly/$go_file"
+done
 # Keep the distribution copy separate from the old bundle a service may execute.
-install -d -o root -g root -m 0755 /opt/tunnelmgr/vendor/backhaul-release/bin /opt/tunnelmgr/vendor/backhaul-release/scripts
+install -d -o root -g root -m 0755 /opt/tunnelmgr/vendor/backhaul-release /opt/tunnelmgr/vendor/backhaul-release/bin /opt/tunnelmgr/vendor/backhaul-release/scripts
 install -o root -g root -m 0644 "$ROOT/vendor/backhaul/bin/backhaul" /opt/tunnelmgr/vendor/backhaul-release/bin/backhaul
 install -o root -g root -m 0755 "$ROOT/vendor/backhaul/scripts/backhaul-manager.py" /opt/tunnelmgr/vendor/backhaul-release/scripts/backhaul-manager.py
 install -o root -g root -m 0644 "$ROOT/vendor/backhaul/SHA256SUMS" "$ROOT/vendor/backhaul/LICENSE" "$ROOT/vendor/backhaul/README.md" "$ROOT/vendor/backhaul/THIRD_PARTY.txt" /opt/tunnelmgr/vendor/backhaul-release/
 if [ "$(uname -m)" = x86_64 ]; then
-    install -d -o root -g root -m 0755 /opt/tunnelmgr/vendor/pango/bin
-    install -o root -g root -m 0755 "$ROOT/vendor/pango/bin/pangutunnel" /opt/tunnelmgr/vendor/pango/bin/pangutunnel
+    install -d -o root -g root -m 0755 /opt/tunnelmgr/vendor/pango /opt/tunnelmgr/vendor/pango/bin
+    pango_target=/opt/tunnelmgr/vendor/pango/bin/pangutunnel
+    [ ! -L "$pango_target" ] || exit 1
+    if ! cmp -s "$ROOT/vendor/pango/bin/pangutunnel" "$pango_target" || [ "$(stat -c '%u:%g:%a' "$pango_target" 2>/dev/null || :)" != "0:0:755" ]; then
+        pango_temp=$(mktemp "$pango_target.XXXXXXXX")
+        trap 'rm -f -- "$pango_temp"' EXIT
+        install -o root -g root -m 0755 "$ROOT/vendor/pango/bin/pangutunnel" "$pango_temp"
+        mv -fT -- "$pango_temp" "$pango_target"
+        trap - EXIT
+    fi
     install -o root -g root -m 0644 "$ROOT/vendor/pango/SHA256SUMS" "$ROOT/vendor/pango/README.md" /opt/tunnelmgr/vendor/pango/
 else
     echo "PenguTunnel 6.2.1 is Linux amd64 only; Pango creation will be unavailable on $(uname -m)."
@@ -363,7 +459,7 @@ install -m 0644 "$ROOT/tunnelmgr/forward_algorithms.py" /opt/tunnelmgr/tunnelmgr
 install -m 0644 "$ROOT/packaging/systemd/tunnelmgr-mesh@.service" /etc/systemd/system/
 install -m 0644 "$ROOT/tunnelmgr/profiles.py" /opt/tunnelmgr/tunnelmgr/
 install -m 0644 "$ROOT/tunnelmgr/tls_manager.py" /opt/tunnelmgr/tunnelmgr/tls_manager.py
-PYTHONPATH=/opt/tunnelmgr/tunnelmgr python3 -c 'import pango_manager, privd'
+PYTHONPATH=/opt/tunnelmgr/tunnelmgr python3 -c 'import pango_manager, backpack_catalog, backpack_pair, backpack_manager, privd'
 PYTHONPATH=/opt/tunnelmgr/tunnelmgr python3 - <<'PY'
 from pathlib import Path
 from mesh_systemd import migrate_routes_unit_dropin
@@ -371,11 +467,15 @@ migrate_routes_unit_dropin(
     Path('/etc/systemd/system/tunnelmgr-network@rmesh-routes.service.d/mesh.conf'))
 PY
 systemctl daemon-reload
+# An armed lease is required by the guard itself; installing/enabling the
+# timer never arms an unconfigured Mesh or alters a tunnel.
+systemctl enable tunnelmgr-mesh-wireguard-guard.timer
 if [ "${AVATUN_INSTALL_DEFER_START:-0}" = "1" ]; then
     systemctl enable tunnelmgr-privd.service tunnelmgr.service tunnelmgr-github-update-check.timer
     systemctl start tunnelmgr-github-update-check.timer
 else
     systemctl enable --now tunnelmgr-privd.service tunnelmgr.service tunnelmgr-github-update-check.timer
+    systemctl start tunnelmgr-mesh-wireguard-guard.timer
 fi
 
 # Never take over an existing HAProxy configuration blindly. Validate the
@@ -407,7 +507,16 @@ if [ "${AVATUN_INSTALL_DEFER_START:-0}" != "1" ]; then
         systemctl restart avatun-telegram.service
     fi
     systemctl --no-pager status tunnelmgr.service
+    if [ "$ipsec_mode" = system ]; then
+        sh "$ROOT/scripts/install-log-retention.sh" || echo 'Warning: log retention could not be configured.' >&2
+    fi
 fi
 if [ "$ipsec_mode" = system ] && [ "${AVATUN_INSTALL_DEFER_BACKHAUL:-0}" != "1" ]; then
     install_backhaul
 fi
+
+cat <<'MESH'
+Optional WireGuard Mesh (experimental). Installation leaves consent unchanged.
+Use Create Mesh in the HTTPS admin panel to verify independent fingerprints,
+review permissions and check private tunnel paths before confirming Apply. Active legacy Mesh requires separate migration.
+MESH

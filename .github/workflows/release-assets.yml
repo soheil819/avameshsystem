@@ -16,6 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - name: Check out the released tag
         uses: actions/checkout@v4
@@ -28,6 +29,8 @@ jobs:
       - name: Verify installer and VPN security boundaries
         run: |
           python3 scripts/check-github-update.py
+          python3 -B scripts/check-release-workflow.py
+          python3 -B scripts/check-installer-lock.py
           python3 scripts/check-openvpn-pem.py
           python3 scripts/check-signed-install.py
 
@@ -41,8 +44,21 @@ jobs:
         run: |
           set -euo pipefail
           npm ci
-          npm run build:ui
+          npm run check:ui
           git diff --exit-code -- web/assets
+
+      - name: Download the audited candidate for this exact release commit
+        if: startsWith(github.ref_name, 'epsilon.')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run_id=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/mesh-regression.yml/runs" \
+            -f branch="release/$GITHUB_REF_NAME" -f head_sha="$GITHUB_SHA" -f event=push -f status=success \
+            --jq '.workflow_runs[0].id // empty')
+          [[ "$run_id" =~ ^[0-9]+$ ]]
+          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" \
+            --name "$GITHUB_REF_NAME-audited-candidate" --dir "$RUNNER_TEMP/audited-candidate"
 
       - name: Package and sign source archive
         env:
@@ -61,6 +77,26 @@ jobs:
           cp "dist/avameshsystem-${RELEASE_TAG}.tar.gz.sig" "dist/avaTUN-${RELEASE_TAG}.tar.gz.sig"
           rm -f "$key"
 
+      # Pin the offline-audited archive digest in
+      # the annotated tag and check the exact signed bytes before publication.
+      - name: Verify audited assets before publication
+        if: startsWith(github.ref_name, 'epsilon.')
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          test "$(git rev-parse "refs/tags/${tag}^{commit}")" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          digest=$(git for-each-ref --format='%(contents:subject)' "refs/tags/${tag}")
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+          archive="dist/avameshsystem-${tag}.tar.gz"
+          cmp "$archive" "$RUNNER_TEMP/audited-candidate/avameshsystem-${tag}.tar.gz"
+          printf '%s  %s\n' "$digest" "$archive" | sha256sum --check --strict
+          test "$(git get-tar-commit-id < <(gzip -dc "$archive"))" = "$GITHUB_SHA"
+          cmp "$archive" "dist/avaTUN-${tag}.tar.gz"
+          cmp "$archive.sig" "dist/avaTUN-${tag}.tar.gz.sig"
+          ssh-keygen -Y verify -f packaging/avaTUN-release-allowed-signers \
+            -I release@avameshsystem -n avaTUN-release@avameshsystem -s "$archive.sig" < "$archive"
+
       - name: Publish GitHub release with signed archive
         env:
           GH_TOKEN: ${{ github.token }}
@@ -75,17 +111,22 @@ jobs:
             }
             found { print }
           ' CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
-          if [[ "$RELEASE_TAG" = "gamma.33" || "$RELEASE_TAG" = delta.* || "$RELEASE_TAG" = epsilon.* ]]; then
+          # New tags are beta by default. Only an explicit stable rollout
+          # annotation may move /releases/latest. Pilots stay separate.
+          rollout=$(git for-each-ref --format='%(contents:body)' "refs/tags/${RELEASE_TAG}")
+          release_title="avameshsystem ${RELEASE_TAG}"
+          if [[ "$rollout" = "rollout: stable" ]]; then
             release_flags="--prerelease=false --latest"
           else
             release_flags="--prerelease --latest=false"
-          fi
-          if [[ "$RELEASE_TAG" = epsilon.* ]]; then
-            : > "$RUNNER_TEMP/release-notes.md"
+            if [[ "$rollout" != "rollout: pilot" ]]; then
+              release_title="$release_title (Beta)"
+            fi
           fi
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            if [[ "$RELEASE_TAG" = epsilon.* ]]; then exit 1; fi
             gh release upload "$RELEASE_TAG" "dist/avameshsystem-${RELEASE_TAG}.tar.gz" "dist/avameshsystem-${RELEASE_TAG}.tar.gz.sig" "dist/avaTUN-${RELEASE_TAG}.tar.gz" "dist/avaTUN-${RELEASE_TAG}.tar.gz.sig" --clobber
-            gh release edit "$RELEASE_TAG" --title "avameshsystem ${RELEASE_TAG}" --notes-file "$RUNNER_TEMP/release-notes.md" $release_flags
+            gh release edit "$RELEASE_TAG" --title "$release_title" --notes-file "$RUNNER_TEMP/release-notes.md" $release_flags
           else
-            gh release create "$RELEASE_TAG" "dist/avameshsystem-${RELEASE_TAG}.tar.gz" "dist/avameshsystem-${RELEASE_TAG}.tar.gz.sig" "dist/avaTUN-${RELEASE_TAG}.tar.gz" "dist/avaTUN-${RELEASE_TAG}.tar.gz.sig" --title "avameshsystem ${RELEASE_TAG}" --notes-file "$RUNNER_TEMP/release-notes.md" $release_flags
+            gh release create "$RELEASE_TAG" --verify-tag "dist/avameshsystem-${RELEASE_TAG}.tar.gz" "dist/avameshsystem-${RELEASE_TAG}.tar.gz.sig" "dist/avaTUN-${RELEASE_TAG}.tar.gz" "dist/avaTUN-${RELEASE_TAG}.tar.gz.sig" --title "$release_title" --notes-file "$RUNNER_TEMP/release-notes.md" $release_flags
           fi

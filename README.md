@@ -46,7 +46,7 @@ On a fresh interactive installation, choose HTTP (test networks only) or HTTPS (
 
 For Beta updates after installation, choose **Beta** under **Settings → Panel update**. Changing the channel does not install or roll back a release. To inspect the verified archive before privileged installation, use the [download-and-verify steps](docs/github-updates.md#review-a-release-before-installation).
 
-The installer updates APT package metadata, installs runtime dependencies, and starts the panel on TCP 8765. Save the randomly generated initial `admin` password shown in the terminal. Linux amd64 builds include the Backhaul and Pango cores.
+The installer installs missing runtime dependencies and starts the panel on TCP 8765. On recognized MMD hosts it does not run APT. Certbot is optional and is needed only if the panel will issue its own Let’s Encrypt certificate; existing certificates and renewal timers are left in place. Save the randomly generated initial `admin` password shown in the terminal. Linux amd64 builds include the Backhaul and Pango cores.
 
 - [English operator guide](docs/guides/en.md)
 - [راهنمای فارسی](docs/guides/fa.md)

@@ -1,0 +1,11 @@
+[Unit]
+Description=Limit retained AvaMesh node logs
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/flock -n -E 75 /run/lock/tunnelmgr-update.lock /usr/bin/python3 -I /opt/tunnelmgr/scripts/retention.py logs
+SuccessExitStatus=75
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/log -/run/log /run/lock

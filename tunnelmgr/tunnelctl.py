@@ -10,7 +10,7 @@ import tarfile, tempfile
 import platform
 import zlib
 import ssl, socket, urllib.request, urllib.parse, urllib.error, signal
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
 import contextvars
 import threading
@@ -29,6 +29,9 @@ from mesh_status import empty_routed_mesh_status
 from mesh_apply_job import MeshApplyJob
 from mesh_operation import MeshApplyOperation
 import mesh_self_route
+import mesh_wg_enrollment as enrollment
+from xray_profiles import management_only
+import mesh_panel
 from ssh_fallback import SSHFallbackRouter, payload_is_read_only, safe_to_retry_via_jump
 from mesh_diagnostics import (
     MESH_SNAPSHOT_MAX_RETRIES_PER_READ,
@@ -38,6 +41,7 @@ from mesh_diagnostics import (
     SNAPSHOT_SAFE_CODES,
     MeshSnapshotError,
     format_mesh_snapshot_error,
+    has_mesh_host_routes,
     is_transient_snapshot_read_error,
     parse_mesh_profile_status,
     parse_remote_snapshot_error,
@@ -48,10 +52,11 @@ from forward_mesh import mesh_address_nodes
 from forward_algorithms import is_balancing_algorithm
 from server_cleanup import orphaned_server_ids, plan_forward_cleanup, server_proxy_forward_ids
 import pango_engine
+import backpack_pair
 from telegram_miniapp import allowed_role as telegram_miniapp_role, load_config as load_telegram_miniapp_config, verify_init_data
 
 APP_NAME="avatun"
-APP_VERSION="epsilon.04"
+APP_VERSION="epsilon.34"
 BASE=pathlib.Path(os.environ.get("TUNNELMGR_HOME",str(pathlib.Path.home()/".local/share/tunnelmgr")))
 DB=BASE/"state.sqlite3"
 PANEL_TLS_DIR=pathlib.Path("/etc/tunnelmgr/panel-tls")
@@ -76,10 +81,11 @@ def prune_expired_auth():
         for records in (SESSIONS,PENDING_LOGINS):
             for token,entry in records.copy().items():
                 if entry['expires']<now and records.get(token) is entry:records.pop(token,None)
-MONITOR_LOCK=threading.Lock();MONITOR_RESOURCES_CONDITION=threading.Condition(MONITOR_LOCK);MONITOR_RESOURCES_REVISION=0;MONITOR_TUNNELS_CONDITION=threading.Condition(MONITOR_LOCK);MONITOR_TUNNELS_REVISION=0;MONITOR_TUNNELS={};MONITOR_SERVERS=[];MONITOR_RESOURCES=[]
+MONITOR_LOCK=threading.Lock();MONITOR_RESOURCES_CONDITION=threading.Condition(MONITOR_LOCK);MONITOR_RESOURCES_REVISION=0;MONITOR_TUNNELS_CONDITION=threading.Condition(MONITOR_LOCK);MONITOR_TUNNELS_REVISION=0;MONITOR_EPOCH=secrets.token_hex(8);MONITOR_TUNNELS={};MONITOR_SERVERS=[];MONITOR_RESOURCES=[]
 GEOIP_CACHE={}
 FORWARD_LOCK=threading.Lock()
 PROXY_LOCK=threading.RLock()
+PROXY_PING_LOCK=threading.Lock()
 NATIVE_PAIR_LOCK=threading.RLock()
 SERVER_HOST_REWRITE_LOCKS={}
 SERVER_HOST_REWRITE_LOCKS_GUARD=threading.Lock()
@@ -101,21 +107,28 @@ ROUTED_MESH_DELETE_OPERATION=MeshApplyOperation(
 SHARED_MESH_STATUS_LOCK=threading.Lock()
 SHARED_MESH_STATUS={}
 SHARED_MESH_STATUS_UPDATED_AT=0
+SHARED_MESH_STATUS_PUBLICATION=0
 SHARED_MESH_STATUS_LAST_ERROR=None
 SHARED_MESH_STATUS_LAST_ATTEMPT=0.0
 SHARED_MESH_STATUS_REFRESH_LOCK=threading.Lock()
 SHARED_MESH_STATUS_MAX_AGE_SECONDS=120
 SHARED_MESH_STATUS_RETRY_SECONDS=15
 
-def cache_shared_mesh_status(result):
+def cache_shared_mesh_status(result, *, previous_publication=None):
     global MONITOR_TUNNELS_REVISION,SHARED_MESH_STATUS_UPDATED_AT,SHARED_MESH_STATUS_LAST_ERROR
+    global SHARED_MESH_STATUS_PUBLICATION
     with SHARED_MESH_STATUS_LOCK:
-        SHARED_MESH_STATUS.clear();SHARED_MESH_STATUS.update(result)
+        if previous_publication is not None and previous_publication!=SHARED_MESH_STATUS_PUBLICATION:
+            return None
+        SHARED_MESH_STATUS_PUBLICATION=max(SHARED_MESH_STATUS_PUBLICATION+1,time.time_ns()//1_000_000)
+        published={**result,'publication':SHARED_MESH_STATUS_PUBLICATION}
+        SHARED_MESH_STATUS.clear();SHARED_MESH_STATUS.update(published)
         SHARED_MESH_STATUS_UPDATED_AT=int(time.time())
         SHARED_MESH_STATUS_LAST_ERROR=None
     with MONITOR_TUNNELS_CONDITION:
         MONITOR_TUNNELS_REVISION+=1
         MONITOR_TUNNELS_CONDITION.notify_all()
+    return published
 
 def request_mesh_status_refresh(force=False):
     """Coalesce refresh requests and suppress rapid retries after read failures."""
@@ -152,6 +165,7 @@ def mark_shared_mesh_tunnel_loss(server_ids,reason):
     if not affected:return
     with SHARED_MESH_STATUS_LOCK:
         current=dict(SHARED_MESH_STATUS)
+        publication=SHARED_MESH_STATUS_PUBLICATION
     if not current.get('links'):return
     links=[];changed=False
     for link in current.get('links',[]):
@@ -167,7 +181,23 @@ def mark_shared_mesh_tunnel_loss(server_ids,reason):
     graph_links=[{**link,'up':link.get('active') is True} for link in links]
     status={**current,'nodes':nodes,'links':links,'applied':False,'ready':mesh_graph_connected(node_ids,graph_links,active_ids),
             'active_link_count':len(active_ids),'stale':True,'stale_reason':str(reason)[:200]}
-    cache_shared_mesh_status(status)
+    cache_shared_mesh_status(status,previous_publication=publication)
+def mark_shared_mesh_inventory_unknown(server_ids):
+    """Mark observations stale without publishing a false tunnel loss or new check time."""
+    global MONITOR_TUNNELS_REVISION,SHARED_MESH_STATUS_PUBLICATION
+    with SHARED_MESH_STATUS_LOCK:
+        if SHARED_MESH_STATUS.get('stale') or not any(
+            link.get('a') in server_ids or link.get('b') in server_ids
+            for link in SHARED_MESH_STATUS.get('links',[])):
+            return
+        SHARED_MESH_STATUS_PUBLICATION=max(SHARED_MESH_STATUS_PUBLICATION+1,time.time_ns()//1_000_000)
+        SHARED_MESH_STATUS.update(publication=SHARED_MESH_STATUS_PUBLICATION,
+            stale=True,stale_reason='A managed server inventory could not be verified.',
+            state='unknown',ready=False,applied=False,forwarding_verified=False,routing_verified=False)
+    with MONITOR_TUNNELS_CONDITION:
+        MONITOR_TUNNELS_REVISION+=1
+        MONITOR_TUNNELS_CONDITION.notify_all()
+
 SERVER_REMOTE_LOCKS={}
 SERVER_REMOTE_LOCKS_LOCK=threading.Lock()
 SSH_FALLBACK_ROUTER=SSHFallbackRouter()
@@ -185,7 +215,7 @@ ROUTED_MESH_STATUS_LOCK_WAIT_SECONDS=240
 MESH_EVENT_COORDINATOR=None
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
 
-DB_SCHEMA_VERSION=15
+DB_SCHEMA_VERSION=23
 
 class LatestEventFrame:
     def __init__(self,event):
@@ -226,12 +256,8 @@ def db():
         raise
 
 def _migrate_db(c):
-    from ava_subscriptions import migrate as migrate_ava_subscriptions
-    migrate_ava_subscriptions(c)
-    from ava_mmd_provider import migrate as migrate_mmd_provider
-    migrate_mmd_provider(c)
-    from ava_mmd_billing import migrate as migrate_mmd_billing
-    migrate_mmd_billing(c)
+    from ai_access import migrate as migrate_ai_access
+    migrate_ai_access(c)
     c.execute("CREATE TABLE IF NOT EXISTS tunnels(id TEXT PRIMARY KEY,kind TEXT NOT NULL,mode TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,metadata TEXT NOT NULL DEFAULT '{}')")
     legacy=c.execute("SELECT id,metadata FROM tunnels WHERE kind LIKE 'backhaul-%'").fetchall()
     for row in legacy:
@@ -239,6 +265,8 @@ def _migrate_db(c):
         if "manager" in metadata:metadata["manager"]="Backhaul"
         c.execute("UPDATE tunnels SET kind='backhaul',metadata=? WHERE id=?",(json.dumps(metadata),row["id"]))
     c.execute("CREATE TABLE IF NOT EXISTS accounts(name TEXT PRIMARY KEY,role TEXT NOT NULL,digest TEXT UNIQUE NOT NULL)")
+    from panel_assistant import migrate as migrate_assistant
+    migrate_assistant(c)
     c.execute("CREATE TABLE IF NOT EXISTS mobile_admin_devices(token_hash TEXT PRIMARY KEY, name TEXT NOT NULL, auth_stamp TEXT NOT NULL, created INTEGER NOT NULL)")
     c.execute("CREATE INDEX IF NOT EXISTS mobile_admin_devices_by_name ON mobile_admin_devices(name,created)")
     account_columns={r[1] for r in c.execute("PRAGMA table_info(accounts)")}
@@ -329,29 +357,36 @@ def set_account_theme(name,palette):
         c.commit()
     return palette
 
+PANEL_LAYOUT_THEMES = ('classic', 'atlas', 'glass')
+
 def account_layout_theme(name):
     with db() as c:
         row=c.execute("SELECT layout_theme FROM accounts WHERE name=?",(name,)).fetchone()
-    return (row['layout_theme'] if row and row['layout_theme'] in {'classic','atlas'} else 'classic')
+    return (row['layout_theme'] if row and row['layout_theme'] in PANEL_LAYOUT_THEMES else 'classic')
 
 def set_account_layout_theme(name,theme):
-    if theme not in {'classic','atlas'}:raise ValueError('تم چیدمان نامعتبر است')
+    if theme not in PANEL_LAYOUT_THEMES:raise ValueError('تم چیدمان نامعتبر است')
     with db() as c:
         if not c.execute("UPDATE accounts SET layout_theme=? WHERE name=?",(theme,name)).rowcount:raise ValueError('حساب کاربری پیدا نشد')
         c.commit()
     return theme
 
 GITHUB_UPDATE_STATUS_PATH=pathlib.Path('/var/lib/tunnelmgr/github-update.json')
+GITHUB_UPDATE_CHANNEL_PATH=pathlib.Path('/etc/tunnelmgr/update-channel')
 BACKHAUL_UPGRADE_NOTICE_PATH=pathlib.Path('/opt/tunnelmgr-backhaul-upgrade-skipped')
 
 def github_update_status():
     path=GITHUB_UPDATE_STATUS_PATH
     try:data=json.loads(path.read_text()) if path.is_file() else {}
     except (OSError,ValueError):data={}
+    try:channel='beta' if GITHUB_UPDATE_CHANNEL_PATH.read_text().strip()=='beta' else 'stable'
+    except OSError:channel='stable'
+    if not isinstance(data,dict) or data.get('channel','stable')!=channel:data={}
     if not data:
         data={'current_version':APP_VERSION,'latest_version':None,'update_available':False,
               'state':'checking','checked_at':None,'error':None}
     data['current_version']=APP_VERSION
+    data['channel']=channel
     data['backhaul_upgrade_skipped']=BACKHAUL_UPGRADE_NOTICE_PATH.is_file()
     service=subprocess.run(['/usr/bin/systemctl','is-active','tunnelmgr-github-update.service'],capture_output=True,text=True,timeout=5).stdout.strip()
     if service in ('active','activating'):
@@ -666,28 +701,78 @@ def update_tunnel_traffic(local_items,remote_statuses):
                 except (KeyError,TypeError,ValueError):pass
     if not endpoints:return
     now=int(time.time())
+    from native_readonly import (traffic_enabled, traffic_compare, traffic_primary,
+                                 primary_enabled, valid_samples)
+    normalized={}
+    if traffic_enabled():
+        for ident,sources in endpoints.items():
+            normalized[ident]={}
+            for sid,raw in sources.items():
+                try:normalized[ident][sid]={'rx_bytes':max(0,int(raw['rx_bytes'])),
+                                             'tx_bytes':max(0,int(raw['tx_bytes']))}
+                except (KeyError,TypeError,ValueError,OverflowError):
+                    normalized[ident][sid]={'rx_bytes':None,'tx_bytes':None}
     with db() as c:
         c.execute('BEGIN IMMEDIATE')
         owners=dict(c.execute("SELECT entity_id,server_id FROM traffic_counters WHERE scope='tunnel'"))
-        samples=[]
-        for ident,sources in endpoints.items():
-            owner=owners.get(ident) or ('local' if 'local' in sources else min(sources))
-            raw=sources.get(owner)
-            if raw:
-                try:samples.append(_traffic_sample('tunnel',ident,owner,raw['rx_bytes'],raw['tx_bytes'],now))
-                except (KeyError,TypeError,ValueError,OverflowError):continue
+        def valid_tunnel_rows(rows):
+            if not valid_samples(rows):return False
+            expected=set()
+            for ident,sources in normalized.items():
+                if not sources:continue
+                owner=owners.get(ident) or ('local' if 'local' in sources else min(sources))
+                raw=sources.get(owner)
+                if raw and all(type(raw.get(k)) is int and 0<=raw[k]<2**63 for k in ('rx_bytes','tx_bytes')):
+                    expected.add(ident)
+            if len({r[1] for r in rows})!=len(rows) or {r[1] for r in rows}!=expected:return False
+            for scope,ident,owner,rx,tx,_,_,stamp in rows:
+                sources=normalized.get(ident,{})
+                if not sources or scope!='tunnel' or stamp!=now:return False
+                if owner!=(owners.get(ident) or ('local' if 'local' in sources else min(sources))):return False
+                if sources.get(owner)!={'rx_bytes':rx,'tx_bytes':tx}:return False
+            return True
+        payload={'now':now,'owners':owners,'endpoints':normalized}
+        samples=traffic_primary('traffic-tunnels',payload,valid_tunnel_rows)
+        if samples is None:
+            samples=[]
+            for ident,sources in endpoints.items():
+                owner=owners.get(ident) or ('local' if 'local' in sources else min(sources))
+                raw=sources.get(owner)
+                if raw:
+                    try:samples.append(_traffic_sample('tunnel',ident,owner,raw['rx_bytes'],raw['tx_bytes'],now))
+                    except (KeyError,TypeError,ValueError,OverflowError):continue
         if samples:c.executemany(_TRAFFIC_UPSERT,samples)
+    if traffic_enabled() and not primary_enabled('traffic-tunnels'):
+        traffic_compare(sorted(samples,key=lambda row:row[1]),'traffic-tunnels',payload)
 
 def update_forward_traffic_many(forward_sets):
-    samples=[];now=int(time.time())
+    now=int(time.time())
+    from native_readonly import traffic_primary, traffic_compare, valid_samples
+    rows=[]
     for server_id,raw_forwards in forward_sets:
         if not isinstance(raw_forwards,dict):continue
         for ident,raw in raw_forwards.items():
             if not ID.fullmatch(str(ident)) or not isinstance(raw,dict):continue
-            try:samples.append(_traffic_sample('forward:'+server_id,str(ident),server_id,raw['bytes_in'],raw['bytes_out'],now))
+            try:rows.append({'server_id':server_id,'id':str(ident),'bytes_in':int(raw['bytes_in']),'bytes_out':int(raw['bytes_out'])})
             except (KeyError,TypeError,ValueError,OverflowError):continue
+    def validate(samples):
+        if not valid_samples(samples):return False
+        eligible=[r for r in rows if max(0,r['bytes_in'],r['bytes_out'])<2**63]
+        return len(samples)==len(eligible) and all(
+            row[0]=='forward:'+raw['server_id'] and row[1]==raw['id'] and row[2]==raw['server_id']
+            and row[3]==max(0,raw['bytes_in']) and row[4]==max(0,raw['bytes_out']) and row[7]==now
+            for row,raw in zip(samples,eligible))
+    payload={'now':now,'rows':rows}
+    samples=traffic_primary('traffic-forwards',payload,validate)
+    if samples is None:
+        samples=[]
+        for r in rows:
+            try:samples.append(_traffic_sample('forward:'+r['server_id'],r['id'],r['server_id'],r['bytes_in'],r['bytes_out'],now))
+            except (KeyError,TypeError,ValueError,OverflowError):continue
+        samples=traffic_compare(samples,'traffic-forwards',payload)
     if samples:
         with db() as c:c.executemany(_TRAFFIC_UPSERT,samples)
+
 
 def update_forward_traffic(server_id,raw_forwards):
     update_forward_traffic_many(((server_id,raw_forwards),))
@@ -728,6 +813,11 @@ def tunnel_health(item):
     local=meta.get("tun_local")
     if meta.get("transport") in ("ipsec-ikev2","ipsec-esp-udp","esp"):iface=None
     try:
+        if meta.get('manager')=='BackPack':
+            if not iface:raise RuntimeError('BackPack interface is missing')
+            probe=privileged({"op":"probe","id":item["id"],"peer":peer,"interface":iface,"local":None})
+            if probe.get('error'):raise RuntimeError(probe['error'])
+            return probe
         result=privileged({"op":"probe","id":item["id"],"peer":peer,"interface":None,"local":local})
         if result.get("error"):raise RuntimeError(result["error"])
         if result.get("state")!="up" and iface and local:
@@ -871,6 +961,7 @@ def tunnel_interface(item):
     # virtual IP link the device is explicitly named by tun_name.
     if meta.get('manager')=='Backhaul':return meta.get('tun_name') if meta.get('carrier')=='tun' else None
     if meta.get('manager')=='Pango':return meta.get('tun_name') if meta.get('pango_type')=='tun' else None
+    if meta.get('manager')=='BackPack':return meta.get('tun_name')
     name=meta.get('interface') or meta.get('tun_name')
     return name if isinstance(name,str) and name else None
 
@@ -883,6 +974,19 @@ def _interface_ip(item):
     if not name:return None
     addresses=item.get('interface_addresses')
     if addresses is None:addresses=item.get('tun_addresses')
+    if meta.get('manager')=='BackPack':
+        # The managed TUN's current address must match its registered endpoint.
+        # A missing remote inventory is not permission to inspect Core's local
+        # interface with the same name or probe an arbitrary address.
+        try:expected=ipaddress.ip_interface(meta.get('tun_local','')).ip
+        except (TypeError,ValueError):return None
+        if not isinstance(addresses,list):return None
+        for address in addresses:
+            try:parsed=ipaddress.ip_address(address.get('local',''))
+            except (AttributeError,TypeError,ValueError):continue
+            if parsed==expected and not (parsed.is_loopback or parsed.is_link_local or parsed.is_multicast or parsed.is_unspecified):
+                return str(parsed)
+        return None
     if addresses is None:addresses=interface_ip_addresses(name)
     transport=meta.get('transport')
     preferred_family='inet6' if transport in ('sit-isatap','sit-fou') else 'inet'
@@ -953,6 +1057,7 @@ def tunnel_speedtest(data):
         meta=item.get('metadata') or {}
         if meta.get('manager')=='Backhaul':return meta.get('carrier')=='tun'
         if meta.get('manager')=='Pango':return meta.get('pango_type')=='tun' and meta.get('pango_transport')!='ipx'
+        if meta.get('manager')=='BackPack':return bool(meta.get('tun_name') and meta.get('tun_local') and meta.get('tun_remote'))
         if meta.get('transport') in ('erspan','gretap','geneve','vxlan'):return False
         return bool(meta.get('tun_local'))
     def endpoint(sid):
@@ -987,6 +1092,15 @@ def tunnel_speedtest(data):
             result={'state':'unsupported','a_server':a_id,'b_server':b_id,'a_local_ip':a_ip,'b_local_ip':b_ip,'checked_at':checked}
             save_tunnel_speedtest(ident,result)
             return result
+        am,bm=(a_item.get('metadata') or {}),(b_item.get('metadata') or {})
+        if am.get('manager')=='BackPack' or bm.get('manager')=='BackPack':
+            # Only measure the existing reciprocal registered TUN pair. Do not
+            # select another interface address, underlay or unmanaged peer.
+            if (am.get('manager')!='BackPack' or bm.get('manager')!='BackPack' or
+                am.get('backpack_peer_server')!=b_id or bm.get('backpack_peer_server')!=a_id or
+                str(ipaddress.ip_interface(am['tun_remote']).ip)!=b_ip or
+                str(ipaddress.ip_interface(bm['tun_remote']).ip)!=a_ip):
+                raise RuntimeError('BackPack speed test requires the registered reciprocal tunnel endpoints.')
         ready=False
         for attempt in range(8):
             if peer_reachable(a_id,a_item,a_ip,b_ip) and peer_reachable(b_id,b_item,b_ip,a_ip):
@@ -1062,15 +1176,69 @@ def probe_tunnel_links(local_items,remote_statuses,servers):
                 item['health']={'state':'monitor-only','reachable':None,'checked_at':int(time.time()),'probe_error':reason,**base};continue
             payload={'op':'probe','id':ident,'peer':peer,'interface':interface,'local':own if ipsec else None}
             jobs.append((item,sid,payload,base))
-    def run_probe(job):
-        item,sid,payload,base=job
-        try:
-            result=privileged(payload) if sid=='local' else server_remote(servers[sid],payload)
-            return item,{**result,**base}
-        except Exception as error:
-            return item,{'state':'error','reachable':False,'checked_at':int(time.time()),'probe_error':str(error)[-500:],**base}
-    with ThreadPoolExecutor(max_workers=min(8,max(1,len(jobs)))) as pool:
-        for item,health in pool.map(run_probe,jobs):item['health']=health
+    # The SSH transport and the remote privileged daemon already serialize
+    # requests per host. Batch only the read-only tunnel probes, not inventory
+    # or configuration. Keep each batch below the jump-transport deadline.
+    work=[]
+    remote_jobs={}
+    for job in jobs:
+        _,sid,_,_=job
+        if sid=='local':work.append([job])
+        else:remote_jobs.setdefault(sid,[]).append(job)
+    for group in remote_jobs.values():
+        work.extend(group[i:i+TUNNEL_PROBE_BATCH_LIMIT]
+                    for i in range(0,len(group),TUNNEL_PROBE_BATCH_LIMIT))
+
+    def error_health(reason):
+        return {'state':'monitor-only','reachable':None,'checked_at':int(time.time()),'probe_error':reason}
+
+    def run_batch(group):
+        sid=group[0][1]
+        if len(group)==1:
+            _,_,payload,_=group[0]
+            try:
+                result=privileged(payload) if sid=='local' else server_remote(servers[sid],payload)
+                if sid!='local' and not _valid_tunnel_probe_result(result):
+                    result=error_health('Tunnel probe result could not be verified')
+                elif not isinstance(result,dict):
+                    raise ValueError('invalid tunnel probe response')
+            except Exception as error:
+                result=({'state':'error','reachable':False,'checked_at':int(time.time()),'probe_error':str(error)[-500:]}
+                        if sid=='local' else error_health('Tunnel probe request unavailable'))
+            results=[result]
+        else:
+            # Outer failures are not retried per item: a slow or unreachable
+            # host must not amplify into a burst of singleton SSH requests.
+            try:
+                reply=server_remote(servers[sid],{'op':'probe-batch',
+                    'checks':[payload for _,_,payload,_ in group]})
+                items=reply.get('items') if isinstance(reply,dict) else None
+                if isinstance(items,list) and len(items)==len(group):
+                    results=[]
+                    for entry,(_,_,request,_) in zip(items,group):
+                        result=entry.get('health') if isinstance(entry,dict) and entry.get('id')==request['id'] else None
+                        results.append(result if _valid_tunnel_probe_result(result)
+                                       else error_health('Tunnel probe result could not be verified'))
+                else:
+                    results=[error_health('Tunnel probe batch could not be verified')]*len(group)
+            except Exception:
+                results=[error_health('Tunnel probe batch unavailable')]*len(group)
+        return [(item,{**result,**base}) for (item,_,_,base),result in zip(group,results)]
+
+    if work:
+        with ThreadPoolExecutor(max_workers=min(8,len(work))) as pool:
+            for batch in pool.map(run_batch,work):
+                for item,health in batch:item['health']=health
+
+
+TUNNEL_PROBE_BATCH_LIMIT=8
+
+
+def _valid_tunnel_probe_result(result):
+    return (isinstance(result,dict) and not result.get('error')
+            and type(result.get('checked_at')) is int
+            and ((result.get('state')=='up' and result.get('reachable') is True)
+                 or (result.get('state')=='down' and result.get('reachable') is False)))
 
 def recommended_tunnel_mtu(server_a,server_b,host_a,host_b,transport):
     overhead={"backhaul":80,"gre":24,"gretap":38,"geneve":50,"vxlan":50,"ipip":20,"sit-6to4":20,"sit-isatap":20,"gre-fou":52,"ipip-fou":48,"sit-fou":48,"l2tpv3":36,"ipsec-ikev2":56,"ipsec-esp-udp":82,"esp":60,"wireguard":60,"openvpn":60,"openconnect":60}
@@ -1084,10 +1252,41 @@ def recommended_tunnel_mtu(server_a,server_b,host_a,host_b,transport):
     if effective<min_mtu:raise ValueError(f"Measured path MTU is too small for {transport} after encapsulation overhead ({effective})")
     return {"mtu":min(1400,effective),"path_mtu_a":local_probe["mtu"],"path_mtu_b":peer_probe["mtu"],"overhead":overhead[transport],"method_a":local_probe.get("method"),"method_b":peer_probe.get("method")}
 
+def management_ssh_trust(server):
+    """Use only an existing root-managed host identity, never auto-enroll."""
+    alias=server['id']+'@'+server['host']
+    trusted=enrollment.trusted_pins([server])
+    if alias not in trusted:raise ValueError('Register this node’s trusted SSH host key before choosing an SSH management proxy')
+    explicit=enrollment._optional_mesh_pins()
+    if explicit.get(alias)==trusted[alias]:return str(enrollment.PINS),alias
+    system=enrollment._system_host_keys(enrollment.SYSTEM_KNOWN_HOSTS,{server['host'].encode('ascii')})
+    if system.get(server['host'])!=trusted[alias]:raise ValueError('The registered SSH host key could not be verified')
+    return str(enrollment.SYSTEM_KNOWN_HOSTS),server['host']
+
+
+def validate_management_ssh_line(line,server):
+    if not management_only(line):return None
+    if line.get('management_server_id')!=server.get('id') or line.get('management_host')!=server.get('host'):
+        raise ValueError('SSH management proxy is bound to a different registered server')
+    return management_ssh_trust(server)
+
+
 def ssh_argv(server, *, jump_server=None, connect_timeout=12, multiplex=True):
+    selected_line=proxy_line(server['proxy_line_id']) if server.get('proxy_line_id') else None
+    management=bool(selected_line and management_only(selected_line))
+    if management and jump_server is not None:raise ValueError('SSH management proxy cannot use an alternate route')
+    trust=validate_management_ssh_line(selected_line,server) if management else None
+    if management:multiplex=False
     try:ipaddress.ip_address(server["host"].strip("[]"));host=f'[{server["host"].strip("[]")}]' if ":" in server["host"] else server["host"]
     except ValueError:host=server["host"]
     cmd=["ssh","-T","-o","StrictHostKeyChecking=no","-o","UserKnownHostsFile=/dev/null","-o","GlobalKnownHostsFile=/dev/null","-o",f"ConnectTimeout={int(connect_timeout)}","-o","BatchMode=yes"]
+    if trust:
+        known_hosts,alias=trust
+        cmd=['ssh','-F','/dev/null','-T','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+known_hosts,
+             '-o','GlobalKnownHostsFile=/dev/null','-o','HostKeyAlias='+alias,'-o','HostKeyAlgorithms=ssh-ed25519',
+             '-o','UpdateHostKeys=no','-o','ControlMaster=no','-o','ControlPath=none','-o','ForwardAgent=no',
+             '-o','ClearAllForwardings=yes','-o',f'ConnectTimeout={int(connect_timeout)}','-o','BatchMode=yes']
+        if not server.get('identity'):raise ValueError('SSH management proxy requires an existing management key')
     if multiplex:
         control_dir=BASE/"ssh-control"
         control_dir.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -1103,7 +1302,7 @@ def ssh_argv(server, *, jump_server=None, connect_timeout=12, multiplex=True):
     line_id='' if jump_server is not None else (server.get("proxy_line_id") or '')
     if proxy_id and line_id:raise ValueError('choose either an SSH jump server or an Xray proxy line, not both')
     if line_id:
-        line=proxy_line(line_id)
+        line=selected_line
         helper=pathlib.Path(__file__).with_name('socks5_connect.py')
         proxy=[sys.executable,str(helper),str(line['socks_port']),'%h','%p']
         cmd += ['-o','ProxyCommand='+shlex.join(proxy)]
@@ -1169,6 +1368,7 @@ def delete_server_records(server):
     """Remove central configuration and cached state owned by one server."""
     global MONITOR_SERVERS,MONITOR_RESOURCES,MONITOR_TUNNELS_REVISION
     ident=server['id'];tunnel_ids=set()
+    if any(line.get('management_server_id')==ident for line in proxy_line_summaries()):raise ValueError('Detach and delete this node’s SSH management proxy profiles before deleting the node')
     with MONITOR_LOCK:
         status=next((item for item in MONITOR_SERVERS if item.get('id')==ident),None)
         if status:
@@ -1358,11 +1558,91 @@ def resource_snapshot():
 def server_probe(server):
     try:
         result=server_remote(server,{"op":"list"})
-        return {"id":server["id"],"host":server["host"],"reachable":True,"services":result.get("services",[]),"tunnels":result.get("items",[]),"resources":result.get("resources"),"forward_counters":result.get("forward_counters",{}),"app_version":result.get("app_version","نامشخص")}
+        items=result.get("items")
+        if (result.get("error") or not isinstance(items,list)
+                or any(not isinstance(item,dict) or not item.get("id") for item in items)):
+            raise RuntimeError("Managed tunnel inventory could not be verified")
+        return {"id":server["id"],"host":server["host"],"reachable":True,"services":result.get("services",[]),"tunnels":items,"resources":result.get("resources"),"forward_counters":result.get("forward_counters",{}),"app_version":result.get("app_version","نامشخص")}
     except Exception as e:return {"id":server["id"],"host":server["host"],"reachable":False,"error":str(e)[-500:],"tunnels":[]}
 
+def _mesh_monitor_remote_health(health):
+    if health.get('error') or health.get('state') in ('error','monitor-only'):return None
+    if health.get('state')=='up' or health.get('reachable') is True:return True
+    if health.get('state')=='down' or health.get('reachable') is False:return False
+    return None
+
+def _mesh_monitor_inventory_baseline(previous,remote):
+    """Retain only definitive observations for currently registered endpoints."""
+    baseline={}
+    for row in remote:
+        sid=row['id']
+        old=previous.get(sid,{})
+        same_host=old.get('host')==row.get('host')
+        if row.get('reachable') is not True:
+            if same_host:baseline[sid]=old
+            continue
+        old_tunnels={item['id']:item for item in old.get('tunnels',[])} if same_host else {}
+        tunnels=[]
+        for item in row['tunnels']:
+            last_health=old_tunnels.get(item['id'],{}).get('health') or {}
+            if (_mesh_monitor_remote_health(item.get('health') or {}) is None
+                    and _mesh_monitor_remote_health(last_health) is not None):
+                item={**item,'health':last_health}
+            tunnels.append(item)
+        baseline[sid]={**row,'tunnels':tunnels}
+    return baseline
+
+def _mesh_monitor_tunnel_changes(previous_local,local,previous_remote,remote):
+    """Compare only real observations; a missing remote management reply is not a deletion."""
+    def health_up(health):
+        return health.get('state')=='up' or health.get('reachable') is True
+
+    inventory_changed=set(previous_local)!=set(local)
+    removed={('local',tid) for tid in previous_local.keys()-local.keys()}
+    changed={('local',tid):health_up(local.get(tid,{})) for tid in previous_local.keys()|local.keys()
+             if health_up(previous_local.get(tid,{}))!=health_up(local.get(tid,{}))}
+    for row in remote:
+        sid=row['id']
+        previous=previous_remote.get(sid)
+        if (row.get('reachable') is not True or previous is None
+                or previous.get('reachable') is not True or previous.get('host')!=row.get('host')):
+            continue
+        old={item['id']:item.get('health') or {} for item in previous['tunnels']}
+        new={item['id']:item.get('health') or {} for item in row['tunnels']}
+        inventory_changed=inventory_changed or old.keys()!=new.keys()
+        removed.update((sid,tid) for tid in old.keys()-new.keys())
+        for tid,new_health in new.items():
+            before=_mesh_monitor_remote_health(old.get(tid,{}))
+            after=_mesh_monitor_remote_health(new_health)
+            if (before is not None and after is not None and before!=after
+                    or tid not in old and after is True):
+                changed[sid,tid]=after
+    return inventory_changed,removed,changed
+
+def _monitor_remote_probes(executor,servers):
+    """Reuse workers, preserving the inventory batch boundary on errors."""
+    pending=[]
+    try:
+        for server in servers:pending.append(executor.submit(server_probe,server))
+        return [future.result() for future in pending]
+    except BaseException:
+        # Match the previous per-round executor: no remote probe may carry
+        # over into the next poll if submission or result collection fails.
+        for future in pending:future.cancel()
+        wait(pending)
+        raise
+
+
 def monitor_loop():
+    # The inventory worker pool belongs only to this monitor. Threads are
+    # started on demand, and the original bound of eight probes still holds.
+    with ThreadPoolExecutor(max_workers=8,thread_name_prefix="tunnel-inventory") as remote_pool:
+        _monitor_loop(remote_pool)
+
+
+def _monitor_loop(remote_pool):
     global MONITOR_TUNNELS,MONITOR_SERVERS,MONITOR_TUNNELS_REVISION
+    last_remote_inventory={}
     while True:
         try:
             with MONITOR_LOCK:
@@ -1375,7 +1655,7 @@ def monitor_loop():
             with ThreadPoolExecutor(max_workers=min(8,max(1,len(current)))) as pool:probes=list(pool.map(tunnel_health,current))
             for item,probe in zip(current,probes):item['health']=probe
             servers=server_rows()
-            with ThreadPoolExecutor(max_workers=min(8,max(1,len(servers)))) as pool:remote=list(pool.map(server_probe,servers))
+            remote=_monitor_remote_probes(remote_pool,servers)
             probe_tunnel_links(current,remote,{server['id']:server for server in servers})
             try:refresh_forwards_from_inventory(current,remote,previous_local,previous_servers)
             except Exception as error:print(f"forward inventory refresh: {error}",file=sys.stderr,flush=True)
@@ -1398,39 +1678,25 @@ def monitor_loop():
                 old_ids={row.get('id') for row in previous_servers if row.get('id')!='local'}
                 new_ids={row.get('id') for row in remote}
                 if old_ids!=new_ids:queue_mesh_reconcile('server-inventory-changed',urgent=True)
-                old_tunnels={('local',tid) for tid in previous_local}
-                for row in previous_servers:
-                    if row.get('id')=='local':continue
-                    old_tunnels.update((row['id'],item.get('id')) for item in row.get('tunnels',[])
-                                       if isinstance(item,dict) and item.get('id'))
-                new_tunnels={('local',item['id']) for item in current if item.get('id')}
-                for row in remote:
-                    new_tunnels.update((row['id'],item.get('id')) for item in row.get('tunnels',[])
-                                       if isinstance(item,dict) and item.get('id'))
-                if old_tunnels!=new_tunnels:
-                    removed_tunnels=old_tunnels-new_tunnels
-                    if removed_tunnels:
-                        missing_nodes={server_id for server_id,_tunnel_id in removed_tunnels}
-                        mark_shared_mesh_tunnel_loss(missing_nodes,'A monitored tunnel endpoint disappeared from the server inventory.')
-                    if all(row.get('reachable') is True for row in remote):
-                        # The create/delete API event may arrive before these
-                        # remote inventories refresh. Queue again once the
-                        # authoritative endpoint tunnel IDs have been observed.
-                        queue_mesh_reconcile('tunnel-inventory-changed')
-                old_health={(sid,tid):value for sid,values in [('local',previous_local)] for tid,value in values.items()}
-                for row in previous_servers:
-                    if row.get('id')=='local':continue
-                    for item in row.get('tunnels',[]):old_health[(row['id'],item.get('id'))]=item.get('health') or {}
-                new_health={( 'local',tid):value for tid,value in local.items()}
-                for row in remote:
-                    for item in row.get('tunnels',[]):new_health[(row['id'],item.get('id'))]=item.get('health') or {}
-                for key in set(old_health)|set(new_health):
-                    before=old_health.get(key,{});after=new_health.get(key,{})
-                    was_up=before.get('state')=='up' or before.get('reachable') is True
-                    is_up=after.get('state')=='up' or after.get('reachable') is True
-                    if was_up!=is_up:
-                        if not is_up:mark_shared_mesh_tunnel_loss({key[0]},'A monitored tunnel became unreachable.')
-                        queue_mesh_reconcile('tunnel-health-changed:'+str(key[0])+':'+str(key[1]),urgent=not is_up)
+                inventory_changed,removed,health_changes=_mesh_monitor_tunnel_changes(
+                    previous_local,local,last_remote_inventory,remote)
+                if removed:
+                    mark_shared_mesh_tunnel_loss({sid for sid,_ in removed},
+                        'A monitored tunnel endpoint disappeared from the server inventory.')
+                all_reachable=all(row.get('reachable') is True for row in remote)
+                if inventory_changed and all_reachable:
+                    queue_mesh_reconcile('tunnel-inventory-changed')
+                for (sid,tid),is_up in health_changes.items():
+                    if not is_up:mark_shared_mesh_tunnel_loss({sid},'A monitored tunnel became unreachable.')
+                    queue_mesh_reconcile('tunnel-health-changed:'+str(sid)+':'+str(tid),urgent=not is_up)
+                old_unreachable={row['id'] for row in previous_servers if row.get('id')!='local'
+                                 and row.get('reachable') is not True}
+                if all_reachable and old_unreachable & new_ids:
+                    request_mesh_status_refresh()
+                    queue_mesh_reconcile('server-inventory-recovered')
+            unavailable={row['id'] for row in remote if row.get('reachable') is not True}
+            if unavailable:mark_shared_mesh_inventory_unknown(unavailable)
+            last_remote_inventory=_mesh_monitor_inventory_baseline(last_remote_inventory,remote)
         except Exception as e:print(f"monitor: {e}",file=sys.stderr,flush=True)
         time.sleep(10)
 
@@ -1519,12 +1785,63 @@ def resource_monitor_loop():
         except Exception as e:print(f"resource monitor: {e}",file=sys.stderr,flush=True)
         wait_resource_poll(started)
 
+def _tunnel_probe_batch_code():
+    # Send a fixed, stdlib-only client. It runs under the same service user
+    # and talks to the same privd socket, without loading the remote panel.
+    return """import json,socket,sys,time
+
+def read_probe(request,deadline):
+ def arm(client):
+  remaining=deadline-time.monotonic()
+  if remaining<=0:raise TimeoutError('probe deadline exceeded')
+  client.settimeout(remaining)
+ with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as client:
+  arm(client)
+  client.connect('/run/tunnelmgr/privd.sock')
+  arm(client)
+  client.sendall(json.dumps(request).encode()+b"\\n")
+  data=bytearray()
+  while len(data)<131072:
+   arm(client)
+   chunk=client.recv(min(4096,131072-len(data)))
+   if not chunk:break
+   newline=chunk.find(b"\\n")
+   if newline>=0:
+    data.extend(chunk[:newline])
+    return json.loads(data)
+   data.extend(chunk)
+  raise ValueError('incomplete or oversized probe response')
+
+raw=sys.stdin.buffer.read(16385)
+if len(raw)>16384:raise ValueError('probe batch request is too large')
+d=json.loads(raw)
+checks=d.get('checks') if type(d) is dict and d.get('op')=='probe-batch' else None
+if type(checks) is not list or not 1<=len(checks)<=BATCH_LIMIT:raise ValueError('invalid probe batch size')
+if any(type(x) is not dict or x.get('op')!='probe' or set(x)!={'op','id','peer','interface','local'} for x in checks):
+ raise ValueError('invalid probe batch entry')
+items=[]
+deadline=time.monotonic()+32
+for request in checks:
+ now=time.monotonic()
+ health=None
+ if now<deadline:
+  try:health=read_probe(request,min(now+6,deadline))
+  except (OSError,ValueError,RecursionError):pass
+ items.append({'id':request['id'],'health':health})
+print(json.dumps({'items':items},ensure_ascii=False))
+""".replace('BATCH_LIMIT',str(TUNNEL_PROBE_BATCH_LIMIT))
+
 def server_remote(server,payload):
-    if payload.get('op')=='resources':
+    if payload.get('op')=='resources' and not server.get('_wg_pinned'):
         return _run_server_remote(server,payload,_resource_remote_command())
+    if payload.get('op')=='probe-batch':
+        return _dispatch_server_remote(server,payload,_tunnel_probe_batch_code())
+    if payload.get('op')=='backpack':
+        return _dispatch_server_remote(server,payload,"import sys,json;sys.path.insert(0,'/opt/tunnelmgr/tunnelmgr');import tunnelctl as t;print(json.dumps(t.backpack_endpoint_dispatch(json.load(sys.stdin))))")
+
     code="import sys,json,subprocess,os,pathlib,shutil,time,ipaddress;sys.path.insert(0,'/opt/tunnelmgr/tunnelmgr');import tunnelctl as t;d=json.load(sys.stdin);op=d.get('op');out=None\nif op=='list':\n out=[]\n for x in t.rows():\n  try:\n   m=x['metadata'];native=m.get('native_profile');r=t.privileged({'op':'profile','group':'network','id':native,'action':'status'} if native else {'op':'status','id':x['id']});x['live']={'active':'ActiveState=active' in r.get('output','')} if native else r.get('status',{});ipsec=m.get('transport') in ('ipsec-ikev2','ipsec-esp-udp','esp');interface=m.get('tun_name') if m.get('manager')=='Backhaul' else (None if ipsec else t.tunnel_interface(x));x['interface_addresses']=t.interface_ip_addresses(interface) if interface else [];x['tun_addresses']=x['interface_addresses'];x['health']={'state':'monitor-only','reachable':None,'checked_at':int(time.time()),'probe_error':'waiting for central TUN peer probe'} if m.get('carrier')=='tun' and m.get('encapsulation')=='ipx' else t.tunnel_health(x)\n  except Exception as e:x['live']={'active':False};x['health']={'state':'error','error':str(e)}\n  x['server_id']="+repr(server['id'])+";out.append(x)\n services=[subprocess.run(['/usr/bin/systemctl','is-active',u],capture_output=True,text=True).stdout.strip() for u in ('tunnelmgr.service','tunnelmgr-privd.service')];out={'items':out,'services':services}\nelif op=='probe':\n out=t.privileged({'op':'probe','id':d['id'],'peer':d['peer'],'interface':d.get('interface'),'local':d.get('local')})\nelif op=='resources':\n out=t.resource_snapshot()\nelif op=='network-info':\n out=t.network_snapshot()\nelif op=='allocation-snapshot':\n out={'items':t.rows(),'network':t.network_snapshot()}\n if d.get('include_network_profiles'):\n  out['network_profiles']=[]\n  listed=t.privileged({'op':'profile','group':'network','id':'inventory','action':'list'})\n  if listed.get('error') or not isinstance(listed.get('items'),list):raise RuntimeError('Could not safely inspect saved network profiles.')\n  for profile_id in listed.get('items',[]):\n   result=t.privileged({'op':'profile','group':'network','id':profile_id,'action':'read'})\n   if result.get('error'):raise RuntimeError('Could not safely inspect saved network profiles.')\n   config=result.get('config')\n   if not config:raise RuntimeError('A network profile changed during allocation; retry after it finishes.')\n   out['network_profiles'].append({'profile_id':profile_id,**{key:config[key] for key in ('kind','interface','vni','port','inner_local','inner_peer') if key in config}})\n if d.get('include_l2tp'):\n  out['l2tp_profiles']=[]\n  for item in out['items']:\n   meta=item.get('metadata') or {};profile=meta.get('native_profile')\n   if meta.get('transport')!='l2tpv3' or not profile:continue\n   result=t.privileged({'op':'profile','group':'network','id':profile,'action':'read'})\n   if not result.get('config'):raise RuntimeError(result.get('error','could not read managed L2TPv3 profile'))\n   out['l2tp_profiles'].append(result['config'])\nelif op=='native-config':\n x=t.find(d['id']);n=x['metadata'].get('native_profile') if x else None\n out=t.privileged({'op':'profile','group':'network','id':n,'action':'read'}) if n else {'error':'native tunnel is missing'}\nelif op=='interface-stats':\n out=t.privileged({'op':'interface-stats','id':d['id'],'interface':d['interface']})\nelif op=='mtu-probe':\n out=t.path_mtu_probe(d['host'])\nelif op=='create':\n out=t.create_instance(d['data']) if d['data'].get('transport')=='backhaul' else t.create_native(d['data'])\nelif op=='config':\n out=t.tunnel_config(d['id'])\nelif op=='validate':\n out=t.validate_tunnel_config(d['data'])\nelif op=='update':\n out=t.update_tunnel(d['data'])\nelif op=='forward-apply':\n out=t.privileged({'op':'haproxy','id':'forwards','action':'apply','rules':d['rules']})\nelif op=='xray-config':\n out=t.privileged({'op':'xray-config','id':'xray','action':d.get('action','apply'),'config':d.get('config')})\nelif op=='forward-status':\n out=t.privileged({'op':'haproxy','id':'forwards','action':'status'})\nelif op=='secret':\n out=t.privileged({'op':'secret','id':d['id'],'action':d['action'],'kind':d.get('kind','token'),'value':d.get('value')})\nelif op=='operate':\n x=t.find(d['id'])\n if not x:raise ValueError('unknown tunnel')\n if d['action']=='delete':\n  out=t.remove_tunnel_endpoint(d['id'],delete_secret=not d.get('for_rebuild',False),for_rebuild=d.get('for_rebuild',False))\n else:\n  n=x['metadata'].get('native_profile');out=t.privileged({'op':'profile','group':'network','id':n,'action':d['action']} if n else {'op':d['action'],'id':d['id']})\nprint(json.dumps(out,ensure_ascii=False))"
     code=code.replace("('kind','interface','vni','port','inner_local','inner_peer')","('kind','interface','vni','port','fou_port','inner_local','inner_peer','mesh_pool','ike_udp_port')",1)
-    code=code.replace("m=x['metadata'];native=m.get('native_profile');r=t.privileged(","m=x['metadata'];pango=m.get('manager')=='Pango';native=m.get('native_profile');r=t.privileged({'op':'pango','id':x['id'],'action':'status'} if pango else ",1)
+    code=code.replace("m=x['metadata'];native=m.get('native_profile');r=t.privileged(","m=x['metadata'];pango=m.get('manager') in ('Pango','BackPack');native=m.get('native_profile');r=t.privileged({'op':m['manager'].lower(),'id':x['id'],'action':'status'} if pango else ",1)
     code=code.replace("x['live']={'active':'ActiveState=active' in r.get('output','')} if native else r.get('status',{})","x['live']={'active':r.get('active',False)} if pango else {'active':'ActiveState=active' in r.get('output','')} if native else r.get('status',{})",1)
     code=code.replace("m.get('manager')=='Backhaul' else (None if ipsec else t.tunnel_interface(x))","m.get('manager') in ('Backhaul','Pango') else (None if ipsec else t.tunnel_interface(x))",1)
     code=code.replace("out=t.create_instance(d['data']) if d['data'].get('transport')=='backhaul' else t.create_native(d['data'])","out=t.create_instance(d['data']) if d['data'].get('transport') in ('backhaul','pango') else t.create_native(d['data'])",1)
@@ -1541,8 +1858,9 @@ def server_remote(server,payload):
     code=code.replace("elif op=='forward-status':"+nl+" out=t.privileged({'op':'haproxy','id':'forwards','action':'status'})",
         "elif op=='forward-route-get':"+nl+" out=t.privileged({'op':'forward-route-get','address':d.get('address','')})"+nl+"elif op=='forward-status':"+nl+" out=t.privileged({'op':'haproxy','id':'forwards','action':'status'})",1)
     code=code.replace("elif op=='probe':"+nl+" out=t.privileged(","elif op=='pango':"+nl+" action=d['action'];cfg=dict(d.get('config') or {});cfg.update(id=d['id'],transport='pango');out=t.create_pango_endpoint(cfg,replace=d.get('replace',False)) if action=='create' else t.remove_tunnel_endpoint(d['id']) if action=='delete' else t.validate_tunnel_config(cfg) if action=='validate' else t.privileged({'op':'pango','id':d['id'],'action':action})"+nl+"elif op=='probe':"+nl+" out=t.privileged(",1)
-    code=code.replace("n=x['metadata'].get('native_profile');out=t.privileged({'op':'profile','group':'network','id':n,'action':d['action']} if n else {'op':d['action'],'id':d['id']})","meta=x['metadata'];n=meta.get('native_profile');out=t.privileged({'op':'pango','id':d['id'],'action':d['action']} if meta.get('manager')=='Pango' else {'op':'profile','group':'network','id':n,'action':d['action']} if n else {'op':d['action'],'id':d['id']})",1)
-    code=code.replace("elif op=='config':","elif op=='logs':"+nl+" x=t.find(d['id']);meta=(x or {}).get('metadata',{});out=t.privileged({'op':'pango','id':d['id'],'action':'logs'} if meta.get('manager')=='Pango' else {'op':'logs','id':d['id']})"+nl+"elif op=='config':",1)
+    code=code.replace("n=x['metadata'].get('native_profile');out=t.privileged({'op':'profile','group':'network','id':n,'action':d['action']} if n else {'op':d['action'],'id':d['id']})","meta=x['metadata'];n=meta.get('native_profile');out=t.privileged({'op':meta['manager'].lower(),'id':d['id'],'action':d['action']} if meta.get('manager') in ('Pango','BackPack') else {'op':'profile','group':'network','id':n,'action':d['action']} if n else {'op':d['action'],'id':d['id']})",1)
+    code=code.replace("meta=x['metadata'];n=meta.get('native_profile');out=t.privileged({'op':meta['manager'].lower(),'id':d['id'],'action':d['action']}","meta=x['metadata'];n=meta.get('native_profile');out={'ok':True,'health':t.tunnel_health(x)} if meta.get('manager')=='BackPack' and d['action']=='health' else t.privileged({'op':meta['manager'].lower(),'id':d['id'],'action':d['action']}",1)
+    code=code.replace("elif op=='config':","elif op=='logs':"+nl+" x=t.find(d['id']);meta=(x or {}).get('metadata',{});out=t.privileged({'op':meta['manager'].lower(),'id':d['id'],'action':'logs'} if meta.get('manager') in ('Pango','BackPack') else {'op':'logs','id':d['id']})"+nl+"elif op=='config':",1)
     needle="  x['server_id']="+repr(server['id'])+";out.append(x)"
     replacement="  try:x['traffic_raw']=t.tunnel_counter(x)\n  except Exception:x['traffic_raw']=None\n  x['server_id']="+repr(server['id'])+";out.append(x)"
     code=code.replace(needle,replacement,1)
@@ -1601,13 +1919,25 @@ def server_remote(server,payload):
         +"   entry['status']=status"+nl
         +"  items[profile_id]=entry"+nl
         +" out={'items':items}"+nl)
-    route_ops="elif op=='mesh-keygen':"+nl+" private=subprocess.run(['/usr/bin/wg','genkey'],capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" public=subprocess.run(['/usr/bin/wg','pubkey'],input=private+'\\n',capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" out={'private_key':private,'public_key':public}"+nl+"elif op=='mesh-profile':"+nl+" request=d.get('request',{})"+nl+" profile_id=str(request.get('id',''));action=request.get('action')"+nl+" allowed=profile_id=='inventory' and action=='list' or profile_id.startswith('rmesh-') and action in ('read','status','validate','create','update','prepare','start','stop','delete')"+nl+" if request.get('op')!='profile' or request.get('group')!='network' or not allowed:raise ValueError('invalid routed mesh profile request')"+nl+" out=t.privileged(request)"+nl+"elif op=='mesh-view-store':"+nl+" snapshot=d.get('snapshot')"+nl+" if not isinstance(snapshot,dict) or snapshot.get('schema')!=1 or snapshot.get('source')!='central' or not isinstance(snapshot.get('nodes'),list) or not isinstance(snapshot.get('links'),list):raise ValueError('invalid shared Mesh view')"+nl+" raw=json.dumps(snapshot,ensure_ascii=False,separators=(',',':'))"+nl+" if len(raw.encode('utf-8'))>1000000:raise ValueError('shared Mesh view is too large')"+nl+" dest=pathlib.Path('/var/lib/tunnelmgr/shared-mesh-view.json');dest.parent.mkdir(mode=0o700,parents=True,exist_ok=True)"+nl+" tmp=dest.with_name(dest.name+'.tmp');tmp.write_text(raw,encoding='utf-8');os.chmod(tmp,0o600);os.replace(tmp,dest)"+nl+" out={'ok':True}"+nl+"elif op=='network-info':"+nl+" out=t.network_snapshot()"
+    route_ops="elif op=='mesh-keygen':"+nl+" private=subprocess.run(['/usr/bin/wg','genkey'],capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" public=subprocess.run(['/usr/bin/wg','pubkey'],input=private+'\\n',capture_output=True,text=True,check=True,timeout=5).stdout.strip()"+nl+" out={'private_key':private,'public_key':public}"+nl+"elif op=='mesh-profile':"+nl+" request=d.get('request',{})"+nl+" profile_id=str(request.get('id',''));action=request.get('action')"+nl+" allowed=profile_id=='inventory' and action=='list' or profile_id.startswith('rmesh-') and action in ('read','status','validate','create','update','prepare','start','stop','delete','mesh-legacy-cold-check') or profile_id.startswith('rmesh-ipsec-') and action=='mesh-legacy-cold-retire' or profile_id=='rmesh-wg-route-address' and action in ('mesh-route-reconcile','mesh-wg-boot-arm','mesh-wg-boot-disarm') or profile_id=='rmesh-routes' and action in ('mesh-legacy-address-attest','mesh-legacy-routing-pause','mesh-legacy-routing-restore')"+nl+" if request.get('op')!='profile' or request.get('group')!='network' or not allowed:raise ValueError('invalid routed mesh profile request')"+nl+" out=t.privileged(request)"+nl+"elif op=='mesh-view-store':"+nl+" snapshot=d.get('snapshot')"+nl+" if not isinstance(snapshot,dict) or snapshot.get('schema')!=1 or snapshot.get('source')!='central' or not isinstance(snapshot.get('nodes'),list) or not isinstance(snapshot.get('links'),list):raise ValueError('invalid shared Mesh view')"+nl+" raw=json.dumps(snapshot,ensure_ascii=False,separators=(',',':'))"+nl+" if len(raw.encode('utf-8'))>1000000:raise ValueError('shared Mesh view is too large')"+nl+" dest=pathlib.Path('/var/lib/tunnelmgr/shared-mesh-view.json');dest.parent.mkdir(mode=0o700,parents=True,exist_ok=True)"+nl+" tmp=dest.with_name(dest.name+'.tmp');tmp.write_text(raw,encoding='utf-8');os.chmod(tmp,0o600);os.replace(tmp,dest)"+nl+" out={'ok':True}"+nl+"elif op=='network-info':"+nl+" out=t.network_snapshot()"
     route_ops=route_ops.replace("elif op=='mesh-profile':",batch_ops+"elif op=='mesh-profile':",1)
     code=code.replace("elif op=='network-info':"+nl+" out=t.network_snapshot()",route_ops,1)
     route_dispatch=("elif op=='mesh-route-exchange':"+nl
         +" out=t.mesh_self_route.exchange(t.BASE,d.get('offer'),d.get('receipt')) if hasattr(t,'mesh_self_route') else {'ok':True,'unsupported':True}"+nl)
     code=code.replace("elif op=='network-info':",route_dispatch+"elif op=='network-info':",1)
+    code=code.replace("elif op=='network-info':",
+        "elif op=='mesh-wg-host-check':"+nl+" out=t.mesh_wg_host_check(d.get('links'),static=d.get('static',False))"+nl+
+        "elif op=='mesh-wg-verify':"+nl+" out=t.mesh_wg_verify_status_host(d.get('checks')) if d.get('detailed') is True and hasattr(t,'mesh_wg_verify_status_host') else t.mesh_wg_verify_host(d.get('checks'))"+nl+
+        "elif op=='network-info':",1)
+    code=code.replace("out=t.network_snapshot()", "out=t.network_snapshot()"+nl+
+        " if d.get('mesh_base_inventory') is True:out['base_tunnels']=[{'id':x['id'],'device':t.tunnel_interface(x)} for x in t.rows()]",1)
+    return _dispatch_server_remote(server,payload,code)
+
+def _dispatch_server_remote(server,payload,code):
     guarded_code="import json\ntry:\n exec(compile("+repr(code)+", '<tunnelmgr-remote>', 'exec'))\nexcept Exception as exc:\n print(json.dumps({'error':str(exc)},ensure_ascii=False))"
+    if server.get('_wg_pinned'):
+        registry={s['id']:s for s in server_rows()} if server.get('proxy_server_id') else None
+        return enrollment.mesh_transport(server, BASE, guarded_code, payload, registry)
     remote="runuser -u tunnelmgr -- env TUNNELMGR_HOME=/var/lib/tunnelmgr /usr/bin/python3 -c "+shlex.quote(guarded_code)
     return _run_server_remote(server,payload,remote)
 
@@ -1650,7 +1980,7 @@ def _run_server_remote(server,payload,remote):
             proc=None
         if attempts and jump:
             SSH_FALLBACK_ROUTER.failed(str(server.get('id','')),jump['id'])
-        if read_only and attempts and direct_failed:
+        if read_only and attempts and direct_failed and not (server.get('proxy_line_id') and management_only(proxy_line(server['proxy_line_id']))):
             with MONITOR_LOCK:
                 reachable_ids={row.get('id') for row in MONITOR_SERVERS if row.get('reachable') is True}
             candidates=SSH_FALLBACK_ROUTER.candidates(
@@ -1696,17 +2026,783 @@ def _run_server_remote(server,payload,remote):
     if isinstance(result,dict) and result.get("error"):raise RuntimeError(result["error"])
     return result
 
-def routed_mesh_live_plan(data=None,progress=None):
+def _mesh_wg_error(sid, error, fallback):
+    # Older managers return exception text over SSH. Never reflect arbitrary
+    # remote text (which may include command output or secrets) into the panel.
+    node = 'Core (local)' if sid == 'local' else sid
+    reason = str(error)
+    label = 'The isolated Mesh WireGuard backend'
+    messages = {
+        f'{label} is not enabled on this host':
+            'مجوز WireGuard Mesh فعال نیست. در پنل «ساخت/اعمال Mesh» را بزنید و فهرست نودها را بررسی کنید.',
+        f'The enable file for {label} is unsafe':
+            'مجوز ناامن است. مالکیت root، نوع فایل و مجوز نوشتن فایل mesh-wireguard-experimental و پوشهٔ /etc/tunnelmgr را بررسی کنید.',
+        f'The enable file for {label} cannot be checked':
+            'حساب tunnelmgr نمی‌تواند مجوز را بررسی کند. دسترسی به /etc/tunnelmgr را بررسی کنید.',
+        'A separate migration is required for active or unverified Mesh profiles':
+            'پروفایل Mesh فعال یا تأییدنشده وجود دارد. پیش از ساخت، وضعیت مش قبلی و نیاز به مهاجرت را بررسی کنید.',
+        'Mesh WireGuard requires complete UDP listener inventory': 'فهرست پورت‌های UDP ناقص است.',
+        'Base tunnel is no longer registered': 'تونل پایه دیگر ثبت نشده است.',
+        'Base tunnel has no supported dedicated interface': 'تونل پایه باید رابط اختصاصی L3 داشته باشد.',
+        'The selected endpoints do not match the registered base tunnel': 'آدرس‌های داخلی با تونل ثبت‌شده مطابقت ندارند.',
+        'Mesh UDP endpoints must be private base tunnel addresses': 'فقط آدرس‌های خصوصی داخل تونل پایه مجازند.',
+        'Base tunnel is not an eligible live L3 device': 'رابط L3 تونل پایه غیرفعال یا پشتیبانی‌نشده است.',
+        'Base source address was not observed on its device': 'آدرس داخلی مبدأ روی رابط تونل پایه پیدا نشد.',
+        'Base peer route does not use the exact expected device and source': 'مسیر همتا مستقیماً از رابط و مبدأ تونل پایه عبور نمی‌کند.',
+        'Base tunnel peer did not respond through its own interface': 'همتا از داخل رابط تونل پایه به ping پاسخ نداد.',
+    }
+    for tool in ('/usr/bin/wg', '/usr/sbin/ip', '/usr/bin/ping', '/usr/sbin/nft', '/usr/sbin/sysctl'):
+        messages[f'Mesh tool unavailable: {tool}'] = f'ابزار {tool} موجود یا قابل اجرا نیست.'
+    return ValueError(f'{node} — {messages.get(reason, fallback)}')
+
+
+def _require_mesh_controller():
+    from mesh_wg_profile import require_lab_opt_in
+    try:
+        require_lab_opt_in()
+    except ValueError as error:
+        raise _mesh_wg_error('local', error, 'مجوز WireGuard Mesh قابل تأیید نیست.') from None
+
+
+def mesh_wg_host_check(links, static=False):
+    """Read-only probes of registered base tunnels on an opted-in lab host."""
+    from dataclasses import asdict
+    from mesh_wg_profile import require_lab_opt_in, require_mesh_tools
+    from mesh_wg_underlay import verify_underlay, _ip, l2tp_link_candidate
+    require_lab_opt_in()
+    require_mesh_tools()
+    if not isinstance(links,list) or not 1<=len(links)<=128:
+        raise ValueError('Invalid Mesh base-tunnel inventory request')
+    snapshot=network_snapshot()
+    if snapshot.get('udp_inventory_ok') is not True:
+        raise RuntimeError('Mesh WireGuard requires complete UDP listener inventory')
+    if type(static) is not bool:
+        raise ValueError('Invalid WireGuard Mesh preflight mode')
+    if not static and (snapshot.get('tcp_inventory_ok') is not True or 179 in snapshot['tcp_ports']):
+        raise RuntimeError('Mesh lab BGP cannot reserve TCP 179')
+    slots=set()
+    for family in ('-4','-6'):
+        for row in ip_json(family,'rule','show')+ip_json(family,'route','show','table','all'):
+            try:table=int(row.get('table'))
+            except (TypeError,ValueError):table=0
+            priority=row.get('priority')
+            if 51001<=table<=53048:slots.add(table-51000)
+            if type(priority) is int and 1001<=priority<=3048:slots.add(priority-1000)
+    evidence={}
+    for requested in links:
+        if not isinstance(requested,dict) or set(requested)!={'id','tunnel','source','endpoint'}:
+            raise ValueError('Malformed Mesh link evidence request')
+        ident,tunnel=requested['id'],requested['tunnel']
+        if not all(isinstance(value,str) and ID.fullmatch(value) for value in (ident,tunnel)) or ident in evidence:
+            raise ValueError('Invalid Mesh base tunnel identity')
+        item=find(tunnel)
+        if not item:
+            raise ValueError('Base tunnel is no longer registered')
+        meta=item.get('metadata') or {}
+        device=tunnel_interface(item)
+        if (not isinstance(device,str) or not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}',device)
+                or device=='lo' or device.startswith('amw')):
+            raise ValueError('Base tunnel has no supported dedicated interface')
+        source,peer=(_ip(requested[x]) for x in ('source','endpoint'))
+        declared=(meta.get('tun_local'),meta.get('tun_remote'))
+        if any(not isinstance(value,str) for value in declared) or (
+                source,peer)!=tuple(str(ipaddress.IPv4Interface(value).ip) for value in declared):
+            raise ValueError('The selected endpoints do not match the registered base tunnel')
+        facts=[ip_json('-details','link','show','dev',device),
+               ip_json('-4','addr','show','dev',device),
+               ip_json('-4','route','get',peer,'from',source)]
+        if any(len(part)!=1 for part in facts):
+            raise ValueError('A single verified base path is required')
+        l2tp_attested=False
+        if meta.get('transport')=='l2tpv3' and l2tp_link_candidate(facts[0][0]):
+            profile=meta.get('native_profile')
+            if isinstance(profile,str) and ID.fullmatch(profile):
+                proof=privileged(dict(op='profile',group='network',id=profile,action='mesh-l2tp-proof',
+                                      interface=device,source=str(source),endpoint=str(peer)),timeout=10)
+                l2tp_attested=proof.get('ok') is True
+        found=verify_underlay(device,source,peer,link=facts[0][0],address=facts[1][0],route=facts[2][0],
+                             l2tp_attested=l2tp_attested)
+        probe=subprocess.run(['/usr/bin/ping','-4','-n','-c','1','-W','2','-I',device,peer],
+                             capture_output=True,timeout=4)
+        if probe.returncode!=0:
+            raise ValueError('Base tunnel peer did not respond through its own interface')
+        evidence[ident]=asdict(found)
+    return dict(ok=True,evidence=evidence,reservations=dict(ready=True,slots=sorted(slots),
+                interfaces=snapshot['interfaces'],udp_ports=snapshot['udp_ports']))
+
+
+def _mesh_wg_blocking_profiles(sid,servers,rows):
+    blocked=[]
+    for ident,row in sorted(rows.items()):
+        cfg=row.get('config')
+        if not isinstance(cfg,dict) or cfg.get('kind')!='ipsec-xfrm' or not ident.startswith('rmesh-ipsec-'):
+            blocked.append(ident)
+            continue
+        result=_routed_mesh_profile_action(sid,servers,ident,'mesh-legacy-cold-check')
+        if not isinstance(result,dict) or result.get('ok') is not True or result.get('cold') is not True:
+            blocked.append(ident)
+    return blocked
+
+
+def _hot_stage_baseline(sid,servers,rows,expected_pool):
+    from mesh_wg_route_host import validate_borrowed
+    saved={ident:entry['config'] for ident,entry in rows.items()}
+    for ident,cfg in saved.items():
+        kind=cfg.get('kind')
+        if ((ident,kind) not in {('rmesh-routes','routes'),('rmesh-bgp','mesh-bgp')}
+                and not (ident.startswith('rmesh-ipsec-') and kind=='ipsec-xfrm')):
+            raise ValueError('The active legacy Mesh generation is mixed or already staged')
+    if not {'rmesh-routes','rmesh-bgp'}<=saved.keys():
+        raise ValueError('A complete active legacy Mesh source is required')
+    source=saved['rmesh-routes'].get('mesh_ip')
+    if any(saved[ident].get('mesh_ip')!=source or saved[ident].get('mesh_pool')!=expected_pool
+           for ident in ('rmesh-routes','rmesh-bgp')):
+        raise ValueError('Migration must use the exact legacy Mesh pool and IP')
+    receipt=_routed_mesh_profile_call(sid,servers,{'op':'profile','group':'network',
+        'id':'rmesh-routes','action':'mesh-legacy-address-attest'})
+    if not isinstance(receipt,dict) or receipt.get('ok') is not True or receipt.get('pool')!=expected_pool:
+        raise ValueError('The old Mesh address could not be attested')
+    borrowed=receipt.get('borrowed')
+    if not isinstance(borrowed,dict):
+        raise ValueError('No verified old Mesh address binding')
+    validate_borrowed({'source':source},borrowed)
+    return saved,borrowed
+
+
+def routed_mesh_wireguard_preflight(material=False, *, static=False, migrate=False):
+    """Verify every proposed endpoint without creating profiles or keys."""
+    from mesh_wg_profile import require_lab_opt_in,require_migration_opt_in,underlay
+    if migrate and not static:raise ValueError('Hot staging only supports static WireGuard')
+    if migrate:require_migration_opt_in()
+    else:require_lab_opt_in()
+    plan=(routed_mesh_live_plan(wireguard_only=True,skip_isolated=True) if static and not migrate
+          else routed_mesh_live_plan(wireguard_only=True) if static else routed_mesh_live_plan())
+    if not plan.get('ready'):
+        pair=next(iter(plan.get('disconnected',[])),{})
+        raise ValueError(f"{pair.get('from','Core')} ↔ {pair.get('to','Mesh')} — مسیر پیوسته روی تونل‌های پایه پیدا نشد. پیش‌نمایش مسیر را بررسی کنید.")
+    servers={item['id']:dict(item,_wg_pinned=True) for item in server_rows()}
+    if static and not 1 <= len(servers) <= 7:
+        raise ValueError('برای WireGuard Mesh باید بین ۲ تا ۸ نود با احتساب Core وجود داشته باشد.')
+    requests={node['id']:[] for node in plan['nodes']}
+    for link in plan['links']:
+        if not link.get('up'):
+            continue
+        for sid in (link['a'],link['b']):
+            base=link['underlay'][sid]
+            requests[sid].append(dict(id=link['id'],tunnel=base['tunnel_id'],
+                                      source=base['source'],endpoint=base['endpoint']))
+    evidence={}; reservations={}
+    for sid in ('local',*servers):
+        links=requests.get(sid)
+        failure='وضعیت پروفایل‌های قبلی Mesh قابل تأیید نیست. دسترسی به مدیر نود را بررسی کنید.'
+        try:
+            previous=_routed_mesh_profile_snapshot(sid,servers,phase='lab.preflight')
+            if migrate:
+                baseline,borrowed=_hot_stage_baseline(sid,servers,previous,plan['address_pools']['mesh_pool'])
+            elif _mesh_wg_blocking_profiles(sid,servers,previous):
+                raise ValueError('A separate migration is required for active or unverified Mesh profiles')
+            if links is None:
+                # Excluded hosts still have to prove they do not hold a live generation.
+                continue
+            failure='بررسی تونل‌های پایه کامل نشد. دسترسی، نسخهٔ نود و مسیرهای داخلی را بررسی کنید.'
+            if sid=='local':
+                reply=mesh_wg_host_check(links,static=True) if static else mesh_wg_host_check(links)
+            else:
+                request={'op':'mesh-wg-host-check','links':links}
+                if static:request['static']=True
+                reply=server_remote(servers[sid],request)
+            if reply.get('ok') is not True or set(reply['evidence'])!={row['id'] for row in links}:
+                raise ValueError('The node did not verify every requested base tunnel')
+            failure='شواهد مسیر داخلی یا فهرست منابع نود ناقص است.'
+            resources=reply['reservations']
+            if resources.get('ready') is not True or not all(
+                    isinstance(resources.get(field),list) for field in ('udp_ports','interfaces','slots')):
+                raise ValueError('Incomplete Mesh resources')
+            reservations[sid]=dict(resources)
+            if migrate:
+                reservations[sid].update(legacy_snapshot=baseline,borrowed=borrowed)
+            for row in links:
+                ident=row['id']
+                verified=underlay(reply['evidence'][ident])
+                if (verified.local, verified.peer) != (row['source'], row['endpoint']):
+                    raise ValueError('The selected endpoints do not match the registered base tunnel')
+                evidence[ident,sid]=verified
+        except Exception as error:
+            if migrate:
+                raise RuntimeError(f'{sid}: attested unchanged legacy IP, migration opt-in and verified base paths are required') from None
+            raise _mesh_wg_error(sid,error,failure) from None
+    if migrate:
+        plan={**plan,'nodes':[{**node,'mesh_ip':reservations[node['id']]['borrowed']['source']}
+                              for node in plan['nodes']]}
+        if len({node['mesh_ip'] for node in plan['nodes']})!=len(plan['nodes']):
+            raise ValueError('Original Mesh addresses are duplicated')
+    if material:
+        return plan,servers,evidence,reservations
+    checked={'ok':True,'nodes':len(requests),'verified_endpoints':sum(map(len,requests.values()))}
+    if plan.get('excluded_nodes'):checked['excluded_nodes']=plan['excluded_nodes']
+    return checked
+
+
+def mesh_wg_verify_host(checks):
+    from mesh_wg_profile import require_lab_opt_in
+    from mesh_wg_underlay import _ip
+    require_lab_opt_in()
+    if not isinstance(checks,list) or not 1<=len(checks)<=32:
+        raise ValueError('Invalid WireGuard Mesh checks')
+    for check in checks:
+        if not isinstance(check,dict) or set(check)!={'source','peer','devices','routed'}:
+            raise ValueError('Invalid WireGuard Mesh check')
+        source,peer=_ip(check['source']),_ip(check['peer'])
+        devices=check['devices']
+        if (not isinstance(devices,list) or not 1<=len(devices)<=32
+                or any(not isinstance(dev,str) or not re.fullmatch(r'amw[a-f0-9]{8}',dev) for dev in devices)
+                or (type(check['routed']) is not bool and check['routed']!='static')):
+            raise ValueError('Invalid WireGuard Mesh interface')
+        rows=ip_json('-4','route','get',peer,'from',source)
+        if len(rows)!=1 or rows[0].get('dev') not in devices:
+            return {'ok':False}
+        device=rows[0]['dev']
+        owned=ip_json('-details','link','show','dev',device)
+        if (len(owned)!=1 or owned[0].get('ifalias')!='avamesh-wg:'+device
+                or (owned[0].get('linkinfo') or {}).get('info_kind')!='wireguard'):
+            return {'ok':False}
+        if check['routed']=='static':
+            installed=ip_json('-4','route','show','table','54000','proto','185','exact',peer+'/32')
+            if (str(rows[0].get('table'))!='54000' or len(installed)!=1
+                    or installed[0].get('dev')!=device or installed[0].get('prefsrc')!=source
+                    or installed[0].get('dst') not in {peer,peer+'/32'}):
+                return {'ok':False}
+        elif check['routed']:
+            installed=ip_json('-4','route','show','proto','bird','exact',peer+'/32')
+            if not any(row.get('dst') in {peer,peer+'/32'} for row in installed):
+                return {'ok':False}
+        result=subprocess.run(['/usr/bin/ping','-4','-n','-c','1','-W','1','-I',device,'-I',source,peer],
+                              capture_output=True,timeout=3)
+        if result.returncode:
+            return {'ok':False}
+    return {'ok':True}
+
+
+def mesh_wg_verify_status_host(checks):
+    """Status-only read: retry a transient failed probe; return per-check evidence.
+    The existing strict Apply/reconcile verifier and ownership checks are unchanged.
+    """
+    if not isinstance(checks,list) or not 1<=len(checks)<=32:
+        raise ValueError('Invalid WireGuard Mesh status checks')
+    def one(check):
+        observations=[]
+        for attempt in range(3):
+            try:
+                reply=mesh_wg_verify_host([check])
+                value=reply.get('ok') if isinstance(reply,dict) else None
+                if value is True:return True
+                observations.append(value if type(value) is bool else None)
+            except (RuntimeError,OSError,ValueError,subprocess.SubprocessError):
+                observations.append(None)
+            if attempt<2:time.sleep(.15)
+        # A transport/read error is unknown rather than proof of a down link.
+        return False if observations==[False,False,False] else None
+    with ThreadPoolExecutor(max_workers=min(4,len(checks))) as pool:
+        return {'ok':True,'results':list(pool.map(one,checks))}
+
+
+def mesh_wireguard_apply_process(inventory,automatic,progress, *, static=False,migrate=False,enroll_fresh_boot=False):
+    from mesh_wg_apply import apply_fresh_generation
+    from mesh_wg_plan import profiles_for_mesh
+    from mesh_wg_profile import require_lab_opt_in,require_migration_opt_in
+    global MONITOR_SERVERS,MONITOR_TUNNELS
+    if enroll_fresh_boot and (migrate or not static):
+        raise ValueError('Fresh Mesh boot enrollment needs a fresh static generation')
+    if migrate and not static:raise ValueError('Hot staging only supports static WireGuard')
+    if migrate:require_migration_opt_in()
+    else:require_lab_opt_in()
+    if automatic:
+        raise ValueError('Automatic reconciliation is unavailable on the Mesh WireGuard lab backend')
+    MONITOR_SERVERS,MONITOR_TUNNELS=inventory
+    options={'static':True} if static else {}
+    if migrate:options['migrate']=True
+    plan,servers,evidence,reservations=routed_mesh_wireguard_preflight(material=True,**options)
+    if _BUILD_APPROVAL.get():
+        roster,approval=_BUILD_APPROVAL.get()
+        if (roster!=enrollment.generation(mesh_panel.live(sys.modules[__name__])) or approval['mode']!='fresh'
+                or mesh_panel.path_digest(plan,evidence)!=approval['digest']):
+            raise ValueError(enrollment.STALE)
+    if len(servers)>7:
+        raise ValueError('The laboratory Apply supports at most eight nodes')
+    existing={node['id']:{} for node in plan['nodes']}
+    keys={(link,sid):_routed_mesh_keypair(sid,servers) for link,sid in sorted(evidence)}
+    configured=profiles_for_mesh(plan,evidence=evidence,keys=keys,reservations=reservations,existing=existing,static_routes=static)
+
+    def do(sid,ident,action,cfg=None,expected=None):
+        result=_routed_mesh_profile_action(sid,servers,ident,action,cfg,expected)
+        if not isinstance(result,dict) or result.get('ok') is not True:
+            raise RuntimeError('Bad reply from Mesh profile manager')
+        return result
+
+    def check(groups):
+        pending=set(groups)
+        deadline=time.monotonic()+35
+        while pending and time.monotonic()<deadline:
+            for sid in tuple(sorted(pending)):
+                rows=groups[sid]
+                value=mesh_wg_verify_host(rows) if sid=='local' else server_remote(
+                    servers[sid],{'op':'mesh-wg-verify','checks':rows})
+                if isinstance(value,dict) and value.get('ok') is True:
+                    pending.discard(sid)
+            if pending:
+                time.sleep(0.5)
+        return not pending
+
+    def links(profiles):
+        return check({sid:[dict(source=cfg['inner_local'].split('/')[0],peer=cfg['inner_peer'].split('/')[0],
+                                devices=[cfg['interface']],routed=False)
+                           for cfg in rows.values() if cfg['kind']=='mesh-wireguard']
+                      for sid,rows in profiles.items()})
+
+    def forwarding(profiles):
+        addresses={sid:rows['rmesh-bgp']['mesh_ip'] for sid,rows in profiles.items()}
+        return check({sid:[dict(source=addresses[sid],peer=addr,routed=True,
+                                devices=[cfg['interface'] for cfg in rows.values() if cfg['kind']=='mesh-wireguard'])
+                           for other,addr in addresses.items() if other!=sid]
+                      for sid,rows in profiles.items()})
+
+    def snapshot(sid):
+        return _routed_mesh_profile_snapshot(sid,servers,phase='lab.apply')
+
+    def progress_adapter(phase):
+        progress('mesh.apply.phase.wireguard_'+phase)
+
+    def inventory(sid):
+        rows=snapshot(sid)
+        if migrate:
+            baseline,borrowed=_hot_stage_baseline(sid,servers,rows,plan['address_pools']['mesh_pool'])
+            old=reservations[sid]
+            if baseline!=old['legacy_snapshot'] or borrowed!=old['borrowed']:
+                raise ValueError('The original Mesh generation changed after attestation')
+            return []
+        return _mesh_wg_blocking_profiles(sid,servers,rows)
+
+    callbacks=dict(inventory=inventory,
+        validate=lambda sid,ident,cfg:do(sid,ident,'validate',cfg),
+        create=lambda sid,ident,cfg:do(sid,ident,'create',cfg),
+        start=lambda sid,ident:do(sid,ident,'start'),
+        read=lambda sid,ident:(snapshot(sid).get(ident) or {}).get('config'),
+        delete=lambda sid,ident,cfg:do(sid,ident,'delete',expected=cfg),
+        progress=progress_adapter)
+    if not static:
+        return apply_fresh_generation(configured,verify_links=links,
+                                      verify_forwarding=forwarding,**callbacks)
+    from mesh_wg_static_apply import apply_static_generation
+    tokens={sid:secrets.token_hex(12) for sid in configured}
+    def route_profile(sid,manifest,stage,up):
+        kind='mesh-wg-route-address' if stage else 'mesh-wg-route-select'
+        ident='r'+kind
+        cfg=dict(kind=kind,token=tokens[sid],table=54000,priority=3200,manifest=manifest)
+        if migrate:cfg['borrowed']=reservations[sid]['borrowed']
+        if up:
+            do(sid,ident,'validate',cfg)
+            do(sid,ident,'create',cfg)
+            do(sid,ident,'start')
+        else:
+            current=callbacks['read'](sid,ident)
+            if current is None:return
+            if current!=cfg:
+                raise RuntimeError('Static Mesh route profile changed during rollback')
+            do(sid,ident,'delete',expected=cfg)
+    def static_forwarding(generation):
+        return check({sid:[dict(source=row['routes']['source'],peer=route['prefix'].split('/')[0],
+                                devices=[route['device']],routed='static')
+                           for route in row['routes']['routes']]
+                      for sid,row in generation.items()})
+    def set_boot(sid,arm):
+        token=tokens[sid]
+        result=_routed_mesh_profile_call(sid,servers,{
+            'op':'profile','group':'network','id':'rmesh-wg-route-address',
+            'action':'mesh-wg-boot-arm' if arm else 'mesh-wg-boot-disarm','token':token})
+        return (isinstance(result,dict) and result.get('ok') is True
+                and result.get('token')==token and result.get('armed') is arm)
+    boot_callbacks=dict(enroll_boot=lambda sid:set_boot(sid,True),
+                        disarm_boot=lambda sid:set_boot(sid,False)) if enroll_fresh_boot else {}
+    result=apply_static_generation(configured,**callbacks,**boot_callbacks,
+        verify_links=lambda items:links({sid:row['links'] for sid,row in items.items()}),
+        stage=lambda sid,manifest:route_profile(sid,manifest,True,True),
+        activate=lambda sid,manifest:route_profile(sid,manifest,False,True),
+        deactivate=lambda sid,manifest:route_profile(sid,manifest,False,False),
+        unstage=lambda sid,manifest:route_profile(sid,manifest,True,False),
+        verify_forwarding=static_forwarding,
+        confirm=lambda:progress('mesh.apply.phase.cleanup_old'))
+    if migrate:
+        # Keep every old profile, address and routing service intact at this stage.
+        return {**result,'migration_staged':True,
+                'legacy_profiles_preserved':sum(len(v['legacy_snapshot']) for v in reservations.values())}
+    if enroll_fresh_boot:
+        result={**result,'boot_enrolled':True}
+    # Retiring cold IPsec records requires a separate, reviewed scope.
+    return {**result,'excluded_nodes':plan.get('excluded_nodes',[])} if plan.get('excluded_nodes') else result
+
+
+def _mesh_link_admissions(plan, *, allow_backpack):
+    """Only explicit Mesh Apply may introduce a new BackPack carrier.
+
+    Automatic reconciles still see the full inventory and continue monitoring
+    already-enrolled BackPack links. The filter only affects new admissions.
+    """
+    if not plan or allow_backpack:
+        return plan
+    return {**plan,'links':[edge for edge in plan['links'] if not any(
+        side.get('transport')=='backpack' for side in edge.get('underlay',{}).values())]}
+
+
+def mesh_wireguard_reconcile_process(inventory,progress,*,allow_backpack_additions=False):
+    from mesh_wg_profile import require_lab_opt_in, underlay, validate
+    from mesh_wg_reconcile import (MeshLinkStageRejected,apply_verified_updates,compiled_addition,compute_updates,
+        installed_generation,join_candidates,leaf_updates,leave_candidates,profile_id,proven_removed,
+        route_references,stage_pair,topology_additions)
+    require_lab_opt_in()
+    global MONITOR_SERVERS,MONITOR_TUNNELS
+    MONITOR_SERVERS,MONITOR_TUNNELS=inventory
+    servers={row['id']:dict(row,_wg_pinned=True) for row in server_rows()}
+    if not 1<=len(servers)<=7:
+        raise ValueError('Static Mesh reconcile requires a registered laboratory topology')
+    nodes=('local',*sorted(servers))
+
+    def snapshot(sid):
+        profiles=_routed_mesh_profile_snapshot(sid,servers,phase='lab.reconcile')
+        config={}
+        for ident,row in profiles.items():
+            body=row['config']
+            if body.get('kind')=='ipsec-xfrm' and ident.startswith('rmesh-ipsec-'):
+                result=_routed_mesh_profile_action(sid,servers,ident,'mesh-legacy-cold-check')
+                if isinstance(result,dict) and result.get('ok') is True and result.get('cold') is True:
+                    continue
+            config[ident]=body
+        return config
+
+    def execute(sid,ident,verb,**kwargs):
+        out=_routed_mesh_profile_action(sid,servers,ident,verb,**kwargs)
+        if not isinstance(out,dict) or out.get('ok') is not True:
+            raise RuntimeError('A Mesh node did not acknowledge a profile change')
+        return out
+
+    def fresh_registry(sid):
+        if sid=='local':
+            return {**network_snapshot(),'base_tunnels':[
+                {'id':x['id'],'device':tunnel_interface(x)} for x in rows()]}
+        return server_remote(servers[sid],{'op':'network-info','mesh_base_inventory':True})
+
+    progress('mesh.apply.phase.wireguard_reconcile_inventory')
+    with ThreadPoolExecutor(max_workers=len(nodes)) as pool:
+        snapshots=dict(zip(nodes,pool.map(snapshot,nodes)))
+    if not any('rmesh-wg-route-address' in rows for rows in snapshots.values()):
+        return {'ok':True,'nodes':0,'routes_changed':0,'skipped':'not_provisioned'}
+    try:plan=routed_mesh_live_plan(wireguard_only=True)
+    except (RuntimeError,ValueError,OSError,subprocess.SubprocessError):
+        # A stale inventory may block topology edits, not existing-link failover.
+        plan=None
+    visible={profile_id(edge['id']) for edge in plan['links']} if plan else set()
+    present={}
+    for sid,inventory_rows in snapshots.items():
+        for ident,cfg in inventory_rows.items():
+            if cfg.get('kind')=='mesh-wireguard':
+                validate(cfg,ident)
+                present.setdefault(ident,{})[sid]=cfg
+    absence_candidates={k:v for k,v in present.items() if plan and k not in visible}
+    registry={}
+    if absence_candidates:
+        # Use a fresh, complete, pinned inventory. A cached red link, missing
+        # monitor sample or unreachable node cannot authorize a deletion.
+        with ThreadPoolExecutor(max_workers=len(nodes)) as pool:
+            try:registry=dict(zip(nodes,pool.map(fresh_registry,nodes)))
+            except (RuntimeError,OSError,subprocess.TimeoutExpired):pass
+    retired={ident:pair for ident,pair in absence_candidates.items()
+             if proven_removed(ident,pair,registry)}
+    leases={sid:rows.get('rmesh-wg-route-address') for sid,rows in snapshots.items() if rows}
+    for ident,pair in retired.items():
+        # Can resume a partial deletion after a crash only when the exact
+        # surviving owned interface is unused and its carrier is still absent.
+        if len(pair)==1 and all(row is not None for row in leases.values()) and not route_references(leases,pair):
+            for sid in pair:snapshots[sid].pop(ident)
+    configs,members=installed_generation(snapshots)
+    if not configs:return {'ok':True,'nodes':0,'routes_changed':0,'skipped':'not_provisioned'}
+    mesh_pool=next(iter(configs.values()))['manifest']['pool']
+    if plan and plan['address_pools']['mesh_pool']!=mesh_pool:
+        plan=None
+
+    def verify(sid,checks):
+        reply=mesh_wg_verify_host(checks) if sid=='local' else server_remote(
+            servers[sid],{'op':'mesh-wg-verify','checks':checks})
+        if not isinstance(reply,dict) or type(reply.get('ok')) is not bool:
+            raise RuntimeError('A Mesh node did not report endpoint health')
+        return reply['ok']
+
+    def endpoint_ready(sid,cfg):
+        return verify(sid,[dict(source=cfg['inner_local'].split('/')[0],peer=cfg['inner_peer'].split('/')[0],
+                                devices=[cfg['interface']],routed=False)])
+
+    def verify_pair(pair):
+        deadline=time.monotonic()+12
+        while True:
+            try:
+                if all(endpoint_ready(sid,cfg) for sid,cfg in sorted(pair.items())):return True
+            except (RuntimeError,OSError,subprocess.SubprocessError):pass
+            if time.monotonic()>=deadline:return False
+            time.sleep(.5)
+
+    def compile_link(edge,leases,pairs):
+        evidence,reservations={},{}
+        for sid in (edge['a'],edge['b']):
+            base=edge['underlay'][sid]
+            request=dict(id=edge['id'],tunnel=base['tunnel_id'],source=base['source'],endpoint=base['endpoint'])
+            reply=mesh_wg_host_check([request],static=True) if sid=='local' else server_remote(
+                servers[sid],{'op':'mesh-wg-host-check','links':[request],'static':True})
+            if reply.get('ok') is not True or set(reply['evidence'])!={edge['id']}:
+                raise RuntimeError('Incomplete base-link proof')
+            evidence[edge['id'],sid]=underlay(reply['evidence'][edge['id']])
+            reservations[sid]=reply['reservations']
+        keys={(edge['id'],sid):_routed_mesh_keypair(sid,servers) for sid in reservations}
+        return compiled_addition(edge,pool=mesh_pool,link_pool=plan['address_pools']['link_pool'],
+            configs=leases,members=pairs,evidence=evidence,keys=keys,reservations=reservations)
+
+    def read(sid,ident):return snapshot(sid).get(ident)
+
+    added=[]
+    failed=[]
+    admission=_mesh_link_admissions(plan,allow_backpack=allow_backpack_additions)
+    for edge in topology_additions(admission,present) if admission else []:
+        if edge['a'] not in configs or edge['b'] not in configs:
+            continue
+        ident=profile_id(edge['id'])
+        progress('mesh.apply.phase.wireguard_attest_link:'+ident)
+        try:
+            pair=compile_link(edge,configs,members)
+        except (RuntimeError,ValueError,TypeError,KeyError,OSError,subprocess.SubprocessError):
+            failed.append(ident)
+            continue
+        try:stage_pair(ident,pair,action=execute,read=read,verify=verify_pair,progress=progress)
+        except MeshLinkStageRejected:
+            failed.append(ident)
+            continue
+        members[ident]=pair
+        added.append(ident)
+
+    progress('mesh.apply.phase.wireguard_reconcile_probe')
+    endpoints=[(ident,sid,cfg) for ident,peers in sorted(members.items()) if ident not in retired
+               for sid,cfg in sorted(peers.items())]
+    with ThreadPoolExecutor(max_workers=max(1,min(len(endpoints),8))) as pool:
+        results=list(pool.map(lambda row:endpoint_ready(*row[1:]),endpoints))
+    unhealthy={ident for (ident,_,_),ok in zip(endpoints,results) if not ok}
+    healthy=set(members)-unhealthy-set(retired)
+    updates=compute_updates(configs,members,healthy)
+
+    def write(sid,previous,prefix,replacement):
+        reply=_routed_mesh_profile_call(sid,servers,{
+            'op':'profile','group':'network','id':'rmesh-wg-route-address',
+            'action':'mesh-route-reconcile','previous':previous,'prefix':prefix,
+            'replacement':replacement})
+        if not isinstance(reply,dict) or reply.get('ok') is not True:
+            raise RuntimeError('The Mesh node did not acknowledge a route update')
+        return reply.get('config')
+
+    def verify_routes(updates,leases=None):
+        if leases is None:leases=configs
+        checks={}
+        for sid,prefix,route in updates:
+            if route is not None:
+                checks.setdefault(sid,[]).append(dict(source=leases[sid]['manifest']['source'],
+                    peer=prefix.split('/')[0],devices=[route['device']],routed='static'))
+        with ThreadPoolExecutor(max_workers=max(1,len(checks))) as pool:
+            return all(pool.map(lambda entry:verify(*entry),checks.items()))
+
+    # Finish a verified route transaction once it begins; cancelling midway
+    # must not leave the fleet on inconsistent next hops.
+    if updates:progress('mesh.apply.phase.wireguard_commit_routes')
+    current=apply_verified_updates(configs,updates,write,verify_routes)
+    removed=[]
+    if retired:
+        progress('mesh.apply.phase.cleanup_old')
+        with ThreadPoolExecutor(max_workers=len(nodes)) as pool:
+            registry=dict(zip(nodes,pool.map(fresh_registry,nodes)))
+        for ident,pair in sorted(retired.items()):
+            if route_references(current,pair) or not proven_removed(ident,pair,registry):
+                continue
+            for sid,cfg in sorted(pair.items()):
+                if snapshot(sid).get(ident)!=cfg:
+                    raise RuntimeError('A retired Mesh profile changed before cleanup')
+                execute(sid,ident,'delete',previous=cfg)
+            removed.append(ident)
+    members={pid:pair for pid,pair in members.items() if pid not in removed}
+    left=[]
+    # Fresh host inventory (not only the cached monitor) is required before
+    # retiring any host lease. Never delete a managed server registration.
+    route_only=[sid for sid in current if not any(sid in pair for pair in members.values())]
+    if plan and route_only and len(current)>2:
+        if not retired:
+            try:
+                with ThreadPoolExecutor(max_workers=len(nodes)) as pool:
+                    registry=dict(zip(nodes,pool.map(fresh_registry,nodes)))
+            except (RuntimeError,OSError,subprocess.SubprocessError):
+                registry={}
+        leave_snapshots={**snapshots,**{sid:snapshot(sid) for sid in route_only}}
+        if registry:
+            import mesh_removal as removal
+            roster={node.name:node for node in mesh_panel.live(sys.modules[__name__])}
+            for sid in leave_candidates(plan,current,members,registry,leave_snapshots):
+                if sid not in roster:
+                    continue
+                progress('mesh.apply.phase.wireguard_leave:'+sid)
+                removal_plan={'transaction':secrets.token_hex(32),'scope':'active',
+                              'digests':{sid:removal.digest(leave_snapshots[sid])}}
+                outcome=mesh_panel.node_action(sys.modules[__name__],roster[sid],removal_plan,'remove')
+                if outcome.get('state')=='restored':
+                    continue
+                if outcome.get('state')!='removed' or snapshot(sid):
+                    raise RuntimeError('Mesh membership removal could not be verified: '+sid)
+                current.pop(sid)
+                left.append(sid)
+
+    joined=[]
+    # Admit one verified attachment per new node. Once it is a member, the
+    # ordinary reconcile path can add its other eligible links on later runs.
+    if not left:
+        for sid,edge in join_candidates(admission,current,members):
+            if sid in current or snapshot(sid):
+                continue
+            ident=profile_id(edge['id'])
+            progress('mesh.apply.phase.wireguard_join:'+sid)
+            try:
+                from mesh_wg_addresses import allocate_mesh_addresses
+                addresses={node:cfg['manifest']['source'] for node,cfg in current.items()}
+                address=allocate_mesh_addresses((*current,sid),mesh_pool,addresses)[sid]
+                lease=dict(kind='mesh-wg-route-address',token=secrets.token_hex(12),table=54000,priority=3200,
+                           manifest=dict(source=address,pool=mesh_pool,terminal='unreachable',routes=[]))
+                expanded={**current,sid:lease}
+                pair=compile_link(edge,expanded,members)
+                candidates={**members,ident:pair}
+                join_routes=leaf_updates(expanded,candidates,healthy|{ident},sid)
+            except (RuntimeError,ValueError,TypeError,KeyError,OSError,subprocess.SubprocessError):
+                failed.append(ident)
+                continue
+            try:
+                stage_pair(ident,pair,action=execute,read=read,verify=verify_pair,progress=progress)
+            except MeshLinkStageRejected:
+                failed.append(ident)
+                continue
+            from mesh_wg_reconcile import commit_leaf_join
+            def arm():
+                reply=_routed_mesh_profile_call(sid,servers,{
+                    'op':'profile','group':'network','id':'rmesh-wg-route-address',
+                    'action':'mesh-wg-boot-arm','token':lease['token']})
+                if reply.get('ok') is not True or reply.get('token')!=lease['token'] or reply.get('armed') is not True:
+                    raise RuntimeError('Mesh boot enrollment could not be verified: '+sid)
+            try:
+                current=commit_leaf_join(sid,ident,pair,expanded,join_routes,action=execute,read=read,
+                    write=write,verify=lambda changes:verify_routes(changes,expanded),arm=arm)
+            except MeshLinkStageRejected:
+                failed.append(ident)
+                continue
+            members=candidates
+            healthy.add(ident)
+            updates.extend(join_routes)
+            added.append(ident)
+            joined.append(sid)
+
+    result={'ok':True,'nodes':len(current),'routes_changed':len(updates),
+            'links_added':len(added),'links_removed':len(removed),
+            'healthy_links':len(healthy),'pending_links':failed,
+            'topology_readable':plan is not None}
+    if joined:result['nodes_joined']=joined
+    if left:result['nodes_left']=left
+    if updates or added or removed or left:
+        result['status']=_routed_mesh_static_status(progress=progress)
+    return result
+
+
+def mesh_wireguard_static_apply_process(inventory,automatic,progress,*,enroll_fresh_boot=False):
+    if automatic:return mesh_wireguard_reconcile_process(inventory,progress)
+    return mesh_wireguard_apply_process(inventory,automatic,progress,static=True,enroll_fresh_boot=enroll_fresh_boot)
+
+
+def mesh_wireguard_hot_stage_process(inventory,automatic,progress):
+    return mesh_wireguard_apply_process(inventory,automatic,progress,static=True,migrate=True)
+
+
+def mesh_wireguard_pause_legacy_process(inventory,automatic,progress):
+    """Lab only: verify all replacement paths, then pause only old routing."""
+    from mesh_wg_profile import require_legacy_pause_opt_in
+    from mesh_wg_route_profile import validate as validate_routes
+    require_legacy_pause_opt_in()
+    if automatic:raise ValueError('The lab legacy pause requires a separate request')
+    servers={row['id']:dict(row,_wg_pinned=True) for row in server_rows()}
+    if not 1<=len(servers)<=7:
+        raise ValueError('A registered laboratory topology is required')
+    nodes=('local',*sorted(servers))
+    manifests={}
+    for sid in nodes:
+        rows=_routed_mesh_profile_snapshot(sid,servers,phase='lab.migration.pause')
+        address=(rows.get('rmesh-wg-route-address') or {}).get('config')
+        selector=(rows.get('rmesh-wg-route-select') or {}).get('config')
+        validate_routes(address,'rmesh-wg-route-address')
+        validate_routes(selector,'rmesh-wg-route-select')
+        if address!={**selector,'kind':'mesh-wg-route-address'} or not address.get('borrowed'):
+            raise ValueError('Every node must retain its staged legacy address binding')
+        manifests[sid]=address['manifest']
+    ips={row['source']+'/32' for row in manifests.values()}
+    if len(ips)!=len(nodes) or len({row['pool'] for row in manifests.values()})!=1:
+        raise ValueError('A consistent staged Mesh address pool is required')
+    def verify_paths(step):
+        for sid,manifest in manifests.items():
+            progress('mesh.apply.phase.wireguard_migration_'+step+':'+sid)
+            if {row['prefix'] for row in manifest['routes']}!=ips-{manifest['source']+'/32'}:
+                raise ValueError('A staged node lacks a route to another original Mesh IP')
+            checks=[dict(source=manifest['source'],peer=row['prefix'].split('/')[0],
+                         devices=[row['device']],routed='static') for row in manifest['routes']]
+            reply=mesh_wg_verify_host(checks) if sid=='local' else server_remote(
+                servers[sid],{'op':'mesh-wg-verify','checks':checks})
+            if not isinstance(reply,dict) or reply.get('ok') is not True:
+                raise ValueError('End-to-end staged WireGuard traffic was not verified')
+
+    verify_paths('verify')
+
+    attempted=[]
+    progress('mesh.apply.phase.cleanup_old')
+    try:
+        for sid in nodes:
+            attempted.append(sid)
+            reply=_routed_mesh_profile_call(sid,servers,{
+                'op':'profile','group':'network','id':'rmesh-routes','action':'mesh-legacy-routing-pause'})
+            if (not isinstance(reply,dict) or reply.get('ok') is not True
+                    or reply.get('paused') is not True or reply.get('rollback_saved') is not True):
+                raise RuntimeError('A node did not confirm the dedicated legacy pause')
+        verify_paths('confirm')
+    except Exception:
+        uncertain=[]
+        for sid in reversed(attempted):
+            try:
+                reply=_routed_mesh_profile_call(sid,servers,{
+                    'op':'profile','group':'network','id':'rmesh-routes','action':'mesh-legacy-routing-restore'})
+                if not isinstance(reply,dict) or reply.get('restored') is not True:
+                    uncertain.append(sid)
+            except Exception:
+                uncertain.append(sid)
+        if uncertain:
+            raise RuntimeError('Legacy pause failed and recovery needs review on: '+', '.join(uncertain)) from None
+        raise RuntimeError('Legacy pause failed; prior routing restored') from None
+    return {'ok':True,'nodes':len(nodes),'legacy_routing_paused':True,'legacy_profiles_retained':True}
+
+
+def routed_mesh_live_plan(data=None,progress=None,*,wireguard_only=False,skip_isolated=False):
     """Serialize read-only Mesh planning against apply, reconcile, and delete."""
     if progress is not None:progress('mesh.plan.phase.waiting_for_lock')
     if not ROUTED_MESH_APPLY_LOCK.acquire(timeout=ROUTED_MESH_LOCK_WAIT_SECONDS):
         raise RuntimeError('Mesh is busy with another operation; wait for it to finish, then refresh.')
     try:
-        return _routed_mesh_live_plan_locked(data,progress=progress)
+        options={'wireguard_only':True} if wireguard_only else {}
+        if skip_isolated:options['skip_isolated']=True
+        return _routed_mesh_live_plan_locked(data,progress=progress,**options)
     finally:
         ROUTED_MESH_APPLY_LOCK.release()
 
-def _routed_mesh_live_plan_locked(data=None,progress=None):
+def _routed_mesh_live_plan_locked(data=None,progress=None,*,wireguard_only=False,skip_isolated=False):
     """Create a read-only routed-mesh plan from the latest server inventory."""
     def report(phase):
         if progress is not None:progress(phase)
@@ -1722,7 +2818,7 @@ def _routed_mesh_live_plan_locked(data=None,progress=None):
         health=local_health.get(item['id'],{})
         local['tunnels'].append({**item,'health':health,
             'live':{'active':health.get('reachable') is True}})
-    servers={item['id']:item for item in server_rows()}
+    servers={item['id']:dict(item,_wg_pinned=wireguard_only) for item in server_rows()}
     # MONITOR_SERVERS is refreshed periodically, so it can briefly retain a
     # deleted server after the authoritative server record has been removed.
     # Drop those stale rows before using the inventory to make remote calls.
@@ -1731,14 +2827,20 @@ def _routed_mesh_live_plan_locked(data=None,progress=None):
     status_ids={item.get('id') for item in statuses}
     if 'local' not in status_ids:statuses.insert(0,local)
     if set(servers)-status_ids:
-        raise RuntimeError('Server tunnel inventory is still loading; retry shortly')
+        missing=', '.join(sorted(set(servers)-status_ids))
+        raise RuntimeError(f'{missing} — Server tunnel inventory is still loading; retry shortly')
     snapshots={'local':network_snapshot()}
     remotes=[item for item in statuses if item.get('id')!='local']
     report('mesh.plan.phase.read_network:local')
     with ThreadPoolExecutor(max_workers=min(8,max(1,len(remotes)))) as pool:
         def read_network(status):
             report(f"mesh.plan.phase.read_network:{status['id']}")
-            return status['id'],server_remote(servers[status['id']],{'op':'network-info'})
+            try:
+                return status['id'],server_remote(servers[status['id']],{'op':'network-info'})
+            except Exception:
+                if not wireguard_only:
+                    raise
+                raise RuntimeError(f"{status['id']} — دریافت اطلاعات شبکه ممکن نشد. از دکمهٔ ساخت Mesh هویت میزبان و واسطه را تأیید و اتصال را بررسی کنید.") from None
         results=list(pool.map(read_network,remotes))
     snapshots.update(results)
     # Our own deterministic XFRM/WireGuard devices must not look like
@@ -1760,7 +2862,12 @@ def _routed_mesh_live_plan_locked(data=None,progress=None):
             raise format_mesh_snapshot_error(
                 phase=plan_phase,node_id=sid,profile_id='inventory',
                 step='list',detail=error) from error
-        return sid,managed_mesh_resources(profile_configs)
+        try:
+            return sid,managed_mesh_resources(profile_configs,wireguard_only=wireguard_only)
+        except ValueError:
+            if not wireguard_only:
+                raise
+            raise ValueError(f'{sid} — اطلاعات پروفایل قبلی Mesh نامعتبر است. وضعیت قبلی را پیش از مهاجرت بررسی کنید.') from None
     with ThreadPoolExecutor(max_workers=min(8,max(1,len(profile_requests)))) as pool:
         mesh_profiles=dict(pool.map(managed_mesh_interfaces,profile_requests))
     for sid,owned in mesh_profiles.items():
@@ -1769,6 +2876,11 @@ def _routed_mesh_live_plan_locked(data=None,progress=None):
     resources=list(mesh_profiles.values())
     current_link_pools=sorted({pool for row in resources for pool in row['link_pools']})
     current_mesh_pools=sorted({pool for row in resources for pool in row['mesh_pools']})
+    if wireguard_only:
+        static_link_pools=sorted({pool for row in resources for pool in row['static_link_pools']})
+        static_mesh_pools=sorted({pool for row in resources for pool in row['static_mesh_pools']})
+        if static_link_pools:current_link_pools=static_link_pools
+        if static_mesh_pools:current_mesh_pools=static_mesh_pools
     mesh_pool=data.get('mesh_pool')
     if mesh_pool is None:
         mesh_pool=choose_private_pool(snapshots,preferred=current_mesh_pools,
@@ -1780,12 +2892,13 @@ def _routed_mesh_live_plan_locked(data=None,progress=None):
     return routed_mesh_inventory_plan(statuses,snapshots,
         link_pool=link_pool,
         mesh_pool=mesh_pool,
-        max_paths=data.get('max_paths',16))
+        max_paths=data.get('max_paths',16),**({'wireguard_only':True} if wireguard_only else {}),
+        **({'skip_isolated':True} if skip_isolated else {}))
 
 def routed_mesh_plan_async_worker(report_progress,data=None):
     """Build a live inventory preview outside the HTTP request."""
     report_progress('mesh.plan.phase.check_inventory')
-    result=routed_mesh_live_plan(data,progress=report_progress)
+    result=routed_mesh_live_plan(data,progress=report_progress,wireguard_only=True,skip_isolated=True)
     report_progress('mesh.plan.phase.completed')
     return result
 
@@ -1991,7 +3104,8 @@ def _routed_mesh_ipsec_status(progress=None):
         # A node stays active when a redundant XFRM edge is unavailable. The
         # edge's own health/configuration is reported on the link row; treating
         # that one edge as a node-wide outage would defeat Mesh failover.
-        is_active=bool(route_state.get('active') and bgp_state.get('active'))
+        required={f"{peer['mesh_ip']}/32" for peer_id,peer in node_plans.items() if peer_id!=sid}
+        is_active=bool(route_state.get('active') and has_mesh_host_routes(bgp_state,required))
         nodes.append({'id':sid,'mesh_ip':node['mesh_ip'],'active':is_active,'configured':is_configured,
                       'routes':int(bgp_state.get('route_count') or 0),
                       'links':sum(sid in (link['a'],link['b']) for link in plan['links'])})
@@ -2010,11 +3124,12 @@ def _routed_mesh_ipsec_status(progress=None):
     observed={sid:(states.get('rmesh-bgp',{}).get('bird') or {})
               for sid,states in states_by_node.items()}
     healthy_links=healthy_mesh_links(node_ids,plan['links'],desired,observed)
-    applied=bool(plan.get('ready') and nodes and
+    routing_verified=bool(plan.get('ready') and nodes and
                  all(node['active'] and node['configured'] for node in nodes) and
                  all(link['configured'] for link in links) and
-                 mesh_graph_connected(node_ids,plan['links'],healthy_links) and not stale)
-    result={'ok':True,'installed':True,'applied':applied,'ready':bool(plan.get('ready')),'nodes':nodes,'links':links,
+                 mesh_graph_connected(node_ids,plan['links'],healthy_links))
+    applied=routing_verified and not stale
+    result={'ok':True,'installed':True,'applied':applied,'routing_verified':routing_verified,'ready':bool(plan.get('ready')),'nodes':nodes,'links':links,
             'node_count':len(nodes),'link_count':len(links),'active_link_count':sum(link['active'] for link in links),
             'route_count':routes,'address_pools':plan.get('address_pools',{}),'stale_profiles':stale,
             'warnings':plan.get('warnings',[]),'notices':plan.get('notices',[]),
@@ -2092,13 +3207,133 @@ def _routed_mesh_wireguard_status_legacy():
     cache_shared_mesh_status(result)
     return result
 
+def _routed_mesh_static_status(progress=None):
+    """Report only installed static Mesh; never ask old IPsec or BIRD for status."""
+    from mesh_wg_reconcile import compute_updates,installed_generation
+
+    def report(phase):
+        if progress is not None:progress(phase)
+
+    servers={row['id']:dict(row,_wg_pinned=True) for row in server_rows()}
+    node_ids=('local',*sorted(servers))
+    def inventory(sid):
+        rows=_routed_mesh_profile_snapshot(sid,servers,include_status=False,phase='status.read_profiles')
+        return sid,{ident:entry['config'] for ident,entry in rows.items()}
+
+    report('mesh.status.phase.check_topology')
+    with ThreadPoolExecutor(max_workers=min(8,len(node_ids))) as pool:
+        snapshots=dict(pool.map(inventory,node_ids))
+    mesh_rows={sid:{ident:cfg for ident,cfg in rows.items() if ident.startswith('rmesh-wg-')}
+               for sid,rows in snapshots.items()}
+    legacy=[{'server':sid,'id':ident} for sid,rows in snapshots.items()
+            for ident in sorted(rows) if ident not in mesh_rows[sid]]
+    result=dict(empty_routed_mesh_status({}),backend='wireguard-static',legacy_profiles=len(legacy),
+                forwarding_verified=False,routing_verified=False)
+    if not any(mesh_rows.values()):
+        if legacy:
+            result.update(installed=True,state='legacy',stale_profiles=legacy,
+                          nodes=[{'id':sid,'active':None} for sid in node_ids],node_count=len(node_ids))
+        else:
+            result.update(state='absent')
+        return result
+
+    try:
+        configs,members=installed_generation(mesh_rows)
+        if not configs:
+            raise ValueError('Missing WireGuard address leases')
+        # This is a read-only consistency check: no update is applied here.
+        compute_updates(configs,members,set(members))
+        if any(cfg['table']!=54000 for cfg in configs.values()):
+            raise ValueError('Unknown WireGuard routing table')
+    except ValueError:
+        result.update(installed=True,state='unknown',stale_profiles=legacy,
+                      nodes=[{'id':sid,'active':None} for sid in node_ids],node_count=len(node_ids))
+        return result
+
+    def verify(sid,checks):
+        try:
+            reply=mesh_wg_verify_host(checks) if sid=='local' else server_remote(
+                servers[sid],{'op':'mesh-wg-verify','checks':checks})
+        except (RuntimeError,OSError,subprocess.TimeoutExpired):
+            return None
+        return reply['ok'] if isinstance(reply,dict) and type(reply.get('ok')) is bool else None
+
+    # Batch read-only status checks per node rather than opening one SSH
+    # process for every endpoint. Older peers use the strict single-check
+    # verifier as a compatibility fallback.
+    groups={sid:[] for sid in configs}
+    link_refs={}
+    route_refs={}
+    for ident,ends in sorted(members.items()):
+        for sid,config in sorted(ends.items()):
+            index=len(groups[sid])
+            groups[sid].append(dict(source=config['inner_local'].split('/')[0],
+                peer=config['inner_peer'].split('/')[0],devices=[config['interface']],routed=False))
+            link_refs[(ident,sid)]=index
+    for sid,cfg in configs.items():
+        manifest=cfg['manifest']
+        route_refs[sid]=list(range(len(groups[sid]),len(groups[sid])+len(manifest['routes'])))
+        groups[sid].extend(dict(source=manifest['source'],peer=row['prefix'].split('/')[0],
+                                 devices=[row['device']],routed='static') for row in manifest['routes'])
+
+    def batch(item):
+        sid,checks=item
+        if not checks:return sid,[]
+        try:
+            reply=mesh_wg_verify_status_host(checks) if sid=='local' else server_remote(
+                servers[sid],{'op':'mesh-wg-verify','checks':checks,'detailed':True})
+            values=reply.get('results') if isinstance(reply,dict) else None
+            if (isinstance(values,list) and len(values)==len(checks)
+                    and all(type(value) is bool or value is None for value in values)):
+                return sid,values
+        except (RuntimeError,OSError,ValueError,subprocess.SubprocessError):
+            return sid,[None]*len(checks)
+        # Installed older/slave peers return only an aggregate boolean.
+        return sid,[verify(sid,[check]) for check in checks]
+
+    report('mesh.status.phase.wireguard_probe')
+    with ThreadPoolExecutor(max_workers=min(8,len(groups))) as pool:
+        results=dict(pool.map(batch,groups.items()))
+    links=[]
+    for ident,ends in sorted(members.items()):
+        a,b=sorted(ends)
+        ready=[results[sid][link_refs[(ident,sid)]] for sid in (a,b)]
+        links.append({'id':ident,'a':a,'b':b,
+                      'active':False if False in ready else (True if all(ready) else None),
+                      'configured':True,'locals':{sid:cfg['inner_local'].split('/')[0] for sid,cfg in ends.items()}})
+    nodes=[]
+    for sid in sorted(configs):
+        manifest=configs[sid]['manifest']; rows=manifest['routes']
+        destinations={cfg['manifest']['source']+'/32' for other,cfg in configs.items() if other!=sid}
+        complete={row['prefix'] for row in rows}==destinations
+        ready=[results[sid][i] for i in route_refs[sid]]
+        active=False if not complete or not ready or False in ready else (True if all(ready) else None)
+        nodes.append({'id':sid,'mesh_ip':manifest['source'],'active':active,'configured':complete,
+                      'routes':len(rows),'verified_routes':sum(value is True for value in ready)})
+    forwarding=all(node['active'] is True for node in nodes)
+    inactive=[row['id'] for row in links if row['active'] is False]
+    unknown=any(row['active'] is None for row in nodes+links)
+    result.update(installed=True,ready=not unknown,applied=forwarding and not legacy and not unknown,
+                  state='mixed' if legacy else ('unknown' if unknown else ('verified' if forwarding else 'degraded')),
+                  forwarding_verified=forwarding,routing_verified=forwarding,
+                  nodes=nodes,links=links,stale_profiles=legacy,
+                  retryable_links=inactive,node_count=len(nodes),link_count=len(links),
+                  active_link_count=sum(row['active'] is True for row in links),
+                  route_count=sum(node['routes'] for node in nodes),
+                  verified_route_count=sum(node['verified_routes'] for node in nodes),
+                  excluded_nodes=sorted(set(node_ids)-set(configs)),
+                  address_pools={'mesh_pool':next(iter(configs.values()))['manifest']['pool']})
+    return result
+
+
 def routed_mesh_status(progress=None):
-    """Report live IPsec underlay, BFD/BGP adjacency, and installed routes."""
+    """Read static WireGuard Mesh status under the same lock as Apply."""
     if progress is not None:progress('mesh.status.phase.waiting_for_lock')
     if not ROUTED_MESH_APPLY_LOCK.acquire(timeout=ROUTED_MESH_STATUS_LOCK_WAIT_SECONDS):
         raise RuntimeError('Mesh is busy with another operation; live status read stopped after waiting four minutes.')
     try:
-        return _routed_mesh_ipsec_status(progress=progress)
+        result=_routed_mesh_static_status(progress=progress)
+        return cache_shared_mesh_status(result)
     finally:
         ROUTED_MESH_APPLY_LOCK.release()
 
@@ -2240,7 +3475,7 @@ def store_mesh_layout(data):
 def available_self_route_lines():
     state=privileged({'op':'xray-config','id':'xray','action':'status'})
     if state.get('active') is not True:return []
-    return [line['id'] for line in proxy_line_summaries() if line.get('private_ready') is True]
+    return [line['id'] for line in proxy_line_summaries() if line.get('private_ready') is True and not management_only(line)]
 
 
 def probe_self_route(candidate,host_key):
@@ -2349,6 +3584,14 @@ def mesh_view_sync_loop():
         time.sleep(15)
 
 
+def mesh_wg_candidates():
+    # The general refresh also sends unbound probes and queries legacy services.
+    # Only use monitor data to nominate candidates. Fresh creation re-reads the
+    # registry, addresses, routes and bound peer probes on both ends in preflight.
+    with MONITOR_LOCK:
+        return list(MONITOR_SERVERS), dict(MONITOR_TUNNELS)
+
+
 def mesh_apply_inventory():
     global MONITOR_TUNNELS,MONITOR_SERVERS
     servers=server_rows()
@@ -2377,19 +3620,138 @@ def mesh_apply_inventory():
               file=sys.stderr,flush=True)
     return inventory
 
-def mesh_apply_process(inventory,automatic,progress):
-    global MONITOR_SERVERS,MONITOR_TUNNELS
-    MONITOR_SERVERS,MONITOR_TUNNELS=inventory
-    return _routed_mesh_ipsec_apply_locked(auto_reconcile=automatic,progress=progress)
+def _reject_legacy_mesh_on_wireguard_lab():
+    from mesh_wg_profile import require_lab_opt_in
+    try:
+        require_lab_opt_in()
+    except ValueError:
+        return
+    raise ValueError('Legacy Mesh Apply and Delete are disabled on a WireGuard lab controller')
+
+
+_BUILD_APPROVAL=contextvars.ContextVar('mesh_build_approval',default=None)
+
+
+def mesh_apply_process(inventory,automatic,progress,*,approval=None):
+    token=_BUILD_APPROVAL.set(approval)
+    try:
+        if approval:
+            nodes=mesh_panel.live(sys.modules[__name__])
+            if approval[0]!=enrollment.generation(nodes):
+                raise ValueError(enrollment.STALE)
+            if approval[1]['mode']=='existing' and mesh_panel.ready(sys.modules[__name__],nodes)!=approval[1]:
+                raise ValueError(enrollment.STALE)
+        return _mesh_apply_checked(inventory,automatic,progress)
+    finally:
+        _BUILD_APPROVAL.reset(token)
+
+
+def _mesh_apply_checked(inventory,automatic,progress):
+    """The normal panel job never falls back to the legacy routing engine."""
+    _require_mesh_controller()
+    if automatic:
+        return mesh_wireguard_static_apply_process(inventory,automatic,progress)
+
+    # Repeated Apply on an installed generation must not generate new keys,
+    # allocate new addresses, or stage a second set of interfaces.
+    local=_routed_mesh_profile_snapshot('local',{},phase='apply.check_generation')
+    approval=_BUILD_APPROVAL.get()
+    if (approval and approval[1]['mode']=='existing') or any(ident.startswith('rmesh-wg-') for ident in local):
+        if _BUILD_APPROVAL.get() and _BUILD_APPROVAL.get()[1]['mode']!='existing':
+            raise ValueError(enrollment.STALE)
+        result=mesh_wireguard_reconcile_process(inventory,progress,allow_backpack_additions=True)
+        if result.get('skipped'):
+            raise ValueError('The installed WireGuard Mesh is incomplete; no new generation was staged')
+        status=_routed_mesh_static_status(progress=progress)
+        return {**result,'backend':'wireguard-static','forwarding_verified':status['forwarding_verified'],
+                'links':status['link_count'],'status':status,'cleanup_warnings':status['stale_profiles']}
+
+    from mesh_wg_cold_boot import _BOOT_GATE
+    enroll=os.path.lexists(_BOOT_GATE)
+    result=(mesh_wireguard_static_apply_process(inventory,automatic,progress,enroll_fresh_boot=True)
+            if enroll else mesh_wireguard_static_apply_process(inventory,automatic,progress))
+    return {**result,'backend':'wireguard-static','forwarding_verified':True,
+            'links':result['link_endpoints']//2,'cleanup_warnings':result.get('legacy_retained',[])}
 
 def cache_apply_result(result):
     if isinstance(result.get('status'),dict):
         cache_shared_mesh_status(result['status'])
 
+MESH_CONSENT = enrollment.Coordinator()
+
+
+def mesh_consent_request(action, body, session, authorized):
+    if action == 'cancel':
+        return MESH_CONSENT.cancel(session,body)
+
+    def current():
+        return enrollment.roster(server_rows(), BASE)
+
+    primary = ROUTED_MESH_APPLY_OPERATION
+    other_jobs = (ROUTED_MESH_WG_LAB_OPERATION, ROUTED_MESH_WG_MIGRATION_OPERATION,
+                  ROUTED_MESH_WG_PAUSE_LEGACY_OPERATION)
+    priority = body.get('scope') == 'active' and (
+        (action == 'preview' and set(body) == {'scope'})
+        or (action == 'remove' and set(body) == {'ticket','confirm','scope'}))
+    with MESH_CONSENT.exclusive():
+        if priority:
+            if not authorized():
+                raise ValueError(enrollment.STALE)
+            if action == 'remove':
+                MESH_CONSENT.check_removal_ticket(session,body)
+        live_job = primary.status()
+        pending = live_job['state'] in ('queued','running')
+        if (any(job.status()['state'] in ('queued','running') for job in other_jobs)
+                or (pending and not (priority and live_job.get('automatic')))):
+            raise ValueError(enrollment.BUSY)
+        if priority:
+            # Admission blocks new reconcile jobs while the current one finishes
+            # its safe route transaction. Never cancel it or preempt the lock.
+            deadline = time.monotonic() + ROUTED_MESH_LOCK_WAIT_SECONDS
+            if ((pending and not primary.wait_idle(ROUTED_MESH_LOCK_WAIT_SECONDS))
+                    or not ROUTED_MESH_APPLY_LOCK.acquire(timeout=max(0,deadline-time.monotonic()))):
+                raise ValueError(enrollment.BUSY)
+        elif not ROUTED_MESH_APPLY_LOCK.acquire(blocking=False):
+            raise ValueError(enrollment.BUSY)
+        try:
+            if priority and not authorized():
+                raise ValueError(enrollment.STALE)
+            if action == 'review' and not body:
+                return MESH_CONSENT.review(session,current,privileged)
+            if action == 'enable':
+                return MESH_CONSENT.confirm(session,body,current,privileged,authorized)
+            reply=mesh_panel.dispatch(sys.modules[__name__],action,body,session,authorized)
+            if action in ('remove','restore'):
+                if body.get('scope')=='active':
+                    # The exact all-node removal receipt is enough to retire the
+                    # active graph immediately. The next live read classifies any
+                    # surviving legacy Mesh or re-verifies restored/uncertain state.
+                    removed=reply.get('result')=='removed'
+                    status={**empty_routed_mesh_status({}),'state':'unknown','stale':True,
+                            'installed':not removed,'wireguard_removed':removed}
+                    reply={**reply,'status':cache_shared_mesh_status(status)}
+                # If an older status worker is queued, its read uses the same
+                # lock and will run after this mutation and cache publication.
+                try:request_mesh_status_refresh(force=True)
+                except Exception as error:
+                    print(f'Mesh maintenance status refresh: {type(error).__name__}',file=sys.stderr,flush=True)
+            return reply
+        finally:
+            ROUTED_MESH_APPLY_LOCK.release()
+
+
 ROUTED_MESH_APPLY_OPERATION=MeshApplyJob(
-    ROUTED_MESH_APPLY_LOCK,mesh_apply_inventory,mesh_apply_process,cache_apply_result)
+    ROUTED_MESH_APPLY_LOCK,mesh_wg_candidates,mesh_apply_process,cache_apply_result)
+ROUTED_MESH_WG_LAB_OPERATION=MeshApplyJob(
+    ROUTED_MESH_APPLY_LOCK,mesh_wg_candidates,mesh_wireguard_static_apply_process,lambda result:None)
+ROUTED_MESH_WG_MIGRATION_OPERATION=MeshApplyJob(
+    ROUTED_MESH_APPLY_LOCK,mesh_wg_candidates,mesh_wireguard_hot_stage_process,lambda result:None)
+ROUTED_MESH_WG_PAUSE_LEGACY_OPERATION=MeshApplyJob(
+    ROUTED_MESH_APPLY_LOCK,mesh_wg_candidates,mesh_wireguard_pause_legacy_process,lambda result:None)
+
 
 def routed_mesh_delete(progress=None):
+    _reject_legacy_mesh_on_wireguard_lab()
     """Remove every managed Mesh profile from the panel and registered nodes."""
     def report(phase):
         if progress is not None:progress(phase)
@@ -2452,19 +3814,14 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
     node_ids={node['id'] for node in plan['nodes']}
     all_servers={'local',*servers}
     if node_ids!=all_servers:raise ValueError('The Mesh plan changed while inventory was loading; retry.')
+    # Upgrading a remote manager is a separate, potentially disruptive
+    # operation and must never precede a fail-closed Mesh snapshot.
     upgraded=[]
     if not auto_reconcile:
         for sid,server in servers.items():
             version=server_remote(server,{'op':'list'}).get('app_version')
             if mesh_manager_needs_update(version,APP_VERSION):
-                report(f'mesh.apply.phase.sync_server:{sid}')
-                install_remote(server);upgraded.append(sid)
-        if upgraded:
-            report('mesh.apply.phase.recheck_topology')
-            with _mesh_phase_scope('apply.recheck'):
-                plan=routed_mesh_live_plan(progress=report)
-            if not plan.get('ready') or {node['id'] for node in plan['nodes']}!=all_servers:
-                raise ValueError('The tunnel topology changed while Mesh runtime packages were being installed; retry.')
+                raise ValueError(f'{sid}: update the remote manager separately before applying Mesh.')
 
     current={sid:{} for sid in all_servers}
     active={sid:{} for sid in all_servers}
@@ -2495,7 +3852,9 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
         was_active=active[sid].get(pid,False)
         change_key=(sid,pid)
         if old!=config:
-            changes.append({'server':sid,'id':pid,'old':old,'active':was_active});tracked_changes.add(change_key)
+            if change_key not in tracked_changes:
+                changes.append({'server':sid,'id':pid,'old':old,'active':was_active})
+                tracked_changes.add(change_key)
             seamless_bgp=bool(was_active and old and old.get('kind')=='mesh-bgp' and config.get('kind')=='mesh-bgp')
             if was_active and not seamless_bgp:_routed_mesh_profile_action(sid,servers,pid,'stop')
             if old:_routed_mesh_profile_action(sid,servers,pid,'update',config,old)
@@ -2570,11 +3929,12 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
             plan=dict(plan)
             plan['links']=[dict(link,up=False) if link['id'] in failed_links else link
                            for link in plan['links']]
-            possible_links={link['id'] for link in plan['links'] if link.get('up')}
-            plan['ready']=mesh_graph_connected(all_servers,plan['links'],possible_links)
+            from mesh_routing import replan_mesh_routes
+            plan=replan_mesh_routes(plan)
             if not plan['ready']:
                 raise RuntimeError('An IPsec link failed and the remaining healthy tunnel paths do not connect every Mesh node.')
             desired=desired_mesh_profiles(plan,current)
+            _routed_mesh_validate_profiles(servers,desired,progress=report)
         # Install BIRD before replacing the old route profile. The old route
         # profile retains the Mesh loopback address while BGP converges.
         report('mesh.apply.phase.start_bgp')
@@ -2608,33 +3968,30 @@ def _routed_mesh_ipsec_apply_locked(auto_reconcile=False, progress=None):
         # Wait until BIRD has installed the other nodes' Mesh host routes.
         deadline=time.monotonic()+15
         report('mesh.apply.phase.verify_routes')
+        mesh_hosts={node['id']:f"{node['mesh_ip']}/32" for node in plan['nodes']}
         while time.monotonic()<deadline:
-            if all(int((read_bird(sid) or {}).get('route_count') or 0)>=len(all_servers)-1 for sid in all_servers):break
+            if all(has_mesh_host_routes(read_bird(sid) or {},
+                    {prefix for peer,prefix in mesh_hosts.items() if peer!=sid})
+                    for sid in all_servers):break
             time.sleep(0.5)
         else:
             raise RuntimeError('BGP sessions are up but Mesh routes did not appear in the kernel; deployment is rolled back.')
 
-        cleanup_warnings=[]
-        # Retire old WireGuard profiles only after the new routing plane is live.
-        report('mesh.apply.phase.cleanup_old')
-        for sid in sorted(all_servers):
-            for pid in sorted(set(current[sid])-set(desired[sid])):
-                try:
-                    _routed_mesh_profile_action(sid,servers,pid,'delete')
-                    current[sid].pop(pid,None);active[sid].pop(pid,None)
-                except Exception as error:
-                    cleanup_warnings.append({'server':sid,'profile':pid,'error':str(error)[-300:]})
+        # Still reversible here: validate the new forwarding graph before
+        # ever deleting old profiles. Stale inventory is not a traffic failure.
         report('mesh.apply.phase.final_check')
         with _mesh_phase_scope('apply.final_check'):
-            status=routed_mesh_status(progress=report)
-        if not status.get('applied') and not cleanup_warnings:
-            failures=verification_failures(status)
-            if not failures:failures=['live Mesh health requirements were not satisfied']
-            print('Mesh final verification failed: '+json.dumps({'failures':failures,'nodes':status.get('nodes',[]),'links':status.get('links',[]),'stale_profiles':status.get('stale_profiles',[])},ensure_ascii=False),file=sys.stderr,flush=True)
-            raise RuntimeError('Mesh final verification failed: '+'; '.join(failures)[:1000])
+            status=_routed_mesh_ipsec_status(progress=report)
+        if not status.get('routing_verified'):
+            failures=verification_failures(dict(status,stale_profiles=[]))
+            raise RuntimeError('Mesh final verification failed: '+
+                               '; '.join(failures or ['new forwarding graph is not verified']))
+        # Keep obsolete profiles for explicit, separate retirement. Snapshot,
+        # audit or cleanup failures cannot trigger destructive post-commit rollback.
         return {'ok':True,'ready':True,'backend':'ipsec-bgp-bfd','nodes':len(all_servers),
                 'links':len(plan['links']),'upgraded_servers':upgraded,'status':status,
-                'cleanup_warnings':cleanup_warnings}
+                'cleanup_pending':bool(status.get('stale_profiles')),
+                'cleanup_warnings':[]}
     except Exception:
         # Roll back profile changes in reverse order. Because route profiles
         # are changed last, the old WireGuard forwarding is restored first.
@@ -2671,12 +4028,18 @@ def reconcile_mesh_after_topology_change(reasons):
     # reconcile the central multi-server Mesh.
     if not server_rows():
         return
-    operation=ROUTED_MESH_APPLY_OPERATION.start('reconcile: '+', '.join(reasons)[:320],automatic=True)
+    from mesh_wg_profile import _GATE,require_lab_opt_in
+    if not os.path.lexists(_GATE):
+        # Never renew a legacy Mesh behind the operator's back.
+        return
+    require_lab_opt_in()
+    operation=MESH_CONSENT.start(ROUTED_MESH_APPLY_OPERATION,
+        'reconcile: '+', '.join(reasons)[:320],automatic=True)
     if operation['state']=='cancelled':return
     if operation['state']!='completed':raise RuntimeError(operation['error'])
     result=operation['result']
     print('routed Mesh topology reconciled after '+', '.join(reasons)+': '
-          f"{result.get('links',0)} links across {result.get('nodes',0)} nodes",
+          f"{result.get('healthy_links',result.get('links',0))} links across {result.get('nodes',0)} nodes",
           file=sys.stderr,flush=True)
 
 def _routed_mesh_apply_locked(auto_reconcile=False):
@@ -2812,10 +4175,11 @@ def mesh_reconcile_loop():
             if ROUTED_MESH_APPLY_OPERATION.status()['state'] in ('running','queued'):continue
             # A status read includes the current plan and installed profiles.
             status=routed_mesh_status()
-            if not status.get('ready') or not any(node.get('active') for node in status.get('nodes',[])):
+            if not status.get('installed') or status.get('state') not in ('verified','degraded','unknown'):
                 continue
-            if not status.get('applied') or status.get('retryable_links'):
-                queue_mesh_reconcile('stable-topology-drift')
+            # Even a healthy overlay may be missing a new carrier. An unknown
+            # runtime after a partial cleanup also gets a fresh read-only check.
+            queue_mesh_reconcile('stable-topology-drift')
         except Exception as error:
             print(f'routed Mesh reconciliation: {error}',file=sys.stderr,flush=True)
 
@@ -2862,7 +4226,7 @@ def mesh_status_refresh_loop():
         except Exception as error:
             print(f'routed Mesh status refresh: {error}',file=sys.stderr,flush=True)
 
-SLAVE_SYNC_PACKAGES=("ca-certificates","curl","python3","iproute2","haproxy","wireguard-tools","openvpn","iperf3","strongswan-swanctl","charon-systemd","libstrongswan-extra-plugins","libcharon-extra-plugins","bird2","openssl","certbot","kmod","qrencode","openssh-client","python3-cryptography")
+SLAVE_SYNC_PACKAGES=("ca-certificates","curl","python3","iproute2","iputils-ping","haproxy","wireguard-tools","openvpn","iperf3","strongswan-swanctl","charon-systemd","libstrongswan-extra-plugins","libcharon-extra-plugins","bird2","openssl","kmod","qrencode","openssh-client","python3-cryptography")
 
 def slave_package_lock():
     lock={}
@@ -2883,6 +4247,27 @@ def remote_bundle_files(folder):
             if name.endswith(('.pyc','.pyo')):continue
             path=pathlib.Path(directory)/name
             if path.is_file():yield path
+
+def verified_backhaul_distribution(folder):
+    """Fail locally if a newly installed central cannot read the complete bundle."""
+    expected={'LICENSE','README.md','THIRD_PARTY.txt','bin/backhaul','scripts/backhaul-manager.py'}
+    try:
+        manifest=folder/'SHA256SUMS'
+        entries={}
+        for line in manifest.read_text().splitlines():
+            match=re.fullmatch(r'([0-9a-f]{64})  (.+)',line)
+            if not match or match[2] not in expected or match[2] in entries:
+                raise ValueError('unexpected Backhaul manifest entry')
+            entries[match[2]]=match[1]
+        if set(entries)!=expected:raise ValueError('incomplete Backhaul manifest')
+        for name,digest in entries.items():
+            path=folder/name
+            if path.is_symlink() or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest()!=digest:
+                raise ValueError('missing or invalid Backhaul file '+name)
+        return [manifest]+[folder/name for name in sorted(entries)]
+    except (OSError,ValueError) as error:
+        raise RuntimeError('Central Backhaul distribution is missing, unreadable or damaged; update the central panel and retry.') from error
+
 
 def remote_ipsec_preflight(server):
     script=pathlib.Path(__file__).resolve().parents[1]/"scripts/check-strongswan-preflight.sh"
@@ -2907,9 +4292,14 @@ def install_remote(server):
     backhaul_bundle=root/"vendor/backhaul-release"
     if not backhaul_bundle.is_dir():
         backhaul_bundle=root/"vendor/backhaul"
-    remote_scripts=("install-preview.sh","install-xray-core.py","mesh-deploy.py","mesh-worker.py","github-update.py","sync-dependencies.py","check-strongswan-preflight.sh","update-release.sh","github-update-bootstrap.sh","tunnelmgr")
+    remote_scripts=("install-preview.sh","install-backpack.sh","install-go-readonly.sh","install-xray-core.py","mesh-deploy.py","mesh-worker.py","github-update.py","sync-dependencies.py","check-strongswan-preflight.sh","update-release.sh","github-update-bootstrap.sh","tunnelmgr","retention.py","install-log-retention.sh")
     missing=[name for name in remote_scripts if not (root/"scripts"/name).is_file()]
     if missing:raise RuntimeError("Central panel is missing remote installer files: "+", ".join(missing)+". Update the central panel, then retry.")
+    go_bundle=root/"vendor/avamesh-readonly"
+    go_files=("SHA256SUMS","avamesh-readonly-linux-amd64","avamesh-readonly-linux-arm64")
+    if any(not (go_bundle/name).is_file() for name in go_files):
+        raise RuntimeError("Central panel is missing the complete native Go distribution bundle; update it before installing a managed server.")
+    backhaul_files=verified_backhaul_distribution(backhaul_bundle)
     allowed_signers=root/"packaging/avaTUN-release-allowed-signers"
     if not allowed_signers.is_file():raise RuntimeError("Central panel is missing the pinned release signing key; update it before installing a managed server.")
     isolated=check.get("mode")=="isolated-mmd"
@@ -2920,16 +4310,16 @@ def install_remote(server):
         package_config={'runtime/haproxy-stats.json':stats['config'],
                         'runtime/slave-package-lock.json':slave_package_lock()}
     with tempfile.NamedTemporaryFile(suffix=".tgz") as bundle:
-        with tarfile.open(bundle.name,"w:gz") as tf:
+        with tarfile.open(bundle.name,"w:gz",compresslevel=3) as tf:
             import io
             for name,data in package_config.items():
                 content=json.dumps(data,sort_keys=True).encode()
                 member=tarfile.TarInfo(name);member.size=len(content);member.mode=0o600
                 tf.addfile(member,io.BytesIO(content))
-            for folder in ("tunnelmgr","web","packaging/systemd","packaging/tmpfiles.d","vendor/pango"):
+            for folder in ("tunnelmgr","web","packaging/systemd","packaging/tmpfiles.d","vendor/pango","vendor/backpack","vendor/avamesh-readonly"):
                 for p in remote_bundle_files(root/folder):
                     tf.add(p,arcname=str(p.relative_to(root)))
-            for p in remote_bundle_files(backhaul_bundle):
+            for p in backhaul_files:
                 tf.add(p,arcname=str(pathlib.Path("vendor/backhaul")/p.relative_to(backhaul_bundle)))
             tf.add(allowed_signers,arcname=str(allowed_signers.relative_to(root)))
             for name in remote_scripts:
@@ -2939,8 +4329,14 @@ def install_remote(server):
             arch={'x86_64':'linux-amd64','aarch64':'linux-arm64'}.get(platform.machine().lower())
             if not isolated and arch and xray.is_file():tf.add(xray,arcname=f'runtime/xray-core-{arch}')
         payload=pathlib.Path(bundle.name).read_bytes()
-    script="update-release.sh" if isolated else "install-preview.sh"
-    remote="set -eu; umask 077; stage=$(mktemp -d /tmp/tunnelmgr-bootstrap.XXXXXXXX); trap 'rm -rf -- \"$stage\"' EXIT; tar -xzf - -C \"$stage\"; "+("AVATUN_INSTALL_EXPECT_ISOLATED=1 " if isolated else "")+"sh \"$stage/scripts/"+script+"\""
+    # Upgrades of installed nodes need the same rollback transaction as a
+    # central update. An empty node has nothing to snapshot.
+    remote="set -eu; umask 077; stage=$(mktemp -d /tmp/tunnelmgr-bootstrap.XXXXXXXX); trap 'rm -rf -- \"$stage\"' EXIT; tar -xzf - -C \"$stage\"; "
+    if isolated:
+        remote+='AVATUN_INSTALL_EXPECT_ISOLATED=1 sh "$stage/scripts/update-release.sh"'
+    else:
+        remote+=('if [ -f /opt/tunnelmgr/tunnelmgr/tunnelctl.py ]; then '
+                 'sh "$stage/scripts/update-release.sh"; else sh "$stage/scripts/install-preview.sh"; fi')
     p=subprocess.run(ssh_argv(server)+[remote],input=payload,capture_output=True,timeout=600)
     if p.returncode:raise RuntimeError((p.stderr or p.stdout).decode(errors="replace")[-5000:])
     output=p.stdout.decode(errors="replace")[-5000:]
@@ -2993,6 +4389,7 @@ def proxy_line_summaries():
     items=[]
     for line in stored:
         item={key:line.get(key) for key in ('id','label','protocol','address','port','created_at','socks_port')}
+        if management_only(line):item.update(management_server_id=line.get('management_server_id'),management_host=line.get('management_host'))
         try:
             secret=json.loads(proxy_line_path(item['id']).read_text())
             item['private_ready']=isinstance(secret.get('outbound'),dict)
@@ -3021,6 +4418,42 @@ def proxy_local_status():
     return {'items':lines,'forwards':forwards,'service':service,
             'read_only':not available or bool(live_lines.keys()-known_lines or live_forwards.keys()-known_forwards)}
 
+
+def ping_proxy_line(ident):
+    """Measure one registered, active line via its verified loopback SOCKS listener.
+
+    This is an HTTPS connectivity check, not ICMP; no caller-supplied probe target,
+    no listener creation, no configuration writes and no direct-network fallback.
+    """
+    if not isinstance(ident,str) or not ID.fullmatch(ident):raise ValueError('invalid proxy line ID')
+    if not PROXY_PING_LOCK.acquire(blocking=False):return {'ok':False,'status':'busy'}
+    try:
+        if not PROXY_LOCK.acquire(blocking=False):return {'ok':False,'status':'busy'}
+        try:
+            with db() as c:row=c.execute('SELECT metadata FROM proxy_lines WHERE id=?',(ident,)).fetchone()
+            if not row:raise ValueError('proxy line not found')
+            meta=json.loads(row['metadata']);port=meta.get('socks_port')
+            if management_only(meta):return {'ok':False,'status':'unavailable'}
+            if type(port) is not int or not 20000<=port<30000:return {'ok':False,'status':'unavailable'}
+            try:service=privileged({'op':'xray-config','id':'xray','action':'status','include_inventory':True},timeout=5)
+            except (OSError,ValueError):return {'ok':False,'status':'unavailable'}
+            if service.get('active') is not True or service.get('inventory_available') is not True:return {'ok':False,'status':'unavailable'}
+            live=next((x for x in service.get('inventory',{}).get('lines',[]) if x.get('id')==ident),None)
+            if not live or live.get('socks_port')!=port or live.get('listening') is not True:return {'ok':False,'status':'unavailable'}
+            # Never inherit proxy selection, curl configuration, arbitrary URLs or redirects.
+            command=['/usr/bin/curl','--disable','--proxy',f'socks5h://127.0.0.1:{port}','--noproxy','',
+                     '--proto','=https','--connect-timeout','4','--max-time','8','--max-filesize','1024',
+                     '--silent','--output','/dev/null','--write-out','%{http_code} %{time_total}',
+                     'https://www.gstatic.com/generate_204']
+            try:result=subprocess.run(command,capture_output=True,text=True,timeout=10)
+            except (OSError,subprocess.TimeoutExpired):return {'ok':False,'status':'failed'}
+            if result.returncode!=0:return {'ok':False,'status':'failed'}
+            try:code,seconds=result.stdout.strip().split();delay=float(seconds)
+            except (ValueError,TypeError):return {'ok':False,'status':'failed'}
+            if code!='204' or not math.isfinite(delay) or delay<0 or delay>10:return {'ok':False,'status':'failed'}
+            return {'ok':True,'status':'ok','latency_ms':round(delay*1000)}
+        finally:PROXY_LOCK.release()
+    finally:PROXY_PING_LOCK.release()
 
 def proxy_forward_rows():
     with db() as c:return [json.loads(r['config']) for r in c.execute('SELECT config FROM proxy_forwards ORDER BY id')]
@@ -3085,7 +4518,7 @@ def save_proxy_forward(data,action):
     if not isinstance(ident,str) or not ID.fullmatch(ident):raise ValueError('شناسهٔ فوروارد نامعتبر است')
     if not isinstance(server_id,str) or (server_id!='local' and not any(row['id']==server_id for row in server_rows())):raise ValueError('سرور شنود در فهرست مدیریت‌شده‌ها نیست')
     if not isinstance(line_id,str) or not ID.fullmatch(line_id):raise ValueError('خط پروکسی را انتخاب کن')
-    proxy_line(line_id)
+    if management_only(proxy_line(line_id)):raise ValueError('SSH management profile cannot be used for port forwarding')
     listen_ip=str(data.get('listen_ip','0.0.0.0')).strip()
     try:listen_ip=str(ipaddress.ip_address(listen_ip))
     except ValueError as error:raise ValueError('آدرس شنود باید IPv4 یا IPv6 باشد') from error
@@ -3137,42 +4570,87 @@ def delete_proxy_forward(ident,server_id):
             raise
         return {'ok':True,'service':service}
 
-def create_proxy_line(ident,link):
-    from xray_profiles import parse_link
+def _install_proxy_line(line,*,ai_owner=None,ai_ref=None):
+    """Install a validated line while the caller owns PROXY_LOCK."""
+    ident=line['id']
+    with db() as c:
+        if c.execute('SELECT 1 FROM proxy_lines WHERE id=?',(ident,)).fetchone():raise ValueError('proxy line ID already exists')
+    line={**line,'socks_port':_proxy_socks_port(ident),'created_at':int(time.time())}
+    metadata={key:line[key] for key in ('id','tag','protocol','address','port','label','socks_port','created_at')}
+    if management_only(line):
+        if ai_owner is not None:raise ValueError('SSH management profiles cannot be used by automation')
+        metadata.update(management_server_id=line['management_server_id'],management_host=line['management_host'])
+    if ai_owner is not None:metadata['ai_owner']=ai_owner
+    if ai_ref is not None:metadata['ai_ref']=ai_ref
+    # A failed earlier operation may have left an untracked secret. Do not replace it.
+    if proxy_line_path(ident).exists():raise ValueError('proxy line file already exists')
+    _write_proxy_line(line)
+    try:
+        with db() as c:c.execute('INSERT INTO proxy_lines(id,metadata) VALUES(?,?)',(ident,json.dumps(metadata,ensure_ascii=False)))
+        result=apply_proxy_host('local',new_line=ident)
+        if not result.get('ok'):raise RuntimeError(result.get('error','Xray did not accept the proxy line'))
+    except Exception:
+        with db() as c:c.execute('DELETE FROM proxy_lines WHERE id=?',(ident,))
+        proxy_line_path(ident).unlink(missing_ok=True)
+        try:apply_proxy_host('local')
+        except Exception:pass
+        raise
+    return {'ok':True,'item':metadata,'service':result}
+
+def create_proxy_line(ident,link,management_server_id=''):
+    from xray_profiles import parse_link,parse_management_link
+    if management_server_id:
+        if not isinstance(management_server_id,str) or not ID.fullmatch(management_server_id):raise ValueError('select a registered SSH server')
+        with SERVER_HOST_REWRITE_LOCKS_GUARD:
+            lock=SERVER_HOST_REWRITE_LOCKS.setdefault(management_server_id,threading.RLock())
+        with lock,PROXY_LOCK:
+            server=next((row for row in server_rows() if row['id']==management_server_id),None)
+            if not server or not server.get('identity'):raise ValueError('select a registered server with an existing management key')
+            profile=parse_management_link(ident,link,server)
+            validate_management_ssh_line(profile,server)
+            # Runtime diagnostics may contain provider connection material.
+            with db() as c:
+                if c.execute('SELECT 1 FROM proxy_lines WHERE id=?',(ident,)).fetchone():raise ValueError('proxy line ID already exists')
+            try:return _install_proxy_line(profile)
+            except Exception:raise ValueError('SSH management proxy could not be applied; check Xray service status') from None
     with PROXY_LOCK:
-        with db() as c:
-            if c.execute('SELECT 1 FROM proxy_lines WHERE id=?',(ident,)).fetchone():raise ValueError('proxy line ID already exists')
-        line=parse_link(ident,link);line['socks_port']=_proxy_socks_port(ident);line['created_at']=int(time.time())
-        metadata={key:line[key] for key in ('id','tag','protocol','address','port','label','socks_port','created_at')}
-        _write_proxy_line(line)
-        try:
-            with db() as c:c.execute('INSERT INTO proxy_lines(id,metadata) VALUES(?,?)',(ident,json.dumps(metadata,ensure_ascii=False)))
-            result=apply_proxy_host('local',new_line=ident)
-            if not result.get('ok'):raise RuntimeError(result.get('error','Xray did not accept the proxy line'))
-        except Exception:
-            with db() as c:c.execute('DELETE FROM proxy_lines WHERE id=?',(ident,))
-            proxy_line_path(ident).unlink(missing_ok=True)
-            try:apply_proxy_host('local')
-            except Exception:pass
-            raise
-        return {'ok':True,'item':metadata,'service':result}
+        return _install_proxy_line(parse_link(ident,link))
+
+def create_ai_proxy_line(ident,source,owner):
+    # Copy a previously approved profile internally; never accept connection
+    # material from the AI. Generate an independent tag and local listener.
+    with PROXY_LOCK:
+        tag='line_'+ident
+        return _install_proxy_line({**source,'id':ident,'tag':tag,'label':ident,
+                                   'outbound':{**source['outbound'],'tag':tag}},ai_owner=owner,ai_ref=source['id'])
+
+def import_ai_proxy_line(line,owner):
+    with PROXY_LOCK:
+        return _install_proxy_line(line,ai_owner=owner)
 
 def delete_proxy_line(ident):
     with PROXY_LOCK:
         line=proxy_line(ident)
         users=[row['id'] for row in server_rows() if row.get('proxy_line_id')==ident]
         forwards=[row['id'] for row in proxy_forward_rows() if row.get('line_id')==ident]
-        if users or forwards:
+        with db() as c:
+            derived=[r['id'] for r in c.execute("SELECT id,metadata FROM proxy_lines ORDER BY id")
+                     if json.loads(r['metadata']).get('ai_ref')==ident]
+        if users or forwards or derived:
             detail=[]
+            if derived:detail.append('خطوط ساخته‌شده از این منبع: '+', '.join(derived))
             if users:detail.append('SSH سرورها: '+', '.join(users))
             if forwards:detail.append('فورواردها: '+', '.join(forwards))
             raise ValueError('ابتدا مسیرهای استفاده‌کننده از خط را جدا کن؛ '+'؛ '.join(detail))
-        with db() as c:c.execute('DELETE FROM proxy_lines WHERE id=?',(ident,))
-        proxy_line_path(ident).unlink(missing_ok=True)
-        try:result=apply_proxy_host('local',retiring_line=ident)
+        with db() as c:
+            old_metadata=c.execute('SELECT metadata FROM proxy_lines WHERE id=?',(ident,)).fetchone()['metadata']
+            c.execute('DELETE FROM proxy_lines WHERE id=?',(ident,))
+        try:
+            proxy_line_path(ident).unlink(missing_ok=True)
+            result=apply_proxy_host('local',retiring_line=ident)
         except Exception:
             _write_proxy_line(line)
-            with db() as c:c.execute('INSERT INTO proxy_lines(id,metadata) VALUES(?,?)',(ident,json.dumps({key:line[key] for key in ('id','tag','protocol','address','port','label','socks_port','created_at')},ensure_ascii=False)))
+            with db() as c:c.execute('INSERT INTO proxy_lines(id,metadata) VALUES(?,?)',(ident,old_metadata))
             raise
         return {'ok':True,'service':result}
 
@@ -3275,7 +4753,7 @@ def normalize_forward(data,server_id,allow_missing_backends=False):
     if type(enabled) is not bool:raise ValueError("وضعیت فعال بودن قانون نامعتبر است")
     return {"enabled":enabled,"id":ident,"server_id":server_id,"listen_ip":listen,"listen_port":listen_port,"backend_port":backend_port,"algorithm":algorithm,"proxy_protocol":proxy_protocol,"check_send_proxy":check_send_proxy,"shutdown_sessions":shutdown_sessions,"backends":backends}
 
-def apply_forward_set(server_id,rules,strict_rule_ids=None):
+def apply_forward_set(server_id,rules,strict_rule_ids=None,*,expected_server=None):
     payload=[]
     for rule in rules:
         if not rule.get('enabled',True):continue
@@ -3292,6 +4770,8 @@ def apply_forward_set(server_id,rules,strict_rule_ids=None):
     else:
         server=next((s for s in server_rows() if s["id"]==server_id),None)
         if not server:raise ValueError("سرور شنود در فهرست مدیریت‌شده‌ها نیست")
+        if expected_server is not None and server != expected_server:
+            raise ValueError("Registered forward endpoint changed")
         request={"op":"forward-apply","rules":payload}
         if payload_policy is not None:request['strict_rule_ids']=payload_policy
         result=server_remote(server,request)
@@ -3677,6 +5157,26 @@ def create_native(data):
         if not cleaned.get("ok"):raise RuntimeError("Failed endpoint cleanup requires attention: "+profile)
         raise
 
+def backpack_endpoint_dispatch(payload):
+    ident=payload['id'];action=payload['action']
+    if not isinstance(ident,str) or not ID.fullmatch(ident):raise ValueError('invalid BackPack tunnel ID')
+    current=find(ident)
+    if action in ('validate','create') and current:raise ValueError('tunnel ID already exists on this node')
+    request={key:payload[key] for key in ('op','id','action','config','owner') if key in payload}
+    result=privileged(request,timeout=100)
+    if not result.get('ok'):return result
+    if action=='create':
+        cfg=payload['config']
+        try:
+            with db() as c:c.execute('INSERT INTO tunnels(id,kind,mode,metadata) VALUES(?,?,?,?)',
+                (ident,'backpack',cfg['mode'],json.dumps(backpack_pair.metadata(cfg))))
+        except Exception:
+            privileged({'op':'backpack','id':ident,'action':'rollback','owner':cfg['owner']},timeout=100)
+            raise
+    if action=='rollback' and current and current.get('metadata',{}).get('manager')=='BackPack':
+        with db() as c:c.execute('DELETE FROM tunnels WHERE id=? AND kind=?',(ident,'backpack'))
+    return result
+
 def create_pango_endpoint(data,replace=False):
     if not isinstance(data,dict):raise ValueError('Pango endpoint config must be an object')
     ident=data.get('id')
@@ -3990,11 +5490,41 @@ def allocate_l2tp_values(snapshots,encap='udp',port_check=None):
     port_b=free_port(used_ports[1],snapshots[1].get('network') or {},1)
     return tunnel_a,tunnel_b,session_a,session_b,port_a,port_b
 
-def create_backhaul_pair(data):
+def backhaul_ipx_outer_interface(server_id, servers, local_ip, requested=None):
+    """Select the active interface actually owning each endpoint's real IPv4."""
+    address=str(ipaddress.IPv4Address(local_ip))
+    if server_id=='local':
+        links=ip_json('-4','address','show')
+    else:
+        result=subprocess.run(ssh_argv(servers[server_id])+['ip -j -4 address show'],
+                              capture_output=True,text=True,timeout=20)
+        if result.returncode:
+            raise RuntimeError(f'{server_id}: failed to inspect assigned IPv4 interfaces')
+        try:links=json.loads(result.stdout)
+        except ValueError as error:raise RuntimeError(f'{server_id}: invalid interface inventory') from error
+    if not isinstance(links,list):raise RuntimeError(f'{server_id}: invalid interface inventory')
+    names=set()
+    for link in links:
+        if not isinstance(link,dict) or 'UP' not in link.get('flags',[]):continue
+        name=link.get('ifname','')
+        if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}',name):continue
+        if any(isinstance(item,dict) and item.get('family')=='inet' and item.get('local')==address
+               for item in link.get('addr_info',[])):
+            names.add(name)
+    if requested in names:return requested
+    if len(names)==1:return next(iter(names))
+    if not names:raise ValueError(f'{server_id}: real local IPv4 {address} is not assigned to an active interface')
+    raise ValueError(f'{server_id}: IPv4 {address} exists on multiple interfaces; select the correct interface')
+
+
+def create_backhaul_pair(data, *, expected_servers=None, provision_token=False):
     ident=data.get('id');ids=data.get('servers');configs=data.get('configs')
     if not isinstance(ident,str) or not ID.fullmatch(ident):raise ValueError('invalid tunnel ID')
     if not isinstance(ids,list) or len(ids)!=2 or len(set(ids))!=2 or not isinstance(configs,dict) or set(configs)!=set(ids):raise ValueError('two endpoint configurations required')
     servers={s['id']:s for s in server_rows()}
+    if expected_servers is not None and (set(expected_servers)!=set(ids) or
+            any(servers.get(sid)!=server for sid,server in expected_servers.items())):
+        raise ValueError('Registered tunnel endpoints changed')
     if any(sid!='local' and sid not in servers for sid in ids):raise ValueError('unknown managed server')
     with NATIVE_PAIR_LOCK:
         snapshots=[allocation_snapshot(sid,servers,include_network_profiles=True) for sid in ids]
@@ -4004,6 +5534,12 @@ def create_backhaul_pair(data):
         if any(cfg.get('carrier')!='tun' for cfg in (a,b)):raise ValueError('IP tunnel pair requires TUN')
         if a.get('encapsulation','tcp')!=b.get('encapsulation','tcp') or a.get('tun_carrier','tcp')!=b.get('tun_carrier','tcp'):raise ValueError('peer carriers must match')
         if {a.get('mode'),b.get('mode')}!={'server','client'}:raise ValueError('one server and one client required')
+        if a.get('encapsulation')=='ipx':
+            # The dialog may copy a single interface to both endpoints. Resolve
+            # each real local IPv4 before any service or secret is created.
+            for sid in ids:
+                cfg=cfgs[sid]
+                cfg['interface']=backhaul_ipx_outer_interface(sid,servers,cfg.get('local_ip'),cfg.get('interface'))
         interface,local,peer=allocate_pair_resources(snapshots,prefix='bh')
         a.update(tun_name=interface,tun_local=local,tun_remote=peer,health_port=allocate_backhaul_health_port(snapshots[0]))
         b.update(tun_name=interface,tun_local=peer,tun_remote=local,health_port=allocate_backhaul_health_port(snapshots[1]))
@@ -4016,9 +5552,31 @@ def create_backhaul_pair(data):
             result=server_remote(servers[sid],payload)
             if result.get('ok') is False:raise RuntimeError(result.get('error') or result.get('output') or 'endpoint operation failed')
             return result
-        for sid in ids:call(sid,'validate')
         attempted=[]
+        created_secrets=[]
+        def manage_secret(sid,action,secret=None):
+            data={'op':'secret','id':ident,'action':action,'kind':'token'}
+            if secret is not None:data['value']=secret
+            answer=privileged(data) if sid=='local' else server_remote(servers[sid],data)
+            if answer.get('ok') is not True:raise RuntimeError('Could not manage Backhaul token')
         try:
+            if provision_token:
+                if expected_servers is None or any(sid=='local' for sid in ids):
+                    raise ValueError('Provisioning requires two bound endpoint registrations')
+                listener=next(sid for sid in ids if cfgs[sid]['mode']=='server')
+                client=next(sid for sid in ids if sid!=listener)
+                address=str(ipaddress.IPv4Address(servers[listener]['host']))
+                listener_snapshot=snapshots[ids.index(listener)]
+                port=_allocate_pango_listen_port(listener,listener_snapshot,servers,udp=False,
+                                                  exclude=(cfgs[listener]['health_port'],))
+                cfgs[listener]['listen']=f'{address}:{port}'
+                cfgs[client]['peer']=f'{address}:{port}'
+                secret=secrets.token_urlsafe(32)
+                for sid in ids:
+                    cfgs[sid].update(secret_file=f'/etc/backhaul/secrets/{ident}.token',secret_managed=True)
+                    manage_secret(sid,'create',secret)
+                    created_secrets.append(sid)
+            for sid in ids:call(sid,'validate')
             for sid in sorted(ids,key=lambda sid:cfgs[sid]['mode']=='client'):
                 attempted.append(sid);call(sid,'create')
         except Exception as error:
@@ -4028,6 +5586,12 @@ def create_backhaul_pair(data):
                     current=(find(ident) if sid=='local' else next((item for item in server_remote(servers[sid],{'op':'list'}).get('items',[]) if item.get('id')==ident),None))
                     if current:call(sid,'delete')
                 except Exception as cleanup:failures.append(sid+': '+str(cleanup))
+            if provision_token:
+                for sid in reversed(created_secrets):
+                    # An uncertain rollback must not remove a token an endpoint may be using.
+                    if any(failure.startswith(sid+':') for failure in failures):continue
+                    try:manage_secret(sid,'delete')
+                    except Exception:failures.append(sid+': Backhaul secret cleanup uncertain')
             if failures:raise RuntimeError(str(error)+'; cleanup failed: '+'; '.join(failures)) from error
             raise
         return {'id':ident,'configs':cfgs}
@@ -4039,7 +5603,7 @@ def _pango_endpoint_call(server_id,servers,ident,action,config=None,replace=Fals
     if config is not None:payload['config']=config
     return server_remote(servers[server_id],payload)
 
-def create_pango_pair(data):
+def create_pango_pair(data, *, expected_servers=None):
     ident=data.get('id');a_id=data.get('server_a');b_id=data.get('server_b')
     action=data.get('action','create');kind=data.get('pango_type');transport=data.get('pango_transport')
     if not isinstance(ident,str) or not ID.fullmatch(ident):raise ValueError('invalid Pango tunnel ID')
@@ -4048,6 +5612,9 @@ def create_pango_pair(data):
     if kind not in ('tun','no-tun') or transport not in pango_engine.TRANSPORTS:raise ValueError('unsupported Pango tunnel type/transport')
     if (kind=='tun')!=(transport in pango_engine.TUN_TYPES):raise ValueError('Pango tunnel type and transport do not match')
     servers={row['id']:row for row in server_rows()}
+    if expected_servers is not None and (set(expected_servers)!=set((a_id,b_id)) or
+            any(servers.get(sid)!=server for sid,server in expected_servers.items())):
+        raise ValueError('Registered tunnel endpoints changed')
     if any(sid!='local' and sid not in servers for sid in (a_id,b_id)):raise ValueError('both Pango endpoints must be managed')
     direction=data.get('direction','direct')
     if direction not in ('direct','reverse','dualway'):raise ValueError('invalid Pango tunnel direction')
@@ -4212,32 +5779,50 @@ def _available_pango_ports(server_id,ports,servers,udp):
         finally:probe.close()
     return available
 
-def _allocate_pango_listen_port(server_id,snapshot,servers,*,udp,requested=None,current=None,exclude=()):
+def _allocate_pair_listen_port(server_id,snapshot,servers,*,udp,requested=None,current=None,exclude=(),engine='Pango'):
     network=snapshot.get('network') or {}
     inventory_key='udp_inventory_ok' if udp else 'tcp_inventory_ok'
     ports_key='udp_ports' if udp else 'tcp_ports'
-    if not network.get(inventory_key):raise RuntimeError('Could not inspect '+('UDP' if udp else 'TCP')+' ports for safe Pango listener allocation on '+server_id+'.')
+    if not network.get(inventory_key):raise RuntimeError('Could not inspect '+('UDP' if udp else 'TCP')+f' ports for safe {engine} listener allocation on '+server_id+'.')
     used=set(int(port) for port in network.get(ports_key,[]))
     used.update(int(port) for port in exclude if port)
     if current:
-        current=_valid_port(current,'saved Pango listen port')
+        current=_valid_port(current,f'saved {engine} listen port')
     if requested:
-        requested=_valid_port(requested,'Pango listen port')
+        requested=_valid_port(requested,f'{engine} listen port')
         if requested==current:return requested
-        if requested in used:raise ValueError(f'Pango listen port {requested} is already in use on {server_id}.')
+        if requested in used:raise ValueError(f'{engine} listen port {requested} is already in use on {server_id}.')
         if requested not in _available_pango_ports(server_id,[requested],servers,udp):
-            raise ValueError(f'Pango listen port {requested} cannot be bound on {server_id}.')
+            raise ValueError(f'{engine} listen port {requested} cannot be bound on {server_id}.')
         return requested
     if current:
         return current
     candidates=[port for port in range(22000,32768) if port not in used]
-    if not candidates:raise RuntimeError('No free Pango listener port is available in the automatic allocation range on '+server_id+'.')
+    if not candidates:raise RuntimeError(f'No free {engine} listener port is available in the automatic allocation range on '+server_id+'.')
     for offset in range(0,len(candidates),256):
         available=_available_pango_ports(server_id,candidates[offset:offset+256],servers,udp)
         if available:return min(available)
-    raise RuntimeError('No bindable Pango listener port was found on '+server_id+'.')
+    raise RuntimeError(f'No bindable {engine} listener port was found on '+server_id+'.')
 
-def create_native_pair(data):
+def _allocate_pango_listen_port(server_id,snapshot,servers,*,udp,requested=None,current=None,exclude=()):
+    return _allocate_pair_listen_port(server_id,snapshot,servers,udp=udp,requested=requested,current=current,exclude=exclude)
+
+def reject_duplicate_ipip_pair(ident, endpoints, snapshots):
+    """Plain IPIP is keyed by its outer address pair, not its tunnel ID."""
+    for sid, config in endpoints:
+        selected=(config.get('outer_local'),config.get('outer_peer'))
+        if not all(isinstance(value,str) and value for value in selected):
+            continue
+        for row in snapshots[sid].get('items',[]):
+            meta=row.get('metadata') or {}
+            if (row.get('id')!=ident and meta.get('transport')=='ipip'
+                    and (meta.get('outer_local'),meta.get('outer_peer'))==selected):
+                owner=row.get('id')
+                if not isinstance(owner,str) or not ID.fullmatch(owner):owner='(existing IPIP)'
+                raise ValueError(f'IPIP outer addresses are already used by {owner} on {sid}. Use the existing tunnel or a different outer address pair.')
+
+
+def create_native_pair(data, *, expected_servers=None, allocate_sit_fou=False):
     ident=data.get('id');kind=data.get('transport');a_id=data.get('server_a');b_id=data.get('server_b');action=data.get('action','create')
     if not isinstance(ident,str) or not ID.fullmatch(ident) or len(ident)>41:raise ValueError('invalid native tunnel ID')
     if not isinstance(a_id,str) or not isinstance(b_id,str) or a_id==b_id:raise ValueError('choose two different servers')
@@ -4245,6 +5830,9 @@ def create_native_pair(data):
     if kind not in allowed:raise ValueError('unsupported native tunnel transport')
     if action not in ('create','update'):raise ValueError('unsupported native tunnel pair action')
     servers={item['id']:item for item in server_rows()}
+    if expected_servers is not None and (set(expected_servers)!={a_id,b_id} or
+            any(servers.get(sid)!=server for sid,server in expected_servers.items())):
+        raise ValueError('Registered tunnel endpoints changed')
     if a_id!='local' and a_id not in servers:raise ValueError('server A is not managed')
     if b_id!='local' and b_id not in servers:raise ValueError('server B is not managed')
     config_a=data.get('config_a');config_b=data.get('config_b')
@@ -4267,6 +5855,8 @@ def create_native_pair(data):
         if action=='update':
             previous={sid:{'id':ident,'transport':kind,'mode':existing[sid].get('mode','server'),**native_profile_config(sid,ident,servers)} for sid in (a_id,b_id)}
         config_a=dict(config_a);config_b=dict(config_b)
+        if kind=='ipip':
+            reject_duplicate_ipip_pair(ident,((a_id,config_a),(b_id,config_b)),snapshots)
         for cfg in (config_a,config_b):
             cfg.pop('ike_udp_port',None);cfg.pop('ike_creation_id',None)
         if kind=='ipsec-ikev2' and action=='update':
@@ -4279,7 +5869,7 @@ def create_native_pair(data):
             if kind in address_kinds:
                 config_a['inner_local']=local;config_a['inner_peer']=peer
                 config_b['inner_local']=peer;config_b['inner_peer']=local
-            if kind=='sit-isatap':
+            if kind=='sit-isatap' or (kind=='sit-fou' and allocate_sit_fou):
                 local,peer=allocate_isatap_values([snapshots[a_id],snapshots[b_id]])
                 config_a['inner_local']=local;config_a['inner_peer']=peer
                 config_b['inner_local']=peer;config_b['inner_peer']=local
@@ -4416,13 +6006,16 @@ def create_native_pair(data):
     if kind=='l2tpv3' and config_a.get('encap')=='udp':result['udp_ports']=[config_a['udp_sport'],config_a['udp_dport']]
     return result
 
-def create_wireguard_pair(data):
+def create_wireguard_pair(data, *, expected_servers=None):
     """Create both WireGuard peers; private keys stay inside the server-to-server workflow."""
     ident=data.get("id")
     if not isinstance(ident,str) or not ID.fullmatch(ident) or len(ident)>41:raise ValueError("invalid tunnel id")
     a_id=data.get("server_a");b_id=data.get("server_b")
     if not isinstance(a_id,str) or not isinstance(b_id,str) or a_id==b_id:raise ValueError("choose two different servers")
     servers={s["id"]:s for s in server_rows()}
+    if expected_servers is not None and (set(expected_servers)!=set((a_id,b_id)) or
+            any(servers.get(sid)!=server for sid,server in expected_servers.items())):
+        raise ValueError('Registered tunnel endpoints changed')
     if a_id!="local" and a_id not in servers:raise ValueError("server A is not managed")
     if b_id!="local" and b_id not in servers:raise ValueError("server B is not managed")
     hosts={"local":data.get("host_a") if a_id=="local" else data.get("host_b"),a_id:data.get("host_a"),b_id:data.get("host_b")}
@@ -4492,12 +6085,15 @@ def create_wireguard_pair(data):
         raise
     return {"ok":True,"id":ident,"transport":"wireguard","servers":[a_id,b_id],"inner_local":str(local),"inner_peer":str(peer),"udp_port":port,"note":"Allow the selected UDP port in both host and provider firewalls."}
 
-def create_openvpn_pair(data):
+def create_openvpn_pair(data, *, expected_servers=None):
     """Create a TLS-authenticated OpenVPN P2P pair with controller-generated CA material."""
     ident=data.get("id");a_id=data.get("server_a");b_id=data.get("server_b")
     if not isinstance(ident,str) or not ID.fullmatch(ident) or len(ident)>41:raise ValueError("invalid tunnel id")
     if not isinstance(a_id,str) or not isinstance(b_id,str) or a_id==b_id:raise ValueError("choose two different servers")
     servers={s["id"]:s for s in server_rows()}
+    if expected_servers is not None and (set(expected_servers)!=set((a_id,b_id)) or
+            any(servers.get(sid)!=server for sid,server in expected_servers.items())):
+        raise ValueError('Registered tunnel endpoints changed')
     if a_id!="local" and a_id not in servers:raise ValueError("server A is not managed")
     if b_id!="local" and b_id not in servers:raise ValueError("server B is not managed")
     host_a=data.get("host_a","").strip("[]");host_b=data.get("host_b","").strip("[]")
@@ -4700,6 +6296,8 @@ def tunnel_config(ident):
     item=find(ident)
     if not item:raise ValueError("unknown tunnel")
     meta=item["metadata"]
+    if meta.get('manager')=='BackPack':
+        return {'id':ident,'mode':item['mode'],**meta}
     if meta.get('manager')=='Pango':
         result=privileged({'op':'pango','id':ident,'action':'config'})
         if not result.get('ok') or not isinstance(result.get('config'),dict):raise RuntimeError(result.get('error','could not read Pango config'))
@@ -4720,6 +6318,7 @@ def tunnel_config(ident):
 def normalize_rebuild_config(ident,data,previous):
     if not isinstance(data,dict) or data.get('id',ident)!=ident:raise ValueError('Tunnel configuration ID does not match')
     transport=data.get('transport') or data.get('kind') or previous.get('transport')
+    if 'backpack' in (transport,previous.get('transport')):raise ValueError('BackPack pilot links must be recreated to change settings')
     if (transport=='backhaul')!=(previous.get('transport')=='backhaul'):
         raise ValueError('Changing between Backhaul and native tunnel types is not supported')
     if (transport=='pango')!=(previous.get('transport')=='pango'):
@@ -4767,7 +6366,7 @@ def validate_tunnel_config(data):
 def remove_tunnel_endpoint(ident,delete_secret=False,*,for_rebuild=False):
     item=find(ident)
     if not item:return {'ok':True,'already_removed':True}
-    metadata=item.get('metadata',{});profile=metadata.get('native_profile');request={'op':'pango','id':ident,'action':'delete'} if metadata.get('manager')=='Pango' else {'op':'profile','group':'network','id':profile,'action':'delete'} if profile else {'op':'delete','id':ident}
+    metadata=item.get('metadata',{});profile=metadata.get('native_profile');request={'op':metadata['manager'].lower(),'id':ident,'action':'delete'} if metadata.get('manager') in ('Pango','BackPack') else {'op':'profile','group':'network','id':profile,'action':'delete'} if profile else {'op':'delete','id':ident}
     if for_rebuild and metadata.get('manager')=='Backhaul':
         checked=privileged({'op':'reconcile-backhaul','id':ident})
         if not checked.get('ok'):raise RuntimeError(checked.get('error','Could not verify owned Backhaul config before removal'))
@@ -4790,15 +6389,19 @@ def restart_ipsec_pair(ident):
     return rebuild_tunnel_pair(ident)
 
 def update_tunnel(data):
+    from tunnel_lifecycle import native_stop_unconfirmed
     ident=data.get('id') if isinstance(data,dict) else None
     if not isinstance(ident,str) or not ID.fullmatch(ident):raise ValueError('invalid tunnel id')
     previous=tunnel_config(ident)
     config=normalize_rebuild_config(ident,data,previous)
     validate_tunnel_config(config)
+    removed=False
     try:
         remove_tunnel_endpoint(ident,for_rebuild=True)
+        removed=True
         return create_instance(config) if config['transport']=='backhaul' else create_native(config)
     except Exception as error:
+        if not removed and native_stop_unconfirmed(error):raise
         try:
             remove_tunnel_endpoint(ident)
             old=normalize_rebuild_config(ident,previous,previous)
@@ -5081,6 +6684,7 @@ def _update_server_host_locked(server_id,new_host,new_user=None,new_proxy_id=Non
     new_location=current.get("location","abroad") if new_location is None else new_location
     geoip_result=None;geoip_error=""
     if not isinstance(new_host,str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.:-]{0,252}",new_host):raise ValueError("آدرس سرور نامعتبر است")
+    if new_host!=old_host and any(line.get('management_server_id')==server_id for line in proxy_line_summaries()):raise ValueError('Detach and delete the SSH management proxy profiles before changing this node’s IP')
     if new_host!=old_host and pending_server_host_rewrites(server_id):
         raise RuntimeError('بازنویسی IP قبلی هنوز معوق است؛ ابتدا آن را از ردیف سرور دوباره اجرا کن')
     if not isinstance(new_user,str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,31}",new_user):raise ValueError("نام کاربری SSH نامعتبر است")
@@ -5102,6 +6706,10 @@ def _update_server_host_locked(server_id,new_host,new_user=None,new_proxy_id=Non
         if not proxy or new_proxy_id==server_id:raise ValueError("سرور پروکسی باید از فهرست انتخاب شود و با مقصد فرق کند")
         if proxy.get("proxy_server_id") or proxy.get('proxy_line_id'):raise ValueError("زنجیرهٔ پروکسی SSH بیش از یک مرحله پشتیبانی نمی‌شود")
     candidate={**current,"host":new_host,"user":new_user,"proxy_server_id":new_proxy_id,'proxy_line_id':new_proxy_line_id,"location":new_location}
+    if new_proxy_line_id and management_only(proxy_line(new_proxy_line_id)):
+        validate_management_ssh_line(proxy_line(new_proxy_line_id),candidate)
+        if any(node.get('proxy_server_id')==server_id for node in servers.values()):raise ValueError('Detach dependent SSH jump routes before using this management proxy')
+        if password:raise ValueError('Use the existing management key for this SSH proxy route')
     connection_unchanged=all(candidate.get(k)==current.get(k) for k in ("host","user","proxy_server_id","proxy_line_id"))
     unchanged=connection_unchanged and new_location==current.get("location","abroad") and bool(auto_geoip)==bool(current.get("auto_geoip",1)) and (not auto_geoip or (current.get("geoip_host")==new_host and current.get("geo_latitude") is not None and current.get("geo_longitude") is not None))
     geo_values=(geoip_result["country_code"],geoip_result["country_name"],geoip_result["city"],geoip_result["latitude"],geoip_result["longitude"]) if geoip_result else ((current.get("geo_country_code"),current.get("geo_country_name"),current.get("geo_city"),current.get("geo_latitude"),current.get("geo_longitude")) if new_host==old_host else (None,None,None,None,None))
@@ -5196,6 +6804,15 @@ def _static_variants(body):
     packed=gzip.compress(body,compresslevel=5,mtime=0)
     return etag,packed if len(packed)<len(body) else None
 
+def retired_service_path(path):
+    # Reject legacy client calls before reading credentials or dispatching mutations.
+    return any(path == prefix or path.startswith(prefix + '/') for prefix in (
+        '/ava', '/api/v1/ava-service', '/api/v1/settings/ava-service',
+        '/api/v1/auth/pasarguard', '/api/v1/telegram/ava-service',
+        '/api/v1/settings/telegram/ava-service',
+    ))
+
+
 def server(host,port):
     global MESH_EVENT_COORDINATOR
     require_https=os.environ.get('TUNNELMGR_REQUIRE_HTTPS','1')!='0'
@@ -5204,46 +6821,8 @@ def server(host,port):
         return require_admin_totp and role=='admin' and name!='avatun-telegram'
     try:ipaddress.ip_address(host)
     except ValueError as e:raise ValueError("bind host must be an IP address") from e
-    from ava_service import CredentialStorageError, PasarGuardCredential
-    from ava_mmd import MmdError, MmdInventory, ROUTE as MMD_ROUTE
-    from ava_mmd_provider import MmdProvider, PUBLIC as MMD_PUBLIC, ROUTE as MMD_PROVIDER
-    from ava_mmd_representative import COOKIE as MMD_REP_COOKIE, LIFETIME as MMD_REP_LIFETIME, ROOT as MMD_REP, RepresentativeAuth
-    from ava_mmd_billing import ADMIN as MMD_BILLING_ADMIN, CUSTOMER as MMD_BILLING_CUSTOMER, MmdBilling
-    from ava_mmd_renewal_apply import apply as mmd_apply_renewal
-    from ava_subscriptions import ADMIN as AVA_ADMIN, CUSTOMER as AVA_CUSTOMER, DIRECTORY as AVA_DIRECTORY, PUBLIC as AVA_PUBLIC, AvaSubscriptions, Failure as AvaFailure
-    from ava_subscriptions import MANAGER_LOGIN, MANAGER_PORTAL, MANAGER_ROLE, MANAGER_USERS, MANAGER_WALLETS
-    from ava_billing import ACTIONS as BILLING_ACTIONS, MAX_BODY as BILLING_MAX_BODY
-    from ava_topups import ADMIN_ACTIONS as TOPUP_ACTIONS, SUBMIT as TOPUP_SUBMIT
-    import telegram_miniapp as tg_mini
-    from ava_wallet import WalletError
-    manager_attempts={}
-    manager_attempts_lock=threading.Lock()
-
-    def allow_manager_attempt(ip):
-        stamp=time.monotonic()
-        with manager_attempts_lock:
-            for address,(start,_) in list(manager_attempts.items()):
-                if stamp-start>=60:
-                    manager_attempts.pop(address,None)
-            if ip not in manager_attempts and len(manager_attempts)>=1024:
-                return False
-            start,count=manager_attempts.get(ip,(stamp,0))
-            if count>=10:
-                return False
-            manager_attempts[ip]=(start,count+1)
-            return True
-    pasarguard_credential=PasarGuardCredential(BASE)
-    ava_subscriptions=AvaSubscriptions(db,pasarguard_credential,BASE)
-    ava_mmd=MmdInventory(BASE)
-    mmd_provider=MmdProvider(db,BASE)
-    mmd_representatives=RepresentativeAuth(mmd_provider)
-    mmd_billing=MmdBilling(mmd_provider,BASE,applier=mmd_apply_renewal)
-    def run_mmd_billing_cleanup():
-        while True:
-            try:mmd_billing.cleanup()
-            except sqlite3.Error:pass
-            time.sleep(3600)
-    threading.Thread(target=run_mmd_billing_cleanup,daemon=True,name='mmd-billing-cleanup').start()
+    import ai_access
+    import panel_assistant
     resource_event=LatestEventFrame('resources')
     tunnel_event=LatestEventFrame('tunnels')
     class H(BaseHTTPRequestHandler):
@@ -5295,7 +6874,7 @@ def server(host,port):
             if isinstance(self.connection,ssl.SSLSocket):return True
             try:return ipaddress.ip_address(self.client_address[0]).is_loopback and self.headers.get('X-Forwarded-Proto','').lower()=='https'
             except ValueError:return False
-        def ava_service_admin(self,role):
+        def secure_web_admin(self,role):
             session=self.session() or {}
             return (role=='admin' and self.is_secure() and not session.get('telegram_id')
                 and not session.get('device_hash') and session.get('name')!='avatun-telegram')
@@ -5304,10 +6883,6 @@ def server(host,port):
                 self.send_header('Strict-Transport-Security','max-age=15552000' if require_https else 'max-age=0')
         def parse_request(self):
             if not super().parse_request():return False
-            if self.path.startswith((AVA_PUBLIC,MMD_PUBLIC)) and not self.is_secure():
-                self.close_connection=True
-                self.send(403,{'error':'HTTPS required'})
-                return False
             if not require_https or self.is_secure():return True
             try:
                 # Local services and SSH port forwards terminate on loopback.
@@ -5343,11 +6918,6 @@ def server(host,port):
             value=morsel.value; entry=SESSIONS.get(value)
             if not entry:return None
             if entry['expires']<time.time():SESSIONS.pop(value,None);return None
-            if entry.get('ava_manager') is not None:
-                scope=entry['ava_manager']
-                if not self.is_secure() or pasarguard_credential.current_connection()[0]!=scope.provider:
-                    return None
-                return MANAGER_ROLE
             if entry.get('telegram_id') and entry.get('telegram_role') in ('admin','viewer'):
                 try:
                     config=load_telegram_miniapp_config()
@@ -5382,47 +6952,11 @@ def server(host,port):
             if not token:return {}
             SESSIONS[session]['device_hash']=_device_hash(token)
             return {'device_key':token}
-        def same_origin_ava(self):
+        def same_origin_https(self):
             host=self.headers.get('Host','')
             origin=self.headers.get('Origin')
             return self.is_secure() and bool(host) and origin in ('https://'+host,'https://'+host.removesuffix(':443'))
-        def manager_json(self, operation, *, already_limited=False):
-            if not already_limited and not ava_subscriptions.slots.acquire(blocking=False):
-                return self.send(503,{'error':'سرویس مشغول است؛ دوباره امتحان کن.'})
-            try:
-                return self.send(200,operation())
-            except AvaFailure as error:
-                return self.ava_error(error)
-            except WalletError as error:
-                translations={'Invalid amount':'مبلغ یا تعداد نامعتبر است.',
-                  'Choose days or data':'روز یا حجم را مشخص کن.',
-                  'Choose direction and days or data':'افزایش یا کاهش و تعداد روز یا گیگ را مشخص کن.',
-                  'User cannot be changed':'وضعیت کاربر اجازهٔ تغییر حجم یا زمان را نمی‌دهد.',
-                  'Exhausted quota or time cannot be reduced':'حجم یا زمان کاربر تمام شده و قابل کاهش نیست.',
-                  'Unlimited or unknown unit cannot be changed':'مقدار نامحدود یا نامشخص قابل تغییر نیست.',
-                  'Cannot reduce beyond the remaining amount':'بیش از مقدار باقی‌مانده نمی‌شود کم کرد.',
-                  'No matching refundable purchase':'برای این مقدار، خرید استفاده‌نشدهٔ قابل برگشت از آوامش ثبت نشده.',
-                  'Used data cannot be refunded':'مصرف‌نشده بودن این حجم قابل تأیید نیست.',
-                  'Operation already finalized':'این تغییر قبلاً تعیین تکلیف شده.',
-                  'Refund unavailable':'برگشت وجه خودکار ممکن نیست؛ مدیر کل باید بررسی کند.',
-                  'Invalid sales category':'نوع قیمت فروش نامعتبر است.',
-                  'Base rates not configured':'مدیر کل هنوز تعرفهٔ خرید این ادمین را تعیین نکرده.',
-                  'Sale rate below purchase rate':'قیمت فروش هر گیگ یا روز نمی‌تواند از تعرفهٔ خرید همان مورد کمتر باشد. قیمت فروش را اصلاح کن.',
-                  'Base rate changed; request a fresh quote':'نرخ پایه تغییر کرد؛ دوباره مبلغ را بگیر.',
-                  'Insufficient wallet balance':'موجودی کیف پول کافی نیست.',
-                  'Credit reference already used':'شناسهٔ شارژ قبلاً استفاده شده.',
-                  'Wallet edit reference already used':'این شناسهٔ تغییر قبلاً استفاده شده.',
-                  'Wallet configuration changed; refresh':'موجودی یا تعرفه تغییر کرده. فهرست را تازه‌سازی و دوباره بررسی کن.',
-                  'Renewal has no open wallet hold':'وجه مسدودی برای این تمدید وجود ندارد.'}
-                return self.send(409,{'error':translations.get(str(error),'عملیات کیف پول نامعتبر است.')})
-            except sqlite3.Error:
-                return self.send(503,{'error':'سرویس موقتاً در دسترس نیست.'})
-            finally:
-                if not already_limited:
-                    ava_subscriptions.slots.release()
-        def ava_error(self,error):
-            return self.send(error.status,{'error':str(error)})
-        def ava_body(self,limit=4096):
+        def bounded_json_body(self,limit=4096):
             try:
                 size=int(self.headers.get('Content-Length','0'))
                 if self.headers.get('Transfer-Encoding') or not 1<=size<=limit:raise ValueError()
@@ -5431,17 +6965,8 @@ def server(host,port):
                 data=json.loads(raw)
                 if not isinstance(data,dict):raise ValueError()
                 return data
-            except (ValueError,OSError):raise AvaFailure(400,'Invalid request') from None
-        def ava_customer_request(self,action,before=None):
-            if not self.is_secure():return self.send(403,{'error':'HTTPS required'})
-            credential=self.headers.get('Authorization','')
-            token=credential[7:] if credential.startswith('Bearer ') else ''
-            if not ava_subscriptions.slots.acquire(blocking=False):return self.send(503,{'error':'Service busy'})
-            try:return self.send(200,ava_subscriptions.customer(token,action,before))
-            except AvaFailure as error:return self.ava_error(error)
-            except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
-            finally:ava_subscriptions.slots.release()
-        def reject_ava_customer_post(self,status,error):
+            except (ValueError,OSError):raise ValueError('Invalid request') from None
+        def reject_json_post(self,status,error):
             # Drain only a small already-sent request, so closing the TLS socket
             # does not reset a valid short error response. Never drain an upload.
             self.close_connection=True
@@ -5458,346 +6983,16 @@ def server(host,port):
                     finally:
                         self.connection.settimeout(timeout)
             return self.send(status,{'error':error})
-        def ava_customer_post(self):
-            if not self.is_secure():
-                return self.reject_ava_customer_post(403,'HTTPS required')
-            credential=self.headers.get('Authorization','')
-            token=credential[7:] if credential.startswith('Bearer ') else ''
-            if not ava_subscriptions.slots.acquire(blocking=False):
-                return self.reject_ava_customer_post(503,'Service busy')
-            try:
-                # Reject unauthenticated callers before reading an image upload.
-                try:
-                    ava_subscriptions._lookup(token)
-                except AvaFailure as error:
-                    return self.reject_ava_customer_post(error.status,str(error))
-                data=self.ava_body(BILLING_MAX_BODY)
-                if data=={'action':'request'}:
-                    return self.send(200,ava_subscriptions.customer(token,'request'))
-                return self.send(200,ava_subscriptions.billing.order(token,data))
-            except AvaFailure as error:
-                self.close_connection=True
-                return self.ava_error(error)
-            except WalletError as error:
-                return self.send(400 if str(error)=='Invalid amount' else 409,{'error':str(error)})
-            except sqlite3.Error:
-                self.close_connection=True
-                return self.send(503,{'error':'Service temporarily unavailable'})
-            finally:
-                ava_subscriptions.slots.release()
-        def ava_representative_post(self):
-            # Reject non-browser/non-representative callers before accepting a proof body.
-            if not self.same_origin_ava():
-                return self.reject_ava_customer_post(403,'درخواست HTTPS از همین پنل لازم است.')
-            if not server_rows():
-                return self.reject_ava_customer_post(404,'فقط پنل مرکزی')
-            scope=(self.session() or {}).get('ava_manager')
-            role=self.role()
-            if scope is None or role!=MANAGER_ROLE:
-                return self.reject_ava_customer_post(403 if role else 401,'ورود ادمین پاسارگارد لازم است.')
-            if not ava_subscriptions.slots.acquire(blocking=False):
-                return self.reject_ava_customer_post(503,'سرویس مشغول است؛ دوباره امتحان کن.')
-            try:
-                def process():
-                    size=self.headers.get('Content-Length','')
-                    large=bool(re.fullmatch(r'[0-9]{1,7}',size) and int(size)>4096)
-                    verified=False
-                    if large:
-                        try:
-                            ava_subscriptions.verify_manager(scope)
-                        except AvaFailure as error:
-                            self.close_connection=True
-                            raise error
-                        verified=True
-                    data=self.ava_body(BILLING_MAX_BODY if large else 4096)
-                    if data.get('action')==TOPUP_SUBMIT:
-                        return ava_subscriptions.topups.submit(scope,data,verified=verified)
-                    if large:
-                        raise AvaFailure(400,'بدنهٔ درخواست بیش از حد بزرگ است.')
-                    return ava_subscriptions.manager_action(scope,data)
-                try:
-                    return self.manager_json(process,already_limited=True)
-                finally:
-                    self.close_connection=True
-            finally:
-                ava_subscriptions.slots.release()
-        def mmd_rep_token(self):
-            from http.cookies import CookieError, SimpleCookie
-            try:
-                cookie=SimpleCookie(self.headers.get('Cookie',''))
-            except CookieError:
-                return None
-            value=cookie.get(MMD_REP_COOKIE)
-            return value.value if value else None
-        def mmd_rep_reply(self,token='',username=None):
-            data={'ok':True}
-            if username is not None:data.update(role='mmd_representative',username=username)
-            body=json.dumps(data,ensure_ascii=False).encode()
-            self.send_response(200)
-            self.send_header('Content-Type','application/json; charset=utf-8')
-            self.send_header('Cache-Control','no-store')
-            age=MMD_REP_LIFETIME if token else 0
-            self.send_header('Set-Cookie',f'{MMD_REP_COOKIE}={token}; Path={MMD_REP}; Max-Age={age}; Secure; HttpOnly; SameSite=Strict')
-            self.send_hsts()
-            self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
-        def mmd_rep_auth_post(self):
-            if not self.same_origin_ava():
-                return self.reject_ava_customer_post(403,'Same-origin HTTPS required')
-            if not server_rows():
-                return self.reject_ava_customer_post(404,'Central panel required')
-            try:
-                data=self.ava_body()
-                if self.path==MMD_REP+'/logout':
-                    if data:raise MmdError(400,'درخواست خروج نامعتبر است.')
-                    mmd_representatives.logout(self.mmd_rep_token())
-                    return self.mmd_rep_reply()
-                if set(data) not in ({'username','password'},{'username','password','code'}):
-                    raise MmdError(400,'اطلاعات ورود نامعتبر است.')
-                if not allow_manager_attempt(self.client_address[0]):
-                    raise MmdError(429,'تعداد تلاش‌ها زیاد شد؛ کمی بعد دوباره امتحان کن.')
-                if not mmd_provider.downloads.acquire(blocking=False):
-                    raise MmdError(503,'سرویس مشغول است.')
-                try:
-                    token,person=mmd_representatives.login(data['username'],data['password'],data.get('code',''))
-                finally:
-                    mmd_provider.downloads.release()
-                mmd_representatives.logout(self.mmd_rep_token())
-                return self.mmd_rep_reply(token,person.username)
-            except AvaFailure as error:return self.ava_error(error)
-            except MmdError as error:return self.send(error.status,{'error':str(error)})
-            except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
-        def mmd_billing_request(self,route,*,post=False,query=''):
-            if not self.is_secure() or (post and not self.same_origin_ava() and route!=MMD_BILLING_CUSTOMER):
-                if post:return self.reject_ava_customer_post(403,'HTTPS required')
-                return self.send(403,{'error':'HTTPS required'})
-            if not server_rows():
-                if post:return self.reject_ava_customer_post(404,'Central panel required')
-                return self.send(404,{'error':'Central panel required'})
-            if not mmd_provider.downloads.acquire(blocking=False):
-                if post:return self.reject_ava_customer_post(503,'Service busy')
-                return self.send(503,{'error':'Service busy'})
-            try:
-                if route==MMD_BILLING_CUSTOMER:
-                    header=self.headers.get('Authorization','')
-                    token=header[7:] if header.startswith('Bearer ') else ''
-                    if post:
-                        try:mmd_provider.customer_status(token)
-                        except MmdError as error:
-                            return self.reject_ava_customer_post(error.status,str(error))
-                        self.close_connection=True
-                        return self.send(200,mmd_billing.order(token,self.ava_body(BILLING_MAX_BODY)))
-                    before=None
-                    if query:
-                        match=re.fullmatch(r'history_before=([1-9][0-9]{0,18})',query)
-                        if not match:raise MmdError(404,'Subscription not found')
-                        before=match[1]
-                    return self.send(200,mmd_billing.status(token,before))
-                if query:raise MmdError(400,'درخواست نامعتبر است.')
-                if route==MMD_BILLING_ADMIN:
-                    if not self.ava_service_admin(self.role()):
-                        if post:return self.reject_ava_customer_post(403,'Web admin required')
-                        return self.send(403,{'error':'Web admin required'})
-                    person=None
-                else:
-                    try:person=mmd_representatives.verify(self.mmd_rep_token())
-                    except MmdError as error:
-                        if post:return self.reject_ava_customer_post(error.status,str(error))
-                        raise
-                if post:return self.send(200,mmd_billing.manage(person,self.ava_body()))
-                return self.send(200,mmd_billing.portal(person))
-            except (MmdError,AvaFailure) as error:return self.send(error.status,{'error':str(error)})
-            except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
-            finally:mmd_provider.downloads.release()
-        def telegram_service(self, suffix, *, post=False, query=''):
-            def reject(status, message):
-                if post:return self.reject_ava_customer_post(status,message)
-                return self.send(status,{'error':message})
-            if not self.is_secure() or (post and not self.same_origin_ava()) or (self.headers.get('Origin') and not self.same_origin_ava()):
-                return reject(403,'درخواست HTTPS از همین پنل لازم است.')
-            entry=self.session() or {}
-            if not entry.get('telegram_id'):
-                return reject(401,'ورود از مینی‌اپ تلگرام لازم است.')
-            role=self.role()
-            if role not in ('admin','viewer'):
-                return reject(401,'نشست مینی‌اپ تلگرام معتبر نیست.')
-            if not server_rows():
-                return reject(404,'این سرویس فقط روی پنل مرکزی در دسترس است.')
-            try:
-                config=load_telegram_miniapp_config()
-                grants=tg_mini.load_service_grants()
-                caps=tg_mini.service_entitlements(config,grants,entry,role)
-            except (OSError,ValueError,TypeError,KeyError):
-                return reject(403,'دسترسی سرویس مینی‌اپ قابل تأیید نیست.')
-            if suffix=='/capabilities' and not post and not query:
-                return self.send(200,{'ok':True,**caps})
-            directory=tg_mini.DIRECTORIES.get(suffix)
-            provider=tg_mini.BILLING_ROUTES.get(suffix)
-            if directory is not None and not post:
-                if not caps['directory']:return reject(403,'دسترسی فهرست کاربران فعال نیست.')
-                try:
-                    return self.send(200,tg_mini.service_directory(*directory,query,ava_subscriptions,mmd_provider))
-                except (AvaFailure,MmdError,tg_mini.ServiceError) as error:
-                    return reject(error.status,str(error))
-                except (sqlite3.Error,OSError,CredentialStorageError):
-                    return reject(503,'سرویس موقتاً در دسترس نیست.')
-            if provider is None:
-                return reject(404,'عملیات سرویس پیدا نشد.')
-            if not caps['billing']:return reject(403,'دسترسی بررسی تمدید فعال نیست یا نشست نیاز به تازه‌سازی دارد.')
-            if query:return reject(400,'درخواست تمدید نامعتبر است.')
-            slots=mmd_provider.downloads if provider=='mmd' else ava_subscriptions.slots
-            if not slots.acquire(blocking=False):
-                return reject(503,'سرویس مشغول است.')
-            try:
-                if not post:return self.send(200,tg_mini.service_billing_portal(provider,ava_subscriptions,mmd_billing))
-                payload=self.ava_body()
-                result=tg_mini.service_billing_action(provider,payload,entry['telegram_id'],ava_subscriptions,mmd_billing)
-                self.log_message("Telegram service billing action actor=%d provider=%s action=%s",
-                                 entry['telegram_id'],provider,payload['action'])
-                return self.send(200,result)
-            except (AvaFailure,MmdError,tg_mini.ServiceError) as error:
-                # The request body has already been consumed at this point.
-                return self.send(error.status,{'error':str(error)})
-            except (sqlite3.Error,OSError,CredentialStorageError,WalletError):
-                return self.send(503,{'error':'سرویس موقتاً در دسترس نیست.'})
-            finally:slots.release()
-        def telegram_service_settings(self, *, post=False, query=''):
-            if not self.ava_service_admin(self.role()) or (post and not self.same_origin_ava()):
-                if post:return self.reject_ava_customer_post(403,'مدیر کل وب با درخواست HTTPS از همین پنل لازم است.')
-                return self.send(403,{'error':'مدیر کل وب با HTTPS لازم است.'})
-            if not server_rows() or query:
-                if post:return self.reject_ava_customer_post(404,'فقط پنل مرکزی')
-                return self.send(404,{'error':'فقط پنل مرکزی'})
-            request={'op':'telegram-config','id':'telegram-config',
-                     'action':'ava-service-save' if post else 'ava-service-status'}
-            try:
-                if post:request['grants']=tg_mini.service_grants(self.ava_body())
-                result=privileged(request)
-                if not result.get('ok'):return self.send(400,{'error':result.get('error','دسترسی‌ها ذخیره نشدند.')})
-                return self.send(200,result)
-            except (ValueError,AvaFailure):
-                return self.send(400,{'error':'فهرست شناسه‌های دسترسی معتبر نیست.'})
-            except (OSError,TypeError):
-                return self.send(503,{'error':'سرویس موقتاً در دسترس نیست.'})
         def do_GET(self):
             from urllib.parse import urlsplit, parse_qs
             request=urlsplit(self.path)
             route=request.path
-            if route.startswith(tg_mini.SERVICE_ROOT+'/'):
-                return self.telegram_service(route[len(tg_mini.SERVICE_ROOT):],query=request.query)
-            if route==tg_mini.SERVICE_SETTINGS:
-                return self.telegram_service_settings(query=request.query)
-            if route==MMD_REP+'/session':
-                if not self.is_secure() or request.query or not server_rows():
-                    return self.send(404,{'error':'Not found'})
-                if not mmd_provider.downloads.acquire(blocking=False):
-                    return self.send(503,{'error':'Service busy'})
-                try:
-                    person=mmd_representatives.verify(self.mmd_rep_token())
-                    return self.send(200,{'role':'mmd_representative','username':person.username})
-                except MmdError as error:return self.send(error.status,{'error':str(error)})
-                except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
-                finally:mmd_provider.downloads.release()
-            if route in (MMD_BILLING_CUSTOMER,MMD_BILLING_ADMIN,MMD_REP+'/billing'):
-                return self.mmd_billing_request(route,query=request.query)
-            if route.startswith(MMD_PUBLIC):
-                host=self.headers.get('Host','')
-                if (not self.is_secure() or not server_rows()
-                     or request.query not in ('','html=1','view=html')
-                     or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.\-]{0,252}(?::[0-9]{1,5})?',host)):
-                    return self.send(404,{'error':'Subscription not found'})
-                if not mmd_provider.downloads.acquire(blocking=False):
-                    return self.send(503,{'error':'Subscription temporarily busy'})
-                try:
-                    accept='text/html' if request.query else self.headers.get('Accept','')
-                    data,mime=mmd_provider.public(route[len(MMD_PUBLIC):],accept,authority=host)
-                    return self.send(200,data,mime)
-                except MmdError as error:
-                    label='Subscription not found' if error.status==404 else 'Subscription temporarily unavailable'
-                    return self.send(error.status,{'error':label})
-                except sqlite3.Error:
-                    return self.send(503,{'error':'Subscription temporarily unavailable'})
-                finally:
-                    mmd_provider.downloads.release()
-            if route.startswith(AVA_PUBLIC):
-                if request.query or not self.is_secure():return self.send(404,{'error':'Subscription not found'})
-                if not ava_subscriptions.slots.acquire(blocking=False):return self.send(503,{'error':'Service busy'})
-                try:
-                    body,_=ava_subscriptions.download(route[len(AVA_PUBLIC):])
-                    return self.send(200,body,'text/plain; charset=utf-8')
-                except AvaFailure as error:return self.ava_error(error)
-                except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
-                finally:ava_subscriptions.slots.release()
-            if route==AVA_CUSTOMER:
-                if not request.query:return self.ava_customer_request('status')
-                try:
-                    query=parse_qs(request.query,keep_blank_values=True,max_num_fields=1)
-                    if set(query)!={'history_before'} or len(query['history_before'])!=1 or not query['history_before'][0]:
-                        raise ValueError()
-                except ValueError:
-                    return self.send(400,{'error':'نشانهٔ صفحهٔ تاریخچه نامعتبر است.'})
-                return self.ava_customer_request('status',query['history_before'][0])
-            if route==MANAGER_PORTAL:
-                scope=(self.session() or {}).get('ava_manager')
-                role=self.role()
-                if scope is None or role!=MANAGER_ROLE:
-                    return self.send(403 if role else 401,{'error':'ورود ادمین پاسارگارد لازم است.'})
-                if request.query=='external=1':
-                    if not server_rows():return self.send(404,{'error':'فقط پنل مرکزی'})
-                    return self.manager_json(lambda:ava_subscriptions.external.portal(scope))
-                if request.query=='topups=1':
-                    if not server_rows():return self.send(404,{'error':'فقط پنل مرکزی'})
-                    return self.manager_json(lambda:ava_subscriptions.topups.portal(scope))
-                query=parse_qs(request.query,keep_blank_values=True)
-                val=query.get('before',[])
-                if set(query)-{'before'} or ('before' in query and (len(val)!=1 or not re.fullmatch(r'[1-9][0-9]{0,15}',val[0]))):
-                    return self.send(400,{'error':'صفحه نامعتبر است.'})
-                if not server_rows():return self.send(404,{'error':'فقط پنل مرکزی'})
-                return self.manager_json(lambda:ava_subscriptions.manager_portal(scope,int(val[0]) if val else None))
-            if route==MANAGER_USERS:
-                scope=(self.session() or {}).get('ava_manager')
-                role=self.role()
-                if scope is None or role!=MANAGER_ROLE:
-                    return self.send(403 if role else 401,{'error':'ورود ادمین پاسارگارد لازم است.'})
-                query=parse_qs(request.query,keep_blank_values=True)
-                values=query.get('offset',['0'])
-                if set(query)-{'offset'} or len(values)!=1 or not re.fullmatch(r'[0-9]{1,6}',values[0]):
-                    return self.send(400,{'error':'صفحه نامعتبر است.'})
-                if not server_rows():return self.send(404,{'error':'فقط پنل مرکزی'})
-                return self.manager_json(lambda:ava_subscriptions.manager_users(scope,int(values[0])))
-            if route==MANAGER_WALLETS:
-                if not self.ava_service_admin(self.role()):return self.send(403,{'error':'مدیر کل با HTTPS لازم است.'})
-                if not server_rows():return self.send(404,{'error':'فقط پنل مرکزی'})
-                if request.query=='external=1':
-                    return self.manager_json(ava_subscriptions.external.portal)
-                if request.query=='topups=1':
-                    return self.manager_json(ava_subscriptions.topups.portal)
-                if request.query:return self.send(404,{'error':'فقط پنل مرکزی'})
-                return self.manager_json(ava_subscriptions.wallet_admin)
-            if route in (AVA_DIRECTORY+'/users',AVA_DIRECTORY+'/admins'):
-                if not self.ava_service_admin(self.role()):return self.send(403,{'error':'Web admin over HTTPS required'})
-                if not server_rows():return self.send(404,{'error':'Central panel required'})
-                query=parse_qs(request.query,keep_blank_values=True)
-                kind=route.rsplit('/',1)[1]
-                allowed={'offset','sort','direction'} if kind=='users' else {'offset'}
-                if set(query)-allowed or any(len(values)!=1 for values in query.values()):
-                    return self.send(400,{'error':'Invalid directory query'})
-                offset=query.get('offset',['0'])[0]
-                if not re.fullmatch(r'[0-9]{1,6}',offset):
-                    return self.send(400,{'error':'Invalid page'})
-                try:return self.send(200,ava_subscriptions.directory(kind,int(offset),
-                                     query.get('sort',['username'])[0],query.get('direction',['asc'])[0]))
-                except AvaFailure as exc:return self.send(exc.status,{'error':str(exc)})
-                except sqlite3.Error:return self.send(503,{'error':'کیف پول موقتاً در دسترس نیست.'})
-            if route==AVA_ADMIN:
-                if not self.ava_service_admin(self.role()):return self.send(403,{'error':'Web admin over HTTPS required'})
-                if not server_rows():return self.send(404,{'error':'Central panel required'})
-                if request.query=='direct-pricing=1':
-                    return self.manager_json(ava_subscriptions.direct_pricing)
-                if request.query=='billing=1':
-                    return self.manager_json(lambda: {'billing':ava_subscriptions.billing.portal(None)})
-                offset=parse_qs(request.query).get('offset',['0'])[0]
-                if not re.fullmatch(r'[0-9]{1,6}',offset):return self.send(400,{'error':'Invalid page'})
-                return self.manager_json(lambda:ava_subscriptions.admin_list(int(offset)))
+            if route.startswith(panel_assistant.PREFIX+'/'):
+                return panel_assistant.handle(self,sys.modules[__name__],route,False)
+            if route.startswith(('/api/v1/ai/','/api/v1/admin/ai/')) or route=='/ai-integrations':
+                return ai_access.handle(self,sys.modules[__name__],route,False)
+            if retired_service_path(route):
+                return self.send(404,{"error":"not found"})
             if route=="/telegram-miniapp":
                 f=pathlib.Path(__file__).resolve().parents[1]/"web/telegram-miniapp.html"
                 if not f.is_file():return self.send(404,{"error":"Telegram Mini App is not installed"})
@@ -5811,6 +7006,12 @@ def server(host,port):
                 f=pathlib.Path(__file__).resolve().parents[1]/"web/index.html";return self.send_static(f.read_bytes(),"text/html; charset=utf-8",revalidate=False)
             if route=="/assets/Yekan.woff2":
                 f=pathlib.Path(__file__).resolve().parents[1]/"web/assets/Yekan.woff2";return self.send(200,f.read_bytes(),"font/woff2")
+            if route=="/assets/avamesh-mcp.py":
+                if not self.secure_web_admin(self.role()):
+                    return self.send(403,{"error":"HTTPS web administrator required"})
+                f=pathlib.Path(__file__).resolve().parents[1]/"web/assets/avamesh-mcp.py"
+                if not f.is_file():return self.send(404,{"error":"MCP connector is not installed"})
+                return self.send_static(f.read_bytes(),"text/plain; charset=utf-8",revalidate=False)
             if route=="/assets/ui-language.js":
                 f=pathlib.Path(__file__).resolve().parents[1]/"web/assets/ui-language.js"
                 if not f.is_file():return self.send(404,{"error":"Language asset is not installed"})
@@ -5853,7 +7054,6 @@ def server(host,port):
                 return self.send(200,{"ok":bool(role),"username":active['name'] if role else None,"role":role})
             role=self.role()
             if not role:return self.send(401,{"error":"sign in required"})
-            if role==MANAGER_ROLE:return self.send(403,{'error':'فقط بخش تمدید کاربران خودت در دسترس است.'})
             if role in ('mfa_setup','mfa_verify') and route not in ('/api/v1/auth/mfa','/api/v1/settings/panel-tls'):
                 return self.send(403,{"error":"Complete multi-factor authentication before using the panel"})
             if route=='/api/v1/mobile/outages':
@@ -5915,12 +7115,18 @@ def server(host,port):
                             def payload():
                                 with SHARED_MESH_STATUS_LOCK:
                                     cached_mesh=dict(SHARED_MESH_STATUS)
+                                    mesh_updated_at=SHARED_MESH_STATUS_UPDATED_AT
+                                    mesh_error=SHARED_MESH_STATUS_LAST_ERROR
                                 tunnels=[{'id':ident,'server_id':'local','health':value} for ident,value in health.items()]
                                 for status in statuses:
                                     if status.get('id')=='local':continue
                                     tunnels.extend({'id':item.get('id'),'server_id':status['id'],'health':item.get('health'),'live':item.get('live')} for item in status.get('tunnels',[]) if item.get('id'))
-                                mesh={key:cached_mesh[key] for key in ('installed','applied','ready','nodes','links','node_count','link_count','active_link_count','route_count','stale','stale_reason') if key in cached_mesh}
-                                return {'revision':revision,'checked_at':int(time.time()),'tunnels':tunnels,'servers':[{'id':item.get('id'),'reachable':item.get('reachable')} for item in statuses],'mesh':mesh if mesh.get('nodes') is not None and mesh.get('links') is not None else None}
+                                mesh={key:cached_mesh[key] for key in ('installed','applied','ready','nodes','links','node_count','link_count','active_link_count','route_count','stale','stale_reason','state','publication','wireguard_removed','forwarding_verified','verified_route_count','stale_profiles','retryable_links','excluded_nodes') if key in cached_mesh}
+                                age=max(0,int(time.time())-mesh_updated_at)
+                                mesh.update(updated_at=mesh_updated_at or None,age_seconds=age if mesh_updated_at else None,
+                                            stale=bool(cached_mesh.get('stale')) or age>SHARED_MESH_STATUS_MAX_AGE_SECONDS,
+                                            last_error=mesh_error)
+                                return {'revision':revision,'monitor_epoch':MONITOR_EPOCH,'checked_at':int(time.time()),'tunnels':tunnels,'servers':[{'id':item.get('id'),'reachable':item.get('reachable')} for item in statuses],'mesh':mesh if mesh.get('nodes') is not None and mesh.get('links') is not None else None}
                             self.wfile.write(tunnel_event.encode(revision,payload))
                             last_revision=revision
                         self.wfile.flush()
@@ -5932,24 +7138,6 @@ def server(host,port):
             if route=="/api/v1/github/overview":
                 try:return self.send(200,github_dashboard_status())
                 except Exception as e:return self.send(502,{'error':str(e)[:200]})
-            if route==MMD_PROVIDER:
-                if not self.ava_service_admin(role):return self.send(403,{'error':'Web admin over HTTPS required'})
-                if not server_rows():return self.send(404,{'error':'Ava Service is available on the central panel only'})
-                query=request.query
-                if query and not re.fullmatch(r'offset=[0-9]{1,5}',query):
-                    return self.send(400,{'error':'Invalid page'})
-                try:return self.send(200,mmd_provider.status(int(query[7:]) if query else 0))
-                except MmdError as error:return self.send(error.status,{'error':str(error)})
-                except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
-            if route==MMD_ROUTE:
-                if not self.ava_service_admin(role):return self.send(403,{'error':'Web admin over HTTPS required'})
-                if request.query or not server_rows():return self.send(404,{'error':'Ava Service is available on the central panel only'})
-                try:return self.send(200,ava_mmd.status())
-                except MmdError as error:return self.send(error.status,{'error':str(error)})
-            if route=="/api/v1/settings/ava-service/pasarguard":
-                if not self.ava_service_admin(role):return self.send(403,{'error':'Web admin over HTTPS required'})
-                if not server_rows():return self.send(404,{'error':'Ava Service is available on the central panel only'})
-                return self.send(200,pasarguard_credential.status())
             if route=="/api/v1/settings/github":
                 if role!="admin":return self.send(403,{"error":"admin role required"})
                 return self.send(200,{'configured':(BASE/'github-dashboard-token.enc').is_file(),'repository':f'{GITHUB_DASHBOARD_OWNER}/{GITHUB_DASHBOARD_REPOSITORY}'})
@@ -6008,13 +7196,15 @@ def server(host,port):
                 return self.send(200,{'items':[item for item in proxy_forward_rows() if item.get('server_id','local')==server_id],'service':service})
             if route=="/api/v1/tunnels/snapshot":
                 with MONITOR_LOCK:
+                    revision=MONITOR_TUNNELS_REVISION
                     health=dict(MONITOR_TUNNELS)
                     statuses=list(MONITOR_SERVERS)
                 traffic=tunnel_traffic_index()
                 local=[dict(item,server_id="local",health=health.get(item["id"],{"state":"unknown"}),traffic=traffic.get(item['id'])) for item in rows()]
                 remote=[dict(item,server_id=status["id"],traffic=traffic.get(item['id'])) for status in statuses if status["id"]!="local" for item in status.get("tunnels",[])]
                 import tunnel_lifecycle
-                return self.send(200,{"items":tunnel_lifecycle.annotate_inventory(sys.modules[__name__],attach_speedtests([*local,*remote]))})
+                return self.send(200,{"revision":revision,"monitor_epoch":MONITOR_EPOCH,
+                    "items":tunnel_lifecycle.annotate_inventory(sys.modules[__name__],attach_speedtests([*local,*remote]))})
             if route=="/api/v1/tunnels/pango-capabilities":return self.send(200,pango_engine.CAPABILITIES)
             if route=="/api/v1/tunnels":
                 import tunnel_lifecycle
@@ -6037,18 +7227,21 @@ def server(host,port):
                 return self.send(200,{'managed':(BASE/'shared-mesh-view.json').is_file(),**status})
             if route=="/api/v1/servers/status":
                 import tunnel_lifecycle
-                with MONITOR_LOCK:statuses=list(MONITOR_SERVERS)
+                with MONITOR_LOCK:
+                    revision=MONITOR_TUNNELS_REVISION
+                    statuses=list(MONITOR_SERVERS)
                 settings,metrics=resource_report_config()
                 tunnels=attach_speedtests([dict(tunnel,server_id=status['id'])
                     for status in statuses for tunnel in status.get('tunnels',[])])
                 by_server={}
                 for tunnel in tunnel_lifecycle.annotate_inventory(sys.modules[__name__],tunnels):
                     by_server.setdefault(tunnel['server_id'],[]).append(tunnel)
-                return self.send(200,{"items":[dict(status,tunnels=by_server.get(status['id'],[]),
+                return self.send(200,{"revision":revision,"monitor_epoch":MONITOR_EPOCH,
+                    "items":[dict(status,tunnels=by_server.get(status['id'],[]),
                     telegram_resources_enabled=settings.get(status['id'],True),
                     telegram_resource_metrics=metrics.get(status['id'],list(RESOURCE_REPORT_METRICS))) for status in statuses]})
             if route=="/api/v1/mesh/routed-apply-status":
-                if role!="admin":return self.send(403,{"error":"admin role required"})
+                if not self.secure_web_admin(role):return self.send(403,{"error":"HTTPS web administrator required"})
                 return self.send(200,ROUTED_MESH_APPLY_OPERATION.status())
             if route=="/api/v1/mesh/routed-status":
                 if server_rows():return self.send(200,routed_mesh_status_snapshot())
@@ -6110,8 +7303,8 @@ def server(host,port):
                 if not item:return self.send(404,{"error":"not found"})
                 try:
                     native=item["metadata"].get("native_profile")
-                    pango=item["metadata"].get("manager")=="Pango"
-                    response=privileged({"op":"pango","id":ident,"action":"status"} if pango else {"op":"profile","group":"network","id":native,"action":"status"} if native else {"op":"status","id":ident})
+                    pango=item["metadata"].get("manager") in ("Pango","BackPack")
+                    response=privileged({"op":item["metadata"]["manager"].lower(),"id":ident,"action":"status"} if pango else {"op":"profile","group":"network","id":native,"action":"status"} if native else {"op":"status","id":ident})
                     if "error" in response:return self.send(502,{"error":response["error"],"item":item})
                     item["live"]={"active":response.get("active",False)} if pango else {"active":"ActiveState=active" in response.get("output","")} if native else response["status"]
                     interface=tunnel_interface(item)
@@ -6132,90 +7325,19 @@ def server(host,port):
                 if not find(ident):return self.send(404,{"error":"not found"})
                 try:
                     item=find(ident)
-                    response=privileged({"op":"pango","id":ident,"action":"logs"} if item.get("metadata",{}).get("manager")=="Pango" else {"op":"logs","id":ident})
+                    response=privileged({"op":item["metadata"]["manager"].lower(),"id":ident,"action":"logs"} if item.get("metadata",{}).get("manager") in ("Pango","BackPack") else {"op":"logs","id":ident})
                     if "error" in response:return self.send(502,response)
                     return self.send(200,{"id":ident,"logs":response.get("logs","")})
                 except Exception as e:return self.send(502,{"error":str(e)})
             return self.send(404,{"error":"not found"})
         def do_POST(self):
-            if self.path.startswith((tg_mini.SERVICE_ROOT+'/',tg_mini.SERVICE_SETTINGS)):
-                from urllib.parse import urlsplit
-                route=urlsplit(self.path)
-                if route.path==tg_mini.SERVICE_SETTINGS:
-                    return self.telegram_service_settings(post=True,query=route.query)
-                if route.path.startswith(tg_mini.SERVICE_ROOT+'/'):
-                    return self.telegram_service(route.path[len(tg_mini.SERVICE_ROOT):],post=True,query=route.query)
-            if self.path in (MMD_BILLING_CUSTOMER,MMD_BILLING_ADMIN,MMD_REP+'/billing'):
-                return self.mmd_billing_request(self.path,post=True)
-            if self.path in (MMD_REP+'/login',MMD_REP+'/logout'):
-                return self.mmd_rep_auth_post()
-            if self.path==MANAGER_PORTAL:
-                return self.ava_representative_post()
-            if self.path in (MANAGER_LOGIN,MANAGER_WALLETS):
-                try:
-                    data=self.ava_body()
-                    if not self.same_origin_ava():
-                        raise AvaFailure(403,'درخواست HTTPS از همین پنل لازم است.')
-                    if not server_rows():
-                        raise AvaFailure(404,'فقط پنل مرکزی')
-                    if self.path==MANAGER_LOGIN:
-                        if set(data)!={'key'}:raise AvaFailure(400,'درخواست ورود نامعتبر است.')
-                        if not allow_manager_attempt(self.client_address[0]):
-                            raise AvaFailure(429,'تعداد تلاش‌ها زیاد شد؛ یک دقیقه صبر کن.')
-                        if not ava_subscriptions.slots.acquire(blocking=False):
-                            raise AvaFailure(503,'سرویس مشغول است.')
-                        try:scope=ava_subscriptions.manager_login(data['key'])
-                        finally:ava_subscriptions.slots.release()
-                        session=_new_session(scope.username,MANAGER_ROLE)
-                        SESSIONS[session].update({'ava_manager':scope,'expires':time.time()+7200})
-                        body=json.dumps({'ok':True,'role':MANAGER_ROLE,'username':scope.username},ensure_ascii=False).encode()
-                        self.send_response(200);self.send_header('Content-Type','application/json; charset=utf-8')
-                        self.send_header('Cache-Control','no-store');self.session_cookie(session);self.send_hsts()
-                        self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body);return
-                    if not self.ava_service_admin(self.role()):raise AvaFailure(403,'مدیر کل با HTTPS لازم است.')
-                    if data.get('action') in TOPUP_ACTIONS:
-                        return self.manager_json(lambda:ava_subscriptions.topups.manage(self.session()['name'],data))
-                    return self.manager_json(lambda:ava_subscriptions.wallet_admin(data,self.session()['name']))
-                except AvaFailure as error:
-                    return self.ava_error(error)
-            if self.path==AVA_CUSTOMER:
-                return self.ava_customer_post()
-            if self.path==AVA_ADMIN:
-                try:
-                    payload=self.ava_body()
-                    if not self.ava_service_admin(self.role()):raise AvaFailure(403,'Web admin over HTTPS required')
-                    if not server_rows():raise AvaFailure(404,'Central panel required')
-                    host=self.headers.get('Host','')
-                    if not host or self.headers.get('Origin') not in ('https://'+host,'https://'+host.removesuffix(':443')):
-                        raise AvaFailure(403,'Same-origin request required')
-                    action=payload.get('action')
-                    if action=='issue':return self.send(200,ava_subscriptions.issue_batch(payload.get('offset',0),payload.get('username')))
-                    if action in BILLING_ACTIONS:
-                        return self.manager_json(lambda:ava_subscriptions.billing.manage(None,self.session()['name'],payload))
-                    if action=='direct_rates' and set(payload)=={'action','gb','day'}:
-                        return self.manager_json(lambda:ava_subscriptions.direct_pricing(payload))
-                    ident=payload.get('id')
-                    if type(ident) is not int or not 1<=ident<=9223372036854775807:
-                        raise AvaFailure(400,'Invalid identifier')
-                    if action=='reveal' and set(payload)=={'action','id'}:
-                        if not ava_subscriptions.slots.acquire(blocking=False):raise AvaFailure(503,'Service busy')
-                        try:return self.send(200,ava_subscriptions.reveal(ident))
-                        finally:ava_subscriptions.slots.release()
-                    if action=='revoke':return self.send(200,ava_subscriptions.revoke(ident))
-                    if action=='rotate':return self.send(200,ava_subscriptions.rotate(ident))
-                    if action in ('direct_quote','direct_approve'):
-                        keys={'action','id','gb','days'}|({'expected'} if action=='direct_approve' else set())
-                        if set(payload)!=keys:raise AvaFailure(400,'درخواست قیمت نامعتبر است.')
-                        return self.manager_json(lambda:ava_subscriptions.decide(
-                            ident,self.session()['name'],payload['days'],gb=payload['gb'],direct=True,
-                            quote_only=action=='direct_quote',expected=payload.get('expected')))
-                    if action in ('approve','reject'):
-                        days=payload.get('days') if action=='approve' else None
-                        if action=='approve' and type(days) is not int:raise AvaFailure(400,'Specify renewal days')
-                        return self.send(200,ava_subscriptions.decide(ident,self.session()['name'],days))
-                    raise AvaFailure(400,'Invalid manager action')
-                except AvaFailure as error:return self.ava_error(error)
-                except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
+            ai_route=self.path.partition('?')[0]
+            if ai_route.startswith(panel_assistant.PREFIX+'/'):
+                return panel_assistant.handle(self,sys.modules[__name__],ai_route,True)
+            if ai_route.startswith(('/api/v1/ai/','/api/v1/admin/ai/')):
+                return ai_access.handle(self,sys.modules[__name__],ai_route,True)
+            if retired_service_path(ai_route):
+                return self.reject_json_post(404,"not found")
             if self.path in ('/api/v1/auth/device/resume','/api/v1/auth/device/revoke'):
                 if not self.is_secure():return self.send(403,{'error':'HTTPS required'})
                 try:
@@ -6246,9 +7368,7 @@ def server(host,port):
                     user_id=verified['user_id'];mini_role=telegram_miniapp_role(config,user_id)
                     if mini_role is None:return self.send(403,{'error':'این حساب تلگرام برای Mini App مجاز نیست.'})
                     token=_new_session('avatun-telegram',mini_role,True)
-                    SESSIONS[token].update({'telegram_id':user_id,'telegram_role':mini_role,
-                                            'telegram_auth_date':verified['auth_date'],
-                                            'telegram_service_binding':tg_mini.service_token_binding(config)})
+                    SESSIONS[token].update({'telegram_id':user_id,'telegram_role':mini_role})
                     self.send_response(200);self.send_header('Content-Type','application/json; charset=utf-8');self.send_header('Cache-Control','no-store');self.session_cookie(token)
                     payload=json.dumps({'ok':True,'role':mini_role,'telegram_id':user_id,'display_name':str((verified.get('user') or {}).get('first_name') or '')[:80]},ensure_ascii=False).encode();self.send_header('Content-Length',str(len(payload)));self.end_headers();self.wfile.write(payload);return
                 except (OSError,ValueError,KeyError,TypeError,json.JSONDecodeError) as e:
@@ -6312,67 +7432,138 @@ def server(host,port):
                     if old and old.get('device_hash'):
                         with db() as c:c.execute('DELETE FROM mobile_admin_devices WHERE token_hash=?',(old['device_hash'],))
                 self.send_response(200);self.send_header("Content-Type","application/json");self.send_header("Set-Cookie","tunnelmgr_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"+('; Secure' if isinstance(self.connection,ssl.SSLSocket) else ''));self.send_header("Cache-Control","no-store");self.send_header("Content-Length","11");self.end_headers();self.wfile.write(b'{"ok":true}');return
-            if self.path==MMD_PROVIDER:
-                role=self.role()
-                if not self.ava_service_admin(role) or not self.same_origin_ava():
-                    return self.reject_ava_customer_post(403,'Web admin over same-origin HTTPS required')
-                if not server_rows():
-                    return self.reject_ava_customer_post(404,'Ava Service is available on the central panel only')
-                try:return self.send(200,mmd_provider.update(self.ava_body()))
-                except AvaFailure as error:return self.ava_error(error)
-                except MmdError as error:return self.send(error.status,{'error':str(error)})
-                except sqlite3.Error:return self.send(503,{'error':'Service temporarily unavailable'})
-            if self.path==MMD_ROUTE:
-                role=self.role()
-                if not self.ava_service_admin(role) or not self.same_origin_ava():
-                    return self.reject_ava_customer_post(403,'Web admin over same-origin HTTPS required')
-                if not server_rows():
-                    return self.reject_ava_customer_post(404,'Ava Service is available on the central panel only')
-                try:return self.send(200,ava_mmd.update(self.ava_body()))
-                except AvaFailure as error:return self.ava_error(error)
-                except MmdError as error:return self.send(error.status,{'error':str(error)})
-            if self.path=="/api/v1/settings/ava-service/pasarguard":
-                # Consume the bounded POST body before sending a TLS rejection, but
-                # only parse it after the browser administrator checks pass.
+            if self.path in ("/api/v1/mesh/wg-consent-identities",
+                             "/api/v1/mesh/wg-consent-trust",
+                             "/api/v1/mesh/wg-consent-trustfile",
+                             "/api/v1/mesh/wg-consent-ready",
+                             "/api/v1/mesh/wg-consent-preview",
+                             "/api/v1/mesh/wg-consent-remove",
+                             "/api/v1/mesh/wg-consent-restore",
+                             "/api/v1/mesh/wg-consent-review",
+                             "/api/v1/mesh/wg-consent-enable",
+                             "/api/v1/mesh/wg-consent-cancel",
+                             "/api/v1/mesh/routed-apply",
+                             "/api/v1/mesh/routed-apply-status",
+                             "/api/v1/mesh/routed-apply-cancel",
+                             "/api/v1/mesh/routed-delete"):
                 try:
                     size=int(self.headers.get('Content-Length','0'))
-                    if self.headers.get('Transfer-Encoding') or not 1<=size<=4096:raise ValueError()
+                    limit=65536 if self.path.endswith('-trustfile') else 1024
+                    if self.headers.get('Transfer-Encoding') or not 1<=size<=limit:
+                        raise ValueError()
                     raw=self.rfile.read(size)
-                    if len(raw)!=size:raise ValueError()
+                    if len(raw)!=size:
+                        raise ValueError()
                 except (ValueError,OSError):
                     self.close_connection=True
-                    return self.send(400,{'error':'Invalid credential request'})
+                    return self.send(400,{'error':'Invalid Mesh maintenance request'})
                 role=self.role()
-                if not role:return self.send(401,{'error':'Sign in required'})
-                if not self.ava_service_admin(role):return self.send(403,{'error':'Web admin over HTTPS required'})
-                if not server_rows():return self.send(404,{'error':'Ava Service is available on the central panel only'})
-                origin=self.headers.get('Origin','')
-                host=self.headers.get('Host','')
-                if not host or origin not in ('https://'+host,'https://'+host.removesuffix(':443')) or self.headers.get_content_type()!='application/json':
-                    return self.send(403,{'error':'Same-origin JSON required'})
+                if not role:
+                    return self.send(401,{'error':'Sign in required'})
+                if (not self.secure_web_admin(role) or not self.same_origin_https()
+                        or self.headers.get_content_type()!='application/json'):
+                    return self.send(403,{'error':'Same-origin HTTPS web administrator required'})
                 try:
-                    revision=pasarguard_credential.sync_connection()[2]
-                    status=pasarguard_credential.update(json.loads(raw))
-                    if pasarguard_credential.sync_connection()[2]!=revision:
-                        ava_subscriptions.sync_wake.set()
-                except CredentialStorageError:
-                    return self.send(503,{'error':'Credential storage unavailable'})
-                except (ValueError,TypeError):
-                    return self.send(400,{'error':'Invalid credential request'})
-                return self.send(200,status)
+                    body=json.loads(raw)
+                    if not isinstance(body,dict):
+                        raise ValueError('Invalid Mesh maintenance request')
+                    if self.path.startswith('/api/v1/mesh/wg-consent-'):
+                        session=self.session()
+                        def authorized():
+                            return self.session() is session and self.secure_web_admin(self.role())
+                        try:
+                            if not session or not authorized():
+                                return self.send(403,{'error':'Web administrator required'})
+                            reply=mesh_consent_request(self.path.rsplit('-',1)[1],body,session,authorized)
+                        except mesh_panel.Notice as exc:
+                            return self.send(409,{'error':str(exc)})
+                        except ValueError as exc:
+                            message=str(exc) if str(exc) in (enrollment.STALE,enrollment.BUSY) else 'فهرست نودها معتبر نیست. مقصدها و تعداد نودها را بررسی کنید.'
+                            return self.send(409,{'error':message})
+                        except Exception:
+                            return self.send(503,{'error':'نتیجه قطعی نیست. وضعیت مجوزها را دوباره بررسی کنید.'})
+                        return self.send(200,reply)
+                    if self.path=="/api/v1/mesh/routed-delete":
+                        return self.send(409,{'error':'Unrestricted Mesh deletion is disabled; exact ownership and a rollback plan are required.'})
+                    if self.path.endswith(('-status','-cancel')):
+                        if set(body)-{'id'} or ('id' in body and not (
+                                isinstance(body['id'],str) and 1<=len(body['id'])<=64)):
+                            raise ValueError('Invalid Mesh job ID')
+                        if self.path.endswith('-status'):
+                            return self.send(200,ROUTED_MESH_APPLY_OPERATION.status(body.get('id')))
+                        return self.send(200,ROUTED_MESH_APPLY_OPERATION.cancel(body.get('id')))
+                    _require_mesh_controller()
+                    if set(body) not in ({'ticket','confirm'},{'ticket','confirm','generation'}):
+                        raise ValueError(enrollment.STALE)
+                    session=self.session()
+                    def authorized_build():
+                        return self.session() is session and self.secure_web_admin(self.role())
+                    try:
+                        reply=mesh_consent_request('build',body,session,authorized_build)
+                    except Exception:
+                        return self.send(409,{'error':enrollment.STALE})
+                    return self.send(202,reply)
+                except (ValueError,TypeError,RuntimeError) as error:
+                    return self.send(400,{'error':str(error)[:250]})
+            if self.path in ("/api/v1/mesh/routed-wireguard-preflight",
+                             "/api/v1/mesh/routed-wireguard-apply",
+                             "/api/v1/mesh/routed-wireguard-apply-status",
+                             "/api/v1/mesh/routed-wireguard-migration-stage-preflight",
+                             "/api/v1/mesh/routed-wireguard-migration-stage",
+                             "/api/v1/mesh/routed-wireguard-migration-stage-status",
+                             "/api/v1/mesh/routed-wireguard-migration-pause",
+                             "/api/v1/mesh/routed-wireguard-migration-pause-status"):
+                try:
+                    size=int(self.headers.get('Content-Length','0'))
+                    if self.headers.get('Transfer-Encoding') or not 1<=size<=1024:
+                        raise ValueError()
+                    raw=self.rfile.read(size)
+                    if len(raw)!=size:
+                        raise ValueError()
+                except (ValueError,OSError):
+                    self.close_connection=True
+                    return self.send(400,{'error':'Invalid WireGuard Mesh lab request'})
+                role=self.role()
+                if not role:
+                    return self.send(401,{'error':'Sign in required'})
+                if (not self.secure_web_admin(role) or not self.same_origin_https()
+                        or self.headers.get_content_type()!='application/json'):
+                    return self.send(403,{'error':'Same-origin HTTPS web administrator required'})
+                try:
+                    body=json.loads(raw)
+                    if not isinstance(body,dict):
+                        raise ValueError('Invalid WireGuard Mesh lab request')
+                    from mesh_wg_profile import require_lab_opt_in,require_legacy_pause_opt_in,require_migration_opt_in
+                    migration='-migration-stage' in self.path
+                    pause='-migration-pause' in self.path
+                    if pause:
+                        require_legacy_pause_opt_in()
+                        job=ROUTED_MESH_WG_PAUSE_LEGACY_OPERATION
+                    elif migration:
+                        require_migration_opt_in()
+                        job=ROUTED_MESH_WG_MIGRATION_OPERATION
+                    else:
+                        if self.path.endswith('-preflight'):
+                            _require_mesh_controller()
+                        else:
+                            require_lab_opt_in()
+                        job=ROUTED_MESH_WG_LAB_OPERATION
+                    if self.path.endswith('-status'):
+                        if set(body)-{'id'} or ('id' in body and not isinstance(body['id'],str)):
+                            raise ValueError('Invalid WireGuard Mesh lab job')
+                        return self.send(200,job.status(body.get('id')))
+                    if body:
+                        raise ValueError('A server-derived Mesh topology is required')
+                    if self.path.endswith('-preflight'):
+                        return self.send(200,routed_mesh_wireguard_preflight(static=True,migrate=True) if migration
+                                         else routed_mesh_wireguard_preflight(static=True))
+                    if not migration and not pause:
+                        return self.send(409,{'error':enrollment.STALE})
+                    return self.send(202,MESH_CONSENT.start(job,self.session()["name"]))
+                except (ValueError,TypeError,RuntimeError) as error:
+                    return self.send(400,{'error':str(error)[:250]})
             role=self.role()
             if not role:return self.send(401,{"error":"unauthorized"})
-            if role==MANAGER_ROLE:
-                # A bounded drain avoids a TLS reset while rejecting a forbidden endpoint.
-                try:
-                    length=int(self.headers.get('Content-Length','0'))
-                    if self.headers.get('Transfer-Encoding') or not 0<=length<=4096:
-                        self.close_connection=True
-                    elif length:
-                        self.rfile.read(length)
-                except (ValueError,OSError):
-                    self.close_connection=True
-                return self.send(403,{"error":"فقط بخش تمدید کاربران خودت در دسترس است."})
             if role in ('mfa_setup','mfa_verify') and self.path!='/api/v1/auth/mfa' and not (role=='mfa_setup' and self.path=='/api/v1/settings/panel-tls'):
                 return self.send(403,{'error':'Complete multi-factor authentication before using the panel'})
             retry_match=re.fullmatch(r"/api/v1/tunnels/([a-z0-9][a-z0-9_-]{0,47})/retry-update",self.path)
@@ -6462,10 +7653,10 @@ def server(host,port):
             if self.path=="/api/v1/settings/telegram":
                 # A bot token can mint Telegram identity. Never let a Telegram
                 # session acquire ownership of that token or its own allowlist.
-                if not self.ava_service_admin(role) or not self.same_origin_ava():
-                    return self.reject_ava_customer_post(403,'مدیر کل وب با درخواست HTTPS از همین پنل لازم است.')
+                if not self.secure_web_admin(role) or not self.same_origin_https():
+                    return self.reject_json_post(403,'مدیر کل وب با درخواست HTTPS از همین پنل لازم است.')
                 try:
-                    data=self.ava_body()
+                    data=self.bounded_json_body()
                     result=privileged({'op':'telegram-config','id':'telegram-config','action':'save',
                         'bot_token':data.get('bot_token',''),'admin_ids':data.get('admin_ids')})
                     if result.get('error'):return self.send(400,result)
@@ -6506,6 +7697,11 @@ def server(host,port):
                 try:
                     data=self.body()
                     action=data.get('action')
+                    if action=='channel':
+                        channel=data.get('channel')
+                        if channel not in ('stable','beta'):raise ValueError('کانال به‌روزرسانی نامعتبر است.')
+                        result=privileged({'op':'github-update','id':'github-update','action':'channel','channel':channel},timeout=15)
+                        return self.send(200 if result.get('ok') else 400,result)
                     if action not in ('check','apply'):raise ValueError('عملیات به‌روزرسانی نامعتبر است.')
                     result=privileged({'op':'github-update','id':'github-update','action':'start' if action=='apply' else 'check'},timeout=20)
                     if result.get('error'):return self.send(400,result)
@@ -6515,8 +7711,9 @@ def server(host,port):
                 if role!="admin":return self.send(403,{'error':'admin role required'})
                 try:
                     data=self.body();action=data.get('action')
-                    if action=='create':return self.send(201,create_proxy_line(data.get('id',''),data.get('link','')))
+                    if action=='create':return self.send(201,create_proxy_line(data.get('id',''),data.get('link',''),data.get('management_server_id','')))
                     if action=='delete':return self.send(200,delete_proxy_line(data.get('id','')))
+                    if action=='ping':return self.send(200,ping_proxy_line(data.get('id','')))
                     raise ValueError('عملیات خط پروکسی نامعتبر است')
                 except Exception as e:return self.send(400,{'error':str(e)})
             if self.path=="/api/v1/proxy-forwards":
@@ -6653,7 +7850,7 @@ def server(host,port):
                         if not isinstance(proxy_line_id,str):raise ValueError('خط پروکسی نامعتبر است')
                         if proxy_id and proxy_line_id:raise ValueError('برای SSH فقط یک مسیر پروکسی انتخاب کن')
                         if proxy_line_id:
-                            proxy_line(proxy_line_id)
+                            if management_only(proxy_line(proxy_line_id)):raise ValueError('Register the SSH node before assigning a management proxy')
                             state=privileged({'op':'xray-config','id':'xray','action':'status'})
                             if not state.get('active'):raise ValueError('خط پروکسی روی سرور مرکزی فعال نیست')
                         if location not in ("iran","abroad"):raise ValueError("موقعیت سرور باید ایران یا خارج باشد")
@@ -6725,7 +7922,7 @@ def server(host,port):
                 except Exception as e:return self.send(502,{"error":str(e)})
             operator_action=re.fullmatch(r"/api/v1/tunnels/[a-z0-9_-]+/(start|stop|restart|health|delete)",self.path)
             speedtest_action=re.fullmatch(r"/api/v1/tunnels/([a-z0-9_-]+)/speedtest",self.path)
-            operator_create=self.path in ("/api/v1/tunnels/native","/api/v1/tunnels/native-pair","/api/v1/tunnels/backhaul-pair","/api/v1/tunnels/pango-pair","/api/v1/tunnels/rebuild","/api/v1/tunnels/backhaul","/api/v1/tunnels/secrets","/api/v1/tunnels/wireguard-pair","/api/v1/tunnels/openvpn-pair","/api/v1/tunnels/mtu-probe") or bool(speedtest_action) or bool(re.fullmatch(r"/api/v1/servers/[a-z0-9][a-z0-9_-]{0,47}/tunnels/(native|backhaul|pango)",self.path))
+            operator_create=self.path in ("/api/v1/tunnels/native","/api/v1/tunnels/native-pair","/api/v1/tunnels/backhaul-pair","/api/v1/tunnels/pango-pair","/api/v1/tunnels/backpack-pair","/api/v1/tunnels/rebuild","/api/v1/tunnels/backhaul","/api/v1/tunnels/secrets","/api/v1/tunnels/wireguard-pair","/api/v1/tunnels/openvpn-pair","/api/v1/tunnels/mtu-probe") or bool(speedtest_action) or bool(re.fullmatch(r"/api/v1/servers/[a-z0-9][a-z0-9_-]{0,47}/tunnels/(native|backhaul|pango)",self.path))
             if role!="admin" and (self.path not in ("/api/v1/mesh/plan", "/api/v1/mesh/routed-plan", "/api/v1/mesh/routed-inventory-plan", "/api/v1/mesh/routed-inventory-plan-operation", "/api/v1/mesh/routed-status", "/api/v1/mesh/routed-status-operation", "/api/v1/mesh/routed-delete-status") and not (role=="operator" and (operator_action or operator_create))):
                 return self.send(403,{"error":"insufficient permissions"})
             try:
@@ -6779,14 +7976,6 @@ def server(host,port):
                     return self.send(202,request_mesh_status_refresh(force=True))
                 if self.path=="/api/v1/mesh/routed-status-operation":
                     return self.send(200,ROUTED_MESH_STATUS_OPERATION.status())
-                if self.path=="/api/v1/mesh/routed-apply":
-                    return self.send(202,ROUTED_MESH_APPLY_OPERATION.start(self.session()["name"]))
-                if self.path=="/api/v1/mesh/routed-apply-cancel":
-                    return self.send(200,ROUTED_MESH_APPLY_OPERATION.cancel(self.body().get("id")))
-                if self.path=="/api/v1/mesh/routed-apply-status":
-                    return self.send(200,ROUTED_MESH_APPLY_OPERATION.status(self.body().get("id")))
-                if self.path=="/api/v1/mesh/routed-delete":
-                    return self.send(202,ROUTED_MESH_DELETE_OPERATION.start(routed_mesh_delete_async_worker))
                 if self.path=="/api/v1/mesh/routed-delete-status":
                     return self.send(200,ROUTED_MESH_DELETE_OPERATION.status())
                 match=re.fullmatch(r"/api/v1/mesh/(apply|status)/([a-z0-9][a-z0-9_-]{0,47})",self.path)
@@ -6809,6 +7998,8 @@ def server(host,port):
                 if self.path=="/api/v1/tunnels/backhaul-pair":
                     result=create_backhaul_pair(self.body());queue_mesh_reconcile('tunnel-created:'+str(result.get('id','backhaul')))
                     return self.send(201,result)
+                if self.path=="/api/v1/tunnels/backpack-pair":
+                    return self.send(201,backpack_pair.create(sys.modules[__name__],self.body()))
                 if self.path=="/api/v1/tunnels/pango-pair":
                     data=self.body();result=create_pango_pair(data);queue_mesh_reconcile(('tunnel-changed:' if data.get('action')=='update' else 'tunnel-created:')+str(result.get('id','pango')))
                     return self.send(200 if data.get('action')=='update' else 201,result)
@@ -6845,8 +8036,10 @@ def server(host,port):
                         response=restart_ipsec_pair(ident)
                     elif op=="delete":
                         response=remove_tunnel_endpoint(ident,delete_secret=True)
-                    elif item["metadata"].get("manager")=="Pango":
-                        response=privileged({"op":"pango","id":ident,"action":op})
+                    elif item["metadata"].get("manager")=="BackPack" and op=="health":
+                        response={"ok":True,"health":tunnel_health(item)}
+                    elif item["metadata"].get("manager") in ("Pango","BackPack"):
+                        response=privileged({"op":item["metadata"]["manager"].lower(),"id":ident,"action":op})
                     else:
                         response=privileged({"op":"profile","group":"network","id":native,"action":{"status":"status"}.get(op,op)} if native else {"op":op,"id":ident})
                     if not response.get("ok",op=="status"):return self.send(400,response)
@@ -6864,6 +8057,8 @@ def server(host,port):
             print("api:",message,file=sys.stderr)
     print(f"API on http://{host}:{port} and https://{host}:{port}; password authentication enabled",flush=True)
     db().close()
+    threading.Thread(target=panel_assistant.history_sweep,args=(sys.modules[__name__],),
+                     name="assistant-history-expiry",daemon=True).start()
     MESH_EVENT_COORDINATOR=MeshEventCoordinator(
         reconcile_mesh_after_topology_change,
         debounce_seconds=0.25,max_batch_seconds=1.0,
@@ -6879,10 +8074,6 @@ def server(host,port):
     threading.Thread(target=mesh_status_refresh_loop,name="mesh-status-refresh",daemon=True).start()
     threading.Thread(target=mesh_view_sync_loop,name="mesh-view-sync",daemon=True).start()
     http_server=ThreadingHTTPServer((host,port),H)
-    threading.Thread(target=ava_subscriptions.sync_loop,args=(server_rows,),
-                     name="ava-pasarguard-sync",daemon=True).start()
-    threading.Thread(target=mmd_provider.sync_loop,args=(server_rows,),
-                     name="ava-mmd-sync",daemon=True).start()
     http_server.serve_forever()
 
 def main():

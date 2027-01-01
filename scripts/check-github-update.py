@@ -35,6 +35,27 @@ class RemoteReleaseTests(unittest.TestCase):
             self.assertEqual(github_update.remote_release(), (commit, 'delta.03'))
         self.assertIn('/releases/latest', request.call_args_list[0].args[0])
 
+    def test_beta_ignores_pilots_and_drafts_and_chooses_newer_beta(self):
+        commit = 'a' * 40
+        replies = [
+            {'tag_name':'epsilon.17','draft':False,'prerelease':False},
+            [{'tag_name':'epsilon.99','name':'avameshsystem epsilon.99','prerelease':True},
+             {'tag_name':'epsilon.98','name':'avameshsystem epsilon.98 (Beta)','prerelease':True,'draft':True},
+             {'tag_name':'epsilon.18','name':'avameshsystem epsilon.18 (Beta)','prerelease':True}],
+            {'object':{'type':'commit','sha':commit}},
+        ]
+        with patch.object(github_update,'request',side_effect=[json.dumps(x).encode() for x in replies]):
+            self.assertEqual(github_update.remote_release('beta'), (commit, 'epsilon.18'))
+
+    def test_stable_cannot_install_prerelease_and_beta_cannot_install_pilot(self):
+        commit = 'b' * 40
+        for channel, name in (('stable','avameshsystem epsilon.18 (Beta)'),('beta','avameshsystem epsilon.18')):
+            replies=[{'object':{'type':'commit','sha':commit}},
+                     {'tag_name':'epsilon.18','name':name,'prerelease':True}]
+            with patch.object(github_update,'request',side_effect=[json.dumps(x).encode() for x in replies]):
+                with self.assertRaisesRegex(ValueError,'selected update channel'):
+                    github_update.release_archive('epsilon.18',commit,channel)
+
     def test_rejects_unsupported_release_tag(self):
         with patch.object(github_update, 'request', return_value=json.dumps({'tag_name': 'delta.next'}).encode()):
             with self.assertRaisesRegex(ValueError, 'unsupported'):
@@ -56,7 +77,7 @@ class RemoteReleaseTests(unittest.TestCase):
         responses = [{'object': {'type': 'commit', 'sha': commit}},
                      {'tag_name': 'delta.17', 'draft': False, 'assets': assets}]
         with patch.object(github_update, 'request', side_effect=[json.dumps(x).encode() for x in responses]):
-            self.assertEqual(github_update.release_archive('delta.17', commit), (base + '3', base + '4'))
+            self.assertEqual(github_update.release_archive('delta.17', commit), ('https://github.com/soheil819/avameshsystem/releases/download/delta.17/avameshsystem-delta.17.tar.gz','https://github.com/soheil819/avameshsystem/releases/download/delta.17/avameshsystem-delta.17.tar.gz.sig'))
 
     def test_release_archive_accepts_legacy_assets_for_old_releases(self):
         commit = '2c2d1736d5be5f298c360a19f193d02d94f33577'
@@ -68,7 +89,34 @@ class RemoteReleaseTests(unittest.TestCase):
         responses = [{'object': {'type': 'commit', 'sha': commit}},
                      {'tag_name': 'delta.16', 'draft': False, 'assets': assets}]
         with patch.object(github_update, 'request', side_effect=[json.dumps(x).encode() for x in responses]):
-            self.assertEqual(github_update.release_archive('delta.16', commit), (base + '1', base + '2'))
+            self.assertEqual(github_update.release_archive('delta.16', commit), ('https://github.com/soheil819/avameshsystem/releases/download/delta.16/avaTUN-delta.16.tar.gz','https://github.com/soheil819/avameshsystem/releases/download/delta.16/avaTUN-delta.16.tar.gz.sig'))
+
+
+class PublicUpdateTests(unittest.TestCase):
+    def test_missing_token_uses_anonymous_api(self):
+        import io
+        with tempfile.TemporaryDirectory() as folder, \
+             patch.object(github_update,'TOKEN_FILE',pathlib.Path(folder)/'missing'), \
+             patch.object(github_update,'TOKEN_KEY',pathlib.Path(folder)/'key'), \
+             patch.object(github_update.HTTP,'open',return_value=io.BytesIO(b'{}')) as opening:
+            self.assertEqual(github_update.request(github_update.API+'/releases/latest'),b'{}')
+            self.assertIsNone(opening.call_args.args[0].get_header('Authorization'))
+    def test_expired_optional_token_retries_anonymously(self):
+        import io
+        url=github_update.API+'/releases/latest'
+        error=urllib.error.HTTPError(url,401,'invalid credentials',{},io.BytesIO(b''))
+        with patch.object(github_update,'github_token',return_value='optional-token'), \
+             patch.object(github_update.HTTP,'open',side_effect=[error,io.BytesIO(b'{}')]) as opening:
+            self.assertEqual(github_update.request(url),b'{}')
+            self.assertEqual(opening.call_args_list[0].args[0].get_header('Authorization'),'Bearer optional-token')
+            self.assertIsNone(opening.call_args_list[1].args[0].get_header('Authorization'))
+    def test_public_archive_never_sends_token(self):
+        import io
+        with patch.object(github_update,'github_token',return_value='optional-token'), \
+             patch.object(github_update.HTTP,'open',return_value=io.BytesIO(b'archive')) as opening:
+            url='https://github.com/soheil819/avameshsystem/releases/download/epsilon.29/avameshsystem-epsilon.29.tar.gz'
+            self.assertEqual(github_update.request(url,'application/octet-stream'),b'archive')
+            self.assertIsNone(opening.call_args.args[0].get_header('Authorization'))
 
 
 class UpdateTimeoutBudgetTests(unittest.TestCase):
@@ -85,11 +133,12 @@ class UpdateTimeoutBudgetTests(unittest.TestCase):
             self.assertEqual(json.loads(status.read_text())['state'], 'queued')
 
     def test_update_staging_requires_non_writable_root_owned_directory(self):
-        candidate = pathlib.Path('/run')
+        candidate = pathlib.Path('/var/cache')
+        self.assertEqual(github_update.UPDATE_STAGING_PARENT, candidate)
         metadata = SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0)
         with patch.object(github_update, 'UPDATE_STAGING_PARENT', candidate), \
              patch.object(type(candidate), 'lstat', return_value=metadata):
-            self.assertEqual(github_update.root_only_staging_parent(), '/run')
+            self.assertEqual(github_update.root_only_staging_parent(), '/var/cache')
         writable = SimpleNamespace(st_mode=stat.S_IFDIR | 0o777, st_uid=0)
         with patch.object(github_update, 'UPDATE_STAGING_PARENT', candidate), \
              patch.object(type(candidate), 'lstat', return_value=writable):
@@ -100,6 +149,39 @@ class UpdateTimeoutBudgetTests(unittest.TestCase):
              patch.object(type(candidate), 'lstat', return_value=user_owned):
             with self.assertRaisesRegex(RuntimeError, 'non-writable root-owned'):
                 github_update.root_only_staging_parent()
+
+    def test_update_staging_rejects_writable_or_symlink_ancestor(self):
+        candidate = pathlib.Path('/var/cache')
+        good = SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0)
+        for bad in (SimpleNamespace(st_mode=stat.S_IFDIR | 0o775, st_uid=0),
+                    SimpleNamespace(st_mode=stat.S_IFLNK | 0o777, st_uid=0)):
+            with self.subTest(bad=bad), patch.object(github_update, 'UPDATE_STAGING_PARENT', candidate), \
+                 patch.object(type(candidate), 'lstat', autospec=True,
+                              side_effect=lambda path: bad if path == pathlib.Path('/var') else good):
+                with self.assertRaisesRegex(RuntimeError, 'non-writable root-owned'):
+                    github_update.root_only_staging_parent()
+
+    def test_signed_archive_extraction_capacity_fails_before_writes(self):
+        # A compressible fixture mimics the disparity between archive and
+        # extracted size. No real network, filesystem pressure, or installer.
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            archive = root / 'fixture.tar.gz'
+            destination = root / 'out'
+            destination.mkdir()
+            payload = b'0' * (2 * 1024 * 1024)
+            with tarfile.open(archive, 'w:gz') as bundle:
+                member = tarfile.TarInfo('fixture.bin')
+                member.size = len(payload)
+                bundle.addfile(member, io.BytesIO(payload))
+            reserve = github_update.UPDATE_STAGING_RESERVE_BYTES
+            with patch.object(github_update.shutil, 'disk_usage', return_value=SimpleNamespace(free=reserve + len(payload) - 1)):
+                with self.assertRaisesRegex(RuntimeError, 'No installer was started'):
+                    github_update.safe_extract(archive, destination)
+            self.assertEqual(list(destination.iterdir()), [])
+            with patch.object(github_update.shutil, 'disk_usage', return_value=SimpleNamespace(free=reserve + len(payload))):
+                github_update.safe_extract(archive, destination)
+            self.assertEqual((destination / 'fixture.bin').read_bytes(), payload)
 
     def test_request_deadline_bounds_slow_trickled_response(self):
         class SlowResponse:
@@ -189,14 +271,14 @@ class UpdateTimeoutBudgetTests(unittest.TestCase):
                   }),
                   patch.object(github_update, 'request', side_effect=[archive_payload.getvalue(), b'signature']),
                   patch.object(github_update, 'verify_release_archive'),
-                  patch.object(github_update, 'root_only_staging_parent', return_value='/run'),
+                  patch.object(github_update, 'root_only_staging_parent', return_value='/var/cache'),
                   patch.object(github_update.tempfile, 'TemporaryDirectory', side_effect=secure_tempdir),
                   patch.object(github_update, 'write_status', side_effect=lambda data: status_writes.append(dict(data))),
                   patch.object(github_update.subprocess, 'run', side_effect=execute_release) as run):
                 github_update.install()
 
             self.assertNotIn('timeout', run.call_args.kwargs)
-            self.assertEqual(requested_tempdirs, ['/run'])
+            self.assertEqual(requested_tempdirs, ['/var/cache'])
             self.assertIsNot(signal.getsignal(signal.SIGTERM), signal.SIG_IGN)
             self.assertEqual(status_writes[-1]['state'], 'updated')
             self.assertEqual(status_writes[-1]['current_version'], 'delta.20')
@@ -231,7 +313,7 @@ class UpdateTimeoutBudgetTests(unittest.TestCase):
                                        stderr='rollback completed')
             make_tempdir = tempfile.TemporaryDirectory
             def tempdir_in_fixture(prefix, dir):
-                self.assertEqual(dir, '/run')
+                self.assertEqual(dir, '/var/cache')
                 return make_tempdir(prefix=prefix, dir=folder)
 
             with (patch.object(github_update, 'STATUS', status_path),
@@ -243,7 +325,7 @@ class UpdateTimeoutBudgetTests(unittest.TestCase):
                   }),
                   patch.object(github_update, 'request', side_effect=[archive_payload.getvalue(), b'signature']),
                   patch.object(github_update, 'verify_release_archive'),
-                  patch.object(github_update, 'root_only_staging_parent', return_value='/run'),
+                  patch.object(github_update, 'root_only_staging_parent', return_value='/var/cache'),
                   patch.object(github_update.tempfile, 'TemporaryDirectory', side_effect=tempdir_in_fixture),
                   patch.object(github_update, 'write_status', side_effect=lambda data: status_writes.append(dict(data))),
                   patch.object(github_update.subprocess, 'run', side_effect=terminate_child)):
@@ -272,7 +354,7 @@ class UpdateTimeoutBudgetTests(unittest.TestCase):
             status_writes = []
             make_tempdir = tempfile.TemporaryDirectory
             def tempdir_in_fixture(prefix, dir):
-                self.assertEqual(dir, '/run')
+                self.assertEqual(dir, '/var/cache')
                 return make_tempdir(prefix=prefix, dir=folder)
             def terminate_child(*_args, **_kwargs):
                 github_update.signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
@@ -286,7 +368,7 @@ class UpdateTimeoutBudgetTests(unittest.TestCase):
                   }),
                   patch.object(github_update, 'request', side_effect=[archive_payload.getvalue(), b'signature']),
                   patch.object(github_update, 'verify_release_archive'),
-                  patch.object(github_update, 'root_only_staging_parent', return_value='/run'),
+                  patch.object(github_update, 'root_only_staging_parent', return_value='/var/cache'),
                   patch.object(github_update.tempfile, 'TemporaryDirectory', side_effect=tempdir_in_fixture),
                   patch.object(github_update, 'write_status', side_effect=lambda data: status_writes.append(dict(data))),
                   patch.object(github_update.subprocess, 'run', side_effect=terminate_child)):
@@ -361,9 +443,9 @@ except RuntimeError as error:
         self.assertEqual(health_budget, 208)
         self.assertEqual(start_timeout, github_update.UPDATE_START_TIMEOUT_SECONDS)
         self.assertEqual(stop_timeout, github_update.UPDATE_STOP_TIMEOUT_SECONDS)
-        self.assertEqual(github_update.UPDATE_METADATA_REQUEST_LIMIT, 12)
-        self.assertEqual(bounded_network_and_verify, 510)
-        self.assertGreaterEqual(start_timeout - health_budget - bounded_network_and_verify, 1982)
+        self.assertEqual(github_update.UPDATE_METADATA_REQUEST_LIMIT, 13)
+        self.assertEqual(bounded_network_and_verify, 530)
+        self.assertGreaterEqual(start_timeout - health_budget - bounded_network_and_verify, 1962)
         self.assertGreaterEqual(start_timeout + stop_timeout, 3600)
         self.assertIn('Do not impose subprocess.run(timeout=...)', updater_source)
 

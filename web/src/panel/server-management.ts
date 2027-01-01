@@ -1,3 +1,5 @@
+import { currentSshCheck, sshConnectionKey, SSH_CHECK_TTL_MS, type SshCheck } from './server-ssh-status';
+import { panelHtml, panelText, setPanelText } from '../shared/language/panel';
 import { escapeHtml } from '../shared/html';
 import { ApiNetworkError } from '../shared/api';
 import type { TunnelRecord } from './forward-model';
@@ -21,13 +23,14 @@ type ServerStatus = {
   telegram_resources_enabled?: boolean;
   telegram_resource_metrics?: string[];
 };
-type ProxyLine = { runtime_only?: boolean; private_ready?: boolean; id: string; protocol: string; address: string; port: number };
-type ServerState = { role: string; servers: Server[]; serverStatus: ServerStatus[]; tunnels: TunnelRecord[]; proxyLines: ProxyLine[] };
+type ProxyLine = { management_server_id?: string; management_host?: string; runtime_only?: boolean; private_ready?: boolean; id: string; protocol: string; address: string; port: number };
+type ServerState = { role: string; servers: Server[]; serverStatus: ServerStatus[]; serverSshChecks: Map<string, SshCheck>; tunnels: TunnelRecord[]; proxyLines: ProxyLine[] };
 type ApiClient = (path: string, options?: RequestInit) => Promise<any>;
 type Dependencies = {
   state: ServerState;
   api: ApiClient;
   refreshAll: () => Promise<void>;
+  renderServers: () => void;
   runPanelUpdate: () => Promise<void>;
   runServerUpdate: (id: string, button: HTMLButtonElement) => Promise<void>;
   showServerUpdateDialog: (data: { title: string; subtitle: string; body: string; details?: string }) => void;
@@ -41,18 +44,18 @@ function messageFrom(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function createServerManagement({ state, api, refreshAll, runPanelUpdate, runServerUpdate, showServerUpdateDialog, openResourceReportDialog }: Dependencies) {
+export function createServerManagement({ state, api, refreshAll, renderServers, runPanelUpdate, runServerUpdate, showServerUpdateDialog, openResourceReportDialog }: Dependencies) {
   async function detectGeoIp(host: string, select: HTMLSelectElement, hint: HTMLElement): Promise<void> {
     const form = select.form;
     const automatic = form?.elements.namedItem('auto_geoip') as HTMLInputElement | null;
     const normalizedHost = host.trim();
     if (!normalizedHost || !automatic?.checked) return;
-    hint.textContent = 'در حال بررسی GeoIP…';
+    hint.textContent = panelText('panel.checkingGeoip');
     try {
       const result = await api('/api/v1/servers', { method: 'POST', body: JSON.stringify({ action: 'geoip', host: normalizedHost }) }) as { location: string; country_name?: string; country_code?: string };
       select.value = result.location;
-      hint.textContent = `موقعیت تشخیص‌داده‌شده: ${result.country_name || ''} · ${result.country_code || ''} · ${result.location === 'iran' ? 'ایران' : 'خارج از ایران'}`;
-    } catch (error) { hint.textContent = `GeoIP انجام نشد: ${messageFrom(error)} · موقعیت را دستی انتخاب کن.`; }
+      hint.textContent = panelText('panel.detectedLocation', { v0: result.country_name || '', v1: result.country_code || '', v2: result.location === 'iran' ? panelText('panel.iran') : panelText('panel.outsideIran') });
+    } catch (error) { hint.textContent = panelText('panel.geoipLookupFailedSelectALocation', { value: messageFrom(error) }); }
   }
 
   const serverHost = element<HTMLInputElement>('#serverHost');
@@ -96,12 +99,12 @@ export function createServerManagement({ state, api, refreshAll, runPanelUpdate,
     setValue('location', server.location || 'abroad');
     (form.elements.namedItem('auto_geoip') as HTMLInputElement).checked = Boolean(server.auto_geoip ?? true);
     (form.elements.namedItem('ssh_password') as HTMLInputElement).value = '';
-    if (editGeoHint) editGeoHint.textContent = 'با تغییر IP، موقعیت از GeoIP دوباره تشخیص داده می‌شود؛ در صورت خطا این انتخاب حفظ می‌شود.';
+    if (editGeoHint) editGeoHint.textContent = panelText('panel.whenTheIpChangesGeoipChecks');
     const proxies = form.elements.namedItem('proxy_server_id') as HTMLSelectElement;
-    proxies.innerHTML = '<option value="">بدون پروکسی</option>' + state.servers.filter((item) => item.id !== id).map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.id)} · ${escapeHtml(item.host)}</option>`).join('');
+    proxies.innerHTML = `<option value="">${panelHtml('panel.noProxy')}</option>` + state.servers.filter((item) => item.id !== id).map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.id)} · ${escapeHtml(item.host)}</option>`).join('');
     proxies.value = server.proxy_server_id || '';
     const lines = form.elements.namedItem('proxy_line_id') as HTMLSelectElement;
-    lines.innerHTML = '<option value="">بدون خط پروکسی</option>' + state.proxyLines.filter((line) => !line.runtime_only && line.private_ready !== false).map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} · ${escapeHtml(line.protocol)} · ${escapeHtml(line.address)}:${escapeHtml(line.port)}</option>`).join('');
+    lines.innerHTML = `<option value="">${panelHtml('panel.noProxyLine')}</option>` + state.proxyLines.filter((line) => !line.runtime_only && line.private_ready !== false && (!line.management_server_id ? !['socks5','https'].includes(line.protocol) : line.management_server_id === server.id && line.management_host === server.host)).map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} · ${escapeHtml(line.protocol)} · ${escapeHtml(line.address)}:${escapeHtml(line.port)}</option>`).join('');
     lines.value = server.proxy_line_id || '';
     const message = element<HTMLElement>('#serverEditMessage');
     if (message) message.textContent = '';
@@ -138,31 +141,106 @@ export function createServerManagement({ state, api, refreshAll, runPanelUpdate,
       ...state.tunnels.filter((tunnel) => String(tunnel.server_id || 'local') === id).map((tunnel) => tunnel.id),
       ...(status?.tunnels || []).map((tunnel) => tunnel.id),
     ]).size;
-    if (old && host !== old.host && tunnelCount && !window.confirm(`IP سرور عوض می‌شود؛ تنظیمات ${tunnelCount} تونل مرتبط در هر دو سمت اعمال و endpointهایشان restart می‌شوند. ادامه می‌دهی؟`)) return;
+    if (old && host !== old.host && tunnelCount && !window.confirm(panelText('panel.theServerIpWillChangeBoth', { value: tunnelCount }))) return;
     const connectionChanged = Boolean(old && (host !== old.host || user !== old.user || proxyServerId !== (old.proxy_server_id || '') || proxyLineId !== (old.proxy_line_id || '') || password));
+    if (connectionChanged) state.serverSshChecks.delete(id);
     button.disabled = true;
-    message.textContent = connectionChanged ? 'در حال بررسی SSH و اعمال تغییر اتصال…' : 'در حال ذخیرهٔ موقعیت سرور برای نقشه…';
+    message.textContent = connectionChanged ? panelText('panel.checkingSshAndApplyingConnectionChanges') : panelText('panel.savingServerLocationForTheMap');
     const request = api('/api/v1/servers', { method: 'POST', body: JSON.stringify({ action: 'update-connection', id, host, user, location, auto_geoip: autoGeoIp, proxy_server_id: proxyServerId, proxy_line_id: proxyLineId, ssh_password: password }) });
     (form.elements.namedItem('ssh_password') as HTMLInputElement).value = '';
     try {
       const result = await request as { geoip?: { country_name?: string; country_code?: string }; geoip_error?: string; updated_tunnels?: number; restarted_endpoints?: number; rewrite_state?: string; error?: string };
-      const geo = result.geoip ? ` GeoIP: ${result.geoip.country_name || ''} · ${result.geoip.country_code || ''}.` : result.geoip_error ? ` GeoIP تشخیص نداد: ${result.geoip_error}` : '';
+      const geo = result.geoip ? ` GeoIP: ${result.geoip.country_name || ''} · ${result.geoip.country_code || ''}.` : result.geoip_error ? ` ${panelText('panel.geoipLookupFailed', { value: result.geoip_error })}` : '';
       if (result.rewrite_state === 'pending') {
-        message.textContent = `IP جدید ذخیره شد، اما بازنویسی تونل/فوروارد/Mesh کامل نشد و وضعیت سرویس تأیید نشده است. خطا: ${result.error || 'نامشخص'} · از ردیف سرور «تلاش دوباره» را بزن.${geo}`;
+        message.textContent = panelText('panel.newIpSavedButTunnelForwarding', { v0: result.error || panelText('panel.unknown'), v1: geo });
         await refreshAll();
         return;
       }
-      message.textContent = `اتصال ذخیره شد. ${result.updated_tunnels || 0} تونل به‌روزرسانی و ${result.restarted_endpoints || 0} سمت راه‌اندازی مجدد شد.${geo}`;
+      message.textContent = panelText('panel.connectionSavedTunnelsUpdatedEndpointsRestarted', { v0: result.updated_tunnels || 0, v1: result.restarted_endpoints || 0, v2: geo });
       await refreshAll();
       setTimeout(() => { if (element<HTMLDialogElement>('#serverEditDialog')?.open) closeServerEdit(); }, 1200);
     } catch (error) { message.textContent = messageFrom(error); await refreshAll(); }
     finally { button.disabled = false; }
   });
 
+  const trustForm = element<HTMLFormElement>('#serverMeshTrustForm');
+  const trustFile = element<HTMLInputElement>('#serverMeshTrustFile');
+  const trustReview = element<HTMLButtonElement>('#serverMeshTrustReview');
+  const trustCommit = element<HTMLButtonElement>('#serverMeshTrustCommit');
+  const trustStatus = element<HTMLElement>('#serverMeshTrustStatus');
+  const trustRows = element<HTMLElement>('#serverMeshTrustRows');
+  let trustTicket = '';
+  let trustBusy = false;
+  const trustPost = (body: object) => api('/api/v1/mesh/wg-consent-trustfile', {
+    method: 'POST', body: JSON.stringify(body),
+  });
+  const trustLabels: Record<string, string> = {
+    known: panelText('panel.alreadyVerified'), matched: panelText('panel.readyToMatch'), missing: panelText('panel.nodeOrIntermediaryKeyMissingFrom'),
+  };
+
+  function clearTrustReview() {
+    trustTicket = '';
+    if (trustCommit) trustCommit.hidden = true;
+    trustRows?.replaceChildren();
+  }
+  trustFile?.addEventListener('change', clearTrustReview);
+  trustForm?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (state.role !== 'admin' || trustBusy || !trustFile || !trustCommit || !trustStatus || !trustReview || !trustRows) return;
+    clearTrustReview();
+    const file = trustFile.files?.[0];
+    if (!file || file.size < 1 || file.size > 32768) {
+      trustStatus.textContent = panelText('panel.selectAKnownHostsFileUp');
+      return;
+    }
+    trustBusy = trustReview.disabled = trustFile.disabled = true;
+    try {
+      const knownHosts = await file.text();
+      if (/-----BEGIN [^\r\n]*PRIVATE KEY-----/.test(knownHosts)) {
+        throw new Error(panelText('panel.thisFileContainsAPrivateKey'));
+      }
+      const result = await trustPost({ known_hosts: knownHosts }) as {
+        nodes: {id:string; host:string; state:string}[]; ticket?: string;
+      };
+      for (const node of result.nodes) {
+        const item = document.createElement('li');
+        item.textContent = node.id + ' · ' + (trustLabels[node.state] || panelText('panel.statusUnknown'));
+        trustRows.append(item);
+      }
+      trustTicket = result.ticket || '';
+      trustCommit.hidden = !trustTicket;
+      trustStatus.textContent = trustTicket ? panelText('panel.reviewTheListKeysWillBe')
+        : result.nodes.every(n => n.state === 'known') ? panelText('panel.allNodeIdentitiesAreAlreadyRegistered') : panelText('panel.noNewKeysToMatch');
+    } catch (error) {
+      trustStatus.textContent = messageFrom(error);
+    } finally {
+      trustBusy = trustReview.disabled = trustFile.disabled = false;
+      trustFile.value = '';
+    }
+  });
+  trustCommit?.addEventListener('click', async () => {
+    if (state.role !== 'admin' || trustBusy || !trustTicket || !trustStatus || !trustReview || !trustFile) return;
+    const ticket = trustTicket;
+    trustTicket = '';
+    trustCommit.hidden = true;
+    trustBusy = trustReview.disabled = trustFile.disabled = true;
+    trustStatus.textContent = panelText('panel.verifyingKeysForNodesAndRegistered');
+    try {
+      const result = await trustPost({ ticket, confirm: true }) as { registered: number; remaining: number };
+      trustRows?.replaceChildren();
+      trustStatus.textContent = panelText('panel.registeredCount', { count: result.registered }) + ' ' + (result.remaining
+        ? panelText('panel.remainingCount', { count: result.remaining }) : panelText('panel.allNodeIdentitiesAreReadyMesh'));
+    } catch (error) {
+      trustStatus.textContent = messageFrom(error);
+    } finally {
+      trustBusy = trustReview.disabled = trustFile.disabled = false;
+    }
+  });
+
   const installPanel = element<HTMLInputElement>('#serverForm [name=install]');
   const registerSubmit = element<HTMLButtonElement>('#serverRegisterSubmit');
   function renderRegisterAction(): void {
-    if (registerSubmit) registerSubmit.textContent = installPanel?.checked ? 'ثبت سرور و نصب / به‌روزرسانی پنل' : 'فقط ثبت سرور';
+    setPanelText(registerSubmit, () => installPanel?.checked ? panelText('panel.registerServerAndInstallOrUpdate') : panelText('panel.registerServerOnly'));
   }
   installPanel?.addEventListener('change', renderRegisterAction);
   renderRegisterAction();
@@ -185,16 +263,16 @@ export function createServerManagement({ state, api, refreshAll, runPanelUpdate,
     const password = form.elements.namedItem('ssh_password') as HTMLInputElement;
     const message = element<HTMLElement>('#serverMessage');
     if (!message) return;
-    message.textContent = shouldInstall ? 'در حال ثبت سرور و نصب پنل از طریق SSH…' : 'در حال ثبت سرور…';
+    message.textContent = shouldInstall ? panelText('panel.registeringServerAndInstallingPanelOver') : panelText('panel.registeringServer');
     const payload = JSON.stringify(data);
     password.value = '';
     try {
       const result = await api('/api/v1/servers', { method: 'POST', body: payload }) as { geoip?: { country_name?: string; country_code?: string }; geoip_error?: string };
-      const geo = result.geoip ? ` موقعیت با GeoIP: ${result.geoip.country_name || ''} · ${result.geoip.country_code || ''}.` : result.geoip_error ? ` GeoIP در دسترس نبود؛ موقعیت انتخابی حفظ شد (${result.geoip_error}).` : '';
+      const geo = result.geoip ? ` ${panelText('panel.geoipLocation2', { v0: result.geoip.country_name || '', v1: result.geoip.country_code || '' })}` : result.geoip_error ? ` ${panelText('panel.geoipUnavailableKeptTheSelectedLocation', { value: result.geoip_error })}` : '';
       form.reset();
       (form.elements.namedItem('user') as HTMLInputElement).value = 'root';
       renderRegisterAction();
-      message.textContent = `${shouldInstall ? 'سرور ثبت شد و نصب / به‌روزرسانی پنل انجام شد.' : 'سرور ثبت شد؛ پنل نصب یا به‌روزرسانی نشد.'}${geo}`;
+      message.textContent = `${shouldInstall ? panelText('panel.serverRegisteredAndPanelInstalledOr') : panelText('panel.serverRegisteredWithoutInstallingOrUpdating')}${geo}`;
       await refreshAll();
     } catch (error) { message.textContent = messageFrom(error); await refreshAll(); }
   });
@@ -210,49 +288,58 @@ export function createServerManagement({ state, api, refreshAll, runPanelUpdate,
     const id = button.dataset.id || '';
     const action = button.dataset.serverAction || '';
     if (action === 'edit') { openServerEdit(id); return; }
-    if (action === 'delete' && !window.confirm(`سرور ${id} از فهرست حذف شود؟`)) return;
+    if (action === 'delete' && !window.confirm(panelText('panel.removeServerFromTheList', { name: id }))) return;
     if (action === 'install') { await runServerUpdate(id, button); return; }
+    if (action === 'test') {
+      const server = state.servers.find(item => item.id === id);
+      if (!server || state.role !== 'admin' || currentSshCheck(state.serverSshChecks.get(id),server)?.phase === 'checking') return;
+      const checking: SshCheck = { connection: sshConnectionKey(server), phase: 'checking', checkedAt: Date.now() };
+      state.serverSshChecks.set(id, checking);
+      renderServers();
+      try {
+        const result = await api(`/api/v1/servers/${encodeURIComponent(id)}/test`, { method: 'POST', body: '{}' });
+        const current = state.servers.find(item => item.id === id);
+        if (state.role !== 'admin' || !current || state.serverSshChecks.get(id) !== checking || sshConnectionKey(current) !== checking.connection) return;
+        if (result?.ok !== true || result?.reachable !== true) throw new Error(panelText('panel.pendingCheck'));
+        const verified: SshCheck = { ...checking, phase: 'verified', checkedAt: Date.now() };
+        state.serverSshChecks.set(id, verified);
+        renderServers();
+        showServerUpdateDialog({ title: panelText('panel.sshConnected2'), subtitle: id, body: panelText('panel.sshAccessVerified') });
+        // Never let a manual success claim permanent or managed-service reachability.
+        setTimeout(() => { if (state.serverSshChecks.get(id) === verified) { state.serverSshChecks.delete(id); renderServers(); } }, SSH_CHECK_TTL_MS);
+        await refreshAll();
+      } catch (error) {
+        if (state.serverSshChecks.get(id) === checking) { state.serverSshChecks.delete(id); renderServers(); window.alert(messageFrom(error)); }
+      } finally {
+        if (state.serverSshChecks.get(id) === checking) { state.serverSshChecks.delete(id); renderServers(); }
+      }
+      return;
+    }
+    if (action === 'delete') state.serverSshChecks.delete(id);
     button.disabled = true;
     try {
       if (action === 'host-rewrite-retry') {
         const result = await api(`/api/v1/servers/${encodeURIComponent(id)}/host-rewrite/retry`, { method: 'POST', body: '{}' }) as { rewrite_state?: string; error?: string };
-        if (result.rewrite_state === 'pending') window.alert(`بازنویسی هنوز معوق است و IP ثبت‌شده حفظ شده است. خطا: ${result.error || 'نامشخص'}`);
-      }
-      if (action === 'ipsec-preflight') {
-        const result = await api(`/api/v1/servers/${encodeURIComponent(id)}/ipsec-preflight`, { method: 'POST', body: '{}' }) as { ok?: boolean; output?: string; mode?: string; ike_runtime_ready?: boolean };
-        const safe = result.ok === true;
-        const panelOnly = safe && result.mode === 'isolated-mmd';
-        showServerUpdateDialog({
-          title: panelOnly ? 'آپدیت فقط پنل مجاز است' : safe ? 'تداخلی در بررسی IPsec دیده نشد' : 'تداخل IPsec پیدا شد',
-          subtitle: id,
-          body: panelOnly
-            ? result.ike_runtime_ready
-              ? 'آپدیت به MMD دست نمی‌زند. strongSwan جداگانهٔ آوا آماده است؛ سلامت تونل در این بررسی تأیید نمی‌شود.'
-              : 'آپدیت به MMD دست نمی‌زند. ساخت تونل جدید IKEv2 تا آماده‌شدن strongSwan جداگانهٔ آوا غیرفعال می‌ماند.'
-            : safe ? 'مسیر کتابخانه‌ها و پورت‌های IKE بررسی شدند. این بررسی فقط خواندنی است و سلامت تونل را تأیید نمی‌کند.'
-            : 'آوامش برای جلوگیری از قطع VPN موجود، نصب و به‌روزرسانی اسلیو را متوقف می‌کند. هیچ سرویسی تغییر نکرد.',
-          details: result.output,
-        });
-        return;
+        if (result.rewrite_state === 'pending') window.alert(panelText('panel.rewritePendingTheRegisteredIpWas', { value: result.error || panelText('panel.unknown') }));
       }
       if (action === 'delete') {
         const result = await api('/api/v1/servers', { method: 'POST', body: JSON.stringify({ action: 'delete', id }) });
         if (Array.isArray(result?.detached_proxy_servers) && result.detached_proxy_servers.length) {
-          window.alert(`سرور حذف شد. مسیر SSH این سرورها مستقیم شد:\n${result.detached_proxy_servers.join('\n')}`);
+          window.alert(panelText('panel.serverRemovedTheseServersNowUse', { value: result.detached_proxy_servers.join('\n') }));
         }
         if (Array.isArray(result?.cleanup_warnings) && result.cleanup_warnings.length) {
-          window.alert(`سرور حذف شد؛ پاک‌سازی چند سرویس کامل نشد:\n${result.cleanup_warnings.join('\n')}`);
+          window.alert(panelText('panel.serverRemovedCleanupIncompleteForSome', { value: result.cleanup_warnings.join('\n') }));
         }
       } else if (action !== 'host-rewrite-retry') {
         await api(`/api/v1/servers/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: '{}' });
-        showServerUpdateDialog({ title: 'اتصال SSH برقرار است', subtitle: id, body: 'دسترسی SSH سرور تأیید شد.' });
+        showServerUpdateDialog({ title: panelText('panel.sshConnected2'), subtitle: id, body: panelText('panel.sshAccessVerified') });
       }
       await refreshAll();
     } catch (error) {
       if (action === 'host-rewrite-retry' && error instanceof ApiNetworkError) {
         let refreshed = false;
         try { await refreshAll(); refreshed = true; } catch { /* The manual status refresh remains available. */ }
-        window.alert(`پاسخ سرور به درخواست بازنویسی نرسید؛ ممکن است عملیات کامل شده باشد یا هنوز در حال اجرا باشد. ${refreshed ? 'وضعیت سرور تازه شد؛ اگر بازنویسی هنوز معوق باشد، دکمهٔ تلاش دوباره باقی می‌ماند.' : 'تازه‌سازی وضعیت هم انجام نشد؛ از «بررسی وضعیت‌ها» استفاده کن.'} ارسال دوباره امن است و در سمت سرور هم‌زمان اجرا نمی‌شود.`);
+        window.alert(panelText('panel.noResponseToTheRewriteRequest', { value: refreshed ? panelText('panel.serverStatusRefreshedRetryRemainsAvailable') : panelText('panel.statusRefreshAlsoFailedSelectCheck') }));
       } else {
         window.alert(messageFrom(error));
       }

@@ -1,0 +1,183 @@
+name: Mesh offline regression
+on:
+  push:
+    branches: ['release/epsilon.*', 'test/mesh-incremental-underlays']
+  pull_request:
+    paths:
+      - 'tunnelmgr/**'
+      - 'packaging/**'
+      - 'install.sh'
+      - 'scripts/install-preview.sh'
+      - 'scripts/update-release.sh'
+      - 'scripts/github-update-bootstrap.sh'
+      - 'scripts/check-installer-lock.py'
+      - 'scripts/check-ai-access-http.py'
+      - 'scripts/check-panel-theme.py'
+      - 'scripts/check-panel-theme.mjs'
+      - 'scripts/check-panel-localization.mjs'
+      - 'web/**'
+      - 'scripts/check-panel-assistant-*.py'
+      - 'scripts/check-tunnel-lifecycle.py'
+      - 'scripts/check-server-host-rewrite.py'
+      - 'scripts/check-mesh-*.py'
+      - 'scripts/test-mesh-wg-linux.py'
+      - 'scripts/test-mesh-wg-panel-linux.py'
+      - 'scripts/mesh-wg-systemd-fixture.py'
+      - 'scripts/check-core-installer.py'
+      - 'scripts/sync-dependencies.py'
+      - 'scripts/check-certbot-optional.py'
+      - 'scripts/check-retention.py'
+      - 'scripts/check-managed-server-bundle.py'
+      - 'scripts/check-backhaul-install-bundle.py'
+      - 'scripts/check-backhaul-ip-pair.py'
+      - 'scripts/check-backhaul-legacy-preflight.py'
+      - 'vendor/backhaul/**'
+      - 'vendor/backpack/**'
+      - 'vendor/avamesh-readonly/**'
+      - 'scripts/check-go-*.py'
+      - 'scripts/install-go-readonly.sh'
+      - 'cmd/avamesh-readonly/**'
+      - 'internal/readonly/**'
+      - 'scripts/install-backpack.sh'
+      - 'scripts/check-backpack-mesh.py'
+      - 'scripts/check-backpack-speedtest.py'
+      - 'scripts/test-backpack-pair.py'
+      - 'scripts/check-github-update.py'
+      - 'scripts/check-ssh-management-*.py'
+      - 'scripts/github-update.py'
+      - 'scripts/retention.py'
+      - 'scripts/install-log-retention.sh'
+      - 'scripts/test-mesh-staged-vm.sh'
+      - 'scripts/mesh-staged-vm-fixture.py'
+      - '.github/workflows/mesh-regression.yml'
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify native Go bundle and migration parity
+        run: |
+          sh scripts/install-go-readonly.sh verify
+          test -x vendor/avamesh-readonly/avamesh-readonly-linux-amd64
+          python3 -B scripts/check-go-readonly-parity.py vendor/avamesh-readonly/avamesh-readonly-linux-amd64
+          python3 -B scripts/check-go-primary.py vendor/avamesh-readonly/avamesh-readonly-linux-amd64
+          AVAMESH_GO_NATIVE_PRIMARY=1 python3 -B scripts/check-go-traffic-parity.py vendor/avamesh-readonly/avamesh-readonly-linux-amd64
+          python3 -B scripts/check-haproxy-stats.py
+          python3 -B scripts/check-panel-performance.py
+      - name: Validate shell and exercise offline Mesh regression fixtures
+        run: |
+          sh -n install.sh
+          sh -n scripts/install-preview.sh
+          sh -n scripts/install-backpack.sh
+          sh scripts/install-backpack.sh verify
+          python3 -B scripts/check-backpack-mesh.py
+          python3 -B scripts/check-backpack-speedtest.py
+          python3 -B scripts/check-ipip-pair-preflight.py
+          python3 -B scripts/check-installer-lock.py
+          python3 -B scripts/check-certbot-optional.py
+          python3 -B scripts/check-retention.py
+          python3 -B scripts/check-managed-server-bundle.py
+          python3 -B scripts/check-backhaul-install-bundle.py
+          python3 -B scripts/check-backhaul-ip-pair.py
+          python3 -B scripts/check-backhaul-legacy-preflight.py \
+            LegacyUpgrade.test_legacy_file_mode_preserves_running_backhaul_during_panel_upgrade \
+            LegacyUpgrade.test_backhaul_failure_at_commit_rolls_back_panel_and_managed_runtime
+          python3 -B scripts/check-github-update.py
+          python3 -B scripts/check-ai-access-http.py
+          python3 -B scripts/check-tunnel-lifecycle.py
+          python3 -B scripts/check-xray-host-status.py
+          python3 -B scripts/check-ssh-management-proxy.py
+          python3 -B scripts/check-server-host-rewrite.py
+          for script in scripts/check-mesh-*.py; do
+            echo "Running ${script}"
+            python3 -B "${script}"
+          done
+      - name: Validate management proxy configuration with pinned Linux Xray
+        if: startsWith(github.ref_name, 'release/epsilon.')
+        run: python3 -B scripts/check-ssh-management-xray-linux.py
+      - name: Exercise group consent in the real Chromium UI
+        if: startsWith(github.ref_name, 'release/epsilon.')
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mesh-browser"
+          "$RUNNER_TEMP/mesh-browser/bin/python" -m pip install playwright==1.56.0
+          "$RUNNER_TEMP/mesh-browser/bin/python" -m playwright install --with-deps chromium
+          AVAMESH_BROWSER=1 "$RUNNER_TEMP/mesh-browser/bin/python" -B scripts/check-mesh-wg-enrollment.py
+          AVAMESH_BROWSER=1 "$RUNNER_TEMP/mesh-browser/bin/python" -B scripts/check-mesh-wg-readiness.py
+          AVAMESH_AI_BROWSER=1 "$RUNNER_TEMP/mesh-browser/bin/python" -B scripts/check-ai-access-http.py
+          "$RUNNER_TEMP/mesh-browser/bin/python" -m pip install mcp==1.26.0
+          "$RUNNER_TEMP/mesh-browser/bin/python" -B scripts/check-mcp-connector.py
+          npm ci
+          export AVA_CHROME_BIN="$("$RUNNER_TEMP/mesh-browser/bin/python" -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path)')"
+          test -x "$AVA_CHROME_BIN"
+          node --test --test-concurrency=1 scripts/check-panel-openai-assistant.mjs scripts/check-panel-forward-loading.mjs scripts/check-panel-assistant-network-visual.mjs scripts/check-panel-theme.mjs scripts/check-panel-localization.mjs scripts/check-panel-backpack-speedtest.mjs
+      - name: Verify the isolated UDP overlay with real Linux packets
+        run: |
+          sudo apt-get update -qq
+          sudo env NEEDRESTART_MODE=l apt-get install -y --no-install-recommends wireguard-tools bird2 iputils-ping python3-cryptography nftables
+          /usr/bin/python3 -B scripts/test-backpack-pair.py
+          /usr/bin/python3 -B scripts/check-retired-service-http.py
+          /usr/bin/python3 -B scripts/check-retired-service-finance.py
+          /usr/bin/python3 -B scripts/check-panel-assistant-http.py
+          /usr/bin/python3 -B scripts/check-panel-theme.py
+          /usr/bin/python3 -B scripts/check-panel-assistant-outbound.py
+          /usr/bin/python3 -B scripts/check-panel-assistant-tunnels.py
+          /usr/bin/python3 -B scripts/check-panel-assistant-openai.py
+          sudo modprobe ipip
+          sudo modprobe wireguard
+          python3 -B scripts/check-core-installer.py --linux-packages
+          sudo env AVAMESH_LAB_REAL_SYSTEMD=1 python3 -B scripts/test-mesh-wg-linux.py
+      - name: Verify the panel upgrades a live mesh point to point
+        if: always()
+        run: sudo env AVAMESH_LAB_REAL_SYSTEMD=1 python3 -B scripts/test-mesh-wg-panel-linux.py
+
+  staged-vm:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        mesh_lease: [borrowed, fresh]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install VM test tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils ubuntu-keyring
+          if [ -c /dev/kvm ]; then sudo chmod g+rw /dev/kvm; sudo chgrp "$(id -gn)" /dev/kvm; fi
+      - name: Install a test-signed bundle and reboot a disposable Ubuntu guest
+        env:
+          MESH_LEASE: ${{ matrix.mesh_lease }}
+        run: bash scripts/test-mesh-staged-vm.sh "$MESH_LEASE"
+  archive-candidate:
+    if: github.event_name == 'push' && (startsWith(github.ref_name, 'release/epsilon.'))
+    needs: [offline, staged-vm]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the release candidate with the signing runner's archive format
+        id: candidate
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#release/}"
+          python3 scripts/check-release-version.py "$tag"
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+          mkdir -p dist
+          archive="dist/avameshsystem-$tag.tar.gz"
+          git archive --format=tar.gz --prefix="avameshsystem-$tag/" "$GITHUB_SHA" > "$archive"
+          test "$(git get-tar-commit-id < <(gzip -dc "$archive"))" = "$GITHUB_SHA"
+          sha256sum "$archive" | tee dist/archive.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.candidate.outputs.tag }}-audited-candidate
+          path: |
+            dist/avameshsystem-*.tar.gz
+            dist/archive.sha256
+          if-no-files-found: error
+          retention-days: 3

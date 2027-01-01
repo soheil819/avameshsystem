@@ -1,0 +1,1318 @@
+diff --git a/cmd/defaults.go b/cmd/defaults.go
+index 1ef74b0..04f63c3 100644
+--- a/cmd/defaults.go
++++ b/cmd/defaults.go
+@@ -1,6 +1,7 @@
+ package cmd
+ 
+ import (
++	"crypto/x509"
+ 	"fmt"
+ 	"net"
+ 	"os"
+@@ -233,6 +234,7 @@ func validateConfig(cfg *config.Config) error {
+ 		checkGRE,
+ 		checkFallbackChain,
+ 		checkPeerAuth,
++		checkWSSCA,
+ 		checkDefaultToken,
+ 		checkPortProtocol,
+ 		checkEncryption,
+@@ -389,6 +391,22 @@ func checkXray(cfg *config.Config) error {
+ 
+ // checkPeerAuth refuses a peer_auth this engine does not know. A typo would
+ // otherwise read as "accept the old handshake" — the weaker of the two.
++func checkWSSCA(cfg *config.Config) error {
++	c := cfg.Client
++	if c.WSSCA == "" {
++		return nil
++	}
++	if (c.Transport != config.WSS && c.Transport != config.WSSMUX) || c.PeerAuth != network.PeerAuthRequired ||
++		len(c.FallbackTransports) != 0 || c.SimpleAuth {
++		return fmt.Errorf("wss_ca requires strict WSS or WSSMux without compatibility fallbacks")
++	}
++	data, err := os.ReadFile(c.WSSCA)
++	if err != nil || len(data) > 1<<20 || !x509.NewCertPool().AppendCertsFromPEM(data) {
++		return fmt.Errorf("invalid WSS CA bundle")
++	}
++	return nil
++}
++
+ func checkPeerAuth(cfg *config.Config) error {
+ 	for _, side := range []struct{ name, v string }{{"server", cfg.Server.PeerAuth}, {"client", cfg.Client.PeerAuth}} {
+ 		if side.v != "" && side.v != network.PeerAuthRequired {
+diff --git a/config/config.go b/config/config.go
+index eb0bec0..122d68b 100644
+--- a/config/config.go
++++ b/config/config.go
+@@ -514,6 +514,9 @@ func ValidPortProtocol(v string) bool {
+ 
+ // ClientConfig represents the configuration for the client.
+ type ClientConfig struct {
++	// WSSCA pins certificate trust for the plain WSS engine without legacy fallback.
++	WSSCA string `toml:"wss_ca"`
++
+ 	// Native ([client.naive]) optionally reaches the loopback reverse target through a tunnel-owned official Chromium Naive helper; experimental and disabled when empty.
+ 	Naive NaiveClientConfig `toml:"naive"`
+ 	// Xray optionally reaches the loopback reverse target through a restricted tunnel-owned XHTTP or Vision helper.
+diff --git a/internal/client/compat.go b/internal/client/compat.go
+index ea6e7ea..9d51364 100644
+--- a/internal/client/compat.go
++++ b/internal/client/compat.go
+@@ -2,7 +2,10 @@ package client
+ 
+ import (
+ 	"context"
++	"crypto/tls"
++	"crypto/x509"
+ 	"github.com/backpack/backpack/internal/plain/core"
++	"os"
+ 	"sync"
+ 	"time"
+ 
+@@ -39,6 +42,19 @@ func (c *Client) startCompat(ctx context.Context, tr config.TransportType, endpo
+ 	if ctx.Err() != nil {
+ 		return nil
+ 	}
++	if path := c.config.WSSCA; path != "" {
++		if tr != config.WSS && tr != config.WSSMUX {
++			return nil
++		}
++		pem, err := os.ReadFile(path)
++		roots := x509.NewCertPool()
++		if err != nil || !roots.AppendCertsFromPEM(pem) {
++			c.logger.Error("could not load the configured WSS trust anchor")
++			return nil
++		}
++		route := &core.Route{Endpoints: endpoints, Outbound: outbound, WSSConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13}}
++		return c.startPlain(ctx, tr, route, nil)
++	}
+ 	cr := &compatRunner{}
+ 	go func() {
+ 		legacy := false
+diff --git a/internal/plain/core/route.go b/internal/plain/core/route.go
+index 7f8645d..26a7f8e 100644
+--- a/internal/plain/core/route.go
++++ b/internal/plain/core/route.go
+@@ -2,6 +2,7 @@ package core
+ 
+ import (
+ 	"context"
++	"crypto/tls"
+ 	"net"
+ 	"time"
+ 
+@@ -23,6 +24,7 @@ import (
+ // Route: that dial stays local, and a proxy or interface meant for the uplink
+ // would break it.
+ type Route struct {
++	WSSConfig *tls.Config
+ 	Endpoints *network.Endpoints
+ 	Outbound  *network.Outbound
+ }
+diff --git a/internal/plain/core/ws_trust_test.go b/internal/plain/core/ws_trust_test.go
+new file mode 100644
+index 0000000..70d39bf
+--- /dev/null
++++ b/internal/plain/core/ws_trust_test.go
+@@ -0,0 +1,56 @@
++package core
++
++import (
++	"context"
++	"crypto/tls"
++	"crypto/x509"
++	"errors"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/backpack/backpack/config"
++	"github.com/gorilla/websocket"
++)
++
++func TestVerifiedWSSRejectsUntrustedCA(t *testing.T) {
++	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		u := websocket.Upgrader{}
++		c, e := u.Upgrade(w, r, nil)
++		if e == nil {
++			c.Close()
++		}
++	}))
++	defer srv.Close()
++	address := strings.TrimPrefix(srv.URL, "https://")
++	trusted := x509.NewCertPool()
++	trusted.AddCert(srv.Certificate())
++	for _, tc := range []struct {
++		name string
++		pool *x509.CertPool
++		ok   bool
++	}{
++		{"trusted", trusted, true},
++		{"untrusted", x509.NewCertPool(), false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			r := &Route{WSSConfig: &tls.Config{RootCAs: tc.pool, MinVersion: tls.VersionTLS13}}
++			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
++			defer cancel()
++			c, e := WebSocketDialer(ctx, r, address, "", "/channel", time.Second, time.Second, true, "unused", config.WSS, 1, 0, 0)
++			if tc.ok {
++				if e != nil {
++					t.Fatal(e)
++				}
++				c.Close()
++			} else {
++				var unknown x509.UnknownAuthorityError
++				if !errors.As(e, &unknown) {
++					t.Fatalf("expected untrusted TLS certificate, got %v", e)
++				}
++			}
++		})
++	}
++}
+diff --git a/internal/plain/core/wsdial.go b/internal/plain/core/wsdial.go
+index 8d3903f..af28d87 100644
+--- a/internal/plain/core/wsdial.go
++++ b/internal/plain/core/wsdial.go
+@@ -140,7 +140,10 @@ func attemptDialWebSocket(ctx context.Context, route *Route, addr string, edgeIP
+ 
+ 		// Create a TLS configuration that allows insecure connections
+ 		tlsConfig := &tls.Config{
+-			InsecureSkipVerify: true, // Skip server certificate verification
++			InsecureSkipVerify: true, // Legacy stock behavior when no CA is configured.
++		}
++		if route != nil && route.WSSConfig != nil {
++			tlsConfig = route.WSSConfig.Clone()
+ 		}
+ 
+ 		dialer = websocket.Dialer{
+diff --git a/internal/tunoverlay/datagram.go b/internal/tunoverlay/datagram.go
+new file mode 100644
+index 0000000..5cb21d0
+--- /dev/null
++++ b/internal/tunoverlay/datagram.go
+@@ -0,0 +1,144 @@
++package tunoverlay
++
++import (
++	"context"
++	"crypto/tls"
++	"errors"
++	"fmt"
++	"io"
++	"os"
++	"time"
++
++	"github.com/quic-go/quic-go"
++)
++
++func datagramConfig() *quic.Config {
++	return &quic.Config{EnableDatagrams: true, HandshakeIdleTimeout: handshakeTimeout, MaxIdleTimeout: idle,
++		KeepAlivePeriod: heartbeat, MaxIncomingStreams: -1, MaxIncomingUniStreams: -1, InitialPacketSize: 1200}
++}
++
++// Use QUIC's authenticated, unretransmitted DATAGRAM frames. Each valid IPv4
++// packet occupies one frame; there is no second length prefix or reassembly.
++func (p *pump) datagramSession(ctx context.Context, c *quic.Conn, d io.Writer, mtu int) error {
++	if !c.ConnectionState().SupportsDatagrams.Remote {
++		_ = c.CloseWithError(1, "datagrams required")
++		return errors.New("peer does not support QUIC datagrams")
++	}
++	ctx, cancel := context.WithCancel(ctx)
++	defer cancel()
++	gen := p.gen.Add(1)
++	defer p.gen.Add(1)
++	stop := context.AfterFunc(ctx, func() { _ = c.CloseWithError(0, "closed") })
++	defer stop()
++	sent := make(chan error, 1)
++	go func() {
++		var err error
++		defer func() { _ = c.CloseWithError(0, "closed"); sent <- err }()
++		for ctx.Err() == nil {
++			select {
++			case <-ctx.Done():
++				return
++			case q := <-p.queue:
++				if q.gen != gen || len(q.packet) > mtu || !ipv4(q.packet) {
++					continue
++				}
++				if err = c.SendDatagram(q.packet); err != nil {
++					var tooLarge *quic.DatagramTooLargeError
++					if errors.As(err, &tooLarge) {
++						err = nil
++						continue
++					}
++					return
++				}
++			}
++		}
++	}()
++	var result error
++	for ctx.Err() == nil {
++		var data []byte
++		data, result = c.ReceiveDatagram(ctx)
++		if result != nil {
++			break
++		}
++		if len(data) > mtu || !ipv4(data) {
++			continue
++		}
++		if dst, ok := d.(interface{ SetWriteDeadline(time.Time) error }); ok {
++			if result = dst.SetWriteDeadline(time.Now().Add(handshakeTimeout)); result != nil {
++				break
++			}
++		}
++		var n int
++		n, result = d.Write(data)
++		if result != nil {
++			break
++		}
++		if n != len(data) {
++			result = io.ErrShortWrite
++			break
++		}
++	}
++	cancel()
++	_ = c.CloseWithError(0, "closed")
++	if e := <-sent; result == nil {
++		result = e
++	}
++	return result
++}
++
++func runDatagram(ctx context.Context, c config, tlsCfg *tls.Config, out io.Writer) error {
++	ctx, cancel := context.WithCancel(ctx)
++	defer cancel()
++	var listener *quic.Listener
++	if c.role == "listen" {
++		var err error
++		listener, err = quic.ListenAddr(c.endpoint, tlsCfg, datagramConfig())
++		if err != nil {
++			return err
++		}
++		defer listener.Close()
++	}
++	dev, err := openTUN(ctx, c)
++	if err != nil {
++		return err
++	}
++	defer dev.Close()
++	stop := context.AfterFunc(ctx, func() { dev.Close() })
++	defer stop()
++	p := &pump{queue: make(chan queued, 128)}
++	done := make(chan error, 1)
++	go func() { done <- p.readDevice(ctx, dev, c.mtu); cancel() }()
++	defer func() { cancel(); dev.Close(); <-done }()
++	for ctx.Err() == nil {
++		var conn *quic.Conn
++		if listener != nil {
++			conn, err = listener.Accept(ctx)
++			if err != nil && ctx.Err() == nil {
++				return err
++			}
++		} else {
++			req, done := context.WithTimeout(ctx, handshakeTimeout)
++			conn, err = quic.DialAddr(req, c.endpoint, tlsCfg, datagramConfig())
++			done()
++		}
++		if err == nil {
++			fmt.Fprintln(out, "TUN datagram overlay peer authenticated")
++			if e := p.datagramSession(ctx, conn, dev, c.mtu); e != nil && ctx.Err() == nil {
++				fmt.Fprintln(out, "TUN datagram overlay session ended:", e)
++			}
++		}
++		select {
++		case <-ctx.Done():
++		case <-time.After(time.Second):
++		}
++	}
++	select {
++	case e := <-done:
++		done <- e
++		if e != nil && !errors.Is(e, os.ErrClosed) && !errors.Is(e, context.Canceled) {
++			return e
++		}
++	default:
++	}
++	return nil
++}
+diff --git a/internal/tunoverlay/datagram_test.go b/internal/tunoverlay/datagram_test.go
+new file mode 100644
+index 0000000..c2ccaaa
+--- /dev/null
++++ b/internal/tunoverlay/datagram_test.go
+@@ -0,0 +1,126 @@
++package tunoverlay
++
++import (
++	"bytes"
++	"context"
++	"crypto/rand"
++	"encoding/hex"
++	"fmt"
++	"net"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"testing"
++	"time"
++
++	"github.com/quic-go/quic-go"
++)
++
++func TestDatagramsThroughPlainUDP(t *testing.T) {
++	binary := os.Getenv("BACKPACK_TEST_BINARY")
++	if binary == "" {
++		t.Skip("set BACKPACK_TEST_BINARY to a built BackPack executable")
++	}
++	a, b := identities(t)
++	a.network, b.network = "udp", "udp"
++	ac, e := a.tlsConfig()
++	if e != nil {
++		t.Fatal(e)
++	}
++	bc, e := b.tlsConfig()
++	if e != nil {
++		t.Fatal(e)
++	}
++	l, e := quic.ListenAddr("127.0.0.1:0", ac, datagramConfig())
++	if e != nil {
++		t.Fatal(e)
++	}
++	defer l.Close()
++	reserve, e := net.ListenPacket("udp4", "127.0.0.1:0")
++	if e != nil {
++		t.Fatal(e)
++	}
++	entry := reserve.LocalAddr().String()
++	reserve.Close()
++	reserveTCP, e := net.Listen("tcp4", "127.0.0.1:0")
++	if e != nil {
++		t.Fatal(e)
++	}
++	control := reserveTCP.Addr().String()
++	reserveTCP.Close()
++	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
++	defer cancel()
++	var seed [32]byte
++	if _, e = rand.Read(seed[:]); e != nil {
++		t.Fatal(e)
++	}
++	token := hex.EncodeToString(seed[:])
++	start := func(name, config string) {
++		dir := t.TempDir()
++		if e := os.WriteFile(filepath.Join(dir, "bp.toml"), []byte(config), 0600); e != nil {
++			t.Fatal(e)
++		}
++		f, e := os.Create(filepath.Join(dir, name+".log"))
++		if e != nil {
++			t.Fatal(e)
++		}
++		p := exec.CommandContext(ctx, binary, "-c", "bp.toml")
++		p.Dir = dir
++		p.Stdout = f
++		p.Stderr = f
++		if e = p.Start(); e != nil {
++			t.Fatal(e)
++		}
++		t.Cleanup(func() { p.Process.Kill(); p.Wait(); f.Close() })
++	}
++	start("server", fmt.Sprintf("[server]\nbind_addr = %q\ntransport = \"udp\"\npeer_auth = \"required\"\ntoken = %q\naccept_udp = true\nport_protocol = \"udp\"\nports = [%q]\n", control, token, entry+"="+l.Addr().String()))
++	start("client", fmt.Sprintf("[client]\nremote_addr = %q\ntransport = \"udp\"\npeer_auth = \"required\"\ntoken = %q\n", control, token))
++	near, far := &pump{queue: make(chan queued, 8)}, &pump{queue: make(chan queued, 8)}
++	nd, fd := make(packetSink, 4), make(packetSink, 4)
++	ends := make(chan error, 2)
++	go func() {
++		c, e := l.Accept(ctx)
++		if e != nil {
++			ends <- e
++			return
++		}
++		ends <- far.datagramSession(ctx, c, fd, 1120)
++	}()
++	qc, e := quic.DialAddr(ctx, entry, bc, datagramConfig())
++	if e != nil {
++		t.Fatal(e)
++	}
++	go func() { ends <- near.datagramSession(ctx, qc, nd, 1120) }()
++	waitGen(t, near, 1)
++	waitGen(t, far, 1)
++	for _, x := range []struct {
++		p  *pump
++		d  packetSink
++		id byte
++	}{{near, fd, 71}, {far, nd, 72}} {
++		for _, n := range []int{24, 1120} {
++			payload := make([]byte, n)
++			copy(payload, packet(x.id))
++			payload[2], payload[3] = byte(n>>8), byte(n)
++			x.p.queue <- queued{1, payload}
++			select {
++			case received := <-x.d:
++				if !bytes.Equal(received, payload) {
++					t.Fatalf("damaged datagram of %d bytes", n)
++				}
++			case e := <-ends:
++				t.Fatal(e)
++			case <-ctx.Done():
++				t.Fatal("UDP overlay timed out")
++			}
++		}
++	}
++	cancel()
++	for i := 0; i < 2; i++ {
++		select {
++		case <-ends:
++		case <-time.After(time.Second):
++			t.Fatal("UDP overlay did not stop")
++		}
++	}
++}
+diff --git a/internal/tunoverlay/overlay.go b/internal/tunoverlay/overlay.go
+new file mode 100644
+index 0000000..07593b2
+--- /dev/null
++++ b/internal/tunoverlay/overlay.go
+@@ -0,0 +1,360 @@
++// Package tunoverlay carries a point-to-point IPv4 device through one local
++// BackPack stream mapping. It does not modify the existing carrier engine.
++package tunoverlay
++
++import (
++	"context"
++	"crypto/tls"
++	"crypto/x509"
++	"encoding/binary"
++	"errors"
++	"flag"
++	"fmt"
++	"io"
++	"net"
++	"net/netip"
++	"os"
++	"regexp"
++	"strconv"
++	"sync/atomic"
++	"time"
++)
++
++const protocol = "backpack-tun-v1"
++const idle = 30 * time.Second
++const heartbeat = 5 * time.Second
++const handshakeTimeout = 5 * time.Second
++
++type config struct {
++	network                                                 string
++	role, endpoint, iface, local, peer, ca, cert, key, name string
++	mtu                                                     int
++}
++
++var ifaceRE = regexp.MustCompile("^bpt[a-z0-9][a-z0-9-]{0,10}$")
++var nameRE = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$")
++
++func (c config) validate() error {
++	if c.network != "" && c.network != "tcp" && c.network != "udp" {
++		return errors.New("overlay network must be tcp or udp")
++	}
++	if c.network == "udp" && c.mtu > 1120 {
++		return errors.New("UDP overlay MTU cannot exceed 1120")
++	}
++	if c.role != "listen" && c.role != "dial" {
++		return errors.New("role must be listen or dial")
++	}
++	h, p, err := net.SplitHostPort(c.endpoint)
++	port, perr := strconv.Atoi(p)
++	if err != nil || h != "127.0.0.1" || perr != nil || port < 1024 || port > 65535 {
++		return errors.New("endpoint must be 127.0.0.1 and port 1024–65535")
++	}
++	if !ifaceRE.MatchString(c.iface) {
++		return errors.New("interface must begin with bpt and use lowercase ASCII letters, digits or hyphens")
++	}
++	a, e1 := netip.ParseAddr(c.local)
++	b, e2 := netip.ParseAddr(c.peer)
++	if e1 != nil || e2 != nil || !a.Is4() || !b.Is4() || !a.IsPrivate() || !b.IsPrivate() ||
++		a == b || netip.PrefixFrom(a, 30).Masked() != netip.PrefixFrom(b, 30).Masked() ||
++		a.As4()[3]&3 == 0 || a.As4()[3]&3 == 3 || b.As4()[3]&3 == 0 || b.As4()[3]&3 == 3 {
++		return errors.New("local and peer must be distinct usable hosts of the same unused private /30")
++	}
++	if c.mtu < 576 || c.mtu > 1400 {
++		return errors.New("MTU outside 576–1400")
++	}
++	if c.ca == "" || c.cert == "" || c.key == "" || !nameRE.MatchString(c.name) {
++		return errors.New("explicit CA, certificate, key and peer DNS SAN are required")
++	}
++	return nil
++}
++
++func (c config) tlsConfig() (*tls.Config, error) {
++	ca, err := os.ReadFile(c.ca)
++	if err != nil {
++		return nil, err
++	}
++	roots := x509.NewCertPool()
++	if !roots.AppendCertsFromPEM(ca) {
++		return nil, errors.New("invalid CA bundle")
++	}
++	identity, err := tls.LoadX509KeyPair(c.cert, c.key)
++	if err != nil {
++		return nil, err
++	}
++	t := &tls.Config{Certificates: []tls.Certificate{identity}, MinVersion: tls.VersionTLS13,
++		NextProtos: []string{protocol}}
++	if c.role == "listen" {
++		t.ClientAuth = tls.RequireAndVerifyClientCert
++		t.ClientCAs = roots
++	} else {
++		t.RootCAs = roots
++		t.ServerName = c.name
++	}
++	alpn := protocol
++	if c.network == "udp" {
++		alpn = protocol + "-datagram"
++		t.NextProtos = []string{alpn}
++	}
++	t.VerifyConnection = func(st tls.ConnectionState) error {
++		if st.NegotiatedProtocol != alpn || len(st.VerifiedChains) == 0 || len(st.PeerCertificates) == 0 {
++			return errors.New("overlay requires an authenticated v1 TLS peer")
++		}
++		return st.PeerCertificates[0].VerifyHostname(c.name)
++	}
++	return t, nil
++}
++
++func Run(ctx context.Context, args []string, out io.Writer) error {
++	f := flag.NewFlagSet("backpack tun-overlay", flag.ContinueOnError)
++	f.SetOutput(out)
++	var c config
++	var check bool
++	f.StringVar(&c.role, "role", "", "listen or dial")
++	f.StringVar(&c.endpoint, "endpoint", "", "local BackPack mapping or local backend address (127.0.0.1:PORT)")
++	f.StringVar(&c.iface, "iface", "", "owned Linux TUN name, e.g. bptpilot")
++	f.StringVar(&c.local, "local", "", "local IPv4 address")
++	f.StringVar(&c.peer, "peer", "", "peer IPv4 address")
++	f.StringVar(&c.ca, "ca", "", "trusted CA PEM")
++	f.StringVar(&c.cert, "cert", "", "local PEM certificate")
++	f.StringVar(&c.key, "key", "", "local PEM key")
++	f.StringVar(&c.name, "peer-name", "", "expected peer certificate DNS SAN")
++	f.StringVar(&c.network, "network", "tcp", "tcp stream or udp datagram transport")
++	f.IntVar(&c.mtu, "mtu", 1280, "inner IPv4 MTU")
++	f.BoolVar(&check, "check", false, "validate configuration without opening sockets or TUN")
++	if err := f.Parse(args); err != nil {
++		if errors.Is(err, flag.ErrHelp) {
++			return nil
++		}
++		return err
++	}
++	if f.NArg() != 0 {
++		return errors.New("unexpected positional argument")
++	}
++	if err := c.validate(); err != nil {
++		return err
++	}
++	tlsCfg, err := c.tlsConfig()
++	if err != nil {
++		return err
++	}
++	if check {
++		fmt.Fprintln(out, "TUN overlay configuration valid")
++		return nil
++	}
++	if ctx.Err() != nil {
++		return nil
++	}
++	if c.network == "udp" {
++		return runDatagram(ctx, c, tlsCfg, out)
++	}
++	return run(ctx, c, tlsCfg, out)
++}
++
++type queued struct {
++	gen    uint64
++	packet []byte
++}
++type pump struct {
++	gen   atomic.Uint64
++	queue chan queued
++}
++
++func ipv4(p []byte) bool {
++	if len(p) < 20 || p[0]>>4 != 4 {
++		return false
++	}
++	ihl := int(p[0]&15) * 4
++	return ihl >= 20 && ihl <= len(p) && int(binary.BigEndian.Uint16(p[2:4])) == len(p)
++}
++func writeFrame(w io.Writer, packet []byte) error {
++	var h [2]byte
++	binary.BigEndian.PutUint16(h[:], uint16(len(packet)))
++	bufs := net.Buffers{h[:], packet}
++	n, err := bufs.WriteTo(w)
++	if err == nil && n != int64(2+len(packet)) {
++		return io.ErrShortWrite
++	}
++	return err
++}
++func readFrame(r io.Reader, b []byte) ([]byte, error) {
++	var h [2]byte
++	if _, err := io.ReadFull(r, h[:]); err != nil {
++		return nil, err
++	}
++	n := int(binary.BigEndian.Uint16(h[:]))
++	if n > len(b) {
++		return nil, errors.New("TUN frame exceeds MTU")
++	}
++	if _, err := io.ReadFull(r, b[:n]); err != nil {
++		return nil, err
++	}
++	if n != 0 && !ipv4(b[:n]) {
++		return nil, errors.New("invalid IPv4 packet")
++	}
++	return b[:n], nil
++}
++func (p *pump) readDevice(ctx context.Context, d io.Reader, mtu int) error {
++	// Read one byte beyond MTU so truncation cannot silently accept an oversize packet.
++	b := make([]byte, mtu+1)
++	for ctx.Err() == nil {
++		n, err := d.Read(b)
++		if err != nil {
++			return err
++		}
++		gen := p.gen.Load()
++		if gen%2 == 0 || n > mtu || !ipv4(b[:n]) {
++			continue
++		}
++		select {
++		case p.queue <- queued{gen, append([]byte(nil), b[:n]...)}:
++		default:
++		}
++	}
++	return ctx.Err()
++}
++func (p *pump) session(ctx context.Context, c net.Conn, d io.Writer, mtu int) error {
++	ctx, cancel := context.WithCancel(ctx)
++	defer cancel()
++	defer c.Close()
++	gen := p.gen.Add(1)
++	defer p.gen.Add(1)
++	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
++	defer stop()
++	sent := make(chan error, 1)
++	go func() {
++		ticks := time.NewTicker(heartbeat)
++		defer ticks.Stop()
++		var err error
++		defer func() { _ = c.Close(); sent <- err }()
++		for ctx.Err() == nil {
++			var payload []byte
++			select {
++			case <-ctx.Done():
++				return
++			case <-ticks.C:
++			case q := <-p.queue:
++				if q.gen != gen {
++					continue
++				}
++				payload = q.packet
++			}
++			if err = c.SetWriteDeadline(time.Now().Add(handshakeTimeout)); err != nil {
++				return
++			}
++			if err = writeFrame(c, payload); err != nil {
++				return
++			}
++		}
++	}()
++	buf := make([]byte, mtu)
++	var result error
++	for ctx.Err() == nil {
++		if result = c.SetReadDeadline(time.Now().Add(idle)); result != nil {
++			break
++		}
++		var data []byte
++		data, result = readFrame(c, buf)
++		if result != nil {
++			break
++		}
++		if len(data) == 0 {
++			continue
++		}
++		// A full TUN TX queue cannot block reconnect forever.
++		if dst, ok := d.(interface{ SetWriteDeadline(time.Time) error }); ok {
++			if result = dst.SetWriteDeadline(time.Now().Add(handshakeTimeout)); result != nil {
++				break
++			}
++		}
++		var n int
++		n, result = d.Write(data)
++		if result != nil {
++			break
++		}
++		if n != len(data) {
++			result = io.ErrShortWrite
++			break
++		}
++	}
++	cancel()
++	_ = c.Close()
++	if e := <-sent; result == nil {
++		result = e
++	}
++	return result
++}
++func authenticate(ctx context.Context, raw net.Conn, cfg *tls.Config, role string) (*tls.Conn, error) {
++	hctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
++	defer cancel()
++	var conn *tls.Conn
++	if role == "listen" {
++		conn = tls.Server(raw, cfg)
++	} else {
++		conn = tls.Client(raw, cfg)
++	}
++	if err := conn.HandshakeContext(hctx); err != nil {
++		raw.Close()
++		return nil, err
++	}
++	return conn, nil
++}
++func run(ctx context.Context, c config, tlsCfg *tls.Config, out io.Writer) error {
++	ctx, cancel := context.WithCancel(ctx)
++	defer cancel()
++	var listener net.Listener
++	if c.role == "listen" {
++		var err error
++		listener, err = (&net.ListenConfig{}).Listen(ctx, "tcp4", c.endpoint)
++		if err != nil {
++			return err
++		}
++		defer listener.Close()
++		defer context.AfterFunc(ctx, func() { listener.Close() })()
++	}
++	dev, err := openTUN(ctx, c)
++	if err != nil {
++		return err
++	}
++	defer dev.Close()
++	stop := context.AfterFunc(ctx, func() { dev.Close() })
++	defer stop()
++	p := &pump{queue: make(chan queued, 128)}
++	done := make(chan error, 1)
++	go func() { done <- p.readDevice(ctx, dev, c.mtu); cancel() }()
++	defer func() { cancel(); dev.Close(); <-done }()
++	dialer := net.Dialer{Timeout: handshakeTimeout}
++	for ctx.Err() == nil {
++		var raw net.Conn
++		if listener != nil {
++			raw, err = listener.Accept()
++			if err != nil && ctx.Err() == nil {
++				return err
++			}
++		} else {
++			raw, err = dialer.DialContext(ctx, "tcp4", c.endpoint)
++		}
++		if err == nil {
++			conn, e := authenticate(ctx, raw, tlsCfg, c.role)
++			if e == nil {
++				fmt.Fprintln(out, "TUN overlay peer authenticated")
++				e = p.session(ctx, conn, dev, c.mtu)
++			}
++			if e != nil && ctx.Err() == nil {
++				fmt.Fprintln(out, "TUN overlay session ended:", e)
++			}
++		}
++		select {
++		case <-ctx.Done():
++		case <-time.After(time.Second):
++		}
++	}
++	select {
++	case e := <-done:
++		done <- e
++		if e != nil && !errors.Is(e, os.ErrClosed) && !errors.Is(e, context.Canceled) {
++			return e
++		}
++	default:
++	}
++	return nil
++}
+diff --git a/internal/tunoverlay/overlay_test.go b/internal/tunoverlay/overlay_test.go
+new file mode 100644
+index 0000000..95a52a9
+--- /dev/null
++++ b/internal/tunoverlay/overlay_test.go
+@@ -0,0 +1,374 @@
++package tunoverlay
++
++import (
++	"bytes"
++	"context"
++	"crypto/ecdsa"
++	"crypto/elliptic"
++	"crypto/rand"
++	"crypto/x509"
++	"crypto/x509/pkix"
++	"encoding/hex"
++	"encoding/pem"
++	"errors"
++	"fmt"
++	"io"
++	"math/big"
++	"net"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"testing"
++	"time"
++)
++
++func packet(id byte) []byte {
++	b := make([]byte, 24)
++	b[0] = 0x45
++	b[3] = 24
++	b[8] = 64
++	b[19] = id
++	return b
++}
++func TestFrames(t *testing.T) {
++	var b bytes.Buffer
++	for _, p := range [][]byte{packet(1), nil, packet(2)} {
++		if err := writeFrame(&b, p); err != nil {
++			t.Fatal(err)
++		}
++	}
++	for _, p := range [][]byte{packet(1), nil, packet(2)} {
++		got, err := readFrame(&b, make([]byte, 1280))
++		if err != nil || !bytes.Equal(got, p) {
++			t.Fatalf("frame: %x %v", got, err)
++		}
++	}
++	for _, raw := range [][]byte{{5, 1}, {0, 1, 0x45}, {0, 24, 0x45}} {
++		if _, err := readFrame(bytes.NewReader(raw), make([]byte, 1280)); err == nil {
++			t.Fatal("accepted invalid frame")
++		}
++	}
++}
++func TestValidation(t *testing.T) {
++	c := config{role: "listen", endpoint: "127.0.0.1:49182", iface: "bptpilot", local: "10.77.31.1", peer: "10.77.31.2", mtu: 1280, ca: "ca", cert: "cert", key: "key", name: "peer.example"}
++	if err := c.validate(); err != nil {
++		t.Fatal(err)
++	}
++	for _, change := range []func(*config){
++		func(c *config) { c.endpoint = "0.0.0.0:49182" },
++		func(c *config) { c.endpoint = "127.0.0.1:1" },
++		func(c *config) { c.iface = "tunexisting" },
++		func(c *config) { c.peer = "10.77.31.3" },
++		func(c *config) { c.peer = "10.77.32.2" },
++		func(c *config) { c.ca = "" },
++		func(c *config) { c.name = "" },
++	} {
++		d := c
++		change(&d)
++		if d.validate() == nil {
++			t.Fatalf("accepted invalid config %+v", d)
++		}
++	}
++}
++
++type packetSink chan []byte
++
++func (s packetSink) Write(b []byte) (int, error) { s <- append([]byte(nil), b...); return len(b), nil }
++func waitGen(t *testing.T, p *pump, want uint64) {
++	t.Helper()
++	end := time.Now().Add(time.Second)
++	for p.gen.Load() != want {
++		if time.Now().After(end) {
++			t.Fatalf("wanted generation %d, got %d", want, p.gen.Load())
++		}
++		time.Sleep(time.Millisecond)
++	}
++}
++func TestDuplexAndReconnect(t *testing.T) {
++	a, b := &pump{queue: make(chan queued, 8)}, &pump{queue: make(chan queued, 8)}
++	dstA, dstB := make(packetSink, 4), make(packetSink, 4)
++	check := func(s packetSink, want []byte) {
++		t.Helper()
++		select {
++		case got := <-s:
++			if !bytes.Equal(got, want) {
++				t.Fatalf("got %x, expected %x", got, want)
++			}
++		case <-time.After(time.Second):
++			t.Fatal("missing packet")
++		}
++	}
++	for _, gen := range []uint64{1, 3} {
++		x, y := net.Pipe()
++		ctx, cancel := context.WithCancel(context.Background())
++		exits := make(chan error, 2)
++		go func() { exits <- a.session(ctx, x, dstA, 1280) }()
++		go func() { exits <- b.session(ctx, y, dstB, 1280) }()
++		waitGen(t, a, gen)
++		waitGen(t, b, gen)
++		if gen > 1 {
++			a.queue <- queued{gen - 2, packet(99)}
++		}
++		a.queue <- queued{gen, packet(10)}
++		b.queue <- queued{gen, packet(11)}
++		check(dstB, packet(10))
++		check(dstA, packet(11))
++		cancel()
++		for i := 0; i < 2; i++ {
++			select {
++			case <-exits:
++			case <-time.After(time.Second):
++				t.Fatal("workers did not stop")
++			}
++		}
++		waitGen(t, a, gen+1)
++		waitGen(t, b, gen+1)
++	}
++}
++func identities(t *testing.T) (config, config) {
++	t.Helper()
++	dir := t.TempDir()
++	key := func() *ecdsa.PrivateKey {
++		k, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
++		if e != nil {
++			t.Fatal(e)
++		}
++		return k
++	}
++	now := time.Now()
++	ca := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "temporary test CA"},
++		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign, NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour)}
++	root := key()
++	write := func(name, typ string, data []byte) string {
++		f := filepath.Join(dir, name)
++		if e := os.WriteFile(f, pem.EncodeToMemory(&pem.Block{Type: typ, Bytes: data}), 0600); e != nil {
++			t.Fatal(e)
++		}
++		return f
++	}
++	issue := func(d, p *x509.Certificate, pub *ecdsa.PublicKey, sign *ecdsa.PrivateKey) []byte {
++		b, e := x509.CreateCertificate(rand.Reader, d, p, pub, sign)
++		if e != nil {
++			t.Fatal(e)
++		}
++		return b
++	}
++	cafile := write("ca.pem", "CERTIFICATE", issue(ca, ca, &root.PublicKey, root))
++	leaf := func(role, n, peer string, usage x509.ExtKeyUsage, serial int64) config {
++		k := key()
++		raw, err := x509.MarshalPKCS8PrivateKey(k)
++		if err != nil {
++			t.Fatal(err)
++		}
++		leaf := &x509.Certificate{SerialNumber: big.NewInt(serial), DNSNames: []string{n}, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, ExtKeyUsage: []x509.ExtKeyUsage{usage},
++			KeyUsage: x509.KeyUsageDigitalSignature, NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour)}
++		return config{role: role, ca: cafile, cert: write(n+".pem", "CERTIFICATE", issue(leaf, ca, &k.PublicKey, root)),
++			key: write(n+".key", "PRIVATE KEY", raw), name: peer}
++	}
++	return leaf("listen", "kharej.test", "iran.test", x509.ExtKeyUsageServerAuth, 2),
++		leaf("dial", "iran.test", "kharej.test", x509.ExtKeyUsageClientAuth, 3)
++}
++func TestMutualTLSAndPeerIdentity(t *testing.T) {
++	a, b := identities(t)
++	for _, tc := range []struct {
++		name   string
++		mutate func(*config, *config)
++		accept bool
++	}{
++		{"matched identities", func(*config, *config) {}, true},
++		{"wrong server identity", func(_, b *config) { b.name = "wrong.test" }, false},
++		{"wrong client identity", func(a, _ *config) { a.name = "wrong.test" }, false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			aa, bb := a, b
++			tc.mutate(&aa, &bb)
++			ac, e := aa.tlsConfig()
++			if e != nil {
++				t.Fatal(e)
++			}
++			bc, e := bb.tlsConfig()
++			if e != nil {
++				t.Fatal(e)
++			}
++			ln, e := net.Listen("tcp4", "127.0.0.1:0")
++			if e != nil {
++				t.Fatal(e)
++			}
++			defer ln.Close()
++			y, e := net.DialTimeout("tcp4", ln.Addr().String(), time.Second)
++			if e != nil {
++				t.Fatal(e)
++			}
++			defer y.Close()
++			x, e := ln.Accept()
++			if e != nil {
++				t.Fatal(e)
++			}
++			defer x.Close()
++			_ = x.SetDeadline(time.Now().Add(2 * time.Second))
++			_ = y.SetDeadline(time.Now().Add(2 * time.Second))
++			server := make(chan error, 1)
++			go func() {
++				c, e := authenticate(context.Background(), x, ac, aa.role)
++				if e == nil {
++					_, e = io.ReadFull(c, make([]byte, 1))
++				}
++				server <- e
++			}()
++			c, clientErr := authenticate(context.Background(), y, bc, bb.role)
++			if clientErr == nil {
++				_, clientErr = c.Write([]byte{1})
++			}
++			y.Close()
++			serverErr := <-server
++			if !tc.accept {
++				identityErr := clientErr
++				if tc.name == "wrong client identity" {
++					identityErr = serverErr
++				}
++				var mismatch x509.HostnameError
++				if !errors.As(identityErr, &mismatch) {
++					t.Fatalf("expected identity rejection, got %v", identityErr)
++				}
++			}
++			if (clientErr == nil && serverErr == nil) != tc.accept {
++				t.Fatalf("client=%v server=%v", clientErr, serverErr)
++			}
++		})
++	}
++}
++
++// An opt-in integration test with real BackPack Reverse TCP and TCPMux.
++// Linux TUN is substituted by packet-oriented fixtures, not a byte-stream mock.
++func TestReverseCarrier(t *testing.T) {
++	binary := os.Getenv("BACKPACK_TEST_BINARY")
++	if binary == "" {
++		t.Skip("set BACKPACK_TEST_BINARY to a built BackPack executable")
++	}
++	for _, kind := range []string{"tcp", "tcpmux", "ws", "wsmux", "wss", "wssmux", "stealth", "kcp", "quic", "sudoku", "ledger", "tide", "chameleon"} {
++		t.Run(kind, func(t *testing.T) {
++			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
++			defer cancel()
++			local := func() net.Listener {
++				t.Helper()
++				l, e := net.Listen("tcp4", "127.0.0.1:0")
++				if e != nil {
++					t.Fatal(e)
++				}
++				t.Cleanup(func() { l.Close() })
++				return l
++			}
++			backend := local()
++			ctl, fr := local(), local()
++			control, entry, target := ctl.Addr().String(), fr.Addr().String(), backend.Addr().String()
++			ctl.Close()
++			fr.Close()
++			var seed [32]byte
++			if _, e := rand.Read(seed[:]); e != nil {
++				t.Fatal(e)
++			}
++			token := hex.EncodeToString(seed[:])
++			start := func(name, cfg string) {
++				t.Helper()
++				dir := t.TempDir()
++				if e := os.WriteFile(filepath.Join(dir, "bp.toml"), []byte(cfg), 0600); e != nil {
++					t.Fatal(e)
++				}
++				logs, e := os.Create(filepath.Join(dir, "bp.log"))
++				if e != nil {
++					t.Fatal(e)
++				}
++				cmd := exec.CommandContext(ctx, binary, "-c", "bp.toml")
++				cmd.Dir = dir
++				cmd.Stdout = logs
++				cmd.Stderr = logs
++				if e = cmd.Start(); e != nil {
++					t.Fatal(e)
++				}
++				t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait(); logs.Close() })
++			}
++			a, b := identities(t)
++			mode := kind
++			serverExtra, clientExtra := "", ""
++			if kind == "wss" || kind == "wssmux" {
++				serverExtra = fmt.Sprintf("tls_cert = %q\ntls_key = %q\n", a.cert, a.key)
++				clientExtra = fmt.Sprintf("wss_ca = %q\n", b.ca)
++			}
++			if kind == "sudoku" || kind == "ledger" || kind == "tide" || kind == "chameleon" {
++				mode = "tcpmux"
++				serverExtra = fmt.Sprintf("encryption = %q\n", kind)
++				clientExtra = serverExtra
++			}
++			start("iran", fmt.Sprintf("[server]\nbind_addr = %q\ntransport = %q\npeer_auth = \"required\"\ntoken = %q\nports = [%q]\n", control, mode, token, entry+"="+target)+serverExtra)
++			start("kharej", fmt.Sprintf("[client]\nremote_addr = %q\ntransport = %q\npeer_auth = \"required\"\ntoken = %q\n", control, mode, token)+clientExtra)
++			ac, e := a.tlsConfig()
++			if e != nil {
++				t.Fatal(e)
++			}
++			bc, e := b.tlsConfig()
++			if e != nil {
++				t.Fatal(e)
++			}
++			remote := &pump{queue: make(chan queued, 8)}
++			near := &pump{queue: make(chan queued, 8)}
++			nearOut, remoteOut := make(packetSink, 4), make(packetSink, 4)
++			exits := make(chan error, 2)
++			go func() {
++				raw, e := backend.Accept()
++				if e != nil {
++					exits <- e
++					return
++				}
++				c, e := authenticate(ctx, raw, ac, "listen")
++				if e != nil {
++					exits <- e
++					return
++				}
++				exits <- remote.session(ctx, c, remoteOut, 1280)
++			}()
++			var raw net.Conn
++			for ctx.Err() == nil {
++				raw, e = (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "tcp4", entry)
++				if e == nil {
++					break
++				}
++				time.Sleep(150 * time.Millisecond)
++			}
++			if e != nil {
++				t.Fatal(e)
++			}
++			c, e := authenticate(ctx, raw, bc, "dial")
++			if e != nil {
++				t.Fatal(e)
++			}
++			go func() { exits <- near.session(ctx, c, nearOut, 1280) }()
++			waitGen(t, near, 1)
++			waitGen(t, remote, 1)
++			near.queue <- queued{1, packet(101)}
++			remote.queue <- queued{1, packet(102)}
++			for _, item := range []struct {
++				out packetSink
++				id  byte
++			}{{nearOut, 102}, {remoteOut, 101}} {
++				select {
++				case b := <-item.out:
++					if !bytes.Equal(b, packet(item.id)) {
++						t.Fatalf("bad packet %x", b)
++					}
++				case e := <-exits:
++					t.Fatalf("session ended: %v", e)
++				case <-ctx.Done():
++					t.Fatal("data path timed out")
++				}
++			}
++			cancel()
++			for i := 0; i < 2; i++ {
++				select {
++				case <-exits:
++				case <-time.After(time.Second):
++					t.Fatal("session did not stop")
++				}
++			}
++		})
++	}
++}
+diff --git a/internal/tunoverlay/tun_linux.go b/internal/tunoverlay/tun_linux.go
+new file mode 100644
+index 0000000..6d49625
+--- /dev/null
++++ b/internal/tunoverlay/tun_linux.go
+@@ -0,0 +1,47 @@
++//go:build linux
++
++package tunoverlay
++
++import (
++	"context"
++	"fmt"
++	"golang.org/x/sys/unix"
++	"os"
++	"os/exec"
++	"strconv"
++)
++
++func openTUN(ctx context.Context, c config) (*os.File, error) {
++	ip, err := exec.LookPath("ip")
++	if err != nil {
++		return nil, fmt.Errorf("iproute2 is required: %w", err)
++	}
++	fd, err := unix.Open("/dev/net/tun", unix.O_RDWR|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
++	if err != nil {
++		return nil, fmt.Errorf("open Linux TUN: %w", err)
++	}
++	req, err := unix.NewIfreq(c.iface)
++	if err == nil {
++		req.SetUint16(unix.IFF_TUN | unix.IFF_NO_PI | unix.IFF_TUN_EXCL)
++		err = unix.IoctlIfreq(fd, unix.TUNSETIFF, req)
++	}
++	if err != nil {
++		unix.Close(fd)
++		return nil, fmt.Errorf("create exclusive TUN %q: %w", c.iface, err)
++	}
++	f := os.NewFile(uintptr(fd), c.iface)
++	if f == nil {
++		unix.Close(fd)
++		return nil, fmt.Errorf("wrap TUN %q", c.iface)
++	}
++	for _, args := range [][]string{
++		{"address", "add", c.local + "/32", "peer", c.peer + "/32", "dev", c.iface},
++		{"link", "set", "dev", c.iface, "mtu", strconv.Itoa(c.mtu), "up"},
++	} {
++		if b, e := exec.CommandContext(ctx, ip, args...).CombinedOutput(); e != nil {
++			f.Close()
++			return nil, fmt.Errorf("configure TUN %q: %w: %s", c.iface, e, b)
++		}
++	}
++	return f, nil
++}
+diff --git a/internal/tunoverlay/tun_other.go b/internal/tunoverlay/tun_other.go
+new file mode 100644
+index 0000000..6f94693
+--- /dev/null
++++ b/internal/tunoverlay/tun_other.go
+@@ -0,0 +1,13 @@
++//go:build !linux
++
++package tunoverlay
++
++import (
++	"context"
++	"errors"
++	"os"
++)
++
++func openTUN(context.Context, config) (*os.File, error) {
++	return nil, errors.New("TUN overlay requires Linux")
++}
+diff --git a/main.go b/main.go
+index 790dad8..6f9d9eb 100644
+--- a/main.go
++++ b/main.go
+@@ -17,6 +17,7 @@ import (
+ 	"github.com/backpack/backpack/internal/menu"
+ 	"github.com/backpack/backpack/internal/monitor"
+ 	"github.com/backpack/backpack/internal/telegram"
++	"github.com/backpack/backpack/internal/tunoverlay"
+ 	"github.com/backpack/backpack/internal/utils"
+ 	"github.com/backpack/backpack/internal/webui"
+ )
+@@ -32,6 +33,15 @@ var logger = utils.NewLogger("info")
+ //   - Menu mode:    `backpack`  (no arguments)
+ //     Opens the interactive management CLI on the VPS.
+ func main() {
++	if len(os.Args) > 1 && os.Args[1] == "tun-overlay" {
++		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
++		defer stop()
++		if err := tunoverlay.Run(ctx, os.Args[2:], os.Stderr); err != nil {
++			fmt.Fprintln(os.Stderr, err)
++			os.Exit(1)
++		}
++		return
++	}
+ 	if len(os.Args) > 1 && os.Args[1] == "awg" {
+ 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+ 		defer stop()

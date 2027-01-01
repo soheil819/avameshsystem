@@ -3,6 +3,9 @@ Description=Tunnel Manager dashboard and API
 After=network.target
 
 [Service]
+Environment=AVAMESH_GO_READONLY_SHADOW=1
+Environment=AVAMESH_GO_TRAFFIC_SHADOW=1
+Environment=AVAMESH_GO_NATIVE_PRIMARY=1
 Type=simple
 User=tunnelmgr
 Group=tunnelmgr

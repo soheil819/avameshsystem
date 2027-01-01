@@ -8,14 +8,16 @@ from typing import Any
 def payload_is_read_only(payload: dict[str, Any]) -> bool:
     """Whether repeating this remote request after a transport timeout is safe."""
     operation = payload.get("op")
+    if operation == "backpack":
+        return payload.get("action") in {"validate", "status", "config", "logs"}
     if operation == "mesh-profile":
         request = payload.get("request")
         return isinstance(request, dict) and request.get("action") in {
-            "list", "read", "status"
+            "list", "read", "status", "mesh-legacy-cold-check"
         }
     return operation in {
-        "list", "probe", "resources", "network-info", "allocation-snapshot",
-        "mesh-profile-snapshot", "native-config", "interface-stats", "config", "validate", "forward-status",
+        "list", "probe", "probe-batch", "resources", "network-info", "allocation-snapshot",
+        "mesh-profile-snapshot", "mesh-wg-host-check", "mesh-wg-verify", "native-config", "interface-stats", "config", "validate", "forward-status",
         "mtu-probe", "forward-route-get", "ike-capability", "ike-verify",
     }
 

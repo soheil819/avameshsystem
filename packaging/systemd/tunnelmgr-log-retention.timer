@@ -1,0 +1,10 @@
+[Unit]
+Description=Enforce AvaMesh node log retention
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=15min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
