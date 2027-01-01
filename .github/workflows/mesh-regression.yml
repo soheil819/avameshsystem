@@ -42,6 +42,7 @@ on:
       - 'scripts/check-backpack-mesh.py'
       - 'scripts/test-backpack-pair.py'
       - 'scripts/check-github-update.py'
+      - 'scripts/check-ssh-management-*.py'
       - 'scripts/github-update.py'
       - 'scripts/retention.py'
       - 'scripts/install-log-retention.sh'
@@ -91,6 +92,9 @@ jobs:
             echo "Running ${script}"
             python3 -B "${script}"
           done
+      - name: Validate management proxy configuration with pinned Linux Xray
+        if: startsWith(github.ref_name, 'release/epsilon.')
+        run: python3 -B scripts/check-ssh-management-xray-linux.py
       - name: Exercise group consent in the real Chromium UI
         if: startsWith(github.ref_name, 'release/epsilon.')
         run: |

@@ -1,3 +1,17 @@
+## epsilon.32
+
+### SSH management status and proxy profiles (Stable)
+
+- Refresh the server card immediately on a successful manual SSH test and on reachability changes from the resource stream; retain separate managed-panel service and tunnel status.
+- Add node-bound SOCKS5 private-network and certificate-verified HTTPS proxy profiles for SSH management of registered nodes with trusted host keys. Do not change tunnel forwarding or traffic routing. A failed management proxy connection does not fall back to another path.
+- Keep existing Xray share-link, latency checks, installation and signed-update behavior.
+
+### فارسی
+
+- نمایش فوری نتیجهٔ تست SSH و تغییر وضعیت سرورها بدون انتظار برای پایان چرخهٔ مانیتورینگ؛ وضعیت سرویس پنل و تونل جداست.
+- افزودن SOCKS5 در شبکهٔ خصوصی و HTTPS با بررسی گواهی برای SSH مدیریتی نود ثبت‌شده با کلید میزبان مورد اعتماد؛ بدون تغییر مسیر ترافیک تونل.
+- حفظ تنظیمات و رفتار به‌روزرسانی امضاشده و خطوط Xray قبلی.
+
 ## epsilon.31
 
 ### Proxy inventory and line latency (Stable)
