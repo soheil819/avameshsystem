@@ -1,0 +1,82 @@
+name: Publish exact audited offline installer
+on:
+  push:
+    branches: ['publish/offline-epsilon.32']
+permissions: {}
+jobs:
+  publish:
+    if: github.repository == 'soheil819/avameshsystem' && github.ref == 'refs/heads/publish/offline-epsilon.32'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      AUDIT_COMMIT: 7f1aa96c960e76b7313b2a53711253b2449911ab
+      AUDIT_RUN: '53141026931'
+      SHA_24: c2486eda9b7439ce6fac80e5bf700bc46965a11aa458a6f35b9fbfa278994999
+      SHA_26: 224a61250705bd019e52c5b2b6a66500986f0882d54e3e8bd9caee7a6e3d94fd
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7f1aa96c960e76b7313b2a53711253b2449911ab
+          persist-credentials: false
+      - name: Require exact successful Ubuntu offline VM audit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$AUDIT_COMMIT"
+          python3 scripts/check-release-version.py epsilon.32
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$AUDIT_RUN" > "$RUNNER_TEMP/audit.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$AUDIT_RUN/jobs" > "$RUNNER_TEMP/jobs.json"
+          python3 - "$RUNNER_TEMP/audit.json" "$RUNNER_TEMP/jobs.json" "$AUDIT_COMMIT" <<'PY'
+          import json,sys
+          audit=json.load(open(sys.argv[1])); jobs=json.load(open(sys.argv[2]))['jobs']
+          assert audit['head_sha']==sys.argv[3] and audit['head_branch']=='release/offline-epsilon.32'
+          assert audit['name']=='Offline installer audit' and audit['conclusion']=='success'
+          assert {j['name']:j['conclusion'] for j in jobs}=={'package (24.04)':'success','package (26.04)':'success'}
+          PY
+          mkdir dist
+          for version in 24.04 26.04; do
+            gh run download "$AUDIT_RUN" --repo "$GITHUB_REPOSITORY" --name "offline-ubuntu-$version-amd64" --dir dist
+            file="avameshsystem-epsilon.32-offline-ubuntu-$version-amd64.zip"
+            case "$version" in 24.04) digest="$SHA_24";; 26.04) digest="$SHA_26";; esac
+            printf '%s  %s\n' "$digest" "dist/$file" | sha256sum --strict -c -
+            (cd dist && sha256sum --strict -c "$file.sha256")
+            python3 - "dist/$file" "$AUDIT_COMMIT" "$version" <<'PY'
+          import sys,zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              assert z.read('source-commit').decode().strip()==sys.argv[2]
+              assert z.read('target-os').decode().strip()=='ubuntu:'+sys.argv[3]
+              assert z.read('target-arch').decode().strip()=='amd64'
+              assert z.testzip() is None
+          PY
+          done
+      - name: Sign only the exact independently verified offline ZIPs
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.AVATUN_RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$RELEASE_SIGNING_KEY"
+          key="$RUNNER_TEMP/avatun-offline-release-key"
+          umask 077
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s\n' "$RELEASE_SIGNING_KEY" > "$key"
+          for file in dist/*.zip; do
+            ssh-keygen -Y sign -f "$key" -n avaTUN-release@avameshsystem "$file"
+            ssh-keygen -Y verify -f packaging/avaTUN-release-allowed-signers -I release@avameshsystem -n avaTUN-release@avameshsystem -s "$file.sig" < "$file"
+          done
+      - name: Publish new independent tag and release, never replace existing releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=offline-epsilon.32
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Release already exists; refusing overwrite.'; exit 1
+          fi
+          message=$(printf 'sha256-24.04: %s\n\nsha256-26.04: %s\n' "$SHA_24" "$SHA_26")
+          obj=$(gh api --method POST "repos/$GITHUB_REPOSITORY/git/tags" -f tag="$tag" -f message="$message" -f object="$AUDIT_COMMIT" -f type=commit --jq .sha)
+          [[ "$obj" =~ ^[0-9a-f]{40}$ ]]
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$obj" --jq .ref
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease=false --latest=false --title 'AvaMesh epsilon.32 — Independent Offline Installer' --notes-file scripts/offline-package-README.md dist/*.zip dist/*.zip.sha256 dist/*.zip.sig
