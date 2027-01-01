@@ -39,13 +39,13 @@ jobs:
             printf '%s  %s\n' "$digest" "$file" | sha256sum --strict -c -
             (cd dist && sha256sum --strict -c "$(basename "$file").sha256")
             python3 - "$file" "$GITHUB_SHA" "$version" <<'PY'
-import sys,zipfile
-with zipfile.ZipFile(sys.argv[1]) as z:
-    assert z.read("source-commit").decode().strip()==sys.argv[2]
-    assert z.read("target-os").decode().strip()=="ubuntu:"+sys.argv[3]
-    assert z.read("target-arch").decode().strip()=="amd64"
-    assert z.testzip() is None
-PY
+          import sys,zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              assert z.read("source-commit").decode().strip()==sys.argv[2]
+              assert z.read("target-os").decode().strip()=="ubuntu:"+sys.argv[3]
+              assert z.read("target-arch").decode().strip()=="amd64"
+              assert z.testzip() is None
+          PY
           done
       - name: Sign only the audited ZIP bytes
         env:
