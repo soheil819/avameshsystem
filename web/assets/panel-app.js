@@ -4398,6 +4398,16 @@ function createTunnelLiveStatus(onSnapshot, onAuthExpired, onConnection) {
   return { start, stop };
 }
 
+// web/src/panel/server-ssh-status.ts
+var SSH_CHECK_TTL_MS = 3e4;
+function sshConnectionKey(server) {
+  return JSON.stringify([server.id, server.host, server.user || "root", server.proxy_server_id || "", server.proxy_line_id || ""]);
+}
+function currentSshCheck(check, server, now = Date.now()) {
+  if (!check || check.connection !== sshConnectionKey(server) || now < check.checkedAt) return void 0;
+  return now - check.checkedAt < SSH_CHECK_TTL_MS ? check : void 0;
+}
+
 // web/src/panel/server-management.ts
 function element9(selector) {
   return document.querySelector(selector);
@@ -4405,7 +4415,7 @@ function element9(selector) {
 function messageFrom11(error) {
   return error instanceof Error ? error.message : String(error);
 }
-function createServerManagement({ state: state2, api: api2, refreshAll: refreshAll2, runPanelUpdate: runPanelUpdate2, runServerUpdate: runServerUpdate2, showServerUpdateDialog: showServerUpdateDialog2, openResourceReportDialog: openResourceReportDialog2 }) {
+function createServerManagement({ state: state2, api: api2, refreshAll: refreshAll2, renderServers: renderServers2, runPanelUpdate: runPanelUpdate2, runServerUpdate: runServerUpdate2, showServerUpdateDialog: showServerUpdateDialog2, openResourceReportDialog: openResourceReportDialog2 }) {
   async function detectGeoIp(host, select, hint) {
     const form = select.form;
     const automatic = form?.elements.namedItem("auto_geoip");
@@ -4502,6 +4512,7 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
     ])).size;
     if (old && host !== old.host && tunnelCount && !window.confirm(panelText("panel.theServerIpWillChangeBoth", { value: tunnelCount }))) return;
     const connectionChanged = Boolean(old && (host !== old.host || user !== old.user || proxyServerId !== (old.proxy_server_id || "") || proxyLineId !== (old.proxy_line_id || "") || password));
+    if (connectionChanged) state2.serverSshChecks.delete(id);
     button.disabled = true;
     message.textContent = connectionChanged ? panelText("panel.checkingSshAndApplyingConnectionChanges") : panelText("panel.savingServerLocationForTheMap");
     const request = api2("/api/v1/servers", { method: "POST", body: JSON.stringify({ action: "update-connection", id, host, user, location: location2, auto_geoip: autoGeoIp, proxy_server_id: proxyServerId, proxy_line_id: proxyLineId, ssh_password: password }) });
@@ -4663,6 +4674,43 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
       await runServerUpdate2(id, button);
       return;
     }
+    if (action === "test") {
+      const server = state2.servers.find((item) => item.id === id);
+      if (!server || state2.role !== "admin" || currentSshCheck(state2.serverSshChecks.get(id), server)?.phase === "checking") return;
+      const checking = { connection: sshConnectionKey(server), phase: "checking", checkedAt: Date.now() };
+      state2.serverSshChecks.set(id, checking);
+      renderServers2();
+      try {
+        const result = await api2(`/api/v1/servers/${encodeURIComponent(id)}/test`, { method: "POST", body: "{}" });
+        const current = state2.servers.find((item) => item.id === id);
+        if (state2.role !== "admin" || !current || state2.serverSshChecks.get(id) !== checking || sshConnectionKey(current) !== checking.connection) return;
+        if (result?.ok !== true || result?.reachable !== true) throw new Error(panelText("panel.pendingCheck"));
+        const verified = { ...checking, phase: "verified", checkedAt: Date.now() };
+        state2.serverSshChecks.set(id, verified);
+        renderServers2();
+        showServerUpdateDialog2({ title: panelText("panel.sshConnected2"), subtitle: id, body: panelText("panel.sshAccessVerified") });
+        setTimeout(() => {
+          if (state2.serverSshChecks.get(id) === verified) {
+            state2.serverSshChecks.delete(id);
+            renderServers2();
+          }
+        }, SSH_CHECK_TTL_MS);
+        await refreshAll2();
+      } catch (error) {
+        if (state2.serverSshChecks.get(id) === checking) {
+          state2.serverSshChecks.delete(id);
+          renderServers2();
+          window.alert(messageFrom11(error));
+        }
+      } finally {
+        if (state2.serverSshChecks.get(id) === checking) {
+          state2.serverSshChecks.delete(id);
+          renderServers2();
+        }
+      }
+      return;
+    }
+    if (action === "delete") state2.serverSshChecks.delete(id);
     button.disabled = true;
     try {
       if (action === "host-rewrite-retry") {
@@ -4794,6 +4842,8 @@ function createServerRenderer(state2, panelVersion2) {
     const localRow = `<tr class="server-row server-row-core"><td data-label="${panelHtml("panel.id")}"><div class="server-id-cell"><bdi dir="ltr" class="server-id-name">local</bdi><span class="pill server-role-badge is-core">${panelHtml("panel.core2")}</span></div></td><td data-label="${panelHtml("panel.host")}"><div class="server-host-cell"><strong>${panelHtml("panel.coreServer")}</strong><small class="server-meta-line">${panelHtml("panel.primaryNetworkManagementHost")}</small></div></td><td data-label="SSH"><span class="server-muted-dash">${panelHtml("panel.local")}</span></td><td data-label="${panelHtml("panel.panelService")}">${localServicesActive ? `<span class="pill up">${panelHtml("panel.active")}</span>` : `<span class="pill warn">${panelHtml("panel.reviewRequired")}</span>`}</td><td data-label="${panelHtml("panel.tunnels")}" class="server-count-cell">${localTunnelCount}</td><td data-label="${panelHtml("panel.version")}">${localVersionCell}</td><td data-label="${panelHtml("panel.telegramReports")}">${localReport}</td><td data-label="${panelHtml("panel.actions")}">${localAction}</td></tr>`;
     const remoteRows = state2.servers.map((server) => {
       const status = statusById.get(server.id);
+      const sshCheck = isAdmin ? currentSshCheck(state2.serverSshChecks?.get(server.id), server) : void 0;
+      const sshReachable = sshCheck?.phase === "verified" ? true : status?.reachable;
       const servicesActive = status?.services?.every((service) => service === "active");
       const location2 = server.location === "iran" ? panelText("panel.iran") : panelText("panel.outsideIran");
       const report = reportButton(server.id, status);
@@ -4802,13 +4852,13 @@ function createServerRenderer(state2, panelVersion2) {
       const proxyLine = server.proxy_line_id ? `<span class="server-route-chip">${panelHtml("panel.viaXrayLine")} <bdi dir="ltr">${escapeHtml(server.proxy_line_id)}</bdi></span>` : "";
       const rewriteInfo = server.host_rewrite;
       const rewrite = rewriteInfo?.state === "pending" ? `<div class="server-rewrite-box"><div class="server-rewrite-head"><span class="pill warn">${panelHtml("panel.rewritePendingServiceUnverified")}</span><small>${panelHtml("panel.attempts", { value: Number.isFinite(rewriteInfo.attempts) ? Number(rewriteInfo.attempts) : 0 })}</small></div><small class="server-rewrite-ips">${panelHtml("panel.previousIp")} <bdi dir="ltr">${escapeHtml(rewriteInfo.old_host || "\u2014")}</bdi> ${panelHtml("panel.newIp")} <bdi dir="ltr">${escapeHtml(rewriteInfo.new_host || server.host)}</bdi></small><small class="server-rewrite-phase">${panelHtml("panel.step", { value: rewritePhaseLabel(rewriteInfo.phase) })}</small>${rewriteInfo.error ? `<small class="server-rewrite-error">${panelHtml("panel.error")} <bdi dir="auto">${escapeHtml(rewriteInfo.error)}</bdi></small>` : ""}</div>` : "";
-      const actions = isAdmin ? `<div class="server-actions"><div class="server-actions-main">${rewriteInfo?.state === "pending" ? `<button class="ghost" data-server-action="host-rewrite-retry" data-id="${escapeHtml(server.id)}">${panelHtml("panel.retryRewrite", { value: Number.isFinite(rewriteInfo.attempts) ? Number(rewriteInfo.attempts) : 0 })}</button>` : ""}<button class="ghost" data-server-action="test" data-id="${escapeHtml(server.id)}">${panelHtml("panel.testSsh")}</button><button class="ghost server-install-btn${updateProgress?.phase === "running" ? " is-running" : ""}" data-server-action="install" data-id="${escapeHtml(server.id)}" data-idle-label="${escapeHtml(updateProgress?.idleLabel || panelText("panel.updateTo", { version: currentVersion }))}" ${updateProgress ? "disabled" : ""}><span class="server-install-fill" aria-hidden="true"${updateProgress?.phase === "done" ? ` style="width:100%;${updateProgress.succeeded ? "background:linear-gradient(90deg,#087f78,#20b89f)" : "background:linear-gradient(90deg,#a83d44,#e35c64)"}"` : ""}></span><span class="server-install-label">${escapeHtml(updateProgress?.label || panelText("panel.updateTo", { version: currentVersion }))}</span></button><button class="ghost" data-server-action="edit" data-id="${escapeHtml(server.id)}">${panelHtml("panel.editConnection")}</button></div><div class="server-actions-danger"><button class="danger" data-server-action="delete" data-id="${escapeHtml(server.id)}">${panelHtml("panel.delete")}</button></div></div>` : `<span class="server-readonly-tag">${panelHtml("panel.readOnly2")}</span>`;
+      const actions = isAdmin ? `<div class="server-actions"><div class="server-actions-main">${rewriteInfo?.state === "pending" ? `<button class="ghost" data-server-action="host-rewrite-retry" data-id="${escapeHtml(server.id)}">${panelHtml("panel.retryRewrite", { value: Number.isFinite(rewriteInfo.attempts) ? Number(rewriteInfo.attempts) : 0 })}</button>` : ""}<button class="ghost" data-server-action="test" data-id="${escapeHtml(server.id)}" ${sshCheck?.phase === "checking" ? "disabled" : ""}>${panelHtml("panel.testSsh")}</button><button class="ghost server-install-btn${updateProgress?.phase === "running" ? " is-running" : ""}" data-server-action="install" data-id="${escapeHtml(server.id)}" data-idle-label="${escapeHtml(updateProgress?.idleLabel || panelText("panel.updateTo", { version: currentVersion }))}" ${updateProgress ? "disabled" : ""}><span class="server-install-fill" aria-hidden="true"${updateProgress?.phase === "done" ? ` style="width:100%;${updateProgress.succeeded ? "background:linear-gradient(90deg,#087f78,#20b89f)" : "background:linear-gradient(90deg,#a83d44,#e35c64)"}"` : ""}></span><span class="server-install-label">${escapeHtml(updateProgress?.label || panelText("panel.updateTo", { version: currentVersion }))}</span></button><button class="ghost" data-server-action="edit" data-id="${escapeHtml(server.id)}">${panelHtml("panel.editConnection")}</button></div><div class="server-actions-danger"><button class="danger" data-server-action="delete" data-id="${escapeHtml(server.id)}">${panelHtml("panel.delete")}</button></div></div>` : `<span class="server-readonly-tag">${panelHtml("panel.readOnly2")}</span>`;
       const appVersion = status?.app_version || panelText("panel.unknown");
       const needsUpdate = Boolean(status?.app_version && status.app_version !== currentVersion);
       const versionCell = `<div class="server-version-stack"><span class="pill server-version-pill"><bdi dir="ltr">${escapeHtml(appVersion)}</bdi></span>${needsUpdate ? `<span class="pill warn">${panelHtml("panel.updateRequired")}</span>` : ""}</div>`;
       const serviceLabel = server.host_rewrite?.state === "pending" ? `<span class="pill warn">${panelHtml("panel.runtimeUnverified")}</span>` : servicesActive ? `<span class="pill up">${panelHtml("panel.active")}</span>` : status?.reachable ? `<span class="pill warn">${panelHtml("panel.reviewRequired")}</span>` : '<span class="server-muted-dash">\u2014</span>';
-      const sshLabel = status?.reachable === true ? `<span class="pill up">${panelHtml("panel.sshConnected")}</span>` : status?.reachable === false ? `<span class="pill down">${panelHtml("panel.unavailable")}</span>` : `<span class="pill">${panelHtml("panel.pendingCheck")}</span>`;
-      const rowClasses = ["server-row", "server-row-slave", status?.reachable === false ? "is-offline" : "", rewriteInfo?.state === "pending" ? "is-pending-rewrite" : ""].filter(Boolean).join(" ");
+      const sshLabel = sshCheck?.phase === "checking" ? `<span class="pill">${panelHtml("panel.pendingCheck")}</span>` : sshCheck?.phase === "verified" ? `<span class="pill up" title="${escapeHtml(panelText("panel.sshAccessVerified"))}">${panelHtml("panel.sshConnected")}</span>` : sshReachable === true ? `<span class="pill up">${panelHtml("panel.sshConnected")}</span>` : status?.reachable === false ? `<span class="pill down">${panelHtml("panel.unavailable")}</span>` : `<span class="pill">${panelHtml("panel.pendingCheck")}</span>`;
+      const rowClasses = ["server-row", "server-row-slave", sshReachable === false && sshCheck?.phase !== "checking" ? "is-offline" : "", rewriteInfo?.state === "pending" ? "is-pending-rewrite" : ""].filter(Boolean).join(" ");
       return `<tr class="${rowClasses}"><td data-label="${panelHtml("panel.id")}"><div class="server-id-cell"><bdi dir="ltr" class="server-id-name">${escapeHtml(server.id)}</bdi><span class="pill server-role-badge is-slave">${panelHtml("panel.managedNode")}</span></div></td><td data-label="${panelHtml("panel.host")}"><div class="server-host-cell"><bdi dir="ltr" class="server-host-addr">${escapeHtml(server.user || "root")}@${escapeHtml(server.host)}</bdi><div class="server-meta-tags"><span class="pill server-loc-pill">${location2}</span>${proxyRoute}${proxyLine}</div>${rewrite}</div></td><td data-label="SSH">${sshLabel}</td><td data-label="${panelHtml("panel.panelService")}">${serviceLabel}</td><td data-label="${panelHtml("panel.tunnels")}" class="server-count-cell">${status?.tunnels?.length ?? "\u2014"}</td><td data-label="${panelHtml("panel.version")}">${versionCell}</td><td data-label="${panelHtml("panel.telegramReports")}">${report}</td><td data-label="${panelHtml("panel.actions")}">${actions}</td></tr>`;
     }).join("");
     const rows = element10("#serverRows");
@@ -6163,7 +6213,7 @@ function saveCachedRoutedMeshStatus(status) {
 }
 var $ = (s) => document.querySelector(s);
 var $$ = (s) => [...document.querySelectorAll(s)];
-var state = { tunnels: [], servers: [], serverStatus: [], serverUpdateProgress: {}, sharedMeshView: null, meshLayout: {}, localGeo: null, localGeoBusy: false, localGeoCheckedAt: 0, forwards: [], proxyLines: [], proxyPings: /* @__PURE__ */ new Map(), proxyForwards: [], meshProxyForwards: [], routedMesh: loadCachedRoutedMeshStatus(), routedMeshBusy: false, xrayStatus: null, proxyXrayStatus: null, haproxy: null, panelUpdateStatus: null, role: "viewer", page: "overview", busy: false, mfaChallenge: null, mfaStatus: null, username: null };
+var state = { tunnels: [], servers: [], serverStatus: [], serverSshChecks: /* @__PURE__ */ new Map(), serverUpdateProgress: {}, sharedMeshView: null, meshLayout: {}, localGeo: null, localGeoBusy: false, localGeoCheckedAt: 0, forwards: [], proxyLines: [], proxyPings: /* @__PURE__ */ new Map(), proxyForwards: [], meshProxyForwards: [], routedMesh: loadCachedRoutedMeshStatus(), routedMeshBusy: false, xrayStatus: null, proxyXrayStatus: null, haproxy: null, panelUpdateStatus: null, role: "viewer", page: "overview", busy: false, mfaChallenge: null, mfaStatus: null, username: null };
 var aiTokens = createAiTokens(document.querySelector("#aiTokensCard"), () => !$("#app").hidden && state.role === "admin" && state.page === "mcp");
 var assistant = createPanelAssistant(() => !$("#app").hidden && state.role === "admin" && (state.page === "settings" || state.page === "assistant") ? state.page : null);
 var page = createPageNavigator(state, {
@@ -6215,7 +6265,12 @@ function stopResourceEvents() {
 }
 function applyResourceItems(items) {
   const merged = new Map(state.serverStatus.map((status) => [status.id, status]));
-  for (const item of items || []) merged.set(item.id, { ...merged.get(item.id) || {}, ...item });
+  let reachabilityChanged = false;
+  for (const item of items || []) {
+    const previous = merged.get(item.id);
+    if (item.reachable !== void 0 && item.reachable !== previous?.reachable) reachabilityChanged = true;
+    merged.set(item.id, { ...previous || {}, ...item });
+  }
   state.serverStatus = [...merged.values()];
   if (!panelVisible()) return;
   if (state.page === "overview") {
@@ -6223,6 +6278,7 @@ function applyResourceItems(items) {
     renderOverviewServerSummary();
   }
   if (state.page === "traffic") renderTrafficDashboard(state);
+  if (state.page === "servers" && reachabilityChanged) renderServers();
 }
 function startResourceEvents() {
   if (resourceEvents || ["mfa_setup", "mfa_verify"].includes(state.role)) return;
@@ -6315,6 +6371,7 @@ var { showLogin, signed, finishAuthentication } = createAuthentication({
   },
   onLogout: () => {
     state.proxyPings.clear();
+    state.serverSshChecks.clear();
     stopForwardLoad(true);
     assistant.clear();
     aiTokens.close();
@@ -7426,7 +7483,9 @@ var { openResourceReportDialog } = createResourceReport({
   api,
   refreshAll: () => refreshAll()
 });
-createServerManagement({ state, api, refreshAll: () => refreshAll(), runPanelUpdate: () => runPanelUpdate(), runServerUpdate: (id, button) => runServerUpdate(id, button), showServerUpdateDialog, openResourceReportDialog });
+createServerManagement({ state, api, refreshAll: () => refreshAll(), renderServers: () => {
+  if (panelVisible() && state.page === "servers") renderServers();
+}, runPanelUpdate: () => runPanelUpdate(), runServerUpdate: (id, button) => runServerUpdate(id, button), showServerUpdateDialog, openResourceReportDialog });
 function setTunnelDialogMode(edit) {
   $("#tunnelDialogTitle").textContent = edit ? panelText("panel.editTunnel") : panelText("panel.createTunnel2");
   $("#tunnelDialogHelp").textContent = edit ? panelText("panel.changesApplyToThisTunnelOn") : panelText("panel.chooseTheTunnelTypeAndDirection");

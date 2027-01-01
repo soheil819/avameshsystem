@@ -1,3 +1,4 @@
+import type { SshCheck } from './server-ssh-status';
 import { panelHtml, panelLocale, panelText, setPanelText } from '../shared/language/panel';
 import { showConnection } from './connection-indicator';
 import { createSelfRouteControls } from './self-route';
@@ -50,6 +51,7 @@ type RuntimeState = {
  tunnels: TunnelRecord[];
  servers: RuntimeServer[];
  serverStatus: RuntimeStatus[];
+ serverSshChecks: Map<string,SshCheck>;
  serverUpdateProgress: Record<string,{label:string;idleLabel:string;phase:'running'|'done';succeeded?:boolean}>;
  forwards: ForwardRule[];
  proxyLines: RuntimeLine[];
@@ -79,7 +81,7 @@ type RuntimeState = {
 const routedMeshCacheKey='avatun.routed-mesh-status.v2';
 function loadCachedRoutedMeshStatus():RoutedMeshStatus|null{try{const value=JSON.parse(localStorage.getItem(routedMeshCacheKey)||'null');return value&&Array.isArray(value.nodes)?value:null}catch{return null}}
 function saveCachedRoutedMeshStatus(status:RoutedMeshStatus):void{try{localStorage.setItem(routedMeshCacheKey,JSON.stringify(status))}catch{}}
-const $=<T extends Element = any>(s:string):T=>document.querySelector(s) as T,$$=<T extends Element = any>(s:string):T[]=>[...document.querySelectorAll<T>(s)],state:RuntimeState={tunnels:[],servers:[],serverStatus:[],serverUpdateProgress:{},sharedMeshView:null,meshLayout:{},localGeo:null,localGeoBusy:false,localGeoCheckedAt:0,forwards:[],proxyLines:[],proxyPings:new Map(),proxyForwards:[],meshProxyForwards:[],routedMesh:loadCachedRoutedMeshStatus(),routedMeshBusy:false,xrayStatus:null,proxyXrayStatus:null,haproxy:null,panelUpdateStatus:null,role:'viewer',page:'overview',busy:false,mfaChallenge:null,mfaStatus:null,username:null};
+const $=<T extends Element = any>(s:string):T=>document.querySelector(s) as T,$$=<T extends Element = any>(s:string):T[]=>[...document.querySelectorAll<T>(s)],state:RuntimeState={tunnels:[],servers:[],serverStatus:[],serverSshChecks:new Map(),serverUpdateProgress:{},sharedMeshView:null,meshLayout:{},localGeo:null,localGeoBusy:false,localGeoCheckedAt:0,forwards:[],proxyLines:[],proxyPings:new Map(),proxyForwards:[],meshProxyForwards:[],routedMesh:loadCachedRoutedMeshStatus(),routedMeshBusy:false,xrayStatus:null,proxyXrayStatus:null,haproxy:null,panelUpdateStatus:null,role:'viewer',page:'overview',busy:false,mfaChallenge:null,mfaStatus:null,username:null};
 const aiTokens = createAiTokens(document.querySelector<HTMLElement>('#aiTokensCard'), () => !$('#app').hidden && state.role === 'admin' && state.page === 'mcp');
 const assistant = createPanelAssistant(() => !$('#app').hidden && state.role === 'admin' && (state.page === 'settings' || state.page === 'assistant') ? state.page : null);
 const page = createPageNavigator(state, {
@@ -114,11 +116,17 @@ let restMonitor={tunnels:{} as MonitorCursor,servers:{} as MonitorCursor};
 function stopResourceEvents():void{resourceEvents?.close();resourceEvents=null}
 function applyResourceItems(items:RuntimeStatus[]):void{
  const merged=new Map(state.serverStatus.map(status=>[status.id,status]));
- for(const item of items||[])merged.set(item.id,{...(merged.get(item.id)||{}),...item});
+ let reachabilityChanged=false;
+ for(const item of items||[]){
+  const previous=merged.get(item.id);
+  if(item.reachable!==undefined&&item.reachable!==previous?.reachable)reachabilityChanged=true;
+  merged.set(item.id,{...(previous||{}),...item});
+ }
  state.serverStatus=[...merged.values()];
  if(!panelVisible())return;
  if(state.page==='overview'){renderOverviewResources();renderOverviewServerSummary()}
  if(state.page==='traffic')renderTrafficDashboard(state);
+ if(state.page==='servers'&&reachabilityChanged)renderServers();
 }
 function startResourceEvents():void{
  if(resourceEvents||['mfa_setup','mfa_verify'].includes(state.role))return;
@@ -170,7 +178,7 @@ const { showLogin, signed, finishAuthentication } = createAuthentication({
  renderGithubUpdate,
  panelVersion,
  onSigned:()=>{startLiveEvents()},
- onLogout:()=>{state.proxyPings.clear();stopForwardLoad(true);assistant.clear();aiTokens.close();stopLiveEvents()},
+ onLogout:()=>{state.proxyPings.clear();state.serverSshChecks.clear();stopForwardLoad(true);assistant.clear();aiTokens.close();stopLiveEvents()},
 });
 tunnelLiveStatus=createTunnelLiveStatus(snapshot=>{
  const tunnels=liveSnapshotCanApply(snapshot,restMonitor.tunnels),servers=liveSnapshotCanApply(snapshot,restMonitor.servers);
@@ -687,7 +695,7 @@ const { openResourceReportDialog } = createResourceReport({
  api,
  refreshAll:()=>refreshAll(),
 });
-createServerManagement({state,api,refreshAll:()=>refreshAll(),runPanelUpdate:()=>runPanelUpdate(),runServerUpdate:(id,button)=>runServerUpdate(id,button),showServerUpdateDialog,openResourceReportDialog});
+createServerManagement({state,api,refreshAll:()=>refreshAll(),renderServers:()=>{if(panelVisible()&&state.page==='servers')renderServers()},runPanelUpdate:()=>runPanelUpdate(),runServerUpdate:(id,button)=>runServerUpdate(id,button),showServerUpdateDialog,openResourceReportDialog});
 function setTunnelDialogMode(edit:boolean):void{
  $('#tunnelDialogTitle').textContent=edit?panelText('panel.editTunnel'):panelText('panel.createTunnel2');
  $('#tunnelDialogHelp').textContent=edit?panelText('panel.changesApplyToThisTunnelOn'):panelText('panel.chooseTheTunnelTypeAndDirection');

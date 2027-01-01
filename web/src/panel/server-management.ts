@@ -1,3 +1,4 @@
+import { currentSshCheck, sshConnectionKey, SSH_CHECK_TTL_MS, type SshCheck } from './server-ssh-status';
 import { panelHtml, panelText, setPanelText } from '../shared/language/panel';
 import { escapeHtml } from '../shared/html';
 import { ApiNetworkError } from '../shared/api';
@@ -23,12 +24,13 @@ type ServerStatus = {
   telegram_resource_metrics?: string[];
 };
 type ProxyLine = { runtime_only?: boolean; private_ready?: boolean; id: string; protocol: string; address: string; port: number };
-type ServerState = { role: string; servers: Server[]; serverStatus: ServerStatus[]; tunnels: TunnelRecord[]; proxyLines: ProxyLine[] };
+type ServerState = { role: string; servers: Server[]; serverStatus: ServerStatus[]; serverSshChecks: Map<string, SshCheck>; tunnels: TunnelRecord[]; proxyLines: ProxyLine[] };
 type ApiClient = (path: string, options?: RequestInit) => Promise<any>;
 type Dependencies = {
   state: ServerState;
   api: ApiClient;
   refreshAll: () => Promise<void>;
+  renderServers: () => void;
   runPanelUpdate: () => Promise<void>;
   runServerUpdate: (id: string, button: HTMLButtonElement) => Promise<void>;
   showServerUpdateDialog: (data: { title: string; subtitle: string; body: string; details?: string }) => void;
@@ -42,7 +44,7 @@ function messageFrom(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function createServerManagement({ state, api, refreshAll, runPanelUpdate, runServerUpdate, showServerUpdateDialog, openResourceReportDialog }: Dependencies) {
+export function createServerManagement({ state, api, refreshAll, renderServers, runPanelUpdate, runServerUpdate, showServerUpdateDialog, openResourceReportDialog }: Dependencies) {
   async function detectGeoIp(host: string, select: HTMLSelectElement, hint: HTMLElement): Promise<void> {
     const form = select.form;
     const automatic = form?.elements.namedItem('auto_geoip') as HTMLInputElement | null;
@@ -141,6 +143,7 @@ export function createServerManagement({ state, api, refreshAll, runPanelUpdate,
     ]).size;
     if (old && host !== old.host && tunnelCount && !window.confirm(panelText('panel.theServerIpWillChangeBoth', { value: tunnelCount }))) return;
     const connectionChanged = Boolean(old && (host !== old.host || user !== old.user || proxyServerId !== (old.proxy_server_id || '') || proxyLineId !== (old.proxy_line_id || '') || password));
+    if (connectionChanged) state.serverSshChecks.delete(id);
     button.disabled = true;
     message.textContent = connectionChanged ? panelText('panel.checkingSshAndApplyingConnectionChanges') : panelText('panel.savingServerLocationForTheMap');
     const request = api('/api/v1/servers', { method: 'POST', body: JSON.stringify({ action: 'update-connection', id, host, user, location, auto_geoip: autoGeoIp, proxy_server_id: proxyServerId, proxy_line_id: proxyLineId, ssh_password: password }) });
@@ -287,6 +290,32 @@ export function createServerManagement({ state, api, refreshAll, runPanelUpdate,
     if (action === 'edit') { openServerEdit(id); return; }
     if (action === 'delete' && !window.confirm(panelText('panel.removeServerFromTheList', { name: id }))) return;
     if (action === 'install') { await runServerUpdate(id, button); return; }
+    if (action === 'test') {
+      const server = state.servers.find(item => item.id === id);
+      if (!server || state.role !== 'admin' || currentSshCheck(state.serverSshChecks.get(id),server)?.phase === 'checking') return;
+      const checking: SshCheck = { connection: sshConnectionKey(server), phase: 'checking', checkedAt: Date.now() };
+      state.serverSshChecks.set(id, checking);
+      renderServers();
+      try {
+        const result = await api(`/api/v1/servers/${encodeURIComponent(id)}/test`, { method: 'POST', body: '{}' });
+        const current = state.servers.find(item => item.id === id);
+        if (state.role !== 'admin' || !current || state.serverSshChecks.get(id) !== checking || sshConnectionKey(current) !== checking.connection) return;
+        if (result?.ok !== true || result?.reachable !== true) throw new Error(panelText('panel.pendingCheck'));
+        const verified: SshCheck = { ...checking, phase: 'verified', checkedAt: Date.now() };
+        state.serverSshChecks.set(id, verified);
+        renderServers();
+        showServerUpdateDialog({ title: panelText('panel.sshConnected2'), subtitle: id, body: panelText('panel.sshAccessVerified') });
+        // Never let a manual success claim permanent or managed-service reachability.
+        setTimeout(() => { if (state.serverSshChecks.get(id) === verified) { state.serverSshChecks.delete(id); renderServers(); } }, SSH_CHECK_TTL_MS);
+        await refreshAll();
+      } catch (error) {
+        if (state.serverSshChecks.get(id) === checking) { state.serverSshChecks.delete(id); renderServers(); window.alert(messageFrom(error)); }
+      } finally {
+        if (state.serverSshChecks.get(id) === checking) { state.serverSshChecks.delete(id); renderServers(); }
+      }
+      return;
+    }
+    if (action === 'delete') state.serverSshChecks.delete(id);
     button.disabled = true;
     try {
       if (action === 'host-rewrite-retry') {
