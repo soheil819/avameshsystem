@@ -56,6 +56,11 @@ elif [ "${AVATUN_INSTALL_EXPECT_ISOLATED:-0}" = "1" ]; then
 else
     command -v apt-get >/dev/null 2>&1 || { echo 'apt-get is required.' >&2; exit 1; }
     export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
+    if [ "${AVAMESH_OFFLINE:-0}" = 1 ]; then
+        [ -n "${APT_CONFIG:-}" ] && [ -f "$APT_CONFIG" ] || {
+            echo 'Offline APT configuration missing; use the offline package launcher.' >&2; exit 1;
+        }
+    fi
     apt-get update
     apt-get install -y --no-upgrade ca-certificates curl iproute2 openssl python3
 fi

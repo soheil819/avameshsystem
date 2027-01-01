@@ -94,6 +94,17 @@ apt_with_lock_retry() {
         APT_RETRY_WAITED=$((APT_RETRY_WAITED + 5))
     done
 }
+# Offline packages use only their isolated signed local APT repository.
+if [ "${AVAMESH_OFFLINE:-0}" = 1 ]; then
+    [ -n "${APT_CONFIG:-}" ] && [ -f "$APT_CONFIG" ] || {
+        echo 'Offline APT configuration missing; use the offline package launcher.' >&2; exit 1;
+    }
+    apt_with_lock_retry update
+    if ! python3 -c 'import sys; sys.exit(sys.version_info < (3,11))' 2>/dev/null; then
+        apt_with_lock_retry install -y python3
+    fi
+    python3 -c 'import sys; sys.version_info >= (3,11) or sys.exit("Python 3.11 or newer is required")'
+else
 # Fetch the GitHub CLI key before changing package state. On an existing panel,
 # Python can fetch the key even when curl has been removed.
 keyring=$(mktemp)
@@ -124,6 +135,8 @@ install -m 0644 "$keyring" /etc/apt/keyrings/githubcli-archive-keyring.gpg
 rm -f -- "$keyring"
 trap - EXIT
 printf 'deb [arch=%s signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n' "$(dpkg --print-architecture)" > /etc/apt/sources.list.d/github-cli.list
+
+fi
 
 mkdir -p /usr/local/bin
 install -o root -g root -m 0755 "$ROOT/scripts/tunnelmgr" /usr/local/bin/tunnelmgr
