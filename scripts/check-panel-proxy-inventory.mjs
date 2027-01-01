@@ -57,3 +57,15 @@ test('Clicking a registered line ping submits only its ID and keeps a bounded re
     const blocked=new Button();blocked.disabled=true;await click({target:blocked});assert.equal(calls.length,1);
   } finally {globalThis.document=previous.document;globalThis.Element=previous.Element}
 });
+
+
+test('management-only proxy line is excluded from forwarding and public latency checks',()=>{
+  const {state,elements,context}=fixture();
+  state.servers=[{id:'node',host:'192.0.2.10'}];
+  state.proxyLines.push({id:'ssh-private',label:'management',protocol:'https',address:'proxy.example',port:443,management_server_id:'node',management_host:'192.0.2.10',private_ready:true,installed:true,listening:true});
+  runInNewContext(code+'\nrenderPageVisuals();',context);
+  assert.match(elements['#proxyLineRows'].innerHTML,/ssh-private/);
+  assert.match(elements['#proxyLineRows'].innerHTML,/panel.sshManagementOnly/);
+  assert.doesNotMatch(elements['#proxyLineRows'].innerHTML,/data-proxy-line-ping="ssh-private"/);
+  assert.doesNotMatch(elements['#proxyForwardLine'].innerHTML,/ssh-private/);
+});

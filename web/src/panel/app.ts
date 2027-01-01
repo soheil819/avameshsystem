@@ -36,7 +36,7 @@ import type { ForwardRule, ForwardService, TunnelRecord } from './forward-model'
 type RuntimeRecord = { id: string; telegram_resources_enabled?: boolean; telegram_resource_metrics?: string[]; [key: string]: any };
 type RuntimeServer = RuntimeRecord & { host: string; name?: string; user: string };
 type RuntimeStatus = RuntimeRecord & { reachable?: boolean; app_version?: string; tunnels?: TunnelRecord[]; resources?: Record<string, any> };
-type RuntimeLine = RuntimeRecord & { protocol: string; address: string; port: number; private_ready?: boolean; runtime_only?: boolean; installed?: boolean | null; listening?: boolean | null };
+type RuntimeLine = RuntimeRecord & { protocol: string; address: string; port: number; private_ready?: boolean; runtime_only?: boolean; management_server_id?: string; management_host?: string; installed?: boolean | null; listening?: boolean | null };
 type RuntimeProxySnapshot = { items: RuntimeLine[]; forwards?: RuntimeRecord[]; service?: RuntimeProxyService | null; read_only?: boolean; failed?: boolean };
 type RuntimeProxyService = { active?: boolean; state?: string; inventory_available?: boolean };
 type RuntimePosition = { x: number; y: number };
@@ -364,8 +364,10 @@ function renderProxyLines(){
  notice.textContent=state.proxyStatusError?panelText('panel.couldnTRetrieveTheFullXray')
   :panelText('panel.linesAndForwardsManagedByAnother');
  const lineSelect=$('#proxyForwardLine'),selectedLine=lineSelect.value;
- lineSelect.innerHTML=`<option value="">${panelHtml('panel.selectALine')}</option>`+state.proxyLines.filter(line=>!line.runtime_only&&line.private_ready!==false).map(line=>`<option value="${esc(line.id)}">${esc(line.id)} · ${esc(line.protocol)} · ${esc(endpoint(line.address,line.port))}</option>`).join('');
+ lineSelect.innerHTML=`<option value="">${panelHtml('panel.selectALine')}</option>`+state.proxyLines.filter(line=>!line.runtime_only&&line.private_ready!==false&&!line.management_server_id&&!['socks5','https'].includes(line.protocol)).map(line=>`<option value="${esc(line.id)}">${esc(line.id)} · ${esc(line.protocol)} · ${esc(endpoint(line.address,line.port))}</option>`).join('');
  lineSelect.value=selectedLine;
+ const managementSelect=$<HTMLSelectElement>('#proxyManagementServer');
+ if(managementSelect){const prior=managementSelect.value;managementSelect.innerHTML=`<option value="">${panelHtml('panel.sshProxyNotApplicable')}</option>`+state.servers.map(server=>`<option value="${esc(server.id)}">${esc(server.id)} · ${esc(server.host)}</option>`).join('');managementSelect.value=prior;}
  const serverSelect=$('#proxyForwardServer'),selectedServer=serverSelect.value;
  serverSelect.innerHTML=`<option value="local">${panelHtml('panel.thisServer')}</option>`+state.servers.map(server=>`<option value="${esc(server.id)}">${esc(server.id)} · ${esc(server.host)}</option>`).join('');
  serverSelect.value=[...serverSelect.options].some(option=>option.value===selectedServer)?selectedServer:'local';
@@ -374,12 +376,13 @@ function renderProxyLines(){
  setReadOnly('#proxyLineSubmit',localLocked);
  setReadOnly('#proxyForwardSubmit',serverSelect.value==='local'&&localLocked);
  const pingAction=(line:RuntimeLine)=>{
+  if(line.management_server_id||['socks5','https'].includes(line.protocol))return `<small>${panelHtml('panel.sshManagementOnly')}</small>`;
   const key=`${line.id}:${line.created_at||''}`,result=state.proxyPings.get(key);
   const enabled=!inventoryPending&&!state.proxyStatusError&&!line.runtime_only&&line.private_ready===true&&line.installed===true&&line.listening===true;
   const text=result?.status==='ok'?panelText('panel.pingMs',{value:result.latency_ms??0}):result?.status==='busy'?panelText('panel.testing'):result?.status==='failed'?panelText('panel.pingFailed'):result?.status==='unavailable'?panelText('panel.pingUnavailable'):'';
   return `<button type="button" class="ghost" data-proxy-line-ping="${esc(line.id)}" data-proxy-ping-key="${esc(key)}" title="${panelHtml('panel.proxyPingHint')}" ${enabled&&result?.status!=='busy'?'':'disabled'}>${panelHtml('panel.ping')}</button>${text?` <small role="status">${esc(text)}</small>`:''}`;
  };
- $('#proxyLineRows').innerHTML=state.proxyLines.map(line=>`<tr><td class="code">${esc(line.id)}<br><small>${esc(line.label||'')}</small></td><td>${esc(line.protocol)}</td><td class="code">${esc(endpoint(line.address,line.port))}</td><td>${status(line,state.xrayStatus,true)}</td><td>${pingAction(line)} ${line.runtime_only||localLocked||line.private_ready===false?`<small>${panelHtml('panel.readOnly')}</small>`:`<button class="danger" data-proxy-line-delete="${esc(line.id)}">${panelHtml('panel.delete')}</button>`}</td></tr>`).join('')||`<tr><td colspan="5" class="empty">${inventoryPending?panelText('panel.loadingList'):state.proxyStatusError?panelText('panel.lineListUnavailable'):panelText('panel.noLinesConfiguredOnThisServer')}</td></tr>`;
+ $('#proxyLineRows').innerHTML=state.proxyLines.map(line=>`<tr><td class="code">${esc(line.id)}<br><small>${esc(line.label||'')}</small></td><td>${esc(line.protocol)}${line.management_server_id?`<br><small>${panelHtml('panel.sshManagementOnly')} · ${esc(line.management_server_id)}</small>`:''}</td><td class="code">${esc(endpoint(line.address,line.port))}</td><td>${status(line,state.xrayStatus,true)}</td><td>${pingAction(line)} ${line.runtime_only||localLocked||line.private_ready===false?`<small>${panelHtml('panel.readOnly')}</small>`:`<button class="danger" data-proxy-line-delete="${esc(line.id)}">${panelHtml('panel.delete')}</button>`}</td></tr>`).join('')||`<tr><td colspan="5" class="empty">${inventoryPending?panelText('panel.loadingList'):state.proxyStatusError?panelText('panel.lineListUnavailable'):panelText('panel.noLinesConfiguredOnThisServer')}</td></tr>`;
  const selected=state.proxyStatusHost===serverSelect.value,forwardService=selected?state.proxyXrayStatus:null;
  const forwardBadge=$('#proxyForwardServiceState');
  const forwardInventory=serverSelect.value==='local'&&selected?localInventory:proxyServicePresentation(forwardService,{pending:!selected});

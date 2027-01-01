@@ -18,6 +18,8 @@ This guide covers avameshsystem **gamma.32**. The private GitHub repository and 
 | Proxy lines | Import and manage Xray outbounds, route SSH through a proxy line, and bind TCP or UDP forwards through a selected line on the controller or a managed node. |
 | Users and settings | Viewer, operator and administrator roles, account passwords and themes, TLS certificate management, optional TOTP, Telegram integration, GitHub connection and update controls. Viewers inspect permitted data. Operators can also create and operate tunnels. Administrative configuration and deployment require an administrator. |
 
+SOCKS5 (private-network only) and verified HTTPS proxy profiles can be bound to the SSH management connection of one registered, trusted node. They are not available for tunnel traffic or forwarding. [Details](../xray-proxy-lines.md#ssh-management-only-proxy-profiles)
+
 Managed nodes show controller-applied HAProxy and Xray configuration read-only, with local status where available. A listening Xray port confirms a local bind. Test connectivity to the configured destination separately.
 
 ![avameshsystem gamma.33 tunnel inventory with synthetic links](../screenshots/tunnels.jpg)

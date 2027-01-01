@@ -177,12 +177,12 @@ var panelFa = {
   "panel.destination": "\u0645\u0642\u0635\u062F",
   "panel.line": "\u062E\u0637",
   "panel.listenerStatus": "\u0648\u0636\u0639\u06CC\u062A \u0634\u0646\u0648\u062F",
-  "panel.vlessVmessTrojanOutboundLines": "\u062E\u0637\u200C\u0647\u0627\u06CC \u062E\u0631\u0648\u062C\u06CC VLESS / VMess / Trojan",
+  "panel.vlessVmessTrojanOutboundLines": "\u062E\u0637\u200C\u0647\u0627\u06CC \u062E\u0631\u0648\u062C\u06CC \u0648 \u067E\u0631\u0648\u06A9\u0633\u06CC \u0645\u062F\u06CC\u0631\u06CC\u062A SSH",
   "panel.enterASubscriptionLinkToManage": "\u0644\u06CC\u0646\u06A9 \u0627\u0634\u062A\u0631\u0627\u06A9 \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646\u061B avameshsystem \u0622\u0646 \u0631\u0627 \u0628\u0647\u200C\u0635\u0648\u0631\u062A \u06CC\u06A9 \u062E\u0637 Xray \u0645\u0633\u062A\u0642\u0644 \u0645\u062F\u06CC\u0631\u06CC\u062A \u0645\u06CC\u200C\u06A9\u0646\u062F.",
   "panel.thePanelVerifiesTheChecksumAnd": "\u067E\u0646\u0644 Xray Core \u0646\u0633\u062E\u0647\u0654 \u0645\u0633\u062A\u0642\u0644 \u062E\u0648\u062F\u0634 \u0631\u0627 \u0628\u0627 checksum \u0646\u0635\u0628 \u0645\u06CC\u200C\u06A9\u0646\u062F \u0648 \u0633\u0631\u0648\u06CC\u0633 \u06CC\u0627 \u0641\u0627\u06CC\u0644 Xray/x-ui \u0645\u0648\u062C\u0648\u062F \u0631\u0627 \u062A\u063A\u06CC\u06CC\u0631 \u0646\u0645\u06CC\u200C\u062F\u0647\u062F. \u067E\u0648\u0631\u062A \u0634\u0646\u0648\u062F \u0628\u0627\u06CC\u062F \u0622\u0632\u0627\u062F \u0628\u0627\u0634\u062F\u061B \u0627\u06AF\u0631 TCP/UDP \u0631\u0648\u06CC IP \u0648 \u067E\u0648\u0631\u062A \u0627\u0646\u062A\u062E\u0627\u0628\u06CC \u062F\u0631 \u062D\u0627\u0644 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u0628\u0627\u0634\u062F\u060C \u0641\u0648\u0631\u0648\u0627\u0631\u062F \u0631\u062F \u0645\u06CC\u200C\u0634\u0648\u062F \u0648 \u0633\u0631\u0648\u06CC\u0633 \u0645\u0648\u062C\u0648\u062F \u062F\u0633\u062A\u200C\u0646\u062E\u0648\u0631\u062F\u0647 \u0645\u06CC\u200C\u0645\u0627\u0646\u062F. \u062E\u0637 SSH \u0641\u0642\u0637 \u0628\u0631\u0627\u06CC \u0633\u0631\u0648\u0631\u0647\u0627\u06CC\u06CC \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F \u06A9\u0647 \u0647\u0645\u06CC\u0646 \u0645\u0633\u06CC\u0631 \u0631\u0627 \u062F\u0631 \u062A\u0646\u0638\u06CC\u0645 \u0627\u062A\u0635\u0627\u0644 \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0631\u062F\u0647\u200C\u0627\u0646\u062F.",
   "panel.lineId": "\u0634\u0646\u0627\u0633\u0647 \u062E\u0637",
-  "panel.vlessVmessOrTrojanLink": "\u0644\u06CC\u0646\u06A9 VLESS\u060C VMess \u06CC\u0627 Trojan",
-  "panel.vlessOrVmessOrTrojan": "vless://\u2026  \u06CC\u0627  vmess://\u2026  \u06CC\u0627  trojan://\u2026",
+  "panel.vlessVmessOrTrojanLink": "\u0644\u06CC\u0646\u06A9 VLESS\u060C VMess\u060C Trojan\u060C SOCKS5 \u06CC\u0627 HTTPS",
+  "panel.vlessOrVmessOrTrojan": "vless://\u2026 \u06CC\u0627 vmess://\u2026 \u06CC\u0627 trojan://\u2026 \u06CC\u0627 socks5://\u2026 \u06CC\u0627 https://\u2026",
   "panel.theLinkIsStoredPrivatelyAnd": "\u0644\u06CC\u0646\u06A9 \u0645\u062D\u0631\u0645\u0627\u0646\u0647 \u0630\u062E\u06CC\u0631\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F \u0648 \u062F\u0631 \u0641\u0647\u0631\u0633\u062A \u062F\u0648\u0628\u0627\u0631\u0647 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0646\u0645\u06CC\u200C\u0634\u0648\u062F.",
   "panel.createAndStartLine": "\u0633\u0627\u062E\u062A \u0648 \u0631\u0627\u0647\u200C\u0627\u0646\u062F\u0627\u0632\u06CC \u062E\u0637",
   "panel.forwardThroughAProxyLine": "\u0641\u0648\u0631\u0648\u0627\u0631\u062F \u0631\u0648\u06CC \u062E\u0637 \u067E\u0631\u0648\u06A9\u0633\u06CC",
@@ -1210,6 +1210,11 @@ var panelFa = {
   "panel.newVersion": "\u0646\u0633\u062E\u0647\u0654 \u062C\u062F\u06CC\u062F:",
   "panel.primaryNetworkManagementHost": "\u0645\u06CC\u0632\u0628\u0627\u0646 \u0627\u0635\u0644\u06CC \u0645\u062F\u06CC\u0631\u06CC\u062A \u0634\u0628\u06A9\u0647",
   "panel.viaSsh": "\u0627\u0632 \u0645\u0633\u06CC\u0631 SSH",
+  "panel.sshProxyTarget": "\u0645\u0642\u0635\u062F \u067E\u0631\u0648\u06A9\u0633\u06CC \u0645\u062F\u06CC\u0631\u06CC\u062A SSH",
+  "panel.sshProxyNotApplicable": "\u0641\u0642\u0637 \u0628\u0631\u0627\u06CC SOCKS5 \u0648 HTTPS \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646\u06CC\u062F",
+  "panel.sshProxyScope": "\u0641\u0642\u0637 SSH \u0628\u0647 \u0646\u0648\u062F \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u0628\u0627 \u06A9\u0644\u06CC\u062F \u0634\u0646\u0627\u062E\u062A\u0647\u200C\u0634\u062F\u0647. SOCKS5 \u0631\u0648\u06CC \u0634\u0628\u06A9\u0647 \u062E\u0635\u0648\u0635\u06CC \u0648 HTTPS \u0628\u0627 \u0628\u0631\u0631\u0633\u06CC \u06AF\u0648\u0627\u0647\u06CC\u061B \u0641\u0648\u0631\u0648\u0627\u0631\u062F \u06CC\u0627 \u062A\u063A\u06CC\u06CC\u0631 \u062A\u0648\u0646\u0644 \u0646\u062F\u0627\u0631\u062F.",
+  "panel.sshProxyTargetRequired": "\u0628\u0631\u0627\u06CC SOCKS5 \u06CC\u0627 HTTPS \u06CC\u06A9 \u0646\u0648\u062F \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646\u06CC\u062F.",
+  "panel.sshManagementOnly": "\u0641\u0642\u0637 \u0645\u062F\u06CC\u0631\u06CC\u062A SSH",
   "panel.viaXrayLine": "\u0627\u0632 \u062E\u0637 Xray",
   "panel.error": "\u062E\u0637\u0627:",
   "panel.rewritePendingServiceUnverified": "\u0628\u0627\u0632\u0646\u0648\u06CC\u0633\u06CC \u0645\u0639\u0648\u0642 \xB7 \u0633\u0631\u0648\u06CC\u0633 \u062A\u0623\u06CC\u06CC\u062F\u0646\u0634\u062F\u0647",
@@ -4036,15 +4041,21 @@ function createProxyFeatures(api2, refreshAll2, pings, renderPings) {
     const form = event.currentTarget;
     const id = String(form.elements.namedItem("id").value).trim();
     const link = String(form.elements.namedItem("link").value).trim();
+    const management = /^(socks5|https):\/\//i.test(link);
+    const managementServerId = String(form.elements.namedItem("management_server_id")?.value || "");
     const button = element7("#proxyLineSubmit");
     const message = element7("#proxyLineMessage");
     if (!link || !button || !message || button.dataset.readOnly === "true") return;
+    if (management && !managementServerId) {
+      message.textContent = panelText("panel.sshProxyTargetRequired");
+      return;
+    }
     button.dataset.busy = "true";
     button.disabled = true;
     form.elements.namedItem("link").value = "";
     message.textContent = panelText("panel.validatingLinkAndStartingXrayOn");
     try {
-      await api2("/api/v1/proxy-lines", { method: "POST", body: JSON.stringify({ action: "create", id, link }) });
+      await api2("/api/v1/proxy-lines", { method: "POST", body: JSON.stringify({ action: "create", id, link, ...management ? { management_server_id: managementServerId } : {} }) });
       form.reset();
       message.textContent = panelText("panel.lineCreatedXrayIsActiveOn");
       await refreshAll2();
@@ -4475,7 +4486,7 @@ function createServerManagement({ state: state2, api: api2, refreshAll: refreshA
     proxies.innerHTML = `<option value="">${panelHtml("panel.noProxy")}</option>` + state2.servers.filter((item) => item.id !== id).map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.id)} \xB7 ${escapeHtml(item.host)}</option>`).join("");
     proxies.value = server.proxy_server_id || "";
     const lines = form.elements.namedItem("proxy_line_id");
-    lines.innerHTML = `<option value="">${panelHtml("panel.noProxyLine")}</option>` + state2.proxyLines.filter((line) => !line.runtime_only && line.private_ready !== false).map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} \xB7 ${escapeHtml(line.protocol)} \xB7 ${escapeHtml(line.address)}:${escapeHtml(line.port)}</option>`).join("");
+    lines.innerHTML = `<option value="">${panelHtml("panel.noProxyLine")}</option>` + state2.proxyLines.filter((line) => !line.runtime_only && line.private_ready !== false && (!line.management_server_id ? !["socks5", "https"].includes(line.protocol) : line.management_server_id === server.id && line.management_host === server.host)).map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} \xB7 ${escapeHtml(line.protocol)} \xB7 ${escapeHtml(line.address)}:${escapeHtml(line.port)}</option>`).join("");
     lines.value = server.proxy_line_id || "";
     const message = element9("#serverEditMessage");
     if (message) message.textContent = "";
@@ -4800,10 +4811,13 @@ function createServerRenderer(state2, panelVersion2) {
     if (proxyServerSelect) updateOptions(proxyServerSelect, `<option value="">${panelHtml("panel.noProxy")}</option>` + options);
     const editProxySelect = element10("#serverEditForm [name=proxy_server_id]");
     if (editProxySelect) updateOptions(editProxySelect, `<option value="">${panelHtml("panel.noProxy")}</option>` + options);
-    const lineOptions = state2.proxyLines.filter((line) => !line.runtime_only && line.private_ready !== false).map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} \xB7 ${escapeHtml(line.protocol)} \xB7 ${escapeHtml(line.address)}:${escapeHtml(line.port)}</option>`).join("");
     for (const selector of ["#proxyLineSelect", "#serverEditForm [name=proxy_line_id]"]) {
       const select = element10(selector);
-      if (select) updateOptions(select, `<option value="">${panelHtml("panel.noProxyLine")}</option>` + lineOptions);
+      if (!select) continue;
+      const targetId = selector === "#proxyLineSelect" ? "" : element10("#serverEditForm [name=id]")?.value || "";
+      const target = state2.servers.find((item) => item.id === targetId);
+      const lineOptions = state2.proxyLines.filter((line) => !line.runtime_only && line.private_ready !== false && (!line.management_server_id ? !["socks5", "https"].includes(line.protocol) : line.management_server_id === targetId && line.management_host === target?.host)).map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} \xB7 ${escapeHtml(line.protocol)} \xB7 ${escapeHtml(line.address)}:${escapeHtml(line.port)}</option>`).join("");
+      updateOptions(select, `<option value="">${panelHtml("panel.noProxyLine")}</option>` + lineOptions);
     }
     const addForm = element10("#serverForm");
     if (addForm) addForm.hidden = !isAdmin;
@@ -6761,8 +6775,14 @@ function renderProxyLines() {
   notice.hidden = !state.proxyReadOnly && !state.proxyStatusError;
   notice.textContent = state.proxyStatusError ? panelText("panel.couldnTRetrieveTheFullXray") : panelText("panel.linesAndForwardsManagedByAnother");
   const lineSelect = $("#proxyForwardLine"), selectedLine = lineSelect.value;
-  lineSelect.innerHTML = `<option value="">${panelHtml("panel.selectALine")}</option>` + state.proxyLines.filter((line) => !line.runtime_only && line.private_ready !== false).map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} \xB7 ${escapeHtml(line.protocol)} \xB7 ${escapeHtml(endpoint3(line.address, line.port))}</option>`).join("");
+  lineSelect.innerHTML = `<option value="">${panelHtml("panel.selectALine")}</option>` + state.proxyLines.filter((line) => !line.runtime_only && line.private_ready !== false && !line.management_server_id && !["socks5", "https"].includes(line.protocol)).map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} \xB7 ${escapeHtml(line.protocol)} \xB7 ${escapeHtml(endpoint3(line.address, line.port))}</option>`).join("");
   lineSelect.value = selectedLine;
+  const managementSelect = $("#proxyManagementServer");
+  if (managementSelect) {
+    const prior = managementSelect.value;
+    managementSelect.innerHTML = `<option value="">${panelHtml("panel.sshProxyNotApplicable")}</option>` + state.servers.map((server) => `<option value="${escapeHtml(server.id)}">${escapeHtml(server.id)} \xB7 ${escapeHtml(server.host)}</option>`).join("");
+    managementSelect.value = prior;
+  }
   const serverSelect = $("#proxyForwardServer"), selectedServer = serverSelect.value;
   serverSelect.innerHTML = `<option value="local">${panelHtml("panel.thisServer")}</option>` + state.servers.map((server) => `<option value="${escapeHtml(server.id)}">${escapeHtml(server.id)} \xB7 ${escapeHtml(server.host)}</option>`).join("");
   serverSelect.value = [...serverSelect.options].some((option) => option.value === selectedServer) ? selectedServer : "local";
@@ -6775,12 +6795,13 @@ function renderProxyLines() {
   setReadOnly("#proxyLineSubmit", localLocked);
   setReadOnly("#proxyForwardSubmit", serverSelect.value === "local" && localLocked);
   const pingAction = (line) => {
+    if (line.management_server_id || ["socks5", "https"].includes(line.protocol)) return `<small>${panelHtml("panel.sshManagementOnly")}</small>`;
     const key = `${line.id}:${line.created_at || ""}`, result = state.proxyPings.get(key);
     const enabled = !inventoryPending && !state.proxyStatusError && !line.runtime_only && line.private_ready === true && line.installed === true && line.listening === true;
     const text = result?.status === "ok" ? panelText("panel.pingMs", { value: result.latency_ms ?? 0 }) : result?.status === "busy" ? panelText("panel.testing") : result?.status === "failed" ? panelText("panel.pingFailed") : result?.status === "unavailable" ? panelText("panel.pingUnavailable") : "";
     return `<button type="button" class="ghost" data-proxy-line-ping="${escapeHtml(line.id)}" data-proxy-ping-key="${escapeHtml(key)}" title="${panelHtml("panel.proxyPingHint")}" ${enabled && result?.status !== "busy" ? "" : "disabled"}>${panelHtml("panel.ping")}</button>${text ? ` <small role="status">${escapeHtml(text)}</small>` : ""}`;
   };
-  $("#proxyLineRows").innerHTML = state.proxyLines.map((line) => `<tr><td class="code">${escapeHtml(line.id)}<br><small>${escapeHtml(line.label || "")}</small></td><td>${escapeHtml(line.protocol)}</td><td class="code">${escapeHtml(endpoint3(line.address, line.port))}</td><td>${status(line, state.xrayStatus, true)}</td><td>${pingAction(line)} ${line.runtime_only || localLocked || line.private_ready === false ? `<small>${panelHtml("panel.readOnly")}</small>` : `<button class="danger" data-proxy-line-delete="${escapeHtml(line.id)}">${panelHtml("panel.delete")}</button>`}</td></tr>`).join("") || `<tr><td colspan="5" class="empty">${inventoryPending ? panelText("panel.loadingList") : state.proxyStatusError ? panelText("panel.lineListUnavailable") : panelText("panel.noLinesConfiguredOnThisServer")}</td></tr>`;
+  $("#proxyLineRows").innerHTML = state.proxyLines.map((line) => `<tr><td class="code">${escapeHtml(line.id)}<br><small>${escapeHtml(line.label || "")}</small></td><td>${escapeHtml(line.protocol)}${line.management_server_id ? `<br><small>${panelHtml("panel.sshManagementOnly")} \xB7 ${escapeHtml(line.management_server_id)}</small>` : ""}</td><td class="code">${escapeHtml(endpoint3(line.address, line.port))}</td><td>${status(line, state.xrayStatus, true)}</td><td>${pingAction(line)} ${line.runtime_only || localLocked || line.private_ready === false ? `<small>${panelHtml("panel.readOnly")}</small>` : `<button class="danger" data-proxy-line-delete="${escapeHtml(line.id)}">${panelHtml("panel.delete")}</button>`}</td></tr>`).join("") || `<tr><td colspan="5" class="empty">${inventoryPending ? panelText("panel.loadingList") : state.proxyStatusError ? panelText("panel.lineListUnavailable") : panelText("panel.noLinesConfiguredOnThisServer")}</td></tr>`;
   const selected = state.proxyStatusHost === serverSelect.value, forwardService = selected ? state.proxyXrayStatus : null;
   const forwardBadge = $("#proxyForwardServiceState");
   const forwardInventory = serverSelect.value === "local" && selected ? localInventory : proxyServicePresentation(forwardService, { pending: !selected });

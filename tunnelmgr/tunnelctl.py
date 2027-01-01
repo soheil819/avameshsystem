@@ -30,6 +30,7 @@ from mesh_apply_job import MeshApplyJob
 from mesh_operation import MeshApplyOperation
 import mesh_self_route
 import mesh_wg_enrollment as enrollment
+from xray_profiles import management_only
 import mesh_panel
 from ssh_fallback import SSHFallbackRouter, payload_is_read_only, safe_to_retry_via_jump
 from mesh_diagnostics import (
@@ -1227,10 +1228,41 @@ def recommended_tunnel_mtu(server_a,server_b,host_a,host_b,transport):
     if effective<min_mtu:raise ValueError(f"Measured path MTU is too small for {transport} after encapsulation overhead ({effective})")
     return {"mtu":min(1400,effective),"path_mtu_a":local_probe["mtu"],"path_mtu_b":peer_probe["mtu"],"overhead":overhead[transport],"method_a":local_probe.get("method"),"method_b":peer_probe.get("method")}
 
+def management_ssh_trust(server):
+    """Use only an existing root-managed host identity, never auto-enroll."""
+    alias=server['id']+'@'+server['host']
+    trusted=enrollment.trusted_pins([server])
+    if alias not in trusted:raise ValueError('Register this node’s trusted SSH host key before choosing an SSH management proxy')
+    explicit=enrollment._optional_mesh_pins()
+    if explicit.get(alias)==trusted[alias]:return str(enrollment.PINS),alias
+    system=enrollment._system_host_keys(enrollment.SYSTEM_KNOWN_HOSTS,{server['host'].encode('ascii')})
+    if system.get(server['host'])!=trusted[alias]:raise ValueError('The registered SSH host key could not be verified')
+    return str(enrollment.SYSTEM_KNOWN_HOSTS),server['host']
+
+
+def validate_management_ssh_line(line,server):
+    if not management_only(line):return None
+    if line.get('management_server_id')!=server.get('id') or line.get('management_host')!=server.get('host'):
+        raise ValueError('SSH management proxy is bound to a different registered server')
+    return management_ssh_trust(server)
+
+
 def ssh_argv(server, *, jump_server=None, connect_timeout=12, multiplex=True):
+    selected_line=proxy_line(server['proxy_line_id']) if server.get('proxy_line_id') else None
+    management=bool(selected_line and management_only(selected_line))
+    if management and jump_server is not None:raise ValueError('SSH management proxy cannot use an alternate route')
+    trust=validate_management_ssh_line(selected_line,server) if management else None
+    if management:multiplex=False
     try:ipaddress.ip_address(server["host"].strip("[]"));host=f'[{server["host"].strip("[]")}]' if ":" in server["host"] else server["host"]
     except ValueError:host=server["host"]
     cmd=["ssh","-T","-o","StrictHostKeyChecking=no","-o","UserKnownHostsFile=/dev/null","-o","GlobalKnownHostsFile=/dev/null","-o",f"ConnectTimeout={int(connect_timeout)}","-o","BatchMode=yes"]
+    if trust:
+        known_hosts,alias=trust
+        cmd=['ssh','-F','/dev/null','-T','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+known_hosts,
+             '-o','GlobalKnownHostsFile=/dev/null','-o','HostKeyAlias='+alias,'-o','HostKeyAlgorithms=ssh-ed25519',
+             '-o','UpdateHostKeys=no','-o','ControlMaster=no','-o','ControlPath=none','-o','ForwardAgent=no',
+             '-o','ClearAllForwardings=yes','-o',f'ConnectTimeout={int(connect_timeout)}','-o','BatchMode=yes']
+        if not server.get('identity'):raise ValueError('SSH management proxy requires an existing management key')
     if multiplex:
         control_dir=BASE/"ssh-control"
         control_dir.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -1246,7 +1278,7 @@ def ssh_argv(server, *, jump_server=None, connect_timeout=12, multiplex=True):
     line_id='' if jump_server is not None else (server.get("proxy_line_id") or '')
     if proxy_id and line_id:raise ValueError('choose either an SSH jump server or an Xray proxy line, not both')
     if line_id:
-        line=proxy_line(line_id)
+        line=selected_line
         helper=pathlib.Path(__file__).with_name('socks5_connect.py')
         proxy=[sys.executable,str(helper),str(line['socks_port']),'%h','%p']
         cmd += ['-o','ProxyCommand='+shlex.join(proxy)]
@@ -1312,6 +1344,7 @@ def delete_server_records(server):
     """Remove central configuration and cached state owned by one server."""
     global MONITOR_SERVERS,MONITOR_RESOURCES,MONITOR_TUNNELS_REVISION
     ident=server['id'];tunnel_ids=set()
+    if any(line.get('management_server_id')==ident for line in proxy_line_summaries()):raise ValueError('Detach and delete this node’s SSH management proxy profiles before deleting the node')
     with MONITOR_LOCK:
         status=next((item for item in MONITOR_SERVERS if item.get('id')==ident),None)
         if status:
@@ -1923,7 +1956,7 @@ def _run_server_remote(server,payload,remote):
             proc=None
         if attempts and jump:
             SSH_FALLBACK_ROUTER.failed(str(server.get('id','')),jump['id'])
-        if read_only and attempts and direct_failed:
+        if read_only and attempts and direct_failed and not (server.get('proxy_line_id') and management_only(proxy_line(server['proxy_line_id']))):
             with MONITOR_LOCK:
                 reachable_ids={row.get('id') for row in MONITOR_SERVERS if row.get('reachable') is True}
             candidates=SSH_FALLBACK_ROUTER.candidates(
@@ -3418,7 +3451,7 @@ def store_mesh_layout(data):
 def available_self_route_lines():
     state=privileged({'op':'xray-config','id':'xray','action':'status'})
     if state.get('active') is not True:return []
-    return [line['id'] for line in proxy_line_summaries() if line.get('private_ready') is True]
+    return [line['id'] for line in proxy_line_summaries() if line.get('private_ready') is True and not management_only(line)]
 
 
 def probe_self_route(candidate,host_key):
@@ -4332,6 +4365,7 @@ def proxy_line_summaries():
     items=[]
     for line in stored:
         item={key:line.get(key) for key in ('id','label','protocol','address','port','created_at','socks_port')}
+        if management_only(line):item.update(management_server_id=line.get('management_server_id'),management_host=line.get('management_host'))
         try:
             secret=json.loads(proxy_line_path(item['id']).read_text())
             item['private_ready']=isinstance(secret.get('outbound'),dict)
@@ -4375,6 +4409,7 @@ def ping_proxy_line(ident):
             with db() as c:row=c.execute('SELECT metadata FROM proxy_lines WHERE id=?',(ident,)).fetchone()
             if not row:raise ValueError('proxy line not found')
             meta=json.loads(row['metadata']);port=meta.get('socks_port')
+            if management_only(meta):return {'ok':False,'status':'unavailable'}
             if type(port) is not int or not 20000<=port<30000:return {'ok':False,'status':'unavailable'}
             try:service=privileged({'op':'xray-config','id':'xray','action':'status','include_inventory':True},timeout=5)
             except (OSError,ValueError):return {'ok':False,'status':'unavailable'}
@@ -4459,7 +4494,7 @@ def save_proxy_forward(data,action):
     if not isinstance(ident,str) or not ID.fullmatch(ident):raise ValueError('شناسهٔ فوروارد نامعتبر است')
     if not isinstance(server_id,str) or (server_id!='local' and not any(row['id']==server_id for row in server_rows())):raise ValueError('سرور شنود در فهرست مدیریت‌شده‌ها نیست')
     if not isinstance(line_id,str) or not ID.fullmatch(line_id):raise ValueError('خط پروکسی را انتخاب کن')
-    proxy_line(line_id)
+    if management_only(proxy_line(line_id)):raise ValueError('SSH management profile cannot be used for port forwarding')
     listen_ip=str(data.get('listen_ip','0.0.0.0')).strip()
     try:listen_ip=str(ipaddress.ip_address(listen_ip))
     except ValueError as error:raise ValueError('آدرس شنود باید IPv4 یا IPv6 باشد') from error
@@ -4518,6 +4553,9 @@ def _install_proxy_line(line,*,ai_owner=None,ai_ref=None):
         if c.execute('SELECT 1 FROM proxy_lines WHERE id=?',(ident,)).fetchone():raise ValueError('proxy line ID already exists')
     line={**line,'socks_port':_proxy_socks_port(ident),'created_at':int(time.time())}
     metadata={key:line[key] for key in ('id','tag','protocol','address','port','label','socks_port','created_at')}
+    if management_only(line):
+        if ai_owner is not None:raise ValueError('SSH management profiles cannot be used by automation')
+        metadata.update(management_server_id=line['management_server_id'],management_host=line['management_host'])
     if ai_owner is not None:metadata['ai_owner']=ai_owner
     if ai_ref is not None:metadata['ai_ref']=ai_ref
     # A failed earlier operation may have left an untracked secret. Do not replace it.
@@ -4535,8 +4573,22 @@ def _install_proxy_line(line,*,ai_owner=None,ai_ref=None):
         raise
     return {'ok':True,'item':metadata,'service':result}
 
-def create_proxy_line(ident,link):
-    from xray_profiles import parse_link
+def create_proxy_line(ident,link,management_server_id=''):
+    from xray_profiles import parse_link,parse_management_link
+    if management_server_id:
+        if not isinstance(management_server_id,str) or not ID.fullmatch(management_server_id):raise ValueError('select a registered SSH server')
+        with SERVER_HOST_REWRITE_LOCKS_GUARD:
+            lock=SERVER_HOST_REWRITE_LOCKS.setdefault(management_server_id,threading.RLock())
+        with lock,PROXY_LOCK:
+            server=next((row for row in server_rows() if row['id']==management_server_id),None)
+            if not server or not server.get('identity'):raise ValueError('select a registered server with an existing management key')
+            profile=parse_management_link(ident,link,server)
+            validate_management_ssh_line(profile,server)
+            # Runtime diagnostics may contain provider connection material.
+            with db() as c:
+                if c.execute('SELECT 1 FROM proxy_lines WHERE id=?',(ident,)).fetchone():raise ValueError('proxy line ID already exists')
+            try:return _install_proxy_line(profile)
+            except Exception:raise ValueError('SSH management proxy could not be applied; check Xray service status') from None
     with PROXY_LOCK:
         return _install_proxy_line(parse_link(ident,link))
 
@@ -6608,6 +6660,7 @@ def _update_server_host_locked(server_id,new_host,new_user=None,new_proxy_id=Non
     new_location=current.get("location","abroad") if new_location is None else new_location
     geoip_result=None;geoip_error=""
     if not isinstance(new_host,str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.:-]{0,252}",new_host):raise ValueError("آدرس سرور نامعتبر است")
+    if new_host!=old_host and any(line.get('management_server_id')==server_id for line in proxy_line_summaries()):raise ValueError('Detach and delete the SSH management proxy profiles before changing this node’s IP')
     if new_host!=old_host and pending_server_host_rewrites(server_id):
         raise RuntimeError('بازنویسی IP قبلی هنوز معوق است؛ ابتدا آن را از ردیف سرور دوباره اجرا کن')
     if not isinstance(new_user,str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,31}",new_user):raise ValueError("نام کاربری SSH نامعتبر است")
@@ -6629,6 +6682,10 @@ def _update_server_host_locked(server_id,new_host,new_user=None,new_proxy_id=Non
         if not proxy or new_proxy_id==server_id:raise ValueError("سرور پروکسی باید از فهرست انتخاب شود و با مقصد فرق کند")
         if proxy.get("proxy_server_id") or proxy.get('proxy_line_id'):raise ValueError("زنجیرهٔ پروکسی SSH بیش از یک مرحله پشتیبانی نمی‌شود")
     candidate={**current,"host":new_host,"user":new_user,"proxy_server_id":new_proxy_id,'proxy_line_id':new_proxy_line_id,"location":new_location}
+    if new_proxy_line_id and management_only(proxy_line(new_proxy_line_id)):
+        validate_management_ssh_line(proxy_line(new_proxy_line_id),candidate)
+        if any(node.get('proxy_server_id')==server_id for node in servers.values()):raise ValueError('Detach dependent SSH jump routes before using this management proxy')
+        if password:raise ValueError('Use the existing management key for this SSH proxy route')
     connection_unchanged=all(candidate.get(k)==current.get(k) for k in ("host","user","proxy_server_id","proxy_line_id"))
     unchanged=connection_unchanged and new_location==current.get("location","abroad") and bool(auto_geoip)==bool(current.get("auto_geoip",1)) and (not auto_geoip or (current.get("geoip_host")==new_host and current.get("geo_latitude") is not None and current.get("geo_longitude") is not None))
     geo_values=(geoip_result["country_code"],geoip_result["country_name"],geoip_result["city"],geoip_result["latitude"],geoip_result["longitude"]) if geoip_result else ((current.get("geo_country_code"),current.get("geo_country_name"),current.get("geo_city"),current.get("geo_latitude"),current.get("geo_longitude")) if new_host==old_host else (None,None,None,None,None))
@@ -7630,7 +7687,7 @@ def server(host,port):
                 if role!="admin":return self.send(403,{'error':'admin role required'})
                 try:
                     data=self.body();action=data.get('action')
-                    if action=='create':return self.send(201,create_proxy_line(data.get('id',''),data.get('link','')))
+                    if action=='create':return self.send(201,create_proxy_line(data.get('id',''),data.get('link',''),data.get('management_server_id','')))
                     if action=='delete':return self.send(200,delete_proxy_line(data.get('id','')))
                     if action=='ping':return self.send(200,ping_proxy_line(data.get('id','')))
                     raise ValueError('عملیات خط پروکسی نامعتبر است')
@@ -7769,7 +7826,7 @@ def server(host,port):
                         if not isinstance(proxy_line_id,str):raise ValueError('خط پروکسی نامعتبر است')
                         if proxy_id and proxy_line_id:raise ValueError('برای SSH فقط یک مسیر پروکسی انتخاب کن')
                         if proxy_line_id:
-                            proxy_line(proxy_line_id)
+                            if management_only(proxy_line(proxy_line_id)):raise ValueError('Register the SSH node before assigning a management proxy')
                             state=privileged({'op':'xray-config','id':'xray','action':'status'})
                             if not state.get('active'):raise ValueError('خط پروکسی روی سرور مرکزی فعال نیست')
                         if location not in ("iran","abroad"):raise ValueError("موقعیت سرور باید ایران یا خارج باشد")

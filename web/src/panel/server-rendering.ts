@@ -22,7 +22,7 @@ export type SharedServerView = {
   }>;
   tunnels?: Pick<TunnelRecord, 'server_id'>[];
 };
-type ProxyLine = { runtime_only?: boolean; private_ready?: boolean; id: string; protocol: string; address: string; port: number };
+type ProxyLine = { management_server_id?: string; management_host?: string; runtime_only?: boolean; private_ready?: boolean; id: string; protocol: string; address: string; port: number };
 type UpdateStatus = { state?: string; update_available?: boolean; latest_version?: string };
 type ServerUpdateProgress = { label: string; idleLabel: string; phase: 'running' | 'done'; succeeded?: boolean };
 type ServerRenderState = {
@@ -93,10 +93,13 @@ export function createServerRenderer(state: ServerRenderState, panelVersion: () 
     const editProxySelect = element<HTMLSelectElement>('#serverEditForm [name=proxy_server_id]');
     if (editProxySelect) updateOptions(editProxySelect, `<option value="">${panelHtml('panel.noProxy')}</option>` + options);
 
-    const lineOptions = state.proxyLines.filter((line) => !line.runtime_only && line.private_ready !== false).map((line) => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} · ${escapeHtml(line.protocol)} · ${escapeHtml(line.address)}:${escapeHtml(line.port)}</option>`).join('');
     for (const selector of ['#proxyLineSelect', '#serverEditForm [name=proxy_line_id]']) {
       const select = element<HTMLSelectElement>(selector);
-      if (select) updateOptions(select, `<option value="">${panelHtml('panel.noProxyLine')}</option>` + lineOptions);
+      if (!select) continue;
+      const targetId = selector === '#proxyLineSelect' ? '' : (element<HTMLInputElement>('#serverEditForm [name=id]')?.value || '');
+      const target = state.servers.find(item => item.id === targetId);
+      const lineOptions = state.proxyLines.filter(line => !line.runtime_only && line.private_ready !== false && (!line.management_server_id ? !['socks5','https'].includes(line.protocol) : line.management_server_id === targetId && line.management_host === target?.host)).map(line => `<option value="${escapeHtml(line.id)}">${escapeHtml(line.id)} · ${escapeHtml(line.protocol)} · ${escapeHtml(line.address)}:${escapeHtml(line.port)}</option>`).join('');
+      updateOptions(select, `<option value="">${panelHtml('panel.noProxyLine')}</option>` + lineOptions);
     }
     const addForm = element<HTMLFormElement>('#serverForm');
     if (addForm) addForm.hidden = !isAdmin;

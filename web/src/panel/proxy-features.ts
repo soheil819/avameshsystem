@@ -39,15 +39,18 @@ export function createProxyFeatures(api: ApiClient, refreshAll: Refresh, pings: 
     const form = event.currentTarget as HTMLFormElement;
     const id = String((form.elements.namedItem('id') as HTMLInputElement).value).trim();
     const link = String((form.elements.namedItem('link') as HTMLInputElement).value).trim();
+    const management = /^(socks5|https):\/\//i.test(link);
+    const managementServerId = String((form.elements.namedItem('management_server_id') as HTMLSelectElement | null)?.value || '');
     const button = element<HTMLButtonElement>('#proxyLineSubmit');
     const message = element<HTMLElement>('#proxyLineMessage');
     if (!link || !button || !message || button.dataset.readOnly === 'true') return;
+    if (management && !managementServerId) { message.textContent = panelText('panel.sshProxyTargetRequired'); return; }
     button.dataset.busy = 'true';
     button.disabled = true;
     (form.elements.namedItem('link') as HTMLInputElement).value = '';
     message.textContent = panelText('panel.validatingLinkAndStartingXrayOn');
     try {
-      await api('/api/v1/proxy-lines', { method: 'POST', body: JSON.stringify({ action: 'create', id, link }) });
+      await api('/api/v1/proxy-lines', { method: 'POST', body: JSON.stringify({ action: 'create', id, link, ...(management ? {management_server_id:managementServerId} : {}) }) });
       form.reset();
       message.textContent = panelText('panel.lineCreatedXrayIsActiveOn');
       await refreshAll();

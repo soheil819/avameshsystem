@@ -184,13 +184,14 @@ def prepare_import_profile(line, targets):
 
 
 def outbound_catalog(conn):
+    from xray_profiles import management_only
     candidates = []
     for row in conn.execute("SELECT id,metadata FROM proxy_lines ORDER BY id"):
         if not ID.fullmatch(row["id"]):
             continue
         try:
             meta = json.loads(row["metadata"])
-            if isinstance(meta, dict) and "ai_owner" not in meta and meta.get("id") == row["id"]:
+            if isinstance(meta, dict) and "ai_owner" not in meta and meta.get("id") == row["id"] and not management_only(meta):
                 candidates.append(row["id"])
         except (ValueError, TypeError):
             continue
@@ -198,12 +199,13 @@ def outbound_catalog(conn):
 
 
 def outbound_profile(panel, ref):
+    from xray_profiles import management_only
     try:
         source = panel.proxy_line(ref)
     except (OSError, RuntimeError, ValueError, KeyError):
         raise Invalid(409, "outbound_source_unavailable") from None
     require(source.get("id") == ref and "ai_owner" not in source
-            and isinstance(source.get("outbound"), dict), "outbound_source_unavailable", 409)
+            and isinstance(source.get("outbound"), dict) and not management_only(source), "outbound_source_unavailable", 409)
     return source
 
 
