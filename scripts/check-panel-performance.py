@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/'tunnelmgr'))
 import tunnelctl as t
+import panel_delivery as delivery
 
 class PerformanceChecks(unittest.TestCase):
     def setUp(self):
@@ -89,6 +90,18 @@ class PerformanceChecks(unittest.TestCase):
         cache.encode(12,lambda:{'revision':12})
         cache.encode(11,lambda:{'revision':11})
         self.assertEqual(cache.revision,12)
+
+    def test_delivery_helpers_keep_compatibility_and_revision_cache(self):
+        # Keep the existing tunnelctl names available to callers and tests.
+        self.assertIs(t.LatestEventFrame,delivery.LatestEventFrame)
+        self.assertIs(t._accepts_static_gzip,delivery._accepts_static_gzip)
+        self.assertIs(t._static_variants,delivery._static_variants)
+        cache=t.LatestEventFrame('tunnels')
+        newest=cache.encode(2,lambda:{'name':'آوامش'})
+        self.assertEqual(newest,'event: tunnels\ndata: {"name":"آوامش"}\n\n'.encode())
+        older=cache.encode(1,lambda:{'name':'older'})
+        self.assertIn(b'older',older)
+        self.assertIs(cache.encode(2,lambda:self.fail('cached revision rebuilt')),newest)
 
     def test_expired_records_removed_without_touching_valid(self):
         now=time.time()

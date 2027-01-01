@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """avaTUN API; delegates Backhaul operations to the installed Backhaul manager."""
 from __future__ import annotations
-import gzip, hashlib
+import hashlib
 from functools import lru_cache
 import base64, hmac, struct
 import argparse, getpass, ipaddress, json, math, os, pathlib, re, secrets, shlex, shutil, sqlite3, subprocess, sys, time
@@ -49,6 +49,7 @@ from mesh_diagnostics import (
     verification_failures,
 )
 from forward_mesh import mesh_address_nodes
+from panel_delivery import LatestEventFrame, _accepts_static_gzip, _static_variants
 from forward_algorithms import is_balancing_algorithm
 from server_cleanup import orphaned_server_ids, plan_forward_cleanup, server_proxy_forward_ids
 import pango_engine
@@ -216,21 +217,6 @@ MESH_EVENT_COORDINATOR=None
 FIELDS={"listen","peer","secret_file","tun_name","tun_local","tun_remote","tun_mtu","health_port","replace"}
 
 DB_SCHEMA_VERSION=23
-
-class LatestEventFrame:
-    def __init__(self,event):
-        self.prefix=f'event: {event}\ndata: '.encode('ascii')
-        self.revision=None
-        self.payload=None
-        self.lock=threading.Lock()
-
-    def encode(self,revision,build):
-        with self.lock:
-            if self.revision==revision:return self.payload
-            payload=self.prefix+json.dumps(build(),ensure_ascii=False,separators=(',',':')).encode()+b'\n\n'
-            if self.revision is None or revision>self.revision:
-                self.revision,self.payload=revision,payload
-            return payload
 
 class ManagedConnection(sqlite3.Connection):
     def __exit__(self,exc_type,exc,tb):
@@ -6781,28 +6767,6 @@ def _update_server_host_locked(server_id,new_host,new_user=None,new_proxy_id=Non
         with db() as c:c.execute("UPDATE servers SET host=?,user=?,proxy_server_id=?,proxy_line_id=?,location=?,auto_geoip=?,geoip_host=?,geo_country_code=?,geo_country_name=?,geo_city=?,geo_latitude=?,geo_longitude=? WHERE id=?",(previous_connection["host"],previous_connection["user"],previous_connection["proxy_server_id"],previous_connection["proxy_line_id"],previous_connection["location"],previous_connection["auto_geoip"],previous_connection["geoip_host"],previous_connection["geo_country_code"],previous_connection["geo_country_name"],previous_connection["geo_city"],previous_connection["geo_latitude"],previous_connection["geo_longitude"],server_id))
         raise RuntimeError("به‌روزرسانی اطلاعات اتصال سرور ناموفق شد؛ اتصال قبلی حفظ شد: "+str(error))
     return {"ok":True,"server":server_id,"old_host":old_host,"host":new_host,"user":new_user,"proxy_server_id":new_proxy_id,'proxy_line_id':new_proxy_line_id,"location":new_location,"geoip":geoip_result,"geoip_error":geoip_error,"updated_tunnels":0,"updated_endpoints":0,"restarted_endpoints":0,"unavailable_servers":[]}
-
-def _accepts_static_gzip(value):
-    """Honor an explicit gzip preference over wildcard encoding."""
-    quality={}
-    for entry in value.lower().split(','):
-        coding, *parameters=entry.split(';')
-        coding=coding.strip()
-        if coding not in ('gzip','*'):continue
-        weight=1.0
-        for parameter in parameters:
-            name, sep, raw=parameter.strip().partition('=')
-            if name.strip()!='q':continue
-            try:weight=float(raw.strip()) if sep else 0
-            except ValueError:weight=0
-        quality[coding]=max(quality.get(coding,0),weight if 0<=weight<=1 else 0)
-    return quality.get('gzip',quality.get('*',0))>0
-
-@lru_cache(maxsize=24)
-def _static_variants(body):
-    etag='W/"'+hashlib.sha256(body).hexdigest()+'"'
-    packed=gzip.compress(body,compresslevel=5,mtime=0)
-    return etag,packed if len(packed)<len(body) else None
 
 def retired_service_path(path):
     # Reject legacy client calls before reading credentials or dispatching mutations.

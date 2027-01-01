@@ -47,7 +47,7 @@ class ManagedBundleChecks(unittest.TestCase):
              patch.object(tunnelctl,'server_remote',return_value={'app_version':tunnelctl.APP_VERSION}), \
              patch.object(tunnelctl.subprocess,'run',side_effect=remote_run):
             self.assertTrue(tunnelctl.install_remote({})['ok'])
-        for path in ('vendor/backhaul/SHA256SUMS','vendor/backhaul/bin/backhaul','vendor/backhaul/scripts/backhaul-manager.py','scripts/install-go-readonly.sh','vendor/avamesh-readonly/SHA256SUMS',
+        for path in ('tunnelmgr/panel_delivery.py','vendor/backhaul/SHA256SUMS','vendor/backhaul/bin/backhaul','vendor/backhaul/scripts/backhaul-manager.py','scripts/install-go-readonly.sh','vendor/avamesh-readonly/SHA256SUMS',
                      'vendor/avamesh-readonly/avamesh-readonly-linux-amd64','vendor/avamesh-readonly/avamesh-readonly-linux-arm64'):
             self.assertIn(path,captured)
 

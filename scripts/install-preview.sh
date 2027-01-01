@@ -296,6 +296,7 @@ install -d -o root -g root -m 0755 /opt/tunnelmgr/web/assets
 install -d -o root -g root -m 0755 /opt/tunnelmgr/packaging/systemd /opt/tunnelmgr/packaging /opt/tunnelmgr/packaging/tmpfiles.d
 install -o root -g root -m 0644 "$ROOT/packaging/avaTUN-release-allowed-signers" /opt/tunnelmgr/packaging/avaTUN-release-allowed-signers
 install -o root -g root -m 0644 "$ROOT/tunnelmgr/tunnelctl.py" /opt/tunnelmgr/tunnelmgr/tunnelctl.py
+install -o root -g root -m 0644 "$ROOT/tunnelmgr/panel_delivery.py" /opt/tunnelmgr/tunnelmgr/panel_delivery.py
 install -o root -g root -m 0644 \
     "$ROOT/tunnelmgr/ai_access.py" "$ROOT/tunnelmgr/panel_assistant.py" \
     "$ROOT/tunnelmgr/panel_assistant_outbound.py" "$ROOT/tunnelmgr/panel_assistant_tunnels.py" /opt/tunnelmgr/tunnelmgr/

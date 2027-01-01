@@ -95,7 +95,7 @@ import sys
 staged=Path(sys.argv[1]).resolve()
 sys.path.insert(0,str(staged))
 for name in ("network","profiles","tunnelctl","mesh_wg_cold_boot","mesh_wg_reconcile",
-             "ai_access","panel_assistant","panel_assistant_outbound","panel_assistant_tunnels"):
+             "panel_delivery","ai_access","panel_assistant","panel_assistant_outbound","panel_assistant_tunnels"):
     module=importlib.import_module(name)
     assert Path(module.__file__).resolve().parent==staged,name
 import tunnelctl as panel
