@@ -53,6 +53,32 @@ class XrayHostStatus(unittest.TestCase):
         self.assertEqual([(line['protocol'],line['socks_port']) for line in result['lines']],[('vless',23100),('vmess',23101)])
         self.assertNotIn('fixture-',json.dumps(result))
 
+    def test_unsupported_dns_profiles_fail_closed_without_installing_or_echoing(self):
+        marker='fixture-private-marker'
+        for scheme in ('masterdns','MasterDNSVPN','cottendns','stormdns','dnst'):
+            with self.subTest(scheme=scheme),patch.object(panel,'_install_proxy_line') as install:
+                # URL is synthetic and never resolves; no client or transport is started.
+                with self.assertRaisesRegex(ValueError,'DNS tunnel profiles are not supported') as rejected:
+                    panel.create_proxy_line('fixture',f'{scheme}://{marker}@invalid.example')
+                install.assert_not_called()
+                self.assertNotIn(marker,str(rejected.exception))
+
+    def test_shadowsocks_syntax_is_redacted_and_does_not_install(self):
+        marker='fixture-ss-private'
+        encoded=base64.urlsafe_b64encode(f'aes-128-gcm:{marker}'.encode()).decode().rstrip('=')
+        valid=[f'ss://{encoded}@invalid.example:443#private-label',f'ss://aes-256-gcm:{marker}@invalid.example:443']
+        for link in valid:
+            with self.subTest(format=link.split(':',1)[0]),patch.object(panel,'_install_proxy_line') as install:
+                self.assertEqual({'protocol':'shadowsocks','syntax_valid':True,'runtime_supported':False},xray.inspect_shadowsocks_link(link))
+                with self.assertRaisesRegex(ValueError,'syntax recognized') as rejected:panel.create_proxy_line('fixture',link)
+                install.assert_not_called()
+                self.assertNotIn(marker,str(rejected.exception))
+        invalid=[f'ss://none:{marker}@invalid.example:443',f'ss://{encoded}@invalid.example:443/?plugin=example',f'ss://{encoded}@invalid.example',f'ss://aes-128-gcm:%00{marker}@invalid.example:443']
+        for link in invalid:
+            with patch.object(panel,'_install_proxy_line') as install:
+                with self.assertRaisesRegex(ValueError,'invalid or unsupported Shadowsocks') as rejected:panel.create_proxy_line('fixture',link)
+                self.assertNotIn(marker,str(rejected.exception));install.assert_not_called()
+
     def test_status_reports_actual_managed_socket_only(self):
         unit = types.SimpleNamespace(returncode=0,stdout='ActiveState=active\nMainPID=41\nResult=success\n',stderr='')
         current = self.file.read_bytes()

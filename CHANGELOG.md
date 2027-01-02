@@ -2,6 +2,15 @@
 
 For production, see [epsilon.34 Stable](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.34). Persian, English, Russian and Simplified Chinese are available in Stable. The complete history of shipped releases is on [GitHub Releases](https://github.com/soheil819/avameshsystem/releases). The entries below preserve the release changelog from the Stable source history.
 
+## epsilon.35
+
+### Import compatibility diagnostics (maintenance)
+
+- Recognize Shadowsocks SIP002 AEAD link syntax offline and return a clear compatibility message without storing credentials or creating a managed outbound.
+- Reject unsupported DNS tunnel profile imports clearly and without starting a service or echoing private connection details.
+- Isolate HAProxy statistics regression fixtures from the real panel database. Existing routing, SSH management, installed tunnels, and update signing requirements are unchanged.
+- This maintenance release does not enable Shadowsocks transport, DNS tunnel engines, or additional proxy load-balancing pools.
+
 ## epsilon.34
 
 ### Disk-backed signed update staging (Stable)

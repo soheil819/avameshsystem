@@ -37,6 +37,9 @@ backend tm_pool_from-controller
 class StatsChecks(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.root=pathlib.Path(self.tmp.name)
+        # Isolate all traffic status reads from real application state.
+        for key,value in (('BASE',self.root/'panel'),('DB',self.root/'panel'/'state.sqlite3')):
+            replacement=patch.object(tunnelctl,key,value);replacement.start();self.addCleanup(replacement.stop)
         self.settings=self.root/'haproxy-stats.json'
         self.patch=patch.object(stats,'SETTINGS',self.settings);self.patch.start()
         self.lock_patch=patch.object(privd,'HAPROXY_CONFIG_LOCK',self.root/'haproxy-config.lock');self.lock_patch.start()

@@ -93,6 +93,27 @@ def _stream(network,security,query,*,vmess=None):
         raise ValueError(f'Xray security mode {result["security"]!r} is not supported')
     return result
 
+def inspect_shadowsocks_link(link):
+    """Offline syntax check only; return a redacted capability summary."""
+    methods={'aes-128-gcm','aes-256-gcm','chacha20-ietf-poly1305'}
+    try:
+        if not isinstance(link,str) or not 1<=len(link)<=16384 or any(ord(c)<32 or ord(c)==127 for c in link):raise ValueError()
+        parsed=urllib.parse.urlsplit(link)
+        if parsed.scheme.lower()!='ss' or parsed.query or parsed.path not in ('','/') or not parsed.hostname or '@' not in parsed.netloc:raise ValueError()
+        _safe_host(parsed.hostname)
+        _number(parsed.port,'proxy port')
+        info=urllib.parse.unquote(parsed.netloc.rsplit('@',1)[0])
+        if ':' not in info:
+            if not re.fullmatch(r'[A-Za-z0-9_+/\-]+={0,2}',info):raise ValueError()
+            info=base64.b64decode(info+'='*((-len(info))%4),altchars=b'-_',validate=True).decode('utf-8')
+        method,sep,password=info.partition(':')
+        if not sep or method not in methods or not password or len(password)>1024 or any(ord(c)<32 or ord(c)==127 for c in password):raise ValueError()
+    except (ValueError,TypeError,UnicodeError):
+        raise ValueError('invalid or unsupported Shadowsocks profile; only SIP002 AEAD without plugins is recognized') from None
+    # Do not expose server, label, password or the original URI; no outbound is produced.
+    return {'protocol':'shadowsocks','syntax_valid':True,'runtime_supported':False}
+
+
 def parse_link(ident,link):
     if not isinstance(ident,str) or not ID_RE.fullmatch(ident):raise ValueError('invalid proxy line ID')
     if not isinstance(link,str) or not link.strip() or len(link)>16384:raise ValueError('paste one VLESS, VMess or Trojan share link')
@@ -122,6 +143,11 @@ def parse_link(ident,link):
         try:parsed=urllib.parse.urlsplit(link)
         except ValueError as error:raise ValueError('invalid proxy share link') from error
         protocol=parsed.scheme.lower()
+        if protocol=='ss':
+            inspect_shadowsocks_link(link)
+            raise ValueError('Shadowsocks syntax recognized; managed runtime is not enabled in this Stable build') from None
+        if protocol in ('masterdns','masterdnsvpn','cottendns','stormdns','dnst'):
+            raise ValueError('DNS tunnel profiles are not supported by this managed proxy importer; no profile was created') from None
         if protocol not in ('vless','trojan'):raise ValueError('only VLESS, VMess and Trojan links are supported')
         if not parsed.hostname:raise ValueError('proxy link is missing its server address')
         address=_safe_host(parsed.hostname)
