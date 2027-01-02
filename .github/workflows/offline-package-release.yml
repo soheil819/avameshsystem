@@ -1,0 +1,77 @@
+name: Sign and publish independent offline installer
+on:
+  push:
+    tags: ['offline-epsilon.*']
+permissions: {}
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Retrieve both exact audited candidate ZIPs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          app_tag="${tag#offline-}"
+          [[ "$app_tag" =~ ^epsilon\.[0-9]+$ ]]
+          test "$(git rev-parse "refs/tags/$tag^{commit}")" = "$GITHUB_SHA"
+          test "$(git cat-file -t "refs/tags/$tag")" = tag
+          python3 scripts/check-release-version.py "$app_tag"
+          run_id=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/offline-package-audit.yml/runs" \
+            -f branch="release/$tag" -f head_sha="$GITHUB_SHA" -f event=push -f status=success \
+            --jq '.workflow_runs[0].id // empty')
+          [[ "$run_id" =~ ^[0-9]+$ ]]
+          mkdir dist
+          for version in 24.04 26.04; do
+            gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "offline-ubuntu-$version-amd64" --dir dist
+            file="dist/avameshsystem-$app_tag-offline-ubuntu-$version-amd64.zip"
+            digest=$(git for-each-ref --format='%(contents)' "refs/tags/$tag" | awk -v key="sha256-$version:" '$1==key {print $2}')
+            [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+            printf '%s  %s\n' "$digest" "$file" | sha256sum --strict -c -
+            (cd dist && sha256sum --strict -c "$(basename "$file").sha256")
+            python3 - "$file" "$GITHUB_SHA" "$version" <<'PY'
+          import sys,zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              assert z.read("source-commit").decode().strip()==sys.argv[2]
+              assert z.read("target-os").decode().strip()=="ubuntu:"+sys.argv[3]
+              assert z.read("target-arch").decode().strip()=="amd64"
+              assert z.testzip() is None
+          PY
+          done
+      - name: Sign only the audited ZIP bytes
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.AVATUN_RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$RELEASE_SIGNING_KEY"
+          key="$RUNNER_TEMP/avatun-offline-release-key"
+          umask 077
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s\n' "$RELEASE_SIGNING_KEY" > "$key"
+          for file in dist/*.zip; do
+            ssh-keygen -Y sign -f "$key" -n avaTUN-release@avameshsystem "$file"
+            ssh-keygen -Y verify -f packaging/avaTUN-release-allowed-signers \
+                -I release@avameshsystem -n avaTUN-release@avameshsystem -s "$file.sig" < "$file"
+          done
+      - name: Publish standalone installer without changing releases/latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          # Refuse to overwrite any existing release.
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Offline release already exists; refusing overwrite." >&2; exit 1
+          fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease=false --latest=false \
+            --title "AvaMesh ${tag#offline-} — Independent Offline Installer" \
+            --notes-file scripts/offline-package-README.md dist/*.zip dist/*.zip.sha256 dist/*.zip.sig

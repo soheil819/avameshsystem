@@ -382,6 +382,9 @@ PY
 if [ -r /opt/tunnelmgr/scripts/github-update.py ] &&
    grep -Eq 'timeout[[:space:]]*=[[:space:]]*1100([^0-9]|$)' /opt/tunnelmgr/scripts/github-update.py &&
    [ "${AVATUN_UPDATER_BOOTSTRAP:-0}" != 1 ]; then
+ if [ "${AVAMESH_OFFLINE:-0}" = 1 ]; then
+   echo 'Legacy updater requires a separate bootstrap upgrade. Offline update stopped before modifying services.' >&2; exit 78
+ fi
  if queue_legacy_updater_bootstrap; then
    exit 0
  else

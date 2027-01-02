@@ -1,0 +1,42 @@
+name: Offline installer audit
+on:
+  push:
+    branches: ['release/offline-epsilon.*']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['24.04', '26.04']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate installer and updater guards
+        run: |
+          sh -n install.sh
+          sh -n scripts/install-preview.sh
+          sh -n scripts/run-offline-package.sh
+          python3 -B scripts/check-installer-lock.py
+          python3 -B scripts/check-signed-install.py
+          python3 -B scripts/check-core-installer.py
+          python3 -B scripts/check-github-update.py
+      - name: Build offline package with original signed Ubuntu repository metadata
+        run: bash scripts/build-offline-package.sh "${{ matrix.version }}" "${{ runner.temp }}/dist"
+      - name: Install VM test tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils ubuntu-keyring
+          if [ -c /dev/kvm ]; then sudo chmod g+rw /dev/kvm; sudo chgrp "$(id -gn)" /dev/kvm; fi
+      - name: Test full fresh install and update in an egress-disabled disposable VM
+        run: bash scripts/test-offline-package-vm.sh "${{ matrix.version }}" "${{ runner.temp }}"/dist/*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: offline-ubuntu-${{ matrix.version }}-amd64
+          path: ${{ runner.temp }}/dist/*
+          if-no-files-found: error
+          retention-days: 7

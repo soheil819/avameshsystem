@@ -50,6 +50,8 @@ def install():
         if sha256(binary) != arch['binary_sha256']:
             raise RuntimeError('The bundled Xray Core failed SHA-256 verification.')
     else:
+        if os.environ.get('AVAMESH_OFFLINE') == '1':
+            raise RuntimeError('Offline package is missing the pinned Xray binary; no download was attempted.')
         request = urllib.request.Request(
             f"{RELEASE}/{arch['asset']}",
             headers={'User-Agent': 'avaTUN-Xray-Core-Installer'},
