@@ -1,0 +1,15 @@
+[Unit]
+Description=Restore missing metadata of an armed WireGuard Mesh lease
+After=network-online.target tunnelmgr-mesh-wireguard-recovery.service
+ConditionPathExists=/etc/tunnelmgr/mesh-wireguard-cold-recovery-experimental
+ConditionPathExists=/etc/tunnelmgr/mesh-wireguard-retired/wireguard-boot.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B /opt/tunnelmgr/tunnelmgr/mesh_wg_route_guard.py
+TimeoutStartSec=45
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/run/tunnelmgr-netstate

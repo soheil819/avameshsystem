@@ -2,10 +2,14 @@
 """Restricted root helper for validated Backhaul TUN instances."""
 from profiles import manage
 import pango_manager
+import backpack_manager
 from network import verify_tunnel_link, remove_managed_link
 import tomllib
+import mesh_wg_consent
 import tempfile
 import fcntl
+import sys
+import threading
 from haproxy_stats import append_block as append_stats, without_block as without_stats, settings as stats_settings, PORT as STATS_PORT
 from haproxy_stats import FORWARDS_BEGIN as HAPROXY_MARKER_START, FORWARDS_END as HAPROXY_MARKER_END, managed_rules, read_managed_rules
 from xray_profiles import read_installed_inventory
@@ -267,6 +271,8 @@ def _haproxy_apply(req):
                 finally:client.close()
                 if len(data)>2_000_000:raise ValueError('HAProxy statistics are too large')
                 rows=csv.reader(data.decode(errors='replace').splitlines());header=[]
+                projections=[]
+                from native_readonly import traffic_compare, traffic_primary, valid_counter
                 for row in rows:
                     if not row:continue
                     if row[0].lstrip().startswith('#'):
@@ -274,14 +280,32 @@ def _haproxy_apply(req):
                         continue
                     if not header or len(row)<len(header):continue
                     entry=dict(zip(header,row));pxname=entry.get('pxname','');svname=entry.get('svname','')
-                    if pxname.startswith('tm_fwd_') and svname=='FRONTEND':
-                        ident=pxname[len('tm_fwd_'):]
-                        listeners[ident]=entry.get('status','')
-                        try:forwards[ident]={'bytes_in':max(0,int(entry.get('bin','0'))),'bytes_out':max(0,int(entry.get('bout','0')))}
-                        except ValueError:continue
-                    if not pxname.startswith('tm_pool_') or svname in ('BACKEND','FRONTEND'):continue
-                    match=re.fullmatch(r'path[0-9]+_(.+)',svname)
-                    if match:paths.setdefault(pxname[8:],{})[match[1]]=entry.get('status','')
+                    if pxname.startswith('tm_fwd_') or pxname.startswith('tm_pool_'):
+                        projections.append({'pxname':pxname,'svname':svname,'status':entry.get('status',''),
+                                            'bin':entry.get('bin','0'),'bout':entry.get('bout','0')})
+                def valid_projection(value):
+                    return (isinstance(value,dict) and set(value)=={'paths','forwards','listeners'}
+                            and all(isinstance(value[k],dict) for k in value)
+                            and all(isinstance(r,dict) and set(r)=={'bytes_in','bytes_out'}
+                                    and all(valid_counter(x) for x in r.values()) for r in value['forwards'].values())
+                            and all(isinstance(r,str) for r in value['listeners'].values())
+                            and all(isinstance(r,dict) and all(isinstance(x,str) for x in r.values())
+                                    for r in value['paths'].values()))
+                measured=traffic_primary('traffic-haproxy',projections,valid_projection)
+                if measured is None:
+                    for entry in projections:
+                        pxname=entry['pxname'];svname=entry['svname']
+                        if pxname.startswith('tm_fwd_') and svname=='FRONTEND':
+                            ident=pxname[len('tm_fwd_'):]
+                            listeners[ident]=entry['status']
+                            try:forwards[ident]={'bytes_in':max(0,int(entry['bin'])),'bytes_out':max(0,int(entry['bout']))}
+                            except ValueError:continue
+                        if not pxname.startswith('tm_pool_') or svname in ('BACKEND','FRONTEND'):continue
+                        match=re.fullmatch(r'path[0-9]+_(.+)',svname)
+                        if match:paths.setdefault(pxname[8:],{})[match[1]]=entry['status']
+                    measured=traffic_compare({'paths':paths,'forwards':forwards,'listeners':listeners},
+                                             'traffic-haproxy',projections)
+                paths,forwards,listeners=measured['paths'],measured['forwards'],measured['listeners']
                 stats_available={'pxname','svname','status'}.issubset(header)
             except Exception:paths={};forwards={};listeners={}
         result={'ok':p.returncode==0,'active':active,'status':p.stdout.strip() or p.stderr.strip(),'paths':paths,'forwards':forwards,'listeners':listeners,'stats_available':stats_available}
@@ -680,6 +704,14 @@ def handle(c):
         if len(raw)>65536:return send(c,{'error':'request too large'})
         req=json.loads(raw);op=req.get('op');ident=req.get('id')
         if not isinstance(ident,str) or not ID.fullmatch(ident):return send(c,{'error':'invalid id'})
+        if op=='mesh-removal':
+            import mesh_removal
+            return send(c,mesh_removal.handle(req))
+        if op=='mesh-trust-add':
+            import mesh_identity
+            return send(c,mesh_identity.append(req))
+        if op=='mesh-wg-consent':
+            return send(c,mesh_wg_consent.handle(req))
         if op=='validate-backhaul':
             return send(c,tunnel_create({**req,'validate_only':True},ident))
         if op=='backhaul-secret-path':return send(c,preserve_backhaul_secret(ident))
@@ -705,12 +737,13 @@ def handle(c):
             ipbin=shutil.which('ip') or '/usr/sbin/ip'
             result=subprocess.run([ipbin,'-s','xfrm','state'],capture_output=True,text=True,timeout=8)
             if result.returncode:raise RuntimeError(result.stderr.strip() or 'could not read IPsec state counters')
-            source=destination=None;current=None;rx=tx=matches=0
+            source=destination=None;current=None
+            from native_readonly import traffic_primary, traffic_compare, valid_counter
+            states=[]
             def collect():
-                nonlocal rx,tx,matches
                 if source is None or destination is None or current is None:return
-                if source==local and destination==peer:tx+=current;matches+=1
-                elif source==peer and destination==local:rx+=current;matches+=1
+                if source==local and destination==peer:states.append({'direction':'tx','bytes':current})
+                elif source==peer and destination==local:states.append({'direction':'rx','bytes':current})
             for line in result.stdout.splitlines():
                 pair=re.search(r'^\s*src\s+(\S+)\s+dst\s+(\S+)',line)
                 if pair:
@@ -718,7 +751,13 @@ def handle(c):
                 lifetime=re.search(r'lifetime current:\s*(\d+)\s*\(bytes\)',line)
                 if lifetime:current=int(lifetime.group(1))
             collect()
-            return send(c,{'ok':True,'available':matches>0,'rx_bytes':rx,'tx_bytes':tx,'matched_states':matches})
+            validator=lambda v:isinstance(v,dict) and set(v)=={'rx_bytes','tx_bytes','matched_states'} and all(valid_counter(x) for x in v.values()) and v['matched_states']==len(states)
+            measured=traffic_primary('traffic-ipsec',states,validator)
+            if measured is None:
+                measured=traffic_compare({'rx_bytes':sum(r['bytes'] for r in states if r['direction']=='rx'),
+                                          'tx_bytes':sum(r['bytes'] for r in states if r['direction']=='tx'),
+                                          'matched_states':len(states)},'traffic-ipsec',states)
+            return send(c,{'ok':True,'available':measured['matched_states']>0,**measured})
         if op in ('interface-stats','send-erspan-probe'):
             interface=req.get('interface')
             if not isinstance(interface,str) or not NAME.fullmatch(interface):raise ValueError('invalid interface')
@@ -726,7 +765,12 @@ def handle(c):
             if not device.is_dir():raise ValueError('interface is not present')
             stats=device/'statistics'
             if op=='interface-stats':
-                return send(c,{'ok':True,'available':True,'interface':interface,'rx_packets':int((stats/'rx_packets').read_text()),'tx_packets':int((stats/'tx_packets').read_text()),'rx_bytes':int((stats/'rx_bytes').read_text()),'tx_bytes':int((stats/'tx_bytes').read_text())})
+                from native_readonly import traffic_compare, traffic_primary, valid_counter
+                raw={key:(stats/key).read_text() for key in ('rx_packets','tx_packets','rx_bytes','tx_bytes')}
+                measured=traffic_primary('traffic-interface',raw,
+                    lambda v:isinstance(v,dict) and set(v)==set(raw) and all(valid_counter(x) for x in v.values()))
+                if measured is None:measured=traffic_compare({key:int(value) for key,value in raw.items()},'traffic-interface',raw)
+                return send(c,{'ok':True,'available':True,'interface':interface,**measured})
             address=bytes.fromhex((device/'address').read_text().strip().replace(':',''))
             if len(address)!=6:raise ValueError('interface has no Ethernet address')
             frame=b'\xff'*6+address+b'\x88\xb5'+b'TUNNELMGR-ERSPAN-PROBE'+os.urandom(8)
@@ -768,6 +812,19 @@ def handle(c):
             return send(c,{'ok':result.returncode==0,'output':(result.stdout+result.stderr).strip()})
         if op=='github-update':
             action=req.get('action')
+            channel_path=Path('/etc/tunnelmgr/update-channel')
+            if action=='channel':
+                channel=req.get('channel')
+                if channel not in ('stable','beta'):raise ValueError('کانال به‌روزرسانی نامعتبر است.')
+                if subprocess.run(['/usr/bin/systemctl','is-active','--quiet','tunnelmgr-github-update.service'],timeout=5).returncode==0:
+                    raise ValueError('در زمان نصب نمی‌توان کانال به‌روزرسانی را تغییر داد.')
+                with tempfile.NamedTemporaryFile('w',dir=channel_path.parent,delete=False) as file:
+                    pending=Path(file.name)
+                    try:
+                        os.fchmod(file.fileno(),0o644)
+                        file.write(channel+'\n');file.flush();os.fsync(file.fileno());os.replace(pending,channel_path)
+                    finally:pending.unlink(missing_ok=True)
+                return send(c,{'ok':True,'channel':channel})
             if action=='check':
                 active=subprocess.run(['/usr/bin/systemctl','is-active','--quiet','tunnelmgr-github-update-check.service']).returncode==0
                 if not active:
@@ -777,8 +834,9 @@ def handle(c):
             if action=='start':
                 status_path=Path('/var/lib/tunnelmgr/github-update.json')
                 status=json.loads(status_path.read_text()) if status_path.is_file() else {}
-                if not status.get('update_available'):
-                    raise ValueError('نسخهٔ جدیدی برای نصب پیدا نشد؛ ابتدا بررسی نسخه را اجرا کن.')
+                channel='beta' if channel_path.is_file() and channel_path.read_text().strip()=='beta' else 'stable'
+                if not status.get('update_available') or status.get('channel','stable')!=channel:
+                    raise ValueError('ابتدا نسخهٔ جدید را در کانال انتخاب‌شده بررسی کن.')
                 active=subprocess.run(['/usr/bin/systemctl','is-active','--quiet','tunnelmgr-github-update.service']).returncode==0
                 if active:return send(c,{'ok':True,'state':'installing'})
                 result=subprocess.run(['/usr/bin/systemctl','start','--no-block','tunnelmgr-github-update.service'],capture_output=True,text=True,timeout=10)
@@ -786,6 +844,8 @@ def handle(c):
                 return send(c,{'ok':True,'state':'installing'})
             raise ValueError('invalid GitHub update action')
         if op=='create':return send(c,tunnel_create(req,ident))
+        if op=='backpack':
+            return send(c,backpack_manager.dispatch(ident,req.get('action'),req.get('config'),req.get('owner')))
         if op=='pango':
             action=req.get('action')
             if action=='create':return send(c,pango_manager.create(ident,req.get('config'),replace=req.get('replace') is True))
@@ -829,27 +889,6 @@ def handle(c):
             raise ValueError('invalid panel TLS action')
         if op=='telegram-config':
             action=req.get('action');path=Path('/etc/avatun/telegram.json')
-            if action in ('ava-service-status','ava-service-save'):
-                from telegram_miniapp import load_config, load_service_grants, validate_service_grant_membership
-                access=path.with_name('telegram-miniapp-service.json')
-                if action=='ava-service-status':
-                    return send(c,{'ok':True,**load_service_grants(access)})
-                config=load_config(path)
-                grants=validate_service_grant_membership(config,req.get('grants'))
-                descriptor, name=tempfile.mkstemp(prefix='.miniapp-service-',dir=path.parent)
-                tmp=Path(name)
-                try:
-                    with os.fdopen(descriptor,'w') as stream:
-                        json.dump(grants,stream,separators=(',',':'));stream.write('\n')
-                        os.fchown(stream.fileno(),0,pwd.getpwnam('tunnelmgr').pw_gid)
-                        os.fchmod(stream.fileno(),0o640)
-                        stream.flush();os.fsync(stream.fileno())
-                    os.replace(tmp,access)
-                    directory=os.open(path.parent,os.O_RDONLY)
-                    try:os.fsync(directory)
-                    finally:os.close(directory)
-                finally:tmp.unlink(missing_ok=True)
-                return send(c,{'ok':True,**grants})
             if action=='status':
                 config=json.loads(path.read_text()) if path.is_file() else {}
                 admins=config.get('admins',[])
@@ -944,6 +983,15 @@ def main():
     try:os.unlink(SOCKET)
     except FileNotFoundError:pass
     s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);s.bind(SOCKET);os.chown(SOCKET,0,pwd.getpwnam('tunnelmgr').pw_gid);os.chmod(SOCKET,0o660);s.listen(32)
-    while True:
-        c,_=s.accept();handle(c)
+    from mesh_wg_profile import peer_route_recovery_loop
+    recovery_stop=threading.Event()
+    recovery=threading.Thread(target=peer_route_recovery_loop,
+        kwargs={'wait':recovery_stop.wait,'report':lambda line:print(line,file=sys.stderr,flush=True)},
+        name='mesh-peer-route-recovery',daemon=True)
+    recovery.start()
+    try:
+        while True:
+            c,_=s.accept();handle(c)
+    finally:
+        recovery_stop.set()
 if __name__=='__main__':main()

@@ -7,7 +7,23 @@ export type TunnelLiveItem = {
   live?: { active?: boolean };
 };
 
-export type TunnelLiveSnapshot = {
+export type MonitorCursor = { revision?: number; monitor_epoch?: string };
+
+export function liveSnapshotIsNewer(live: MonitorCursor, rest: MonitorCursor): boolean {
+  return typeof live.monitor_epoch === 'string' && live.monitor_epoch !== ''
+    && live.monitor_epoch === rest.monitor_epoch
+    && typeof live.revision === 'number' && Number.isSafeInteger(live.revision)
+    && typeof rest.revision === 'number' && Number.isSafeInteger(rest.revision)
+    && rest.revision >= 0 && live.revision > rest.revision;
+}
+
+// A live connection may be first to observe a restarted monitor. A queued
+// frame from the same monitor must still be newer than the latest REST read.
+export function liveSnapshotCanApply(live: MonitorCursor, rest: MonitorCursor): boolean {
+  return !rest.monitor_epoch || live.monitor_epoch !== rest.monitor_epoch || liveSnapshotIsNewer(live, rest);
+}
+
+export type TunnelLiveSnapshot = MonitorCursor & {
   revision: number;
   checked_at: number;
   tunnels: TunnelLiveItem[];
@@ -31,9 +47,10 @@ export function createTunnelLiveStatus(
     if (stream) return;
     const current = new EventSource('/api/v1/tunnels/events');
     stream = current;
-    current.onopen = () => onConnection(true);
-    current.onerror = () => onConnection(false);
+    current.onopen = () => { if (stream === current) onConnection(true); };
+    current.onerror = () => { if (stream === current) onConnection(false); };
     current.addEventListener('tunnels', (event) => {
+      if (stream !== current) return;
       try {
         onSnapshot(JSON.parse((event as MessageEvent<string>).data) as TunnelLiveSnapshot);
       } catch (error) {
@@ -41,6 +58,7 @@ export function createTunnelLiveStatus(
       }
     });
     current.addEventListener('auth-expired', () => {
+      if (stream !== current) return;
       stop();
       onAuthExpired();
     });

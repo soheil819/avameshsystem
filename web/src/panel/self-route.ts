@@ -1,3 +1,4 @@
+import { panelText } from '../shared/language/panel';
 type SelfRouteState = {
   available: boolean;
   managed?: boolean;
@@ -7,8 +8,8 @@ type SelfRouteState = {
 };
 type Api = <T = Record<string, unknown>>(path: string, options?: RequestInit) => Promise<T>;
 const path = '/api/v1/servers/self-route';
-const label = (value: string): string => value.startsWith('jump:') ? 'پروکسی SSH · ' + value.slice(5)
-  : value.startsWith('outbound:') ? 'اوتباند Xray · ' + value.slice(9) : 'مستقیم';
+const label = (value: string): string => value.startsWith('jump:') ? `${panelText('panel.sshProxy')} ` + value.slice(5)
+  : value.startsWith('outbound:') ? `${panelText('panel.xrayOutbound')} ` + value.slice(9) : panelText('panel.direct2');
 
 export function createSelfRouteControls(api: Api, enabled: () => boolean, knownSlave: () => boolean) {
   const card = document.querySelector<HTMLElement>('#selfRouteCard')!;
@@ -32,7 +33,7 @@ export function createSelfRouteControls(api: Api, enabled: () => boolean, knownS
     if (card.hidden && knownSlave()) {
       card.hidden = false;
       choice.disabled = submit.disabled = true;
-      message.textContent = 'در حال خواندن مسیرهای اتصال…';
+      message.textContent = panelText('panel.loadingConnectionRoutes');
     }
     if (activeRead || saving) return;
     const read = new AbortController();
@@ -50,7 +51,7 @@ export function createSelfRouteControls(api: Api, enabled: () => boolean, knownS
         choice.replaceChildren(...routes.map(value => {
           const option = document.createElement('option');
           option.value = value;
-          option.textContent = label(value) + (value === offer?.current ? ' (مسیر فعلی)' : '');
+          option.textContent = label(value) + (value === offer?.current ? ` ${panelText('panel.currentRoute')}` : '');
           option.disabled = !offer?.options.includes(value);
           return option;
         }));
@@ -60,8 +61,8 @@ export function createSelfRouteControls(api: Api, enabled: () => boolean, knownS
       choice.disabled = submit.disabled = !offer || Boolean(data.pending);
       const stateKey = JSON.stringify([Boolean(offer), data.pending?.id, data.result?.id]);
       if (stateKey !== lastState) {
-        message.textContent = data.pending ? 'در انتظار تست مسیر جدید توسط پنل مرکزی…'
-          : data.result?.message || (!offer ? 'هنوز گزینه‌های مسیر از پنل مرکزی دریافت نشده‌اند.' : '');
+        message.textContent = data.pending ? panelText('panel.waitingForCoreToTestThe')
+          : data.result?.message || (!offer ? panelText('panel.waitingForRouteOptionsFromCore') : '');
         lastState = stateKey;
       }
     } catch {
@@ -69,7 +70,7 @@ export function createSelfRouteControls(api: Api, enabled: () => boolean, knownS
       choice.disabled = submit.disabled = true;
       card.hidden = false;
       lastState = '';
-      message.textContent = 'خواندن وضعیت ارتباط ممکن نشد؛ دوباره بررسی می‌شود.';
+      message.textContent = panelText('panel.couldnTReadConnectionStatusRetrying');
     } finally {
       clearTimeout(deadline);
       if (activeRead === read) activeRead = null;
@@ -83,9 +84,9 @@ export function createSelfRouteControls(api: Api, enabled: () => boolean, knownS
     try {
       const result = await api<{ pending?: { id: string } }>(path, { method:'POST',body:JSON.stringify({ route: choice.value }) });
       lastState = '';
-      message.textContent = result.pending ? 'درخواست ثبت شد؛ پنل مرکزی مسیر را تست می‌کند.' : 'وضعیت درخواست نامشخص است.';
+      message.textContent = result.pending ? panelText('panel.requestReceivedCoreIsTestingThe') : panelText('panel.requestStatusUnknown');
     } catch (error) {
-      message.textContent = error instanceof Error ? error.message : 'ثبت درخواست ناموفق بود.';
+      message.textContent = error instanceof Error ? error.message : panelText('panel.couldnTSubmitTheRequest');
     } finally { saving = false; void refreshSelfRoute(); }
   });
   return { refreshSelfRoute };

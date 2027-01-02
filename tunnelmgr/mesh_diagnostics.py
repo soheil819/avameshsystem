@@ -126,6 +126,8 @@ SNAPSHOT_CATEGORY_MARKERS = (
     ("permission_denied", ("peer not authorized", "permission denied", "errno 13", "permissionerror")),
     ("readonly_fs", ("read-only file system", "errno 30")),
     ("timeout", ("timed out", "time limit", "timeoutexpired", "timeouterror")),
+    ("legacy_ipsec_runtime_unavailable", ("legacy avamesh ipsec is unavailable",
+                                           "/usr/sbin/swanctl: error while loading shared libraries")),
     ("vici_unavailable", ("charon.vici", "vici socket")),
     ("systemd_error", ("systemctl", "dbus", "system has not been booted")),
     ("privd_unavailable", ("privd.sock", "connectionrefusederror", "connection refused",
@@ -481,3 +483,11 @@ def verification_failures(status: dict) -> list[str]:
     for profile in status.get('stale_profiles', []):
         failures.append(f"{profile.get('server')}/{profile.get('id')}: obsolete profile remains")
     return failures
+
+
+def has_mesh_host_routes(bird: dict, expected: set[str]) -> bool:
+    """Never infer destination reachability from the number of kernel routes."""
+    prefixes = bird.get("route_prefixes")
+    return (bird.get("active") is True and isinstance(prefixes, list)
+            and all(isinstance(prefix, str) for prefix in prefixes)
+            and expected.issubset(prefixes))

@@ -154,6 +154,47 @@ def _safe_host(value):
         if not re.fullmatch(r'(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\.(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?))*\.?',value):raise ValueError('destination must be an IP address or DNS name')
         return value.rstrip('.').lower()
 
+MANAGEMENT_PROTOCOLS=frozenset(('socks5','https'))
+
+
+def management_only(line):
+    return line.get('protocol') in MANAGEMENT_PROTOCOLS or bool(line.get('management_server_id'))
+
+
+def parse_management_link(ident, link, server):
+    """An SSH-only profile for one already registered, independently trusted node.
+
+    This is deliberately separate from share-link import and general forwarding.
+    No arbitrary routing rules or public listeners can be supplied by a caller.
+    """
+    if not isinstance(ident,str) or not ID_RE.fullmatch(ident):raise ValueError('invalid proxy line ID')
+    if not isinstance(server,dict) or not isinstance(server.get('id'),str) or not ID_RE.fullmatch(server['id']) or server['id']=='local':raise ValueError('select a registered SSH server')
+    try:target=ipaddress.ip_address(server['host'])
+    except (ValueError,TypeError,KeyError) as error:raise ValueError('SSH management target must have a registered IP address') from error
+    if str(target)!=server['host'] or target.is_loopback or target.is_unspecified or target.is_multicast or target.is_link_local or target.is_reserved:raise ValueError('invalid registered SSH target')
+    if not isinstance(link,str) or not 1<=len(link)<=2048 or any(ord(ch)<32 for ch in link):raise ValueError('invalid management proxy URL')
+    try:
+        parsed=urllib.parse.urlsplit(link.strip()); protocol=parsed.scheme.lower()
+        if protocol not in MANAGEMENT_PROTOCOLS or parsed.path not in ('','/') or parsed.query or parsed.fragment:raise ValueError()
+        address=_safe_host(parsed.hostname);port=_number(parsed.port,'proxy port')
+        user=urllib.parse.unquote(parsed.username or '');password=urllib.parse.unquote(parsed.password or '')
+        if bool(user)!=bool(password) or any(ord(ch)<32 or ord(ch)==127 for ch in user+password) or max(len(user),len(password))>255:raise ValueError()
+    except (ValueError,TypeError,AttributeError) as error:raise ValueError('invalid SOCKS5 or HTTPS proxy URL (explicit port required)') from error
+    if protocol=='socks5':
+        # SOCKS5 does not protect its authentication exchange. Accept only
+        # loopback or literal RFC1918/ULA addresses on an existing trusted network.
+        try:proxy_ip=ipaddress.ip_address(address)
+        except ValueError as error:raise ValueError('SOCKS5 requires a private IP; use HTTPS for an external proxy') from error
+        private=(proxy_ip.is_loopback or any(proxy_ip in ipaddress.ip_network(net) for net in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','fc00::/7')))
+        if not private:raise ValueError('SOCKS5 requires a private IP; use HTTPS for an external proxy')
+    settings={'address':address,'port':port}
+    if user:settings.update({'user':user,'pass':password})
+    tag='line_'+ident
+    outbound={'tag':tag,'protocol':'socks' if protocol=='socks5' else 'http','settings':settings}
+    if protocol=='https':outbound['streamSettings']={'security':'tls','tlsSettings':{'serverName':address,'allowInsecure':False}}
+    return {'id':ident,'tag':tag,'protocol':protocol,'address':address,'port':port,'label':address,'outbound':outbound,'created_at':None,'management_server_id':server['id'],'management_host':str(target)}
+
+
 def build_config(lines,ssh_lines=(),forwards=()):
     """Create a fail-closed Xray config for exactly the supplied managed paths."""
     by_id={line['id']:line for line in lines}
@@ -168,10 +209,15 @@ def build_config(lines,ssh_lines=(),forwards=()):
         port=by_id[ident]['socks_port']
         tag='ssh_'+ident
         config['inbounds'].append({'listen':'127.0.0.1','port':port,'protocol':'socks','settings':{'auth':'noauth','udp':False},'tag':tag})
-        config['routing']['rules'].append({'type':'field','inboundTag':[tag],'outboundTag':by_id[ident]['tag']})
+        route={'type':'field','inboundTag':[tag],'outboundTag':by_id[ident]['tag']}
+        if management_only(by_id[ident]):
+            target=ipaddress.ip_address(by_id[ident]['management_host'])
+            route.update(ip=[str(target)+('/32' if target.version==4 else '/128')],port='22',network='tcp')
+        config['routing']['rules'].append(route)
     seen=set()
     for item in forwards:
         ident=item['id'];line_id=item['line_id']
+        if management_only(by_id[line_id]):raise ValueError('SSH management profile cannot be used for port forwarding')
         if not ID_RE.fullmatch(ident):raise ValueError('invalid proxy forward ID')
         listen=_safe_host(item.get('listen_ip','0.0.0.0'))
         port=_number(item.get('listen_port'),'listen port')
@@ -201,7 +247,11 @@ def installed_inventory(config):
         if not isinstance(item,dict):continue
         tag=item.get('tag','');protocol=item.get('protocol')
         if not isinstance(tag,str) or not tag.startswith('line_') or not ID_RE.fullmatch(tag[5:]):continue
-        if protocol not in ('vless','vmess','trojan'):continue
+        if protocol not in ('vless','vmess','trojan','socks','http'):continue
+        if protocol=='socks':protocol='socks5'
+        elif protocol=='http':
+            if item.get('streamSettings',{}).get('security')!='tls' or item.get('streamSettings',{}).get('tlsSettings',{}).get('allowInsecure') is not False:raise ValueError('invalid managed HTTPS outbound')
+            protocol='https'
         settings=item.get('settings')
         if not isinstance(settings,dict):raise ValueError('invalid managed outbound')
         ident=tag[5:]
@@ -231,7 +281,16 @@ def installed_inventory(config):
         if tag.startswith('ssh_'):
             if proto!='socks' or address!='127.0.0.1' or ident!=line_id:raise ValueError('invalid managed SSH inbound')
             lines[line_id]['socks_port']=port
+            if management_only(lines[line_id]):
+                matches=[rule for rule in rules if isinstance(rule,dict) and tag in rule.get('inboundTag',[])]
+                if len(matches)!=1 or matches[0].get('outboundTag')!='line_'+line_id or matches[0].get('port')!='22' or matches[0].get('network')!='tcp':raise ValueError('invalid management-only route')
+                ips=matches[0].get('ip')
+                if not isinstance(ips,list) or len(ips)!=1:raise ValueError('invalid management-only destination')
+                network=ipaddress.ip_network(ips[0],strict=True)
+                if network.num_addresses!=1:raise ValueError('management route must target one host')
+                lines[line_id]['management_host']=str(network.network_address)
         else:
+            if management_only(lines[line_id]):raise ValueError('SSH management profile cannot be forwarded')
             network=settings.get('allowedNetwork')
             if proto not in ('tunnel','dokodemo-door') or network not in ('tcp','udp') or ident in forwards:
                 raise ValueError('invalid managed Xray forward')

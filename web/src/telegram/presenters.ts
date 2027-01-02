@@ -1,13 +1,7 @@
-import qrcode from 'qrcode-generator';
 import { escapeHtml } from '../shared/html';
 import { healthState } from './data';
 import { t } from './i18n';
-import type { BillingProvider, TelegramLocale, Traffic } from './types';
-
-const SUB_PATHS: Record<BillingProvider, RegExp> = {
-  pasarguard: /^\/ava\/sub\/[A-Za-z0-9_-]{43}$/,
-  mmd: /^\/ava\/mmd\/sub\/[A-Za-z0-9_-]{43}$/,
-};
+import type { TelegramLocale, Traffic } from './types';
 
 export function percentage(value: unknown): number {
   const number = Number(value);
@@ -67,95 +61,4 @@ export function healthPill(status: string, label?: string, locale: TelegramLocal
     unknown: t(locale, 'network.unknown'),
   };
   return `<span class="pill ${healthState(status)}"><i class="dot" aria-hidden="true"></i>${escapeHtml(label || defaultLabels[status] || status)}</span>`;
-}
-
-export function quotaPercent(used: number | null | undefined, limit: number | null | undefined): number | null {
-  if (typeof used !== 'number' || typeof limit !== 'number' || !Number.isFinite(used) || !Number.isFinite(limit) || limit <= 0) {
-    return null;
-  }
-  return Math.max(0, Math.min(100, (used / limit) * 100));
-}
-
-export function safeSubscriptionUrl(
-  raw: string | null | undefined,
-  origin: string,
-  provider: BillingProvider,
-  allowPreviewLocal = false,
-): string | null {
-  if (!raw || typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  try {
-    const candidate = trimmed.startsWith('/') ? `${origin}${trimmed}` : trimmed;
-    const parsed = new URL(candidate);
-    const allowedProtocol = parsed.protocol === 'https:' || (allowPreviewLocal && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1'));
-    if (
-      !allowedProtocol ||
-      parsed.origin !== origin ||
-      parsed.username ||
-      parsed.password ||
-      parsed.search ||
-      parsed.hash ||
-      !SUB_PATHS[provider].test(parsed.pathname)
-    ) {
-      return null;
-    }
-    return `${parsed.origin}${parsed.pathname}`;
-  } catch {
-    return null;
-  }
-}
-
-export function paintLocalQr(value: string, canvas: HTMLCanvasElement): boolean {
-  const ctx = canvas.getContext('2d');
-  if (!value || !ctx) return false;
-  const code = qrcode(0, 'M');
-  code.addData(value, 'Byte');
-  code.make();
-  const modules = code.getModuleCount();
-  const quiet = 4;
-  const pixel = 8;
-  const size = (modules + quiet * 2) * pixel;
-  canvas.width = size;
-  canvas.height = size;
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, size, size);
-  ctx.fillStyle = '#000000';
-  for (let y = 0; y < modules; y += 1) {
-    for (let x = 0; x < modules; x += 1) {
-      if (code.isDark(y, x)) {
-        ctx.fillRect((x + quiet) * pixel, (y + quiet) * pixel, pixel, pixel);
-      }
-    }
-  }
-  return true;
-}
-
-export function formatMmdExpiryTarget(milliseconds: number, locale: TelegramLocale): string {
-  if (milliseconds >= 0) {
-    const date = new Date(milliseconds);
-    const localStr = date.toLocaleString(locale === 'en' ? 'en-US' : 'fa-IR');
-    return locale === 'en'
-      ? `Expiry date: ${localStr} (${date.toISOString()})`
-      : `تاریخ انقضا: ${localStr} · ${date.toISOString()}`;
-  }
-  let left = -milliseconds;
-  const units: ReadonlyArray<readonly [number, string, string]> = [
-    [86_400_000, 'روز', 'd'],
-    [3_600_000, 'ساعت', 'h'],
-    [60_000, 'دقیقه', 'm'],
-    [1_000, 'ثانیه', 's'],
-  ];
-  const fmt = new Intl.NumberFormat(locale === 'en' ? 'en-US' : 'fa-IR');
-  const parts: string[] = [];
-  for (const [factor, faUnit, enUnit] of units) {
-    const count = Math.floor(left / factor);
-    if (count > 0) {
-      parts.push(locale === 'en' ? `${fmt.format(count)}${enUnit}` : `${fmt.format(count)} ${faUnit}`);
-      left %= factor;
-    }
-  }
-  return locale === 'en'
-    ? `Duration after first use: ${parts.join(' ') || '0s'}`
-    : `مهلت پس از اولین استفاده: ${parts.join(' و ') || '۰ ثانیه'}`;
 }

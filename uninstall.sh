@@ -26,6 +26,8 @@ command -v systemctl >/dev/null 2>&1 || { echo 'systemd is required.' >&2; exit 
 # virtual interfaces created by the panel; unrelated network devices remain.
 # Withdraw Mesh routes before stopping their XFRM links. This dedicated BIRD
 # instance is separate from the tunnelmgr-network@ profile units.
+# Disable the route guard and cold recovery before removing any Mesh profiles.
+systemctl disable --now tunnelmgr-mesh-wireguard-guard.timer tunnelmgr-mesh-wireguard-guard.service tunnelmgr-mesh-wireguard-recovery.service >/dev/null 2>&1 || true
 systemctl disable --now tunnelmgr-mesh-routing.service >/dev/null 2>&1 || true
 
 for pattern in \
@@ -45,7 +47,7 @@ for unit in \
     avatun-telegram.service avatun-panel-tls.service \
     tunnelmgr.service tunnelmgr-privd.service tunnelmgr-xray.service \
     tunnelmgr-github-update.service tunnelmgr-github-update-check.service \
-    tunnelmgr-github-update-check.timer; do
+    tunnelmgr-github-update-check.timer tunnelmgr-log-retention.timer tunnelmgr-log-retention.service; do
     systemctl disable --now "$unit" >/dev/null 2>&1 || true
 done
 
@@ -63,6 +65,11 @@ rm -rf -- \
     /etc/avatun \
     /var/lib/tunnelmgr \
     /var/backups/tunnelmgr
+
+if [ -f /etc/systemd/journald.conf.d/80-avamesh-retention.conf ]; then
+    rm -f -- /etc/systemd/journald.conf.d/80-avamesh-retention.conf
+    systemctl try-restart systemd-journald.service || :
+fi
 
 echo 'avameshsystem files and owned services have been removed.'
 echo 'Shared packages, system networking, firewall rules, swap, and the tunnelmgr system account were preserved.'

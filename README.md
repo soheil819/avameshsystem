@@ -46,7 +46,11 @@ On a fresh interactive installation, choose HTTP (test networks only) or HTTPS (
 
 For Beta updates after installation, choose **Beta** under **Settings → Panel update**. Changing the channel does not install or roll back a release. To inspect the verified archive before privileged installation, use the [download-and-verify steps](docs/github-updates.md#review-a-release-before-installation).
 
-The installer updates APT package metadata, installs runtime dependencies, and starts the panel on TCP 8765. Save the randomly generated initial `admin` password shown in the terminal. Linux amd64 builds include the Backhaul and Pango cores.
+The installer installs missing runtime dependencies and starts the panel on TCP 8765. On recognized MMD hosts it does not run APT. Save the randomly generated initial `admin` password shown in the terminal. Linux amd64 builds include the Backhaul and Pango cores.
+
+Certbot is optional. Install it from your system repositories only on a host where the panel should issue its own Let’s Encrypt certificate. It is not needed for Mesh or for HTTPS terminated outside the panel. Existing certificates and their renewal timers are left in place.
+
+Never run an unverified script from the mutable `main` branch in a privileged shell.
 
 - [English operator guide](docs/guides/en.md)
 - [راهنمای فارسی](docs/guides/fa.md)
@@ -56,3 +60,5 @@ The installer updates APT package metadata, installs runtime dependencies, and s
 ## Technical references
 
 [مرور عملیات](docs/operations-fa.md) · [MCP permissions](docs/scoped-ai-token-fa.md) · [Architecture history](outputs/architecture-plan-fa.md) · [Local preview](docs/run-local-fa.md) · [Tunnel lifecycle](docs/tunnel-lifecycle.md) · [Backhaul carriers](docs/backhaul-ip-carriers.md) · [Routed Mesh](docs/routed-mesh-fa.md) · [HAProxy stats](docs/haproxy-stats.md) · [Xray](docs/xray-proxy-lines.md) · [Telegram](docs/telegram.md) · [Updates](docs/github-updates.md)
+
+The central panel defaults to the **Stable** update channel. An administrator can select **Beta** in Settings → Panel update to see newer signed betas. To try a beta on an older panel, follow the verified install instructions above using its exact tag. Switching channels never downgrades an installed panel. New releases are marked as GitHub prereleases by default; only a release explicitly marked stable replaces GitHub Latest.

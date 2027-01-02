@@ -1,6 +1,8 @@
+import { panelText } from '../shared/language/panel';
 import { ApiNetworkError } from '../shared/api';
 
 export type RoutedMeshInventoryPlan = {
+  excluded_nodes?: string[];
   ready: boolean;
   nodes: Array<{ id: string; mesh_ip?: string; routes: Array<{ prefix: string; nexthops: Array<{ via: string; interface: string }> }> }>;
   eligible_tunnel_count: number;
@@ -32,15 +34,15 @@ export async function readRoutedMeshPlan(
   while (true) {
     if (operation.state === 'completed') {
       if (!Array.isArray(operation.result?.nodes) || !Array.isArray(operation.result?.disconnected)) {
-        throw new Error('پاسخ پیش‌نمایش Mesh ساختار معتبری ندارد.');
+        throw new Error(panelText('panel.invalidMeshPreviewResponse'));
       }
       return operation.result;
     }
     if (operation.state === 'failed') {
-      throw new Error(operation.error || 'ساخت پیش‌نمایش Mesh ناموفق بود.');
+      throw new Error(operation.error || panelText('panel.couldnTPrepareTheMeshPreview'));
     }
     if (operation.state === 'idle') {
-      throw new Error('وضعیت پیش‌نمایش Mesh از پنل دریافت نشد.');
+      throw new Error(panelText('panel.noMeshPreviewStatusReceivedFrom'));
     }
 
     onProgress(operation.phase);
@@ -54,7 +56,7 @@ export async function readRoutedMeshPlan(
       if (!(error instanceof ApiNetworkError)) throw error;
       networkFailures += 1;
       if (networkFailures >= 12) {
-        throw new Error('اتصال برای دریافت پیش‌نمایش Mesh پایدار نیست؛ عملیات پس‌زمینه ممکن است هنوز ادامه داشته باشد.');
+        throw new Error(panelText('panel.connectionUnstableTheMeshPreviewMay'));
       }
     }
   }

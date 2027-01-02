@@ -7,6 +7,11 @@ import tempfile
 import time
 
 
+def native_stop_unconfirmed(error):
+    # The privileged helper exposes errors via JSON or the remote dispatcher.
+    return 'AVAMESH_NATIVE_STOP_UNCONFIRMED:' in str(error)
+
+
 def startup_order(configs):
     def order(sid):
         cfg=configs[sid]
@@ -161,6 +166,19 @@ def rebuild(t, ident, server_ids, configs=None, operation='restart', *, previous
         # Read and validate *all* endpoints before the first destructive call.
         previous={sid:(previous_configs[sid] if previous_configs and sid in previous_configs
                        else call(sid,'config')) for sid in server_ids}
+        if any((previous[sid] or {}).get('transport')=='backpack' for sid in server_ids):
+            if (operation!='restart' or configs is not None or not all(
+                (previous[sid] or {}).get('transport')=='backpack' for sid in server_ids)):
+                raise ValueError('BackPack pilot supports restart, not in-place edits')
+            for sid in server_ids:
+                if previous[sid].get('backpack_peer_server')!=next(other for other in server_ids if other!=sid):
+                    raise ValueError('BackPack tunnel endpoints do not match')
+            for sid in startup_order(previous):
+                payload={'op':'backpack','id':ident,'action':'restart'}
+                r=t.privileged(payload) if sid=='local' else t.server_remote(servers[sid],payload)
+                if not isinstance(r,dict) or not r.get('ok'):
+                    raise RuntimeError(f'BackPack restart unconfirmed on {sid}')
+            return {'ok':True,'id':ident,'operation':'restart','servers':server_ids,'lifecycle':'systemd-restart'}
         if operation=='restart' and configs is None and all((previous[sid] or {}).get('transport')=='pango' for sid in server_ids):
             for sid in server_ids:call(sid,'restart')
             return {'ok':True,'id':ident,'operation':'restart','servers':server_ids,'lifecycle':'systemd-restart'}
@@ -206,12 +224,15 @@ def rebuild(t, ident, server_ids, configs=None, operation='restart', *, previous
             pending={'id':ident,'operation':'update','servers':server_ids,'previous':previous,
                      'desired':desired,'phase':'applying','updated_at':int(time.time())}
             _write_pending(t,ident,pending)
-        touched=[];created=[]
+        touched=[];created=[];blocked_stop=None
         try:
             for sid in server_ids:
                 touched.append(sid)
                 checkpoint('removing:'+sid)
-                call(sid,'delete')
+                try:call(sid,'delete')
+                except Exception as error:
+                    if native_stop_unconfirmed(error):blocked_stop=sid
+                    raise
             checkpoint('both_removed')
             for sid in startup_order(desired):
                 checkpoint('creating:'+sid)
@@ -222,6 +243,11 @@ def rebuild(t, ident, server_ids, configs=None, operation='restart', *, previous
             # delete shared secrets: the original credentials are reused.
             rollback_errors=[];ready=[]
             for sid in touched:
+                if sid==blocked_stop:
+                    # The old profile is still on the host. A second stop or
+                    # recreate during an unconfirmed kernel stop is unsafe.
+                    rollback_errors.append(sid+': '+str(error))
+                    continue
                 try:
                     current=(t.find(ident) if sid=='local' else
                              next((x for x in t.server_remote(servers[sid],{'op':'list'}).get('items',[]) if x.get('id')==ident),None))

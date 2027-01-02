@@ -6,9 +6,9 @@ export const labels: Record<string, string> = {
   'proxy-lines': 'خطوط پروکسی',
   mesh: 'نقشه Mesh',
   servers: 'سرورها',
-  accounts: 'مدیران سرویس',
-  'service-users': 'کاربران',
-  'service-billing': 'تمدیدها و رسیدها',
+  accounts: 'مدیران پنل',
+  assistant: 'دستیار آوامش',
+  mcp: 'اتصال MCP',
   settings: 'تنظیمات',
   security: 'امنیت حساب',
 };
@@ -19,11 +19,11 @@ const subtitles: Record<string, string> = {
   tunnels: 'مدیریت، سلامت و عملیات تونل‌ها',
   mesh: 'نمایش گرافیکی گره‌ها و پیوندهای شبکه',
   servers: 'ثبت، اتصال و نصب پنل روی سرورها',
-  accounts: 'مدیریت دسترسی پنل و مشاهدهٔ مدیران پاسارگارد',
-  'service-users': 'مشاهدهٔ کاربران سرویس پاسارگارد',
-  'service-billing': 'بررسی فاکتورها و رسیدهای مشتریان مستقیم',
+  accounts: 'مدیریت حساب‌ها و دسترسی‌های پنل',
   forwards: 'فوروارد و توزیع TCP روی مسیرهای تونلی',
   'proxy-lines': 'مدیریت خطوط پروکسی و فورواردهای آن‌ها',
+  assistant: 'گفتگو و بررسی تغییرات پیشنهادی',
+  mcp: 'راهنمای اتصال Codex و تأیید درخواست‌ها',
   settings: 'دامنه، گواهی TLS، ربات، به‌روزرسانی و امنیت حساب',
 };
 
@@ -40,7 +40,6 @@ type NavigationActions = {
   renderOverviewGlobe: () => void;
   loadMfaSecurity: () => void;
   loadPanelTls: () => void;
-  loadAvaService: () => void;
   loadTelegramSettings: () => void;
   loadGithubUpdate: () => void;
   loadGithubSettings: () => void;
@@ -56,7 +55,7 @@ export function createPageNavigator(state: NavigationState, actions: NavigationA
     if (!labels[name]) name = 'overview';
     if (['mfa_setup', 'mfa_verify'].includes(state.role) && name !== 'settings') name = 'settings';
 
-    const adminOnly = ['accounts', 'service-users', 'service-billing'];
+    const adminOnly = ['accounts', 'assistant', 'mcp'];
     if (adminOnly.includes(name) && state.role !== 'admin') name = 'overview';
     state.page = name;
     document.querySelectorAll<HTMLButtonElement>('[data-page]').forEach((button) => {
@@ -70,10 +69,28 @@ export function createPageNavigator(state: NavigationState, actions: NavigationA
       view.hidden = view.dataset.pageView !== name;
     });
 
+    // Reveal deep links in the horizontal rail without moving the page vertically.
+    const nav = document.querySelector<HTMLElement>('#nav');
+    if (nav && nav.scrollWidth > nav.clientWidth) {
+      const current = nav.querySelector<HTMLElement>('[aria-current="page"]');
+      if (current) {
+        const rail = nav.getBoundingClientRect(), item = current.getBoundingClientRect();
+        if (item.left < rail.left || item.right > rail.right) {
+          nav.scrollBy({ left: (item.left + item.right - rail.left - rail.right) / 2 });
+        }
+      }
+    }
+
     const pageTitle = document.querySelector<HTMLElement>('#pageTitle');
-    if (pageTitle) pageTitle.textContent = name === 'settings' ? 'تنظیمات' : labels[name];
+    if (pageTitle) {
+      pageTitle.dataset.i18n = 'nav.' + name;
+      pageTitle.textContent = window.avatunLanguage?.t(pageTitle.dataset.i18n) || labels[name];
+    }
     const subtitle = document.querySelector<HTMLElement>('#subtitle');
-    if (subtitle) subtitle.textContent = subtitles[name];
+    if (subtitle) {
+      subtitle.dataset.i18n = 'subtitle.' + name;
+      subtitle.textContent = window.avatunLanguage?.t(subtitle.dataset.i18n) || subtitles[name];
+    }
     location.hash = name;
     actions.onPageChange?.();
 
@@ -89,12 +106,7 @@ export function createPageNavigator(state: NavigationState, actions: NavigationA
     const panelTlsCard = document.querySelector<HTMLElement>('#panelTlsCard');
     if (panelTlsCard) panelTlsCard.hidden = !(isAdmin || isMfaSetup);
 
-    const avaServiceCard = document.querySelector<HTMLElement>('#avaServiceCard');
-    if (avaServiceCard && !isAdmin) avaServiceCard.hidden = true;
-    const avaMmdProvider = document.querySelector<HTMLElement>('#avaMmdProvider');
-    if (avaMmdProvider && !isAdmin) avaMmdProvider.hidden = true;
     if (isAdmin) {
-      actions.loadAvaService();
       actions.loadPanelTls();
       actions.loadTelegramSettings();
       actions.loadGithubUpdate();

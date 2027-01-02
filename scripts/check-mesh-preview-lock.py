@@ -42,8 +42,8 @@ assert calls[0] != calls[1], "both preview calls did not run"
 entered.clear()
 release.clear()
 calls.clear()
-original_status = tunnelctl._routed_mesh_ipsec_status
-tunnelctl._routed_mesh_ipsec_status = blocking_plan
+original_status = tunnelctl._routed_mesh_static_status
+tunnelctl._routed_mesh_static_status = blocking_plan
 first = threading.Thread(target=tunnelctl.routed_mesh_status)
 second = threading.Thread(target=tunnelctl.routed_mesh_status)
 first.start()
@@ -54,7 +54,7 @@ assert len(calls) == 1, "concurrent status read entered during another Mesh read
 release.set()
 first.join(1)
 second.join(1)
-tunnelctl._routed_mesh_ipsec_status = original_status
+tunnelctl._routed_mesh_static_status = original_status
 assert not first.is_alive() and not second.is_alive(), "status thread remained blocked"
 assert calls[0] != calls[1], "both status calls did not run"
 print("check-mesh-preview-lock: OK")

@@ -83,6 +83,8 @@ def _wait_for_connection_sas_to_close(connection_name: str, timeout: float = 20)
 
 def mesh_ipsec_status(profile: dict) -> dict[str, bool]:
     """Report the negotiated Mesh CHILD_SA, not just an active systemd unit."""
+    from ike_runtime import require_system_ike
+    require_system_ike()
     return {
         "child_sa_installed": _child_sa_is_installed(
             str(profile.get("connection_name", "")), str(profile.get("child_name", ""))
@@ -237,9 +239,21 @@ def mesh_bgp_status() -> dict:
     bfd = _run(["/usr/sbin/birdc", "-s", "/run/tunnelmgr-mesh-routing.ctl", "show", "bfd", "sessions"], check=False)
     routes = _run(["/usr/sbin/ip", "-json", "route", "show", "proto", "bird"], check=False)
     try:
-        route_rows = json.loads(routes.stdout or "[]")
+        route_rows = json.loads(routes.stdout) if not routes.returncode else []
+        if not isinstance(route_rows, list):
+            route_rows = []
     except ValueError:
         route_rows = []
+    route_prefixes = set()
+    for entry in route_rows:
+        if not isinstance(entry, dict) or not isinstance(entry.get("dst"), str):
+            continue
+        try:
+            prefix = ipaddress.IPv4Network(entry["dst"], strict=True)
+        except ValueError:
+            continue
+        if prefix.prefixlen == 32 and entry.get("type", "unicast") == "unicast":
+            route_prefixes.add(str(prefix))
     output = protocols.stdout.strip()
     peers = []
     for line in output.splitlines():
@@ -254,7 +268,9 @@ def mesh_bgp_status() -> dict:
         except ValueError:continue
         state=next((token.lower() for token in fields[1:] if token.lower() in ('up','down','init')),'unknown')
         bfd_sessions.append({'address':address,'state':state})
-    return {"active": True, "peers": peers, "bfd_sessions":bfd_sessions,
+    return {"active": not protocols.returncode and not bfd.returncode and not routes.returncode,
+            "peers": peers, "bfd_sessions":bfd_sessions,
             "bfd_up_count":sum(item['state']=='up' for item in bfd_sessions),
-            "route_count": len(route_rows),
+            "route_count": len(route_prefixes),
+            "route_prefixes": sorted(route_prefixes),
             "output": output, "bfd": bfd.stdout.strip()}

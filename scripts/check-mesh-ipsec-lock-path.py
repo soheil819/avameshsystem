@@ -52,4 +52,34 @@ with tempfile.TemporaryDirectory() as work:
     with lock.open('rb') as released:
         fcntl.flock(released, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
+# Regression for the stored "active" bit from a failed rollback on toger-2.
+# Only a verified cold record can be read without contacting shared strongSwan.
+import json
+import profiles
+import mesh_wg_migration
+
+with tempfile.TemporaryDirectory() as work:
+    private=Path(work)/'network'
+    private.mkdir()
+    ident='rmesh-ipsec-link-2a0bc8-8568894d'
+    cfg={'kind':'ipsec-xfrm','active':True,'interface':'ipsecbee98bf1',
+         'if_id':int('bee98bf1',16)}
+    (private/(ident+'.json')).write_text(json.dumps(cfg))
+    req={'group':'network','action':'status'}
+    with patch.object(profiles,'Path',side_effect=lambda p:Path(work) if p=='/etc/tunnelmgr' else Path(p)), \
+         patch.object(profiles.ike_runtime,'require_system_ike',side_effect=RuntimeError('external IPsec')), \
+         patch.object(profiles,'mesh_ipsec_status',side_effect=AssertionError('shared swanctl invoked')), \
+         patch.object(mesh_wg_migration,'is_cold',return_value=True) as inspect_cold:
+        result=profiles.manage(req,ident)
+        assert result=={'ok':True,'output':'ActiveState=inactive\nMESH_IPSEC_STATUS={"child_sa_installed":false,"legacy_cold":true}'}
+        inspect_cold.assert_called_once_with(ident,cfg)
+        inspect_cold.return_value=False
+        for action in ('status','start','stop','delete'):
+            try:
+                profiles.manage(dict(req,action=action),ident)
+            except RuntimeError as err:
+                assert str(err)=='external IPsec'
+            else:
+                raise AssertionError('An unverified external IPsec profile was accepted')
+
 print('check-mesh-ipsec-lock-path: OK')

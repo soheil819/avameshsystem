@@ -252,6 +252,12 @@ def apply(profile, up, profile_name=None):
         if not profile.get('active') and up:return
         apply_ipsec_xfrm(profile,up,profile_name)
         return
+    if kind=='mesh-wireguard':
+        from mesh_wg_profile import apply as apply_mesh_wireguard
+        return apply_mesh_wireguard(profile,up,profile_name)
+    if kind in ('mesh-wg-route-address','mesh-wg-route-select'):
+        from mesh_wg_route_profile import apply as apply_mesh_routes
+        return apply_mesh_routes(profile,up,profile_name)
     if kind=='mesh-bgp':
         apply_mesh_bgp(profile,up)
         return
@@ -675,7 +681,8 @@ def apply(profile, up, profile_name=None):
                 for knob,state in reversed(rpf_states):
                     try:knob.write_text(state.read_text().strip());state.unlink()
                     except Exception:pass
-            if up:subprocess.run(['/usr/sbin/ip','address','del',str(mesh_address)+'/32','dev','lo'],capture_output=True,text=True)
+            if up and not keep_mesh_ip:
+                subprocess.run(['/usr/sbin/ip','address','del',str(mesh_address)+'/32','dev','lo'],capture_output=True,text=True)
             if up:
                 for knob,state in reversed(rpf_states):
                     try:knob.write_text(state.read_text().strip());state.unlink()
@@ -689,7 +696,18 @@ if __name__=='__main__':
     action,name=sys.argv[1:]
     if action not in ('up','down') or not re.fullmatch(r'[a-z0-9_-]{1,48}',name):sys.exit('invalid arguments')
     try:
-        apply(json.loads(pathlib.Path('/etc/tunnelmgr/network',name+'.json').read_text()), action=='up', name)
+        profile=json.loads((NETWORK_PROFILE_DIR/(name+'.json')).read_text())
+        apply(profile, action=='up', name)
     except Exception as error:
         print(f'network profile {name} failed: {error}',file=sys.stderr)
         sys.exit(1)
+    if action=='up' and profile['kind'] in ('ipip','gre','wireguard','l2tpv3','ipsec-xfrm','ipsec-ikev2'):
+        # Linux removes device-bound routes as a base interface disappears.
+        # Recover an owned Mesh peer route only after the base is back.
+        try:
+            from mesh_wg_profile import recover_native_carrier
+            for ident,error in recover_native_carrier(profile.get('interface')):
+                print(f'Mesh peer route recovery deferred for {ident}: {error}',file=sys.stderr)
+        except Exception as error:
+            # Never fail or undo a successful base-tunnel start.
+            print(f'Mesh peer route recovery deferred: {type(error).__name__}',file=sys.stderr)

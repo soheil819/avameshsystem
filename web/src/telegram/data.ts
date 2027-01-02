@@ -1,5 +1,4 @@
 import type {
-  BillingRequestRow,
   ResourceMetrics,
   Server,
   ServerStatus,
@@ -52,15 +51,6 @@ export function tunnelGroupStatus(tunnels: Tunnel[]): 'up' | 'down' | 'unknown' 
   if (states.some((value) => value === 'down' || value === 'error')) return 'down';
   if (states.length > 1 && states.every((value) => value === 'up')) return 'up';
   return 'unknown';
-}
-
-export function pendingBillingCount(requests: BillingRequestRow[]): number {
-  return requests.filter((row) => row.status === 'pending' || row.status === 'review' || row.status === 'applying').length;
-}
-
-export function totalPendingBilling(state: Pick<TelegramState, 'capabilities' | 'billing' | 'role'>): number {
-  if (state.role !== 'admin' || !state.capabilities.billing) return 0;
-  return pendingBillingCount(state.billing.pasarguard.requests) + pendingBillingCount(state.billing.mmd.requests);
 }
 
 export function networkSummary(snapshot: Snapshot): {

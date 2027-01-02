@@ -5,9 +5,13 @@
 | Stable | [epsilon.34](https://github.com/soheil819/avameshsystem/releases/tag/epsilon.34) | GitHub Latest, excluding prereleases |
 | Beta | Follows Stable when no newer public Beta is available | A newer public Beta if available, otherwise Stable; pilot builds are excluded |
 
+The public `soheil819/avameshsystem` repository is checked every six hours. The updater reads the latest published GitHub release tag, compares it with the installed version, and stores the result in `/var/lib/tunnelmgr/github-update.json`. The branch can lag behind a published release, so branch contents do not determine whether an installable update exists. The panel exposes its installed `APP_VERSION` through the public, no-store `GET /api/v1/version` endpoint; the page title, login brand, sidebar brand, and header badge all read that endpoint. The updater reads the same installed `APP_VERSION` declaration, so the UI does not carry a separately maintained release label.
+
 Choose the channel in **Settings → Panel update**. Changing channels does not install an update or downgrade a newer installation. Check now to refresh the status, then explicitly confirm installation. The installed version comes from `APP_VERSION` via the panel version endpoint, not from the source branch or this table. Core and managed-node updates are separate operations.
 
-Manual release downloads and in-panel updates are public and require no GitHub token. A read-only token connected in **Settings → GitHub** is optional for higher API limits and repository statistics. Tokens are encrypted and never sent to cross-host release download redirects. Revoked or expired tokens fall back to anonymous requests.
+The updater checks public releases and downloads signed public assets without a token. An optional encrypted read-only GitHub token in **Settings → GitHub** can increase API limits. Expired or unusable tokens fall back to anonymous requests. Signatures and release-commit checks remain mandatory. The signed archive and its extracted tree are staged in a private root-owned directory under `/var/cache` (not the small `/run` tmpfs); the updater checks free space before writing or extracting and refuses unsafe directory ownership or permissions.
+
+Tokens are never sent to cross-host release download redirects.
 
 The updater downloads the exact release archive and detached OpenSSH signature, uses the pinned allowed-signers file under `/opt/tunnelmgr/packaging`, checks that the archive version agrees with the release tag, and uses the rollback-capable updater. Back up state separately; program rollback does not substitute for a data backup. For installations with older bundled dependencies, see the [Backhaul migration notes](backhaul-legacy-migration.md) and [strongSwan coexistence notes](../docs-strongswan-coexistence.md).
 
@@ -78,3 +82,5 @@ For a newer Beta, when available, pass its exact release tag instead. The helper
 ## Release packaging
 
 The `release/epsilon.*` audit workflow checks the exact candidate artifact. An annotated version tag carries the audited archive digest; the release workflow checks that the tag matches `APP_VERSION` and the tagged changelog, verifies byte equality with the audited archive, and publishes the signed archive. The modern filenames are `avameshsystem-${TAG}.tar.gz` and its `.sig`; the matching `avaTUN-${TAG}` names remain available for older tooling. New tags are prereleases unless explicitly marked for the stable channel.
+
+Set `APP_VERSION` to the next Greek phase code when publishing a software change. See [GitHub Releases](https://github.com/soheil819/avameshsystem/releases/latest) for the latest stable version. New releases publish `avameshsystem-${TAG}.tar.gz` and `.sig` as the primary assets plus byte-identical `avaTUN-${TAG}` compatibility aliases. Updaters prefer the primary names and fall back to aliases for older releases. The updater orders `alpha`, `beta`, then the remaining Greek phase names. Legacy numeric versions remain readable during the transition. Updates are offered only when the GitHub version is newer than the installed version.

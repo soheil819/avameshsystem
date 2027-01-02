@@ -101,9 +101,39 @@ test('registers independent UI locales and formats translated labels', () => {
   assert.ok(english);
   assert.equal(translate(english, 'nav.overview'), 'Overview');
   assert.equal(translate(english, 'theme.count', { count: 8 }), '8 themes');
+  const russian = getLocale('ru');
+  assert.ok(russian);
+  assert.equal(russian.direction, 'ltr');
+  assert.equal(translate(russian, 'nav.overview'), 'Обзор');
+  assert.equal(translate(russian, 'theme.count', { count: 8 }), 'Тем: 8');
+  assert.deepEqual(Object.keys(russian.messages).sort(), Object.keys(english.messages).sort());
+  assert.match(russian.messages['panel.knownHostsFile'], /known_hosts/);
+  assert.match(russian.messages['panel.vlessOrVmessOrTrojan'], /vless:\/\/.*vmess:\/\/.*trojan:\/\//);
+  assert.match(russian.messages['panel.65109179222Or0'], /65\.109\.179\.222.*0\.0\.0\.0/);
+  const sharedTechnicalLabels = new Set([
+    'panel.id', 'panel.defaultZoom', 'panel.tlsSni', 'panel.listSeparator',
+    'panel.percent', 'panel.errorSeparator', 'theme.layout.classic', 'theme.layout.atlas',
+    'theme.layout.glass', 'language.option.fa', 'language.option.en',
+  ]);
+  assert.deepEqual(Object.keys(english.messages).filter(key => english.messages[key]===russian.messages[key]).sort(),
+    [...sharedTechnicalLabels].sort());
+  const placeholders = (value) => [...value.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
+  for (const [key, value] of Object.entries(english.messages)) {
+    assert.deepEqual(placeholders(russian.messages[key]), placeholders(value), key);
+  }
+  const chinese = getLocale('zh-Hans');
+  assert.ok(chinese);
+  assert.equal(chinese.direction, 'ltr');
+  assert.equal(translate(chinese, 'nav.overview'), '概览');
+  assert.equal(translate(chinese, 'theme.count', { count: 8 }), '8 种配色');
+  assert.match(chinese.messages['panel.vlessOrVmessOrTrojan'], /vless:\/\/.*vmess:\/\/.*trojan:\/\//);
+  assert.deepEqual(Object.keys(chinese.messages).sort(), Object.keys(english.messages).sort());
+  for (const [key, value] of Object.entries(english.messages)) {
+    assert.deepEqual(placeholders(chinese.messages[key]), placeholders(value), key);
+  }
   registerLocale({ code: 'fr', name: 'Français', direction: 'ltr', messages: { 'nav.overview': 'Aperçu' } });
   assert.equal(getLocale('fr')?.messages['nav.overview'], 'Aperçu');
-  assert.deepEqual(listLocales().map((locale) => locale.code), ['fa', 'en', 'fr']);
+  assert.deepEqual(listLocales().map((locale) => locale.code), ['fa', 'en', 'ru', 'zh-Hans', 'fr']);
 });
 
 test('keeps palette data separate and validates its ids and aliases', () => {

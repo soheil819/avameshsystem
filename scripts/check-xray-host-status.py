@@ -83,6 +83,32 @@ class XrayHostStatus(unittest.TestCase):
         self.assertNotIn('inventory',result['service'])
         self.assertNotIn(self.secret,json.dumps(result))
 
+    def test_proxy_ping_uses_only_verified_registered_loopback_listener(self):
+        with panel.db() as c:
+            c.execute('INSERT INTO proxy_lines(id,metadata) VALUES(?,?)',('tester',json.dumps({k:v for k,v in self.line.items() if k!='outbound'})))
+        active={'active':True,'inventory_available':True,'inventory':{'lines':[{'id':'tester','socks_port':23000,'listening':True}]}}
+        with patch.object(panel,'privileged',return_value=active),patch.object(panel.subprocess,'run',return_value=types.SimpleNamespace(returncode=0,stdout='204 0.083')) as curl:
+            self.assertEqual(panel.ping_proxy_line('tester'),{'ok':True,'status':'ok','latency_ms':83})
+            args=curl.call_args.args[0]
+            self.assertIn('socks5h://127.0.0.1:23000',args)
+            self.assertEqual(args[-1],'https://www.gstatic.com/generate_204')
+            self.assertIn('--disable',args)
+            self.assertNotIn('--insecure',args)
+            self.assertNotIn('--location',args)
+            self.assertNotIn(self.secret,' '.join(args))
+            self.assertLessEqual(curl.call_args.kwargs['timeout'],10)
+            for stdout in ('200 0.03','204 nan','invalid'):
+                curl.return_value.stdout=stdout
+                self.assertEqual(panel.ping_proxy_line('tester')['status'],'failed')
+        for live in ({'id':'tester','socks_port':23001,'listening':True}, {'id':'tester','socks_port':23000,'listening':False}):
+            active['inventory']['lines']=[live]
+            with patch.object(panel,'privileged',return_value=active),patch.object(panel.subprocess,'run') as curl:
+                self.assertEqual(panel.ping_proxy_line('tester')['status'],'unavailable')
+                curl.assert_not_called()
+        with patch.object(panel.subprocess,'run') as curl:
+            with self.assertRaisesRegex(ValueError,'not found'):panel.ping_proxy_line('missing')
+            curl.assert_not_called()
+
     def test_slave_local_apply_and_remove_cannot_replace_foreign_runtime(self):
         original=self.file.read_bytes()
         for action in ('apply','remove'):
